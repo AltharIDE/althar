@@ -15,6 +15,8 @@ import { fileScript } from './fileScript'
 const FAKE_ID = 'ALTHAR_FAKE_ID'
 /** When the runtime that started it was launched, in milliseconds, which how long an agent is out of usage counts from. */
 const FAKE_LAUNCHED = 'ALTHAR_FAKE_LAUNCHED'
+/** What its modes are called, in `modeNames`' order, comma between: for one that stands for an agent a runtime with no hooks starts. */
+const FAKE_MODES = 'ALTHAR_FAKE_MODES'
 /** The folder the agents of this launch keep in what outlasts one of them (`keptIn`). */
 const FAKE_KEPT = 'ALTHAR_FAKE_KEPT'
 
@@ -94,8 +96,10 @@ export const fakeSettings = (settings: Settings, launched = Date.now()) => {
 /** What a fake agent that is a process does, as its own environment says. */
 export const fakeSettingsHere = (env: Settings): FakeAgentOptions => {
   const [launched, kept] = [env[FAKE_LAUNCHED], env[FAKE_KEPT]]
+  const [ask, readOnly, bypass] = env[FAKE_MODES]?.split(',') ?? []
   return {
     ...fakeSettings(env, launched === undefined ? undefined : Number(launched))(env[FAKE_ID] ?? '', env.ALTHAR_FAKE_HOME),
     ...(kept === undefined ? {} : { keeps: keptIn(kept) }),
+    ...(ask === undefined || readOnly === undefined || bypass === undefined ? {} : { modeNames: [ask, readOnly, bypass] }),
   }
 }

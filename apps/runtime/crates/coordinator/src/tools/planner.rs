@@ -92,7 +92,7 @@ pub struct Planner {
     pub fetches: Fetches,
     /// Tasks' work on their workers, and what is brought to it there.
     pub work_back: WorkBack,
-    /// The task folders workers have open, for a canvas's files to go into.
+    /// The workspace's workers, as an agent names them, and the task folders they have open, for a canvas's files to go into.
     pub workers: Execution,
     /// The app, where one hosts the runtime, for pages and this computer's apps, and the turns that hold those.
     pub app: Option<Arc<dyn App>>,

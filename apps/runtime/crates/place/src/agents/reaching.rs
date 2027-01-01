@@ -141,9 +141,7 @@ impl Reaching {
         let made = self.signed_out.clone();
         let folder = super::off_thread(move || {
             let make = || {
-                let making = tempfile::Builder::new()
-                    .prefix("althar-no-sign-in-")
-                    .tempdir();
+                let making = althar_kit::files::private_temp("althar-no-sign-in-");
                 making.map_err(|error| error.to_string())
             };
             let made = made.get_or_init(make);

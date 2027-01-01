@@ -6,6 +6,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use althar_kit::files::{disk_of, private_temp};
 use ring::digest::{Context, SHA256};
 use tempfile::TempDir;
 use tokio::fs::File;
@@ -29,7 +30,7 @@ impl Part {
         if bytes.is_empty() {
             return Ok(Self::default());
         }
-        let folder = Arc::new(tempfile::tempdir()?);
+        let folder = Arc::new(private_temp("althar-worker-part-")?);
         let path = folder.path().join("part");
         std::fs::write(&path, bytes)?;
         Ok(Self {
@@ -162,11 +163,9 @@ impl Parts {
 const UNWRITTEN: &str = "The workspace couldn’t write the worker’s changes to its disk.";
 
 fn made(total: u64) -> Result<Arc<TempDir>, Unkept> {
-    let folder = tempfile::Builder::new()
-        .prefix("althar-worker-checkpoint-")
-        .tempdir();
+    let folder = private_temp("althar-worker-checkpoint-");
     let folder = folder.map_err(|_| Unkept::Here(UNWRITTEN.to_owned()))?;
-    let free = althar_kit::files::disk_of(folder.path()).map(|disk| disk.free);
+    let free = disk_of(folder.path()).map(|disk| disk.free);
     match free {
         Some(free) if total + KEPT_FREE > free => Err(Unkept::Here(format!(
             "This computer has {} free; the worker’s changes need {} here. Free space on this computer, then try again: the changes stay on the worker meanwhile.",

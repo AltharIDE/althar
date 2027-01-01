@@ -76,6 +76,15 @@ impl Here {
     async fn on_another_model(&self, routing: &Routing) -> Result<Route, ActError> {
         let agent_id = routing.agent_id.as_str();
         let limits = &self.0.limits;
+        let worker = routing.worker.as_ref();
+        let asked = Choice {
+            agent_id,
+            model: routing.model.as_deref(),
+        };
+        if let Some(why) = worker.and_then(|worker| worker.refuses(asked)) {
+            return Ok(Route::Refused(why));
+        }
+        let accepts = |choice: Choice<'_>| worker.is_none_or(|worker| worker.accepts(choice));
         let from = limits
             .named(agent_id, routing.model.as_deref(), None)
             .await?;
@@ -85,6 +94,7 @@ impl Here {
                 project_id: Some(&routing.project_id),
                 other: routing.reviewing.as_ref().map(choice),
                 reviewing: routing.reviewing.is_some(),
+                accepts: worker.is_some().then_some(&accepts),
                 ..Ranking::default()
             })
             .await?;
@@ -120,12 +130,15 @@ impl Here {
 
     async fn routed(&self, routing: Routing) -> Result<Route, ActError> {
         let limits = &self.0.limits;
+        let worker = routing.worker.as_ref();
+        let accepts = |choice: Choice<'_>| worker.is_none_or(|worker| worker.accepts(choice));
         let way = limits
             .route(limits::Routing {
                 agent_id: &routing.agent_id,
                 model: routing.model.as_deref(),
                 project_id: &routing.project_id,
                 reviewing: routing.reviewing.as_ref().map(choice),
+                accepts: worker.is_some().then_some(&accepts),
                 ..limits::Routing::default()
             })
             .await?;
@@ -285,6 +298,8 @@ impl AgentsHere for Here {
 
     fn past_gone(&self, gone: Gone) -> BoxFuture<'_, Option<Further>> {
         Box::pin(async move {
+            let worker = gone.worker.as_ref();
+            let accepts = |choice: Choice<'_>| worker.is_none_or(|worker| worker.accepts(choice));
             let route = self.0.limits.route(limits::Routing {
                 agent_id: &gone.agent_id,
                 model: Some(&gone.model),
@@ -292,7 +307,7 @@ impl AgentsHere for Here {
                 reviewing: gone.reviewing.as_ref().map(choice),
                 gone: true,
                 besides: &gone.besides,
-                ..limits::Routing::default()
+                accepts: worker.is_some().then_some(&accepts),
             });
             let to = match route.await {
                 Ok(Routed::Elsewhere(to, _)) => to,

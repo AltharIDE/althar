@@ -64,7 +64,7 @@ const handedOver: ReadonlyArray<Step> = [
 ]
 
 /** The lead has no agent to start on, and its call says a limit stopped it, which is over at a time. */
-const stoppedByLimit: ReadonlyArray<Step> = [
+export const stoppedByLimit: ReadonlyArray<Step> = [
   ...waiting,
   turned('claude-code', true),
   turned('codex', true),

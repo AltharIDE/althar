@@ -8,8 +8,9 @@ import { join } from 'node:path'
  *
  * It builds `althar-runtime` with cargo, unless ALTHAR_RUNTIME names it built already.
  */
-const here = import.meta.dirname
-const packages = join(here, '../../../packages/runtime')
+// With slashes on Windows too, as Vite names files and reads a glob.
+const here = import.meta.dirname.replaceAll('\\', '/')
+const packages = join(here, '../../../packages/runtime').replaceAll('\\', '/')
 
 export default {
   root: packages,
@@ -31,7 +32,7 @@ export default {
   server: { fs: { strict: false } },
   test: {
     dir: here,
-    include: [join(here, '*.test.ts')],
+    include: [`${here}/*.test.ts`],
     environment: 'node',
     testTimeout: 5 * 60_000,
     // Building the runtime, SQLite and all, the first time, and making the stores.

@@ -3,15 +3,18 @@
 
 use std::time::Duration;
 
+use althar_kit::errors::PlacementRefusedWhy;
 use althar_kit::js;
 use althar_record::fields;
 use althar_rt_place::code_hosts::recorded_remotes::RemotesOf;
 use althar_rt_place::projects::tasks::{NewTask, Shelf};
+use althar_rt_read::placement::{Asked as Placing, Refusal, started_on};
 use althar_rt_read::tasks as listed;
 use althar_rt_read::thread::end_of;
+use althar_rt_read::workers::available;
 use althar_rt_store::reads::first;
 use althar_rt_store::{Lane, ReadError};
-use althar_rt_workflow::plans::{On, Proposal, unplaced};
+use althar_rt_workflow::plans::{On, Proposal, lead_in};
 use althar_wire::generated::{StartTaskPayload, TaskSummary};
 use althar_wire::server::Answered;
 
@@ -48,6 +51,27 @@ async fn chat_open(
     read.await
 }
 
+/// How many repositories the worker a task is started on takes of it: refused where it can't take it, as a plan placed there is.
+async fn placed_on(
+    asked: &Commanded<StartTaskPayload>,
+    worker: &str,
+    aside: bool,
+) -> Answered<i64> {
+    let given = &asked.payload;
+    if aside {
+        let refused = Refusal::of(PlacementRefusedWhy::Aside).refused();
+        return Err(act_failed(TAG)(refused));
+    }
+    let project = given.project_id.clone();
+    let there = (asked.services.queries).read(Lane::Interactive, move |connection, reading| {
+        available(connection, reading, &project)
+    });
+    let there = there.await.map_err(read_failed(TAG))?;
+    let steps = steps_of(&given.steps);
+    let most = started_on(&there, lead_in(&steps), Placing::of(worker));
+    most.map_err(|refusal| act_failed(TAG)(refusal.refused()))
+}
+
 /// `StartTask`.
 pub async fn start_task(asked: Commanded<StartTaskPayload>) -> Answered<TaskSummary> {
     let given = &asked.payload;
@@ -64,15 +88,18 @@ pub async fn start_task(asked: Commanded<StartTaskPayload>) -> Answered<TaskSumm
             return answer(&asked, open).await;
         }
     }
-    if let Some(worker) = &given.worker_id {
-        return Err(failed()(unplaced(worker_of(worker), aside)));
-    }
+    let worker = given.worker_id.as_ref().map(worker_of);
+    let worker_most = match worker {
+        Some(worker) => Some(placed_on(&asked, worker, aside).await?),
+        None => None,
+    };
     let (title, description) = (given.title.as_str(), given.description.as_deref());
     let payload = fields! {
         "projectId" => given.project_id.as_str(),
         "title" => title,
         "description" if description,
         "issue" if issues.first().map(String::as_str),
+        "workerId" if worker,
     };
     // An aside is made on Scratch, beside the coordinator's conversation, never on the board even for a moment. Its words are
     // the person's, whole, where it was started with them; started with +, they come as its first message.
@@ -95,6 +122,7 @@ pub async fn start_task(asked: Commanded<StartTaskPayload>) -> Answered<TaskSumm
         shelf,
         request,
         issue_key: read.first().map(|one| one.issue.key.clone()),
+        worker_most,
         ..NewTask::called(
             asked.envelope("task.create", payload),
             &given.project_id,
@@ -131,6 +159,7 @@ pub async fn start_task(asked: Commanded<StartTaskPayload>) -> Answered<TaskSumm
         steps: steps_of(&given.steps),
         actor_id: by.clone(),
         starts_in: Some(Duration::ZERO),
+        held: worker.is_some(),
         // The form sends the ending it shows: another than the project's is the person's choice.
         end_chosen: asked_end.as_ref().is_some_and(|end| *end != project_end),
         end: asked_end.unwrap_or(project_end),
@@ -143,7 +172,8 @@ pub async fn start_task(asked: Commanded<StartTaskPayload>) -> Answered<TaskSumm
         .propose_to_start(plan)
         .await
         .map_err(failed())?;
-    let started = services.plans.start(&plan_id, by, On::AsPlaced).await;
+    let on = worker.map_or(On::AsPlaced, On::Worker);
+    let started = services.plans.start(&plan_id, by, on).await;
     started.map_err(failed())?;
     answer(&asked, task_id).await
 }

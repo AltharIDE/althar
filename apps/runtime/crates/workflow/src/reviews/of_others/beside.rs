@@ -71,7 +71,7 @@ fn read_in(connection: &Connection, task_id: &str, url: &str) -> Result<Option<S
     first(connection, copy, [task_id, url], |row| row.get(0))
 }
 
-/// What is kept of a review the task had before and let go: its copy's folder, and its link.
+/// What is kept of a review the task had before and let go, or whose copy couldn't be made: its copy's folder, and its link.
 type Before = (String, Option<String>);
 
 fn let_go(
@@ -82,7 +82,7 @@ fn let_go(
     let before = "SELECT w.id, (SELECT l.id FROM external_links l WHERE l.task_id = w.task_id AND l.kind = 'review'
           AND l.url = w.reviewing ORDER BY l.created_at LIMIT 1)
       FROM folders w WHERE w.task_id = ?1 AND w.reviewing = ?2 AND w.binding_id = ?3 AND w.device_id = ?4
-        AND w.state = 'cleaned'";
+        AND w.state IN ('cleaned', 'failed')";
     let of = [task_id, url, binding_id, device_id];
     first(connection, before, of, |row| Ok((row.get(0)?, row.get(1)?)))
 }

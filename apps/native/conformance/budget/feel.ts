@@ -293,6 +293,8 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
   }
   const type = async (field: RegExp | 'combobox', every: number, letters: string) =>
     act(`type ${every} ${letters} ${(await found(field)).box}`)
+  /** The board beside its conversation, whichever of them the project was left on. */
+  const both = () => hand.go(`#/projects/${project}?room=both`)
   const log = join(out, 'feel-native.log')
   /** What is measured begins: what was drawn to come to it isn't its. */
   const begins = () => {
@@ -444,14 +446,14 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
     await open({ thread: thread(long) })
     await rest()
     await flicked('a long thread', width / 2, height / 2, '', -1)
-    await open({ project })
+    await both()
     await rest()
     // Over Up next, long enough for a flick never to come to its end, beside its rows: so narrow, one is less high as it is
     // pointed at, in either app, and out from under a pointer at its foot it is pointed at in every other frame, for ever.
     // A window too narrow for both has the board alone, which is next.
     const edge = await found(/^Width of the conversation$/).catch(() => undefined)
     if (edge === undefined) say('  a full board: left out, the window is too narrow for it beside the conversation')
-    else await flicked('a full board', edge.x + (width - edge.x) * 0.38, height / 2)
+    else await flicked('a full board', (await found(/^Move Plan the next change, part \d+ in the line$/)).x, height / 2)
     // On its own, a row is as high whether it is pointed at or not, and those that go by under the pointer are lit.
     await hand.go(`#/projects/${project}?room=board`)
     await rest()
@@ -587,14 +589,14 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
 
   // A project's board beside its conversation: its lanes wheeled, the edge between the two taken aside and back, and sized.
   if (only.includes('board')) {
-    await open({ project })
+    await both()
     await rest()
     const edge = await found(/^Width of the conversation$/)
     const middleOf = Math.round(height / 2)
+    const over = await found(/^Move Plan the next change, part \d+ in the line$/)
     const wheeled: Seen[] = []
     begins()
-    for (let n = 0; n < rounds; n++)
-      wheeled.push(await act(`wheel ${n % 2 === 0 ? 30 : -30} 16 ${Math.round((edge.x + width) / 2)} ${middleOf}`))
+    for (let n = 0; n < rounds; n++) wheeled.push(await act(`wheel ${n % 2 === 0 ? 30 : -30} 16 ${Math.round(over.x)} ${middleOf}`))
     row('scrolling a board', evenness(wheeled))
     const pulled: Seen[] = []
     begins()
@@ -811,10 +813,14 @@ const draws = () => {
 if (inside) say(`Drawn by: ${draws()}`)
 
 if (!existsSync(program) && values.app.includes('native')) throw new Error(`No native app at ${program}`)
-for (const app of [...values.app.split(','), ...(values.before ? ['before'] : [])]) await on(app)
 const before = existsSync(kept) ? (JSON.parse(readFileSync(kept, 'utf8')) as typeof results) : {}
-for (const [what, by] of Object.entries(results)) before[what] = { ...before[what], ...by }
-writeFileSync(kept, `${JSON.stringify(before, undefined, 2)}\n`)
+try {
+  for (const app of [...values.app.split(','), ...(values.before ? ['before'] : [])]) await on(app)
+} finally {
+  // What was measured before one that failed is kept all the same.
+  for (const [what, by] of Object.entries(results)) before[what] = { ...before[what], ...by }
+  writeFileSync(kept, `${JSON.stringify(before, undefined, 2)}\n`)
+}
 
 const apps = ['electron', 'before', 'native'].filter((app) => Object.values(before).some((by) => by[app] !== undefined))
 say(`\n${''.padEnd(76)}${apps.map((app) => app.padStart(10)).join('')}`)

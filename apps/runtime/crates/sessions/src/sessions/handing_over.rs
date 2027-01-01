@@ -308,6 +308,7 @@ impl Core {
             model,
             project_id: running.project_id().to_owned(),
             reviewing: None,
+            worker: self.lead_worker(running.thread_id()).await?,
         };
         self.agents.route(routing).await
     }

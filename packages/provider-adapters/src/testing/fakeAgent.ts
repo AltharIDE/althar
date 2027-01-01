@@ -348,6 +348,8 @@ export interface FakeAgentOptions {
    * config option that ignores being set.
    */
   readonly modes?: 'config' | 'legacy' | 'none' | 'stuck'
+  /** What its modes are called, as an agent it stands for calls them: the one that asks, the one that only reads and the one that asks nothing. */
+  readonly modeNames?: readonly [ask: string, readOnly: string, bypass: string]
   /** Answer `initialize` with the protocol version and nothing else. */
   readonly bare?: boolean
   /** Called when a session is closed with `session/close`. */
@@ -506,6 +508,8 @@ interface SessionState {
   keeps: Keeps
   /** Althar's tools, when the session was given them over HTTP. */
   tools: { readonly url: string; readonly headers: Record<string, string> } | undefined
+  /** Every server it was given at an address, by its name. */
+  servers: ReadonlyMap<string, { readonly url: string; readonly headers: Record<string, string> }>
   /** The role markers the session has been given, in any turn. */
   markers: Set<string>
   /** Markers it has played once already, such as `[lead:hang-once]`. */
@@ -1168,6 +1172,18 @@ const playTurn = async (
   // settles a turn only once a result answers them.
   const steering: SteeredTurn = { steered: [], refuses: false, refused: 0 }
   session.turn = steering
+  /** Calls a tool of Althar's, or of a server of the person's own that the session was given. */
+  const calls = async (of: string | undefined, althars: Client, call: Parameters<Client['callTool']>[0]) => {
+    if (of === undefined) return await althars.callTool(call)
+    const server = session.servers.get(of)
+    if (server === undefined) throw acp.RequestError.internalError({ details: `No server ${of} to call` })
+    const theirs = await toolsClient(server)
+    try {
+      return await theirs.callTool(call)
+    } finally {
+      await theirs.close()
+    }
+  }
   let asked = 0
   try {
     for (const act of turn) {
@@ -1205,7 +1221,7 @@ const playTurn = async (
             continue
           }
         }
-        const result = await client.callTool({ name: act.call, arguments: { ...input } })
+        const result = await calls(act.of, client, { name: act.call, arguments: { ...input } })
         const content = Array.isArray(result.content) ? result.content : []
         const answer = content
           .map((part) => (typeof part === 'object' && part !== null && 'text' in part ? String(part.text) : ''))
@@ -2004,7 +2020,7 @@ const playRole = async (
   }
 }
 
-const MODES = ['ask', 'read-only', 'bypass']
+const MODES = ['ask', 'read-only', 'bypass'] as const
 const MODELS = ['small', 'large']
 /** How hard the fake thinks, as agents offer it: a select in the `thought_level` category. */
 const EFFORTS = ['low', 'medium', 'high']
@@ -2015,13 +2031,13 @@ const VARIANTS: Readonly<Record<string, ReadonlyArray<string>>> = {
   huge: ['high', 'max', 'default'],
 }
 
-const modeOption = (session: SessionState): acp.SessionConfigOption => ({
+const modeOption = (session: SessionState, names: ReadonlyArray<string>): acp.SessionConfigOption => ({
   id: 'mode',
   name: 'Mode',
   category: 'mode',
   type: 'select',
   currentValue: session.mode,
-  options: MODES.map((value) => ({ value, name: value })),
+  options: names.map((value) => ({ value, name: value })),
 })
 
 const allowAllOption = (value: string): acp.SessionConfigOption => ({
@@ -2118,6 +2134,7 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
   const now = options.now ?? Date.now
   const script = options.script === undefined || 'take' in options.script ? options.script : playing(options.script)
   const modes = options.modes ?? 'config'
+  const names: readonly [string, string, string] = options.modeNames ?? MODES
   const variants = options.variants === true
   /** The effort levels of the model a session is on. */
   const levelsOf = (model: string) => (variants ? (VARIANTS[model] ?? []) : EFFORTS)
@@ -2126,7 +2143,7 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
     const effort = levels.length === 0 ? [] : [effortOption(session, levels)]
     const allowAll = session.allowAll === undefined ? [] : [allowAllOption(session.allowAll)]
     return modes === 'config' || modes === 'stuck'
-      ? [modeOption(session), modelOption(session, variants, options.models), ...effort, ...allowAll]
+      ? [modeOption(session, names), modelOption(session, variants, options.models), ...effort, ...allowAll]
       : [modelOption(session, variants, options.models), ...effort, ...allowAll]
   }
   const sessions = new Map<string, SessionState>()
@@ -2173,7 +2190,7 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
       created += 1
       const sessionId = `fake-${created}`
       const session: SessionState = {
-        mode: 'bypass',
+        mode: names[2],
         model: options.models?.[0]?.id ?? 'small',
         effort: variants ? '' : 'medium',
         cancelled: false,
@@ -2196,6 +2213,13 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
             ? undefined
             : { url: server.url, headers: Object.fromEntries(server.headers.map((header) => [header.name, header.value])) }
         })(),
+        servers: new Map(
+          params.mcpServers.flatMap((one) =>
+            'url' in one
+              ? [[one.name, { url: one.url, headers: Object.fromEntries(one.headers.map(({ name, value }) => [name, value])) }] as const]
+              : [],
+          ),
+        ),
         markers: new Set(),
         played: new Set(),
         contextSize: CONTEXT_SIZE,
@@ -2243,12 +2267,12 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
       return {
         sessionId,
         configOptions: configOptions(session),
-        ...(modes === 'legacy' ? { modes: { currentModeId: session.mode, availableModes: MODES.map((id) => ({ id, name: id })) } } : {}),
+        ...(modes === 'legacy' ? { modes: { currentModeId: session.mode, availableModes: names.map((id) => ({ id, name: id })) } } : {}),
       }
     })
     .onRequest(acp.methods.agent.session.setMode, ({ params }) => {
       const session = sessionOf(params.sessionId)
-      if (!MODES.includes(params.modeId)) throw acp.RequestError.invalidParams(params, `No mode ${params.modeId}`)
+      if (!names.includes(params.modeId)) throw acp.RequestError.invalidParams(params, `No mode ${params.modeId}`)
       if (session.leftForGood) throw acp.RequestError.internalError({ details: 'It stays where it went' })
       session.mode = params.modeId
       return {}
@@ -2260,7 +2284,7 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
         options.optionAsked?.(params.configId, value)
         while (options.holdsSets?.() === true && !session.closed) await pause(10)
       }
-      if (params.configId === 'mode' && MODES.includes(value)) session.mode = modes === 'stuck' ? session.mode : value
+      if (params.configId === 'mode' && names.includes(value)) session.mode = modes === 'stuck' ? session.mode : value
       else if (params.configId === 'model' && options.failsOnce?.includes(value) && !failedOnce.has(value)) {
         failedOnce.add(value)
         throw acp.RequestError.internalError({ details: `Couldn't confirm model "${value}" with the API. Try again.` })
@@ -2917,7 +2941,7 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
           await say('Done after a retry')
           return ended()
         case scenarios.leaveMode:
-          session.mode = 'ask'
+          session.mode = names[0]
           session.leftForGood = options.leavesForGood === true
           // As its kind says it: a mode option moved, or, with legacy modes alone, the session's current mode.
           await update(

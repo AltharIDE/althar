@@ -199,3 +199,87 @@ fn takes_the_computers_time_where_nothing_holds_it() {
         .unwrap();
     assert_ne!(at, "2026-12-01T09:00:00.000Z");
 }
+
+/// What the app is told next of a crash, past anything else it is told.
+fn crash(app: &mut App) -> Value {
+    loop {
+        let mut said = app.said();
+        if said["type"] == "crash" {
+            return said["crash"].take();
+        }
+    }
+}
+
+fn is_told(crash: &Value, how: &str) {
+    assert_eq!(
+        (&crash["how"], &crash["name"]),
+        (&json!(how), &json!("Panic"))
+    );
+    let message = crash["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("a made-up panic (") && message.contains("host.rs:"),
+        "{message}"
+    );
+}
+
+/// The app hears of each, which it reports. Background work that panics ends alone, and the runtime goes on.
+#[test]
+fn a_panic_in_background_work_is_told_and_the_runtime_goes_on() {
+    let profile = profile();
+    let mut app = start_with(profile.path(), &[CONTROL]);
+    app.ready();
+    app.post(0, json!({ "type": "test-panic", "in": "work" }));
+    is_told(&crash(&mut app), "handled");
+    assert_eq!(
+        ask(&mut app, json!({ "do": "settle" })),
+        json!({ "value": null })
+    );
+    app.post(0, json!({ "type": "shutdown" }));
+    assert_eq!(app.ended().0, Some(0));
+}
+
+/// One in what hosts it ends the program, as a failure, which the app starts again: it has heard why by then, and the launch
+/// isn't taken for one that closed.
+#[test]
+fn a_panic_in_what_hosts_it_is_told_before_the_program_ends() {
+    let profile = profile();
+    let mut app = start_with(profile.path(), &[CONTROL]);
+    app.ready();
+    app.post(0, json!({ "type": "test-panic", "in": "host" }));
+    is_told(&crash(&mut app), "defect");
+    let (code, log, errors) = app.ended();
+    assert_eq!(code, Some(1));
+    assert!(log.contains("message=Panicked"), "{log}");
+    assert!(errors.contains("a made-up panic"), "{errors}");
+    let ended = "SELECT count(*) FROM runtime_instances WHERE ended_at IS NULL";
+    let ended: i64 = store(profile.path())
+        .query_row(ended, [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(ended, 1);
+    // Started again on the same profile, it is there.
+    let mut again = start(profile.path());
+    again.ready();
+    again.post(0, json!({ "type": "shutdown" }));
+    assert_eq!(again.ended().0, Some(0));
+}
+
+/// What ran late is said in the log only where the app asks, as the desktop app does.
+#[test]
+fn watches_what_runs_late_where_it_is_asked_to() {
+    let tick = json!({ "do": "tick", "loop": "Lag.watch" });
+    for (asked, answer) in [
+        (Some(("ALTHAR_LAG_LOG", "1")), json!({ "value": null })),
+        (
+            None,
+            json!({ "error": "No background work is named Lag.watch." }),
+        ),
+    ] {
+        let profile = profile();
+        let environment: Vec<_> = asked.into_iter().collect();
+        let mut app = start_with(profile.path(), &[&environment[..], &[CONTROL]].concat());
+        app.ready();
+        assert_eq!(ask(&mut app, tick.clone()), answer);
+        app.post(0, json!({ "type": "shutdown" }));
+        assert_eq!(app.ended().0, Some(0));
+    }
+}

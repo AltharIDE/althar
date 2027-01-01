@@ -21,6 +21,7 @@ use althar_rt_store::live::{LeftShown, Live, LiveEvent};
 use althar_rt_workers::enrolled::{Enrolled, Listed, Resume, WorkersHere};
 use althar_rt_workflow::busy::agents::{Agents, OnTask};
 use althar_rt_workflow::busy::{self, Busy, Hold, Starts};
+use althar_wire::generated::PlacesWhy;
 use futures_util::future::BoxFuture;
 
 use crate::support::home::{Home, PERSON, PROJECT};
@@ -154,7 +155,8 @@ pub struct Stage {
     pub steps: Arc<Steps>,
     pub online: Connectivity,
     pub live: Live,
-    pub level: Arc<Mutex<MemoryLevel>>,
+    /// What the computer says of its memory; none while it can't be asked.
+    pub level: Arc<Mutex<Option<MemoryLevel>>>,
     pub ends: FollowUps,
     pub workers: Arc<Workers>,
     pub minding: Minding,
@@ -164,6 +166,15 @@ pub struct Stage {
 impl Stage {
     /// One where as many agents work at once as `most` says.
     pub async fn of(most: i64) -> Self {
+        let stage = Self::launching(most).await;
+        stage.busy.launched();
+        stage.ends.resume().await;
+        stage.home.background.settled().await;
+        stage
+    }
+
+    /// As `of`, its launch still under way: what a restart stopped may not wait again yet.
+    pub async fn launching(most: i64) -> Self {
         let home = Home::of(&Json::Null);
         home.beside
             .execute_batch(&format!(
@@ -176,7 +187,7 @@ impl Stage {
             .unwrap();
         let (stand, steps) = (Arc::new(Stand::default()), Arc::new(Steps::default()));
         let (online, live) = (Connectivity::default(), Live::new());
-        let level = Arc::new(Mutex::new(MemoryLevel::Normal));
+        let level = Arc::new(Mutex::new(Some(MemoryLevel::Normal)));
         let (asked, clock) = (level.clone(), home.background.clock().clone());
         let read = Mutex::new(0.0);
         let (minding, workers) = (Minding::default(), Arc::new(Workers::default()));
@@ -189,6 +200,9 @@ impl Stage {
             agents: stand.clone(),
             gives: true,
             pressure: Some(Arc::new(move || {
+                let Some(level) = *asked.lock().unwrap() else {
+                    return Box::pin(async { None });
+                };
                 let mut total = read.lock().unwrap();
                 *total += 1000.0;
                 let reading = PressureReading {
@@ -202,7 +216,7 @@ impl Stage {
                         used: 50.0,
                         total: 100.0,
                     }),
-                    level: Some(*asked.lock().unwrap()),
+                    level: Some(level),
                     contention: Some(0.5),
                 };
                 Box::pin(async move { Some(reading) })
@@ -217,8 +231,6 @@ impl Stage {
             "rt_00000000000000000000000000000001".to_owned(),
         );
         busy.begin(&home.background, &scope, &live, &ends);
-        busy.launched();
-        ends.resume().await;
         let stage = Self {
             home,
             busy,
@@ -424,6 +436,13 @@ impl Stage {
             .iter()
             .map(|(one, _)| one.agent.task_id.clone())
             .collect()
+    }
+
+    /// The tasks held back for this computer's memory, of the first nine.
+    pub fn held_back(&self) -> Vec<String> {
+        let minds = self.minding.now();
+        let held = |task: &String| minds.held_back(task) == Some(PlacesWhy::Memory);
+        (1..10).map(task).filter(held).collect()
     }
 
     /// What was started is under way: its place is its step's.

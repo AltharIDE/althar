@@ -2,7 +2,7 @@
 //! `packages/runtime/src/api/clients/apiSocket.ts`): its Hello names the workspace and the API version it speaks, with
 //! the socket's secret; the workspace answers who it took the connection for, and only then serves it. Anything else, or
 //! nothing within ten seconds, is closed saying nothing. A device's proof by its key is the workspace's to add with its
-//! identities.
+//! identities (`crates/reach/src/local.rs`).
 
 use std::time::Duration;
 
@@ -51,42 +51,68 @@ where
 {
     let identity = tokio::time::timeout(HANDSHAKE_TIME, async {
         let body = read_frame(reader, AUTH_FRAME_LIMIT).await.ok()??;
-        let hello = wire::decode_json(&body).ok()?;
-        said_secret(&hello, door).then(|| ClientIdentity {
-            workspace_id: door.workspace_id.clone(),
-            actor_id: door.person_id.clone(),
-            device_id: door.device_id.clone(),
-            role: ClientRole::Socket,
-            extra: Map::new(),
-        })
+        match hello(&body, &door.workspace_id)? {
+            Proves::Secret(secret) => door.opens(&secret),
+            Proves::Device(_) => None,
+        }
     })
     .await
     .ok()??;
-    let authenticated = json!({
-        "type": "Authenticated",
-        "identity": serde_json::to_value(&identity).ok()?,
-        "apiVersion": API_VERSION,
-    });
-    let body = wire::encode_json(&authenticated).ok()?;
-    write_frame(writer, &body).await.ok()?;
+    write_frame(writer, &authenticated(&identity)?).await.ok()?;
     Some(identity)
 }
 
-/// Whether a Hello is one for this workspace and its API version, with the secret, in lower-case hexadecimal as the
-/// TypeScript's schema takes it: compared in time that doesn't say how much of it was right.
-fn said_secret(hello: &Value, door: &SecretDoor) -> bool {
+/// How a client says it proves who it is.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Proves {
+    /// By the socket's secret, as it said it.
+    Secret(String),
+    /// By the key of a device registered with the workspace, by its id.
+    Device(String),
+}
+
+/// A client's first frame, where it is a Hello for this workspace, in its API version: how it proves who it is.
+pub fn hello(body: &[u8], workspace_id: &str) -> Option<Proves> {
+    let hello = wire::decode_json(body).ok()?;
     let text = |at: &str| hello.pointer(at).and_then(Value::as_str);
-    let secret = text("/auth/secret").unwrap_or_default();
-    hello.get("type") == Some(&json!("Hello"))
+    let is_for_us = hello.get("type") == Some(&json!("Hello"))
         && hello.get("protocol") == Some(&json!(1))
-        && text("/workspaceId") == Some(door.workspace_id.as_str())
-        && hello.get("apiVersion").and_then(Value::as_i64) == Some(API_VERSION)
-        && text("/auth/kind") == Some("secret")
-        && secret.len() == 64
-        && secret
-            .bytes()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-        && same(secret.as_bytes(), door.secret.as_bytes())
+        && text("/workspaceId") == Some(workspace_id)
+        && hello.get("apiVersion").and_then(Value::as_i64) == Some(API_VERSION);
+    if !is_for_us {
+        return None;
+    }
+    match text("/auth/kind")? {
+        "secret" => Some(Proves::Secret(text("/auth/secret")?.to_owned())),
+        "device" => Some(Proves::Device(text("/auth/deviceId")?.to_owned())),
+        _ => None,
+    }
+}
+
+/// What a client taken is answered, before anything else: who it was taken for.
+pub fn authenticated(identity: &ClientIdentity) -> Option<Vec<u8>> {
+    let said = json!({
+        "type": "Authenticated",
+        "identity": serde_json::to_value(identity).ok()?,
+        "apiVersion": API_VERSION,
+    });
+    wire::encode_json(&said).ok()
+}
+
+impl SecretDoor {
+    /// Who a client with this secret is, where it is the door's, in lower-case hexadecimal as the TypeScript's schema takes it:
+    /// compared in time that doesn't say how much of it was right.
+    pub fn opens(&self, secret: &str) -> Option<ClientIdentity> {
+        let is_written = secret.len() == 64
+            && (secret.bytes()).all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
+        (is_written && same(secret.as_bytes(), self.secret.as_bytes())).then(|| ClientIdentity {
+            workspace_id: self.workspace_id.clone(),
+            actor_id: self.person_id.clone(),
+            device_id: self.device_id.clone(),
+            role: ClientRole::Socket,
+            extra: Map::new(),
+        })
+    }
 }
 
 /// Equal, in time that depends on the length alone.

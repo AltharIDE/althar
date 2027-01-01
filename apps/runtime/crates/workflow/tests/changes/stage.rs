@@ -297,6 +297,8 @@ pub struct Stage {
     /// How often it has started.
     launches: u32,
     pub host: Arc<FakeService>,
+    /// A tracker of its own, for a test that connects it.
+    pub tracker: Arc<FakeService>,
     pub lead: Arc<Recorder>,
     pub others: Arc<Others>,
     /// The workers tasks may be placed on.
@@ -355,12 +357,19 @@ impl Stage {
             ..FakePullRequest::default()
         });
         seed(&home, &change);
+        let tracker = Arc::new(FakeService::new(FakeServiceOptions::of(Product::Linear)));
         let lead = Arc::new(Recorder::new(home.ledger.clone()));
         let open = Arc::new(home.scope.child());
         let others = Arc::new(Others::default());
         let kept = KeptShips::default();
         let workers = Arc::new(FakeWorkers::default());
-        let begun = begin((&home, 1), &open, &host, (&lead, &others, &kept, &workers)).await;
+        let begun = begin(
+            (&home, 1),
+            &open,
+            (&host, &tracker),
+            (&lead, &others, &kept, &workers),
+        )
+        .await;
         let (busy, (changes, line, queries, follow_ups, tools, errands)) = begun;
         follow_ups.resume().await;
         Self {
@@ -368,6 +377,7 @@ impl Stage {
             open,
             launches: 1,
             host,
+            tracker,
             lead,
             others,
             workers,
@@ -403,7 +413,7 @@ impl Stage {
         let begun = begin(
             (&self.home, self.launches),
             &self.open,
-            &self.host,
+            (&self.host, &self.tracker),
             (&self.lead, &self.others, &self.kept, &self.workers),
         );
         (
@@ -587,7 +597,7 @@ type Begun = (
 async fn begin(
     (home, launch): (&Home, u32),
     open: &Arc<Scope>,
-    host: &Arc<FakeService>,
+    (host, tracker): (&Arc<FakeService>, &Arc<FakeService>),
     (lead, others, kept, workers): (&Arc<Recorder>, &Arc<Others>, &KeptShips, &Arc<FakeWorkers>),
 ) -> (Busy, Begun) {
     let reads = Reads::new(home.ledger.store().clone());
@@ -653,6 +663,12 @@ async fn begin(
         make: Some(Arc::new(move |_| made.adapter())),
         access: None,
     };
+    let tracks = tracker.clone();
+    let linear = Offered {
+        info: *info_of(Product::Linear),
+        make: Some(Arc::new(move |_| tracks.adapter())),
+        access: None,
+    };
     let live = Connectors::live(
         Apps {
             client_ids: HashMap::new(),
@@ -668,7 +684,7 @@ async fn begin(
         instance: Arc::new(instance.clone()),
         secrets: Arc::new(secrets),
         connectors: Arc::new(Connectors {
-            products: vec![github],
+            products: vec![github, linear],
             callback_port: 0,
             ..live
         }),
@@ -752,21 +768,23 @@ async fn begin(
         after_open: AfterOpen::immediate(),
     });
     busy.launched();
+    let drafts = Drafts::new(drafts::Parts {
+        ledger: home.ledger.clone(),
+        instance: instance.clone(),
+        connections: connections.clone(),
+        git: git.clone(),
+        clock: home.clock.shared(),
+        agents: Agents::new([]),
+        going: Arc::new(NothingGoes),
+        lead: lead.clone(),
+        follow_ups: follow_ups.clone(),
+        launch_id,
+    });
+    changes.moves_issues_with(drafts.clone());
     let tools = PullRequestTools::default();
     tools.stand_on(tools::Parts {
         changes: changes.clone(),
-        drafts: Drafts::new(drafts::Parts {
-            ledger: home.ledger.clone(),
-            instance: instance.clone(),
-            connections: connections.clone(),
-            git: git.clone(),
-            clock: home.clock.shared(),
-            agents: Agents::new([]),
-            going: Arc::new(NothingGoes),
-            lead: lead.clone(),
-            follow_ups: follow_ups.clone(),
-            launch_id,
-        }),
+        drafts,
         ledger: home.ledger.clone(),
         reads: Reads::new(home.ledger.store().clone()),
         instance,

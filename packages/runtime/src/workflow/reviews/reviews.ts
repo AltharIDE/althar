@@ -1856,11 +1856,12 @@ export class Reviews extends Context.Service<
                     branch: pull.fork === null ? pull.source : [...pull.fork.slice(0, 1), pull.source].join(':'),
                     state: 'ready',
                   }
-                  // One it reviewed before and let go is taken up again, at the head it has now: how far its code ran, and what was
-                  // set up in the copy that went, were said of that one.
+                  // One it reviewed before and let go, or whose copy couldn't be made, is taken up again, at the head it has now:
+                  // how far its code ran, and what was set up in the copy that went, were said of that one.
                   const [before] = yield* sql<{ id: string }>`
                   SELECT id FROM folders WHERE task_id = ${input.taskId} AND binding_id = ${place.binding.id}
-                    AND device_id = ${instance.deviceId} AND reviewing = ${pull.url} AND state = 'cleaned'`
+                    AND device_id = ${instance.deviceId} AND reviewing = ${pull.url}
+                    AND state IN ('cleaned', 'failed')`
                   const folderId = before?.id ?? (yield* newId(Ids.folder))
                   const revision =
                     before === undefined ? 1 : yield* change('folders', before.id, { ...copy, cleanedAt: null, trust: null, setup: null })

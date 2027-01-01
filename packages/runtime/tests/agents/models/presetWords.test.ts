@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest'
 
 import { thisDevice } from '../../../src/store/words/device'
-import { describe as describeParts, partsOfPlan, plainName, presetOf, type PresetParts } from '../../../src/agents/models/presets'
+import {
+  BUILT_IN,
+  describe as describeParts,
+  partsOfPlan,
+  plainName,
+  presetOf,
+  presetOfPlan,
+  type PresetParts,
+} from '../../../src/agents/models/presets'
 
 /* How a preset's parts are said: the name an offered preset starts with, its description, and the preset a plan is. */
 
@@ -50,5 +58,11 @@ describe('the preset a plan is', () => {
     const gone = { id: 'builtin:gone', name: 'Gone', builtin: true, projectId: null, parts: parts({ folder: 'local' }) }
     expect(presetOf([gone], parts({ folder: 'local' }))).toBe('Gone')
     expect(presetOf([gone], parts())).toBe('Change')
+  })
+
+  it('takes one that stays in its copy as ending with nothing, as a chat does', () => {
+    const plan = { recorded: 'Chat', small: false, parts: parts({ folder: 'copy', checked: 'none', end: 'here', shelf: 'scratch' }) }
+    expect(presetOfPlan(BUILT_IN, plan)).toBe('Chat')
+    expect(presetOfPlan(BUILT_IN, { ...plan, recorded: undefined })).toBe('Chat')
   })
 })

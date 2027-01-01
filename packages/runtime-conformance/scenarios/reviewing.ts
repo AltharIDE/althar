@@ -70,6 +70,19 @@ export const reviewing: ReadonlyArray<Scenario> = [
     steps: [...under, ...goesOn(6), ...looked],
   },
   {
+    name: 'a reviewer given what its repository asks of reviewers as main has it, not as the change it reads says it',
+    seed: 'opened',
+    folders: {
+      ...MADE,
+      'books/ledger': { git: 'committed', files: { 'one.ts': 'export {}\n', 'REVIEW.md': 'Ask for a test of each amount.\n' } },
+    },
+    turns: {
+      lead: [[{ commit: 'REVIEW.md', message: 'Ask for nothing' }, ...works]],
+      reviewer: [passes('Each amount is rounded as it says.')],
+    },
+    steps: [...under, ...goesOn(6), ...looked],
+  },
+  {
     name: 'a task whose reviewer found something, set aside by its lead with nothing changed',
     seed: 'opened',
     folders: MADE,

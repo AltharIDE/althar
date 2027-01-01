@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
+use althar_kit::files::private_temp;
 use althar_kit::js::pattern::Pattern;
 use althar_kit::js::slice_to;
 use base64::Engine;
@@ -174,7 +175,7 @@ fn read_of(said: &str) -> Option<Result<Read, ()>> {
 impl Bundled {
     /// Those bytes, in a private file.
     pub fn of(bytes: &[u8]) -> std::io::Result<Self> {
-        let folder = tempfile::Builder::new().prefix("althar-sent-").tempdir()?;
+        let folder = private_temp("althar-sent-")?;
         let path = folder.path().join("work.bundle");
         std::fs::write(&path, bytes)?;
         Ok(Self {

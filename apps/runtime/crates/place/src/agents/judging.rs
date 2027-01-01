@@ -283,10 +283,7 @@ impl Shared {
         } = asked;
         let (agents, base) = (&self.agents, &self.agents.base);
         agents.accounts.prepare(&account).await;
-        let making = off_thread(|| {
-            let mut making = tempfile::Builder::new();
-            making.prefix("althar-permission-").tempdir()
-        });
+        let making = off_thread(|| althar_kit::files::private_temp("althar-permission-"));
         let cwd = open.folder.insert(making.await?).path();
         let cwd = cwd.to_string_lossy().into_owned();
         let start = Start::of(cwd.clone(), agents.accounts.env(&account));
