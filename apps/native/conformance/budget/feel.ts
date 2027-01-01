@@ -45,6 +45,7 @@ const ROWS = [
   'board',
   'resizing',
   'streaming',
+  'working',
 ] as const
 
 const native = resolve(import.meta.dir, '../..')
@@ -650,6 +651,26 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
       ...evenness([seen]),
     })
   }
+  // The board as its person has it: an agent writing in two of its tasks, whose cards and threads change as they do.
+  if (only.includes('working')) {
+    for (const title of [long, other]) {
+      await open({ thread: thread(title) })
+      await rest()
+      await click(/^Tell /)
+      // Over two minutes of words.
+      await act('key m o r e space bracketleft s t r e a m s colon 2 0 0 bracketright')
+      await act('send Return')
+      await act('watch 1500')
+    }
+    await hand.go(`#/projects/${project}?room=board`)
+    await act('watch 3000')
+    await shot('working')
+    await flicked('a board alone, an agent at work in two', width * 0.15, height * 0.6)
+    begins()
+    const seen = await act('watch 6000')
+    row('a board with an agent at work in two, left alone', evenness([seen]))
+  }
+
   row('memory held at the end', {
     MB: round(
       tree(hand.driver.root())
