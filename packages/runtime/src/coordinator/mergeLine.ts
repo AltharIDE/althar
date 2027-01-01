@@ -57,7 +57,7 @@ import { timestamp } from '../store/records/records'
 import { Sessions } from '../sessions/sessions'
 import { addItem, updateItem } from '../store/threads/threads'
 import { ActionNotPerformed, ToolRefused } from '../kit/errors/toolErrors'
-import { refusalWords, toolRefusalOf } from '../store/tools/toolRefusal'
+import { personsWords, refusalWords, toolRefusalOf } from '../store/tools/toolRefusal'
 import { defineTool, POOL } from '../store/tools/toolDefinition'
 import { type ToolAccess, ToolServer } from '../agents/tools/toolServer'
 
@@ -243,6 +243,8 @@ const stepOf = (entry: Pick<Entry, 'errandId' | 'stepKey'>) => `${entry.errandId
 const refused = (message: string) => new ToolRefused({ message })
 /** Anything but a refusal said in words is said in the runtime's own words for it (store/tools/toolRefusal.ts), secrets taken out. */
 const asRefused = (error: unknown) => toolRefusalOf(error)
+/** The same for a press of the person's. */
+const pressRefused = (error: unknown) => new ToolRefused({ message: personsWords(error) })
 const queueWords = (ways: MergeWays) => (ways.queue === 'merge_train' ? 'merge train' : 'merge queue')
 /** The host's own button that puts a pull request in its queue, as its pull request's page shows it. */
 const addButton = (host: CodeHost) => host.hosting.says.queueButton
@@ -1542,14 +1544,14 @@ export class MergeLine extends Context.Service<
             keepPress({ ...input, url: link.url }).pipe(
               // Said to this press only while it is still the person's last word: a newer press, or Don't merge, isn't overwritten.
               Effect.catch((error: unknown) =>
-                locks.withLock(input.projectId, sayCame({ ...input, url: link.url }, 'asked', asRefused(error).message)),
+                locks.withLock(input.projectId, sayCame({ ...input, url: link.url }, 'asked', personsWords(error))),
               ),
               Effect.ensuring(Queue.offer(poke, true)),
               Effect.catchCause((cause) => Effect.logWarning('Could not keep a press’s merge', cause)),
             ),
             scope,
           )
-        }).pipe(Effect.mapError(asRefused))
+        }).pipe(Effect.mapError(pressRefused))
 
       /**
        * The errands with a merge of this pull request still to make: the next step of theirs or a later one, or a merge of its
@@ -1590,7 +1592,7 @@ export class MergeLine extends Context.Service<
           for (const errandId of yield* provide(waitingOn(link.url, input.taskId, input.errand))) yield* errands.callOff(errandId, '', true)
           yield* touchTask(input.taskId).pipe(provide)
           yield* Effect.forkIn(letGo({ ...input, url: link.url }), scope)
-        }).pipe(Effect.mapError(asRefused))
+        }).pipe(Effect.mapError(pressRefused))
 
       /** What Don't merge does with the host, behind it: lets go of the pull request, or says it may still merge there. */
       const letGo = (input: Parameters<typeof unpress>[0]) => {
