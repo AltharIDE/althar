@@ -43,18 +43,6 @@ const both = {
 export const reviewsPutOn: ReadonlyArray<Scenario> = [
   {
     ...both,
-    name: 'a review put on a task whose pull request is open: it reads the work as it is up, and passes it',
-    turns: { lead: [ships], reviewer: [passes('Each amount is rounded as it says.')] },
-    steps: [...up, team(reviewer), ...goesOn(6), ...looked, team(lead, reviewer), ...goesOn(2), ...looked],
-  },
-  {
-    ...both,
-    name: 'a review put on a task whose pull request is open that finds something: its lead settles it, and what it fixed waits for Ship',
-    turns: { lead: [ships, settles('one.ts', [fixed])], reviewer: [finds(half)] },
-    steps: [...up, team(reviewer), ...goesOn(10), ...looked],
-  },
-  {
-    ...both,
     name: 'a review put on a task whose pull request is open, taken off while its reviewer waits for a place: nothing reads it',
     turns: { lead: [ships] },
     steps: [

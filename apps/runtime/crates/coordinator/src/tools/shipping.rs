@@ -98,7 +98,7 @@ impl Planner {
     /// The route of a Ship an agent asks for, on the person's word: what they said of its review and how far, the rest the
     /// task's own, as its card offers it. Never as far as a merge, which is the person's own Ship, or the coordinator's merge on
     /// their word: one their default would merge goes as far as ready for review.
-    async fn agent_route(
+    pub(super) async fn agent_route(
         &self,
         (project_id, task_id): (&str, &str),
         asked: &Rerouting,
