@@ -163,8 +163,6 @@ Owed before R6, beside what the parts below say:
 
 - The tests of `crates/place` need a run as an ordinary user as well as root's, since root is refused no folder. CI does that; a run here as root
   passes over them.
-- The command line reaches the app over the profile's private socket, which the Rust runtime doesn't listen on yet: the native package's
-  smoke says so where the package carries it alone.
 - A Ship's events compared (13 below), the workers' (14), the app's own specs on the Rust runtime, and `GetThread` on a long thread measured in a
   release build: 180 ms unoptimized to the TypeScript's 76 ms at 5,000 items.
 
@@ -423,7 +421,7 @@ Several of `.github/measures.json`'s counts become structural. Each lifecycle's 
 
 The shell change is made. `apps/native/crates/shell/src/runtime/launch.rs` starts the Rust program where it is told one: `RuntimeOptions.program`, or in development `ALTHAR_RUNTIME_PROGRAM`, which a packaged app never reads. The fd-3 framing and the control messages, specified by `apps/desktop/src/runtime/parent/pipeParent.ts` and `channels.ts`, stay, and it answers what the app asks for itself (`crates/runtime/src/host_answers.rs`). On Windows it finds its pipe as Node does, in the `lpReserved2` it is started with. `apps/native/crates/shell/tests/rust_runtime.rs` hosts it on each system, through a crash to a clean stop. Owed at R6: the app's own specs run on it.
 
-**Packaged.** `ALTHAR_PACKAGE_RUNTIME` says which runtime the native app's packages carry (`apps/native/scripts/package/runtimes.ts`): `node`, as every release until the switch; `both`, the Rust beside the bundle, where nothing runs it yet; or `rust`, in the bundle's place, which the app then runs, the bundle, what it alone loads and `node-pty` left out. It is built with the repository's `dist` profile, signed and notarized with the app's other programs, its symbols kept beside theirs, its crates' licences in the notices, and held to the feed's oldest glibc. It goes in `resources/runtime`, from where the adapters' packages are found as the bundle's were (`ALTHAR_PACKAGES`), and Node stays for them, dictation and the computer. `native-package.yml` takes the same by hand: `-f 'inputs[runtime]=rust' -f 'inputs[systems]=["ubuntu-24.04"]'`. A workspace whose person's browser is on another computer starts it with `ALTHAR_LOOPBACK_SIGN_IN=0`, and only the sign-ins by a code are offered.
+**Packaged.** `ALTHAR_PACKAGE_RUNTIME` says which runtime the native app's packages carry (`apps/native/scripts/package/runtimes.ts`): `rust`, where nothing is asked, in the bundle's place, which the app then runs, the bundle, what it alone loads and `node-pty` left out; `node`, the bundle alone; or `both`, where the bundle runs. It is built with the repository's `dist` profile, signed and notarized with the app's other programs, its symbols kept beside theirs, its crates' licences in the notices, and held to the feed's oldest glibc. It goes in `resources/runtime`, from where the adapters' packages are found as the bundle's were (`ALTHAR_PACKAGES`), and Node stays for them, dictation and the computer. `native-package.yml` takes the same by hand: `-f 'inputs[runtime]=node' -f 'inputs[systems]=["ubuntu-24.04"]'`. A workspace whose person's browser is on another computer starts it with `ALTHAR_LOOPBACK_SIGN_IN=0`, and only the sign-ins by a code are offered.
 
 **The build people have** (`[profile.dist]`, the root `Cargo.toml`), measured on 31 December 2026 on Linux, 4 cores, with
 `apps/runtime/compare/measure.test.ts`: medians of 30 by turns, 4 s at rest on the start-up profile. A `GetThread` of 5,000 items afresh is said as a
@@ -680,27 +678,27 @@ What works instead: build the whole Rust runtime behind the same wire, compare i
 
 ### The switch, file by file (R6)
 
-Read from the code on 1 January 2027, and **not made**. The app runs the Rust wherever its package carries it alone (`program_alone`, `shell/src/resources.rs`), so
+Made on 1 January 2027, as a commit of its own ("The native app's packages carry the runtime in Rust"), which reaches nobody before the native app ships. The app runs the Rust wherever its package carries it alone (`program_alone`, `shell/src/resources.rs`), so
 nothing of the app, the runtime or the store changes: only what a package carries, and what checks it.
 
-**What makes the switch,** one pull request:
+**What made the switch:**
 
-| File | What changes |
+| File | What changed |
 |---|---|
 | `apps/native/scripts/package/runtimes.ts` | `carriedIn`: a build that is asked for nothing carries `rust`, not `node`. This is the switch. Its comment with it, and `package.ts`'s |
 | `apps/desktop/tests/scripts/nativeRuntimes.test.ts` | The first test: nothing asked is `rust` |
-| `.github/workflows/native-package.yml` | `inputs.runtime`'s default, and `rust` for `node` in the six places that ask whether a run is the release's own (`order`, `package`'s minutes, its environment and its artifact's name, `installer`, `whole`): else no run counts as evidence for `release.yml`. The weekly run then makes them too |
-| `.github/workflows/release.yml` | Nothing but its minutes, if at all: it asks for no runtime, so it takes the default. It gives the ids already. with the Rust a check's whole job took 46 min on Linux, which has 90, 90 on Windows, which has 120, and 147 on a Mac, which has 300 |
-| `apps/native/scripts/package/smoke.ts` | Its `OWED` check goes, once the Rust listens on the profile's private socket: then `althar` on the command line is asked as the bundle is |
+| `.github/workflows/native-package.yml` | `inputs.runtime`'s default, and `rust` for `node` wherever it asks whether a run is the release's own (`order`, `package`'s minutes, its environment and its artifact's name, `installer`, `whole`, the rehearsal and the move): else no run would count as evidence for `release.yml`. The weekly run makes them too |
+| `.github/workflows/release.yml` | Nothing by the switch: it asks for no runtime, so it takes the default, and gives the ids already. With the Rust a check's whole job took 46 min on Linux, which has 90, 90 on Windows, which has 120, and 147 on a Mac, which has 300, before its runtimes were built in jobs of their own (`runtimeApart.ts`) |
+| `apps/native/scripts/package/smoke.ts` | Its `OWED` check went, as the Rust listens on the profile's private socket: `althar` on the command line is asked as the bundle was |
 
-**What goes with it, and can come after:** `native.yml`'s specs and the memory budget run on the TypeScript unless told (`inputs.rust`; `conformance/budget/native.ts` finds the
-runtime by its bundle), so they would check what no longer ships; the merge queue doesn't wait for `runtime.yml`, which then guards what does. `apps/host`, `apps/cli` and the
+**What goes with it, and is still to come:** `native.yml`'s specs and the memory budget run on the TypeScript unless told (`inputs.rust`, `native-budget.yml`'s
+`runtime`), so they check what no longer ships; the merge queue doesn't wait for `runtime.yml`, which now guards what does. `apps/host`, `apps/cli` and the
 workers keep the TypeScript, in packages of their own (`host-release.yml`), and so do Electron's releases: the TypeScript runtime can't be removed with this.
 
-**Before it,** both lists must be empty (`owed.json`, `owedParts.json`), and the private socket served. In [what the owner decides](handoff.md#the-owners-to-decide), two of the
-repository's ids.
+**Before a release** with it: two of the repository's ids, in [what the owner decides](handoff.md#the-owners-to-decide). What was owed is served (`owed.json`, `owedParts.json` and
+`owedTools.json` are empty).
 
-**Taking it back** is the same line again, and a release. The profile goes back with nothing done to it, since both take the same migrations, as rehearsed below. A person can't
+**Taking it back** is the same line again, or `ALTHAR_PACKAGE_RUNTIME=node` where the package is built, and a release. The profile goes back with nothing done to it, since both take the same migrations, as rehearsed below. A person can't
 choose between the two in one release: `both` packages carry the Rust but run the TypeScript, and a setting to choose would be a few lines in `find_program`, and some 110 to
 145 MB more in each app.
 
