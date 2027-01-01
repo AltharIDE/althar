@@ -4660,7 +4660,7 @@
     },
     "apps/host/tests/config/durability.test.ts": {
       "rust": ["apps/runtime/crates/host/tests/vault.rs"],
-      "owed": "That a file published or taken away is synced again on a retry is not asserted."
+      "owed": "That a file published or taken away is synced again on a retry is only in the code: no test can make a disk fail to sync."
     },
     "apps/host/tests/config/options.test.ts": {
       "rust": ["apps/runtime/crates/host/tests/options.rs"],
@@ -4713,20 +4713,17 @@
       "rust": ["apps/runtime/crates/host/src/worker_port.rs", "apps/runtime/compare/host.test.ts"]
     },
     "apps/host/tests/commands/updateCommands.test.ts": {
-      "rust": ["apps/runtime/compare/updates.test.ts"],
-      "owed": "A reservation left committed, mended as the service starts, has no case."
+      "rust": ["apps/runtime/compare/updates.test.ts", "apps/runtime/compare/updatesCutShort.test.ts"]
     },
     "apps/host/tests/setup/sshSetup.test.ts": {
-      "rust": ["apps/runtime/compare/updates.test.ts"],
-      "owed": "A release swapped before its unit starts, and a user manager that is gone, have no case."
+      "rust": ["apps/runtime/compare/updates.test.ts", "apps/runtime/compare/updatesCutShort.test.ts"]
     },
     "apps/host/tests/network/ssh.test.ts": {
       "rust": ["apps/runtime/compare/host.test.ts"],
-      "owed": "The bridge is compared as a window speaks over it; through OpenSSH itself it has no case."
+      "owed": "The bridge is compared as a window speaks over it; through OpenSSH itself it has no case, as that needs its server installed."
     },
     "apps/host/tests/updates/controller.test.ts": {
-      "rust": ["apps/runtime/compare/updates.test.ts"],
-      "owed": "An updater that dies midway, and a release that changes what an older one can read, have no case."
+      "rust": ["apps/runtime/compare/updates.test.ts", "apps/runtime/compare/updatesCutShort.test.ts"]
     },
     "apps/host/tests/updates/updateExecute.test.ts": {
       "rust": ["apps/runtime/compare/updates.test.ts"]
@@ -4738,28 +4735,26 @@
       "rust": ["apps/runtime/compare/updates.test.ts"]
     },
     "apps/host/tests/updates/updateStore.test.ts": {
-      "rust": ["apps/runtime/compare/updates.test.ts"],
-      "owed": "Records damaged or swapped by another have no case."
+      "rust": ["apps/runtime/compare/updates.test.ts", "apps/runtime/compare/updatesCutShort.test.ts"]
     },
     "apps/host/tests/updates/prepareUpdate.test.ts": {
-      "rust": ["apps/runtime/compare/updates.test.ts"],
-      "owed": "A call out of its turn has no case."
+      "rust": ["apps/runtime/compare/updates.test.ts", "apps/runtime/compare/updatesCutShort.test.ts"]
     },
     "apps/host/tests/updates/preflight.test.ts": {
-      "rust": ["apps/runtime/compare/updates.test.ts"],
-      "owed": "A release without its parts, or for another system, has no case."
+      "rust": ["apps/runtime/compare/updates.test.ts", "apps/runtime/compare/updatesCutShort.test.ts"]
     },
     "apps/host/tests/updates/reservation.test.ts": {
-      "rust": ["apps/runtime/compare/updates.test.ts"],
-      "owed": "A foreign or corrupt reservation has no case."
+      "rust": ["apps/runtime/compare/updates.test.ts", "apps/runtime/compare/updatesCutShort.test.ts"]
     },
     "apps/host/tests/updates/retention.test.ts": {
-      "rust": ["apps/runtime/compare/updates.test.ts"],
-      "owed": "What is kept after many releases, or for a request left midway, has no case."
+      "rust": ["apps/runtime/compare/updates.test.ts", "apps/runtime/compare/updatesCutShort.test.ts"]
     },
     "apps/host/tests/updates/stage.test.ts": {
-      "rust": ["apps/runtime/crates/host/tests/releases.rs", "apps/runtime/compare/updates.test.ts"],
-      "owed": "A folder left between a release published and noted has no case."
+      "rust": [
+        "apps/runtime/crates/host/tests/releases.rs",
+        "apps/runtime/compare/updates.test.ts",
+        "apps/runtime/compare/updatesCutShort.test.ts"
+      ]
     },
     "apps/host/tests/updates/archive.test.ts": {
       "rust": ["apps/runtime/crates/host/tests/releases.rs", "apps/runtime/compare/updates.test.ts"]
@@ -4783,8 +4778,8 @@
       "rust": ["apps/runtime/compare/worker.test.ts"]
     },
     "apps/host/tests/worker/workerAgents.test.ts": {
-      "rust": ["apps/runtime/compare/worker.test.ts"],
-      "owed": "An agent’s program taken from a release that carries it has no case."
+      "rust": ["apps/runtime/compare/worker.test.ts", "apps/runtime/crates/place/tests/agents/installs.rs"],
+      "owed": "Taking a program from what a release carries is held; that the worker looks for one in its releases first has no case."
     },
     "apps/host/tests/worker/workerCheck.test.ts": {
       "rust": ["apps/runtime/crates/host/src/worker/check.rs", "apps/runtime/compare/worker.test.ts"]
