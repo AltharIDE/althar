@@ -1113,6 +1113,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     after the first at most: squares that come in by their columns had their page drawn again for each frame of 200 ms.
 258. **What waits for a motion's end begins as it first shows** (`gpui`). What patch 256 runs as a motion ends starts by the clock of
     patch 255, as what a press starts does: a diff's lines lost as much of their fade as their first frame took to draw.
+259. **What goes along as the window is sized is moved as it is** (`gpui`). In a window that is sized, a row as large as it was, in a
+    list drawn ahead of a scroll, is moved as it was drawn, as a scroll moves it, and drawn where it is once that rests or before
+    a pointer or a key is heard: a dialog's list of files was built again in every frame. Not one a round corner comes near.
 
 ### What the patches don't do yet
 
