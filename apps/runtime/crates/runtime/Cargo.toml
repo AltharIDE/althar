@@ -39,6 +39,7 @@ althar-protocol = { path = "../protocol" }
 althar-record = { path = "../record" }
 althar-rt-api = { path = "../api" }
 althar-rt-coordinator = { path = "../coordinator" }
+althar-rt-host = { path = "../host" }
 althar-rt-place = { path = "../place" }
 althar-rt-reach = { path = "../reach" }
 althar-rt-read = { path = "../read" }
@@ -59,11 +60,13 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+tokio-util.workspace = true
 tracing.workspace = true
 tracing-subscriber = { workspace = true, features = ["registry", "std"] }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { workspace = true, features = ["fs", "process", "std"] }
+tokio = { workspace = true, features = ["io-util", "process", "signal"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Threading"] }

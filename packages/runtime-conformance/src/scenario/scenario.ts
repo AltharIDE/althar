@@ -59,6 +59,8 @@ export type Call = CallOf<RpcGroup.Rpcs<typeof Api>> & {
   readonly unanswered?: string
   /** It is to be refused: a scenario that goes otherwise than it says is broken, whatever the runtimes agree on. */
   readonly refused?: true
+  /** It may be answered or refused, as both runtimes do alike: for a call made of the contract's own shape (missing.ts). */
+  readonly either?: true
 }
 
 export type Step =
@@ -112,10 +114,8 @@ export type Step =
    * profile says of it, or why a client finds none.
    */
   | { readonly commandLine: boolean }
-  /**
-   * Althar Cloud, faked (cloud.ts), from here on as this says; or, `heard`, every call made of it since that was last asked: the answer. What a
-   * sign-in sets going the cloud hears of in its own time, past a settle: `until` waits for a call that says this, and what came before it. */
-  | { readonly cloud: CloudAct | 'heard'; readonly until?: string }
+  /** Althar Cloud, faked (cloud.ts), from here on as this says; or, `heard`, every call made of it since that was last asked: the answer. */
+  | { readonly cloud: CloudAct | 'heard' }
   /** What one of the person's workers does (workers.ts), by its name, its strings references too; then a settle: the answer. */
   | { readonly worker: string; readonly does: WorkerAct; readonly during?: true }
   /** The feed watched on with these threads' items too, from where it stands, as a client that opens a thread does. */

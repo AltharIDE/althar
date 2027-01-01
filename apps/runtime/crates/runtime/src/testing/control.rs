@@ -9,8 +9,7 @@ use althar_domain::{AggregateType, kinds};
 use althar_kit::background::{Background, Scope};
 use althar_protocol::pipe::{Control, OpenedAs};
 use althar_record::rusqlite::OptionalExtension;
-use althar_record::{Cause, Change, Envelope, WriteError, Writing, fields, set, sql};
-use althar_rt_place::projects::opening::Open;
+use althar_record::{Change, WriteError, Writing, set, sql};
 use althar_wire::generated::{ClientIdentity, ClientRole};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -48,7 +47,7 @@ enum Ask {
     Ids {
         seed: String,
     },
-    /// The statements the screens' reader ran since last asked, a JSON list: only this runtime is asked it, by
+    /// The statements the store's readers ran since last asked, a JSON list of each one's lane and words: only this runtime is asked it, by
     /// apps/runtime/compare/threadPlans.test.ts.
     Statements,
 }
@@ -144,42 +143,9 @@ async fn done(
         Ask::Statements => {
             return Ok(Some(serde_json::to_string(&althar_record::heard::heard())?));
         }
-        Ask::Project { path } => return Ok(Some(opened(runtime, path).await?)),
+        Ask::Project { path } => return Ok(Some(runtime.open_project(path).await?.project_id)),
     }
     Ok(None)
-}
-
-/// The repository at `path` opened as a project, as the person opens one: its id.
-async fn opened(runtime: &Runtime, path: String) -> Result<String, Failed> {
-    let instance = runtime.instance();
-    let command_id = runtime
-        .ledger()
-        .write(None, |writing| writing.id::<kinds::Command>())
-        .await?;
-    let cause = Cause {
-        actor_id: instance.person_id.clone(),
-        command_id: Some(command_id.clone()),
-    };
-    let envelope = Envelope {
-        command_id,
-        command_type: "project.open",
-        actor_id: instance.person_id.clone(),
-        on_behalf_of: None,
-        device_id: instance.device_id.clone(),
-        aggregate_id: None,
-        payload: fields! { "path" => path.as_str() },
-    };
-    let open = Open {
-        envelope,
-        path,
-        name: None,
-        repositories: None,
-        project_id: None,
-        bring_back: false,
-        ink: None,
-        computer: false,
-    };
-    Ok(runtime.projects().open(&cause, open).await?.project_id)
 }
 
 /// Over once the background work is settled, or failed once it has gone on for a minute, naming what is still in a round.

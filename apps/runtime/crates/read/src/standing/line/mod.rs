@@ -167,11 +167,11 @@ pub fn queued(
             "kept": holder.is_kept(),
             "role": role,
             "reason": holder.reason.as_str(),
-            "running": running,
         });
         if let Some(on) = on {
             said["agentId"] = on.of.as_str().into();
         }
+        said["running"] = json!(running);
         holders.push(said);
     }
     let mut queued = json!({

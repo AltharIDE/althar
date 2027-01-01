@@ -8,7 +8,7 @@ use althar_kit::background::{AfterOpen, Background, Scope};
 use althar_protocol::frames::{Frames, FramesOut};
 use althar_protocol::pipe::Role;
 use althar_rt_place::projects::grants::GrantKind;
-use althar_rt_place::secrets::{Sealer, SecretsUnavailable};
+use althar_rt_place::secrets::{Sealed, Sealer, SecretsUnavailable};
 use althar_rt_store::ReadError;
 use althar_web::Secret;
 use futures_util::future::BoxFuture;
@@ -60,8 +60,15 @@ impl Within {
     ) -> Result<Option<Self>, StartError> {
         let background = Background::new(ground.clock.clone());
         let (scope, under_way) = (Scope::new(), UnderWay::default());
+        let secrets = environment.profile.join("secrets");
         let app = App {
-            sealer: Arc::new(NoKeychain),
+            secrets: Arc::new(Sealed::new(
+                secrets,
+                Arc::new(NoKeychain),
+                ground.clock.clone(),
+            )),
+            stderr: None,
+            permit: None,
             draws: None,
             agents: None,
         };

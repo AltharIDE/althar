@@ -485,6 +485,11 @@ describe('the lead and coordinator’s integrations over MCP', () => {
         assert.include(yield* callTool(access, 'save_linear_resource', { entity: 'document', data, message }), 'Give data')
       for (const asked of [{}, { related: 'MER-2' }, { type: 'blocks' }])
         assert.include(yield* callTool(access, 'change_issue_relation', { issue: 'MER-1', message, ...asked }), 'Give related and type')
+      // An issue no tracker has is said so, by the name it was asked by.
+      assert.strictEqual(
+        yield* callTool(access, 'read_issue_comments', { issue: 'MER-99' }),
+        'Althar can’t read MER-99: no connected tracker has it.',
+      )
       assert.include(yield* callTool(access, 'tracker_api', { connection: 'nowhere', path: '/x' }), 'Name one connected tracker')
       // GitHub and Linear are both here: one of the two has to be named.
       assert.include(yield* callTool(access, 'tracker_api', { path: '/x' }), 'Name one connected tracker')

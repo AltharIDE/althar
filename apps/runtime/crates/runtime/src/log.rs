@@ -4,6 +4,8 @@
 use std::fmt::{Debug, Write as _};
 use std::io::Write as _;
 
+use althar_kit::clock::{Clock as _, SystemClock, iso_of_millis};
+use serde_json::{Map, Value, json};
 use tracing::field::{Field, Visit};
 use tracing::{Event, Level, Subscriber};
 use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
@@ -55,6 +57,71 @@ impl<S: Subscriber, H: Fn(&Said) + 'static> Layer<S> for Heard<H> {
             is_of_a_call,
             line,
         });
+    }
+}
+
+/// Says each on stderr as a line of JSON, as a workspace's service has its journal keep them (Effect's `formatJson`): its
+/// stdout is for what its commands answer.
+pub fn to_journal() {
+    let _ = tracing_subscriber::registry().with(Journal).try_init();
+}
+
+struct Journal;
+
+impl<S: Subscriber> Layer<S> for Journal {
+    fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
+        let level = *event.metadata().level();
+        if level > Level::INFO {
+            return;
+        }
+        let mut said = Entry::default();
+        event.record(&mut said);
+        let line = json!({
+            "message": said.message,
+            "level": level.as_str(),
+            "timestamp": iso_of_millis(SystemClock.now_millis()),
+            "annotations": said.fields,
+        });
+        let _ = writeln!(std::io::stderr(), "{line}");
+    }
+}
+
+/// What an event says, as JSON.
+#[derive(Default)]
+struct Entry {
+    message: String,
+    fields: Map<String, Value>,
+}
+
+impl Entry {
+    fn put(&mut self, field: &Field, value: Value) {
+        self.fields.insert(field.name().to_owned(), value);
+    }
+}
+
+impl Visit for Entry {
+    fn record_str(&mut self, field: &Field, value: &str) {
+        self.put(field, value.into());
+    }
+
+    fn record_u64(&mut self, field: &Field, value: u64) {
+        self.put(field, value.into());
+    }
+
+    fn record_i64(&mut self, field: &Field, value: i64) {
+        self.put(field, value.into());
+    }
+
+    fn record_bool(&mut self, field: &Field, value: bool) {
+        self.put(field, value.into());
+    }
+
+    fn record_debug(&mut self, field: &Field, value: &dyn Debug) {
+        if field.name() == "message" {
+            self.message = format!("{value:?}");
+        } else {
+            self.put(field, format!("{value:?}").into());
+        }
     }
 }
 

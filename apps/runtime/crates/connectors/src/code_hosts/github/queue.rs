@@ -10,7 +10,7 @@ use crate::dates::iso;
 use crate::errors::{ConnectorFailed, Reason};
 use crate::json::fields;
 use crate::model::{
-    ChangeRequest, ChangeState, MergeHow, MergeMethod, MergeWays, QueueKind, Repository,
+    ChangeRequest, ChangeState, MergeHow, MergeMethod, MergeWays, Product, QueueKind, Repository,
 };
 use crate::shape::shape;
 
@@ -364,14 +364,30 @@ impl GitHub {
         change: &ChangeRequest,
     ) -> Result<ChangeRequest, ConnectorFailed> {
         let id = || json!({ "id": change.id });
-        if self.queue_of(repository, change).await?.inside {
+        let left = self.queue_of(repository, change).await?.inside;
+        if left {
             self.mutate(DEQUEUE, id()).await?;
         }
         // Auto-merge on, as Althar's line or anyone turned it on: off, so it doesn't merge.
-        let (state, _) = self.standing(repository, change).await?;
-        if state.request.flatten().is_some() {
-            self.mutate(DISABLE_AUTO_MERGE, id()).await?;
-        }
+        let off = async {
+            let (state, _) = self.standing(repository, change).await?;
+            if state.request.flatten().is_some() {
+                self.mutate(DISABLE_AUTO_MERGE, id()).await?;
+            }
+            Ok::<_, ConnectorFailed>(())
+        };
+        // Out of the queue already, a refusal here isn't one of what was asked: where it stands now isn't known.
+        off.await.map_err(|failed| match left {
+            true => ConnectorFailed::new(
+                Product::GitHub,
+                Reason::InvalidResponse,
+                format!(
+                    "It left the merge queue, but whether its auto-merge is off couldn’t be read: {}",
+                    failed.message
+                ),
+            ),
+            false => failed,
+        })?;
         Ok(ChangeRequest {
             queued: Some(false),
             auto_merge: Some(false),

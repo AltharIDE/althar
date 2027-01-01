@@ -17,6 +17,44 @@ import { identify } from '@althar/testing'
  * deploys is never suggested.
  */
 
+describe('a look at a pull request cut short before its lead was told', () => {
+  it.live('has its lead told what was said on it at the next, once, and its thread shows it once', () => {
+    const { working, bare } = hosted()
+    const github = makeFakeService({ pushUrl: () => bare, headOf: tipOf(bare) })
+    github.addRepository(['meridian', 'api'])
+    identify(working, 'Fake', 'fake@althar.test')
+    return Effect.gen(function* () {
+      yield* connect('github', HOST)
+      const projectId = yield* ask(working, 'Add a retry. [coordinator:plan] [lead:finish] [lead:edit] [review:pass]')
+      const [ready] = yield* until(cards(projectId), (all) => all[0]?.phase === 'ready')
+      const sql = yield* SqlClient.SqlClient
+      // What its lead is told can't be kept, as with the disk full a moment.
+      yield* sql.unsafe(
+        `CREATE TRIGGER held BEFORE INSERT ON user_inputs WHEN NEW.body LIKE '%Cap the retries%' BEGIN SELECT RAISE(ABORT, 'held'); END`,
+      )
+      github.commentAs(1, 'you', 'Cap the retries.')
+      const shown = Effect.map(arrivals(ready?.threadId ?? ''), (all) => all.filter((arrival) => arrival.kind === 'comment'))
+      yield* until(shown, (all) => all.length > 0)
+      // Looked at again meanwhile: another look has begun and ended the same way.
+      const looks = github.calls.filter((call) => call === 'activity').length
+      yield* until(
+        Effect.sync(() => github.calls.filter((call) => call === 'activity').length),
+        (now) => now > looks + 1,
+      )
+      yield* sql.unsafe('DROP TRIGGER held')
+      const told = sql<{ id: string }>`SELECT id FROM user_inputs WHERE body LIKE '%Cap the retries%'`
+      yield* until(told, (rows) => rows.length > 0)
+      const after = github.calls.filter((call) => call === 'activity').length
+      yield* until(
+        Effect.sync(() => github.calls.filter((call) => call === 'activity').length),
+        (now) => now > after + 1,
+      )
+      assert.lengthOf(yield* told, 1)
+      assert.lengthOf(yield* shown, 1)
+    }).pipe(Effect.provide(runtimeWith({ github })))
+  })
+})
+
 describe('the bots a project trusts', () => {
   it.live('has the lead hear a trusted bot as findings framed as data, and keeps the rest quiet', () => {
     const { working, bare } = hosted()

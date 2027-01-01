@@ -34,7 +34,7 @@ use althar_rt_sessions::input::files::SentFiles;
 use althar_rt_sessions::sessions::beside::Later;
 use althar_rt_sessions::sessions::fresh_copies::{self, FreshCopies};
 use althar_rt_sessions::sessions::here::Here;
-use althar_rt_sessions::sessions::ports::{FoldersReady, Times};
+use althar_rt_sessions::sessions::ports::{AnyThread, FoldersReady, Times};
 use althar_rt_sessions::sessions::{self, OnWorkers, Sessions};
 use althar_rt_sessions::turns::checkpoints::Checkpoints;
 use althar_rt_sessions::turns::undo::TurnUndo;
@@ -53,7 +53,6 @@ use futures_util::future::BoxFuture;
 use crate::around::Around;
 use crate::environment::Environment;
 use crate::outfit::Own;
-use crate::running::Leading;
 
 /// What the sessions share with the rest of the runtime.
 pub struct Shared {
@@ -256,7 +255,6 @@ pub async fn open(
         setups,
         system_id: instance.system_id.clone(),
     };
-    let leading = Leading(reads.clone());
     let own = Own {
         tools: agents.tools.clone(),
         reads: reads.clone(),
@@ -299,7 +297,7 @@ pub async fn open(
         outfit: Arc::new(own),
         workers: Some(OnWorkers { openings, web }),
         folders: Arc::new(ready),
-        may_run: Arc::new(leading),
+        may_run: Arc::new(AnyThread),
         around: Arc::new(Around { busy, begins }),
         undo: TurnUndo::over(checkpoints, background.clone(), Arc::new(scope.child())),
         files: SentFiles {

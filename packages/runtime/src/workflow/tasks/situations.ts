@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type { CommandEnvelope, ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
 import { Clock, Context, Duration, Effect, Layer, Option } from 'effect'
@@ -55,6 +56,13 @@ export const reportLine = (summary: string | undefined): string | undefined => {
   if (first === undefined || first === '') return undefined
   return first.length > 160 ? `${first.slice(0, 157).trimEnd()}…` : first
 }
+
+/** The command of something Althar tells a lead once, by what it is and whom it is of: told again, it is the same message. */
+export const onceOf = (what: string, ...of: ReadonlyArray<string>) =>
+  `cmd_${createHash('sha256')
+    .update([what, ...of].join('\u0000'))
+    .digest('hex')
+    .slice(0, 32)}`
 
 /** What the parent's lead is told: the child, how it ended, its report. */
 export const endedNews = (child: { readonly title: string; readonly slug: string }, how: Ended, why?: string): string => {
@@ -167,6 +175,23 @@ export class Situations extends Context.Service<
       const tellParent = (child: Child) =>
         Effect.gen(function* () {
           const why = yield* reportOf(child.threadId)
+          const lead = yield* sessions.running(child.parentThreadId)
+          // News that wakes the parent's lead, as message_lead does: after its turn, starting it if it stopped. Its chat has its
+          // one line about the child where it was started; the child's end isn't a second one. Told before it is kept as told, by
+          // a command of the child's, so one that couldn't be is told at the next look, and never twice.
+          if (child.parentOpen)
+            yield* sessions.send({
+              envelope: yield* envelope(
+                'thread.send',
+                { threadId: child.parentThreadId },
+                onceOf('parent_told', child.id, child.parentId),
+                instance.systemId,
+              ),
+              threadId: child.parentThreadId,
+              body: endedNews(child, child.how, why),
+              disposition: 'after_current',
+              quiet: true,
+            })
           yield* fact({
             projectId: child.projectId as ProjectId,
             aggregateType: 'task',
@@ -176,19 +201,7 @@ export class Situations extends Context.Service<
             payload: { how: child.how, parent: child.parentId },
             actorId: instance.systemId,
           })
-          // News that wakes the parent's lead, as message_lead does: after its turn, starting it if it stopped. Its chat has its
-          // one line about the child where it was started; the child's end isn't a second one.
-          if (!child.parentOpen) return
-          const body = endedNews(child, child.how, why)
-          const lead = yield* sessions.running(child.parentThreadId)
-          yield* sessions.send({
-            envelope: yield* envelope('thread.send', { threadId: child.parentThreadId, body }, undefined, instance.systemId),
-            threadId: child.parentThreadId,
-            body,
-            disposition: 'after_current',
-            quiet: true,
-          })
-          if (Option.isNone(lead)) yield* sessions.startLast(child.parentThreadId)
+          if (child.parentOpen && Option.isNone(lead)) yield* sessions.startLast(child.parentThreadId)
         })
 
       /** Lets the leads of requests that reached the person's device, and waited, go on without the answer. */
@@ -207,7 +220,11 @@ export class Situations extends Context.Service<
       })
 
       const look = Effect.gen(function* () {
-        for (const child of yield* provide(ended)) yield* provide(tellParent(child))
+        // Each on its own: one whose lead can't be told, or started, keeps none of the others waiting.
+        for (const child of yield* provide(ended))
+          yield* provide(tellParent(child)).pipe(
+            Effect.catchCause((cause) => Effect.logWarning('Could not tell a lead how a task it started ended', cause)),
+          )
         yield* provide(away)
       }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not look at the work around a thread', cause)))
 

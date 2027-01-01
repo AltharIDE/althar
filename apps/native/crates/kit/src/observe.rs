@@ -307,6 +307,15 @@ pub struct Looped {
 /// Whether what is drawn is recorded for the gallery to read: what only it reads isn't worked out otherwise.
 pub const READS: bool = cfg!(feature = "test-support");
 
+/// Whether what is drawn now is recorded: an app that is read now and then is drawn whole for it, and until then is as one that
+/// nothing reads.
+pub fn reads() -> bool {
+    #[cfg(feature = "test-support")]
+    return recording::records();
+    #[cfg(not(feature = "test-support"))]
+    false
+}
+
 thread_local! {
     /// How far what is laid out now is moved to from the whole pixel it is drawn on ([`snapped`]).
     static SNAPPED: std::cell::Cell<gpui_kit::Point<gpui_kit::Pixels>> = Default::default();

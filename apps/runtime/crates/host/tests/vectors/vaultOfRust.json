@@ -1,0 +1,14 @@
+{
+  "key": "cd283e40c4303b7de86268271ff4fcfc05a3fde93407756b831f453506680e3d",
+  "files": {
+    "host-vault.json": "{\"version\":1,\"vaultId\":\"c125c21a2a69ace464033d864173e9c3\",\"keyId\":\"cdbca3ed792a4c9cc31a8b3e62a4e709801509eebc3d23475d4fc01adb77e5bf\"}",
+    "secrets/_two.json": "{\"version\":1,\"iv\":\"UXlbNPBGRu6Ep-iL\",\"tag\":\"-oh7B33W_LpR2KH-o-CoCQ\",\"ciphertext\":\"seQqOppY76S9NlMgvtxLT0GeiO0\"}",
+    "secrets/connection.one.json": "{\"version\":1,\"iv\":\"bdOhAopZOFHYbD2K\",\"tag\":\"iNq5goGER3wUWM4P9Vs3mg\",\"ciphertext\":\"3tQ8L0K_VJbL4N8cg4CaqWz6\"}",
+    "secrets/three.json": "{\"version\":1,\"iv\":\"Donrc7Tb0wmMMYrR\",\"tag\":\"2YhjE99m5yrQfHs1A1oViQ\",\"ciphertext\":\"\"}"
+  },
+  "secrets": {
+    "_two": "né à Genève 🌍\n",
+    "connection.one": "made-up-for-a-test",
+    "three": ""
+  }
+}

@@ -140,6 +140,25 @@ fn again() -> StuckAnswer {
 }
 
 #[tokio::test]
+async fn one_that_stands_open_and_can_t_be_read_is_sent_nothing_once_its_plan_steps_back() {
+    let on = Ready::held().await;
+    let theirs = on.there(BRANCH);
+    on.stage.run(&format!(
+        "UPDATE runs SET parameters = json_set(parameters, '$.end', 'none');
+         INSERT INTO task_plans (id, project_id, task_id, workflow_version_id, state, parameters, proposed_by_actor_id, proposed_at)
+           SELECT '{}', project_id, id, (SELECT id FROM workflow_versions LIMIT 1), 'accepted', '{{\"keptOpen\":true,\"end\":\"none\"}}', created_by_actor_id, created_at FROM tasks WHERE id = '{TASK}';
+         CREATE TRIGGER unread AFTER INSERT ON runs BEGIN
+           UPDATE external_links SET snapshot = json_remove(snapshot, '$.words') WHERE kind = 'change';
+         END",
+        id("plan", 7),
+    ));
+    on.ship("push").await.unwrap();
+    assert_eq!(on.there(BRANCH), theirs);
+    assert_eq!(on.stage.column::<String>(CALLS), [""; 0]);
+    assert_eq!(on.said(), "Kept here: nothing went up.");
+}
+
+#[tokio::test]
 async fn after_a_merge_the_next_opens_as_far_as_its_route_goes_and_then_nothing_waits() {
     let on = Ready::planned().await;
     on.holds();

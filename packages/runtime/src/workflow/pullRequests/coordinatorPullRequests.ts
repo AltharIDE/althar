@@ -21,6 +21,7 @@ import {
   withDescribed,
 } from '../../connections/codeHosts/pullRequestWords'
 import { ToolRefused } from '../../kit/errors/toolErrors'
+import { answerLost } from '../../store/records/outward'
 import { isOnlyTheirs } from '../changes/changeRecords'
 import type { ToolAccess } from '../../agents/tools/toolServer'
 
@@ -62,6 +63,18 @@ export const hostSays = (error: ConnectorFailed) =>
         ? `The code host refused: ${error.message}. Althar’s connection lacks ${error.scope}; the person gives it that in Settings.`
         : `The code host said: ${error.message}`,
   )
+
+/**
+ * Why something on a pull request didn't go, as the agent that asked is told; where the host's answer was lost, that it isn't
+ * known whether `whether`: told it failed, it would do it again, and a reply would be there twice.
+ */
+export const notDone = (whether: string) => (error: ConnectorFailed) =>
+  answerLost(error)
+    ? refused(`Althar couldn't tell whether ${whether}: ${error.message}. Read it with read_pull_request before you do it again.`)
+    : hostSays(error)
+
+/** What isn't known of a reply whose answer was lost. */
+export const repliedOn = (name: string) => `the reply went on ${name}`
 
 export const viaHost = <A, R>(effect: Effect.Effect<A, ConnectorFailed, R>) => Effect.mapError(effect, hostSays)
 
@@ -387,7 +400,7 @@ export const markReady = (projectId: string, asked: typeof PullAsked.Type, word:
     if (change.state !== 'open') return yield* refused(`${name} is ${change.state}, so it can't be marked ready.`)
     if (!change.draft) return `${name} is ready for review already.`
     if (!host.capabilities.drafts) return yield* refused(`${hostName(host)} has no drafts, so there's nothing to mark ready on ${name}.`)
-    const ready = yield* viaHost(host.markReady(repository, change))
+    const ready = yield* host.markReady(repository, change).pipe(Effect.mapError(notDone(`${name} is ready now`)))
     return ready.draft
       ? `${name} is still a draft: ${hostName(host)} didn't mark it ready. The person marks it from ${change.url}.`
       : `${name} is ready for review. It can go back to a draft on ${hostName(host)} if that was a mistake.`
@@ -401,7 +414,7 @@ export const closePullRequest = (projectId: string, asked: typeof PullAsked.Type
     // Declining can't be taken back where the host can't reopen (Bitbucket Cloud): on the irreversible list.
     if (!host.capabilities.reopen)
       yield* onWord(word, 'close_pull_request', change.url, message, `Declining ${name} on ${hostName(host)} is final`)
-    const closed = yield* viaHost(host.closeChange(repository, change))
+    const closed = yield* host.closeChange(repository, change).pipe(Effect.mapError(notDone(`${name} is closed`)))
     return closed.state === 'closed'
       ? `${name} is closed, unmerged. reopen_pull_request opens it again.`
       : `${name} is ${closed.state} now, so it wasn't closed.`
@@ -412,7 +425,7 @@ export const reopenPullRequest = (projectId: string, asked: typeof PullAsked.Typ
   Effect.gen(function* () {
     const { host, repository, change, name } = yield* readToMove(projectId, asked, 'reopen_pull_request', word)
     if (change.state === 'open') return `${name} is open already.`
-    const opened = yield* viaHost(host.reopenChange(repository, change))
+    const opened = yield* host.reopenChange(repository, change).pipe(Effect.mapError(notDone(`${name} is open again`)))
     return `${name} is open again.${opened.draft ? ' It is a draft.' : ''}`
   })
 
@@ -452,7 +465,9 @@ export const updateBranch = (projectId: string, asked: typeof PullAsked.Type) =>
     const target = change.target
     // The target's head it merges in, so the merge it makes is told from someone else's: unread, only its first parent is.
     const base = yield* host.branchHead(repository, target).pipe(Effect.orElseSucceed(() => null))
-    const result = yield* viaHost(host.updateBranch(repository, change, { expectedHead: change.headSha }))
+    const result = yield* host
+      .updateBranch(repository, change, { expectedHead: change.headSha })
+      .pipe(Effect.mapError(notDone(`${name}'s branch was brought up to date`)))
     // What it made is Althar's own, not someone else's push: a task's lead's commits on top of it still go up by themselves.
     if (result.outcome === 'updated') yield* keepUpdate(projectId, change.url, { from: change.headSha, base, head: result.head })
     switch (result.outcome) {
@@ -516,9 +531,9 @@ export const replyOnPullRequest = (
     const { host, repository, change, name, own } = yield* readOne(projectId, String(asked.pull_request))
     if (!own && !(yield* authoredByOwn(host, repository, change.number, change.author)))
       yield* onWord(word, 'reply_on_pull_request', change.url, asked.message, `${name} is ${whose(change)}, an outside author’s`)
-    const comment = yield* viaHost(
-      host.reply(repository, change.number, { body: signed(forHost(asked.body, agents), by), threadId: asked.thread_id ?? null }),
-    )
+    const comment = yield* host
+      .reply(repository, change.number, { body: signed(forHost(asked.body, agents), by), threadId: asked.thread_id ?? null })
+      .pipe(Effect.mapError(notDone(repliedOn(name))))
     return `Replied on ${name}${comment.url === null ? '' : `: ${comment.url}`}.`
   })
 

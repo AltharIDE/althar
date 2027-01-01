@@ -78,10 +78,14 @@ export interface CloudHere {
   readonly act: (act: CloudAct) => void
   /** Every call made of it since this was last asked, in the order they came: the relay's last, which it asks beside the rest. */
   readonly heard: () => ReadonlyArray<Heard>
-  /** Whether a call that says this has come since. */
-  readonly hasHeard: (said: string) => boolean
+  /** Waits until nothing has been asked of it for a while: the relay asks beside what is settled for, in its own time. */
+  readonly quiet: () => Promise<void>
   readonly close: () => Promise<void>
 }
+
+/** How long nothing is asked before it counts as quiet, in milliseconds, and how long that is waited for. */
+const QUIET = 400
+const QUIET_WITHIN = 20_000
 
 export const cloudHere = async (): Promise<CloudHere> => {
   const people = new Map<string, Record<string, unknown>>(
@@ -89,6 +93,7 @@ export const cloudHere = async (): Promise<CloudHere> => {
   )
   const sessions: Array<Session> = []
   let heard: Array<Heard> = []
+  let askedAt = 0
   let deviceKey = ''
   let confirmed: string | null = null
   let made = 0
@@ -216,6 +221,7 @@ export const cloudHere = async (): Promise<CloudHere> => {
   }
 
   const server = createServer((request, response) => {
+    askedAt = performance.now()
     void read(request).then((bytes) => {
       const said = `${request.method} ${request.url}`
       const isJson = request.headers['content-type'] === 'application/json'
@@ -254,12 +260,16 @@ export const cloudHere = async (): Promise<CloudHere> => {
       if ('fails' in act) fails = act.fails
       if ('now' in act) for (const me of people.values()) Object.assign(me, act.now)
     },
-    hasHeard: (said) => heard.some((call) => call.said.includes(said)),
     heard: () => {
       const all = heard
       heard = []
       const forRelay = ({ said }: Heard) => said.includes('/api/me/computers/')
       return [...all.filter((one) => !forRelay(one)), ...all.filter(forRelay)]
+    },
+    quiet: async () => {
+      const from = performance.now()
+      for (let now = from; now - Math.max(askedAt, from) < QUIET && now - from < QUIET_WITHIN; now = performance.now())
+        await new Promise((resolve) => setTimeout(resolve, 20))
     },
     close: () =>
       new Promise((resolve) => {

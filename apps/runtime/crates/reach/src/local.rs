@@ -39,14 +39,15 @@ const DESCRIPTOR: &str = "endpoint.json";
 pub type LocalIn = Frames<ReadHalf<Stream>>;
 pub type LocalOut = FramesOut<WriteHalf<Stream>>;
 
-/// Serves the API to a client that came in on the private socket, until its connection closes. Anything running as the person
-/// reaches that socket, agents too, so no call whose rules say `admin` is taken on it.
+/// Serves the API to a client that came in on the private socket, until its connection closes. `admin` is whether the
+/// person's own clients may make the calls there whose rules say so ([`LocalGround::admin`]).
 pub trait ServesLocal: Send + Sync + 'static {
     fn serve(
         &self,
         identity: ClientIdentity,
         incoming: LocalIn,
         outgoing: LocalOut,
+        admin: bool,
     ) -> BoxFuture<'static, ()>;
 }
 
@@ -66,6 +67,10 @@ pub struct LocalGround {
     pub identities: ClientIdentities,
     pub serves: Arc<dyn ServesLocal>,
     pub background: Background,
+    /// Whether the person's own clients on it may make the calls whose rules say `admin`: pairing a device, the phone, the relay
+    /// and workers. A workspace's service lets them, as its own operator and a window over SSH reach it only so; the
+    /// desktop's socket doesn't, as anything running as the person reaches it, agents too, while Althar is open (ADR-048).
+    pub admin: bool,
 }
 
 /// Work on the disk, off the threads that answer.
@@ -93,7 +98,11 @@ struct LocalSocket {
 }
 
 impl LocalSocket {
-    async fn open(on: &LocalGround, scope: &Scope) -> Result<Self, NotOpened> {
+    async fn open(
+        on: &LocalGround,
+        scope: &Scope,
+        network_fingerprint: Option<&str>,
+    ) -> Result<Self, NotOpened> {
         let folder = on.profile.join(FOLDER);
         let made = folder.clone();
         let place = on_disk(move || {
@@ -111,13 +120,16 @@ impl LocalSocket {
         };
         let listener = Listener::open(&address)?;
         // In the order, and by the names, a client of any release reads: the workspace's id keeps the key it had first.
-        let said = json!({
+        let mut said = json!({
             "protocol": 1,
             "homeId": door.workspace_id,
             "apiVersion": API_VERSION,
             "address": address,
             "secret": door.secret,
         });
+        if let Some(fingerprint) = network_fingerprint {
+            said["networkFingerprint"] = fingerprint.into();
+        }
         let socket = Self {
             address,
             descriptor: folder.join(DESCRIPTOR),
@@ -189,7 +201,8 @@ fn accepting(
                     let taken = accept(&here, &door, &mut incoming, &mut outgoing).await;
                     if let Some(identity) = taken {
                         let (incoming, outgoing) = (Frames(incoming), FramesOut(outgoing));
-                        here.serves.serve(identity, incoming, outgoing).await;
+                        let admin = here.admin;
+                        here.serves.serve(identity, incoming, outgoing, admin).await;
                     }
                 };
                 on.background
@@ -287,7 +300,7 @@ impl CommandLine {
             if held.open.is_some() {
                 return;
             }
-            match LocalSocket::open(&this.0.on, &this.0.scope).await {
+            match LocalSocket::open(&this.0.on, &this.0.scope, None).await {
                 Ok(socket) => held.open = Some(socket),
                 Err(error) => {
                     this.forget_stale().await;
@@ -295,6 +308,17 @@ impl CommandLine {
                 }
             }
         }
+    }
+
+    /// Opens it for as long as the runtime runs, as a workspace's service does, its endpoint saying the settings devices reach it
+    /// by, where it has any (`network_fingerprint`), for its operator to tell whether they changed since.
+    pub async fn listen(&self, network_fingerprint: Option<&str>) -> Result<(), NotOpened> {
+        let mut held = self.0.held.lock().await;
+        if held.open.is_none() && !held.stopped {
+            let opened = LocalSocket::open(&self.0.on, &self.0.scope, network_fingerprint).await?;
+            held.open = Some(opened);
+        }
+        Ok(())
     }
 
     async fn shut(&self, held: &mut Held) {

@@ -105,6 +105,26 @@ pub fn private_directory(path: &Path) -> Result<PathBuf, PrivateFileError> {
     Ok(std::fs::canonicalize(path)?)
 }
 
+/// A folder that is there and is this person's alone: where it really is. Nothing of it is changed.
+pub fn existing_directory(path: &Path) -> Result<PathBuf, PrivateFileError> {
+    let found = std::fs::symlink_metadata(path)?;
+    if !found.is_dir() || !system::is_own(&found) || !system::is_closed(&found) {
+        return Err(PrivateFileError::Unsafe);
+    }
+    Ok(std::fs::canonicalize(path)?)
+}
+
+/// Removes a private file, where there is one, its folder's record of it on the disk: one a stop left unfinished is finished.
+pub fn remove_private(path: &Path, most: usize) -> Result<(), PrivateFileError> {
+    if read_private(path, most)?.is_some() {
+        std::fs::remove_file(path)?;
+    }
+    match path.parent().map_or(Ok(()), system::kept) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error.into()),
+        _ => Ok(()),
+    }
+}
+
 /// A temporary folder that is this person's alone, as Node's `mkdtemp` makes one, named from `prefix` and gone with what is
 /// returned. Made so, never tightened after: by itself `tempfile` leaves a folder to everyone on the computer to read.
 pub fn private_temp(prefix: &str) -> io::Result<tempfile::TempDir> {
@@ -177,6 +197,11 @@ mod system {
         found.uid() == rustix::process::getuid().as_raw()
     }
 
+    /// Whether nobody else may read it or write in it.
+    pub fn is_closed(found: &std::fs::Metadata) -> bool {
+        found.mode() & 0o077 == 0
+    }
+
     pub fn is_alone(found: &std::fs::Metadata, _: &Path) -> io::Result<bool> {
         Ok(found.is_file() && found.nlink() == 1 && found.mode() & 0o077 == 0 && is_own(found))
     }
@@ -217,6 +242,10 @@ mod system {
     }
 
     pub fn is_own(_: &std::fs::Metadata) -> bool {
+        true
+    }
+
+    pub fn is_closed(_: &std::fs::Metadata) -> bool {
         true
     }
 

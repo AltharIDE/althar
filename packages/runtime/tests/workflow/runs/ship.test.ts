@@ -643,6 +643,28 @@ describe('talking to a lead once its plan is done', () => {
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 
+  it.live('stepped back into prototyping, a Ship sends nothing to a pull request that stands open and can’t be read', () => {
+    const { working, bare, github } = onGitHub()
+    return Effect.gen(function* () {
+      const runs = yield* Runs
+      const sql = yield* SqlClient.SqlClient
+      const task = yield* opened(working)
+      const lead = yield* leadOf(task)
+      const pushed = git(bare, 'rev-parse', BRANCH)
+      yield* callTool(lead, 'change_part', { part: 'preset', preset: 'Prototype', why: 'the person asked' })
+      writeFileSync(join(task.path, 'flat.md'), 'A flatter panel.\n')
+      git(task.path, 'add', '-A')
+      git(task.path, '-c', 'user.name=Fake', '-c', 'user.email=fake@althar.test', 'commit', '-q', '-m', 'Try a flatter panel')
+      // As its Ship begins, what was last seen of it is in a shape this Althar doesn't know, as a newer one keeps it.
+      yield* sql.unsafe(
+        `CREATE TRIGGER unread AFTER INSERT ON runs BEGIN UPDATE external_links SET snapshot = json_remove(snapshot, '$.words') WHERE kind = 'change'; END`,
+      )
+      yield* runs.ship({ envelope: yield* Runtime.envelope('task.ship', { taskId: task.taskId }), taskId: task.taskId })
+      yield* until(runsOf(task.taskId), (all) => all.length === 2 && all.every((run) => run.state !== 'running'))
+      assert.strictEqual(git(bare, 'rev-parse', BRANCH), pushed)
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
   it.live('a review stopped as its change stepped back into prototyping counts for nothing once it is a change again', () => {
     const { working, github } = onGitHub()
     return Effect.gen(function* () {
