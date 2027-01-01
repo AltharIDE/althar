@@ -279,7 +279,8 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
     )
   }
   const shot = async (name: string) => {
-    if (values.shots) await hand.driver.shot(join(out, `feel-${app}-${name}.png`))
+    // The native app's driver takes a path with no space in it, where it saves its own.
+    if (values.shots) await hand.driver.shot(join(out, `feel-${app}-${name.replaceAll(' ', '-')}.png`))
   }
   const project = facts.projects.find(({ name }) => name === 'kestrel')?.id ?? ''
   const thread = (title: string) => {

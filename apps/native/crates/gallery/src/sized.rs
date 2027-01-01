@@ -127,3 +127,82 @@ fn a_story_sized_is_what_it_is_built_anew_at_each_width() {
     assert!(stale.is_empty(), "{}", stale.join("\n"));
     assert!(again * 2 > all, "{again} of {all} stories were drawn again");
 }
+
+/// Whose story is drawn for each frame by what stands in for the app around it, which looks at its clock so: the part itself asks for
+/// none.
+const BY_ITS_STORY: [&str; 3] = [
+    "composer-composer--narrow-foot",
+    "composer-composer--dictation-first-time",
+    "screens-launch--waiting",
+];
+
+/// Once it has come in, what stands still asks for no frame: one that says something changed each time it is drawn is drawn
+/// without end, which no picture of it shows. With less motion, as here, nothing moves for ever.
+#[test]
+fn a_story_at_rest_is_drawn_no_more() {
+    let only = match std::env::var("SIZED_STORIES") {
+        Ok(only) => vec![only],
+        Err(_) => STORIES.map(String::from).to_vec(),
+    };
+    let data = Data::new();
+    let letters = gpui_kit::platform::current_platform(true).text_system();
+    let (mut restless, mut all) = (Vec::new(), 0);
+    for story in stories::select(&data, &only).unwrap() {
+        if !stories::lacks(&data, &story).is_empty() {
+            continue;
+        }
+        let Some(drawn) = drawn_at_rest(&data, &story, letters.clone()) else {
+            continue;
+        };
+        all += 1;
+        // A clock that says another second, or a caret that blinks, is drawn now and then.
+        if drawn > FRAMES / 4 && !BY_ITS_STORY.contains(&story.id.as_str()) {
+            restless.push(format!("{}: {drawn} of {FRAMES} frames", story.id));
+        }
+    }
+    println!("{all} stories at rest");
+    assert!(all > 0 && restless.is_empty(), "{}", restless.join("\n"));
+}
+
+/// How many frames of a display of 60 Hz it is watched for.
+const FRAMES: usize = 40;
+
+/// How many of them it has its views drawn in, three seconds after it came.
+fn drawn_at_rest(
+    data: &Data,
+    story: &crate::data::Story,
+    letters: Arc<dyn PlatformTextSystem>,
+) -> Option<usize> {
+    let mut tree = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, letters);
+    tree.update(|cx| {
+        althar_kit::init(cx);
+        stories::prepare(cx);
+        cx.set_reduce_motion(true);
+        Theme::set(Appearance::Light, cx);
+    });
+    clock::restart();
+    let viewport = size(px(900.), px(900.));
+    let width = frame_width(story.layout, viewport.width);
+    let frame = Frame { width, viewport };
+    let drawing = stories::drawing(data, story, frame, Appearance::Light).ok()?;
+    let drawing = Rc::new(drawing);
+    let (_, cx) = tree.add_window_view(|_, _| Sized { drawing, width });
+    cx.simulate_resize(viewport);
+    // As the system asks for a frame: what waited for it runs, and the window is drawn where anything in it changed.
+    let passes = |frames: usize, ms: u64, cx: &mut VisualTestContext| {
+        for _ in 0..frames {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(ms));
+            cx.update(|window, cx| {
+                window.simulate_next_frame(cx);
+            });
+            cx.run_until_parked();
+        }
+    };
+    passes(60, 50, cx);
+    let before = cx.update(|window, _| window.drawing_frame());
+    passes(FRAMES, 16, cx);
+    let after = cx.update(|window, _| window.drawing_frame());
+    tree.quit();
+    Some(after - before)
+}

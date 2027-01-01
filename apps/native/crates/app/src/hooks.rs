@@ -1947,6 +1947,8 @@ async fn idle(
     }
     Ok(json!({
         "reads": *landed.borrow(),
+        // Since the last was asked, as what it stands on opened too.
+        "asDrawn": althar_window::model::as_drawn::take(),
         "drawn": drawn() - before,
         "shown": shown(cx)? - presented,
         "cpuMs": took.as_secs_f64() * 1000.,

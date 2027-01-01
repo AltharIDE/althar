@@ -22,6 +22,8 @@ thread_local! {
     static FRAME_TIME: Cell<(Option<Instant>, Option<Instant>)> = const { Cell::new((None, None)) };
     /// How many times the person pressed something ([`presses`]).
     static PRESSES: Cell<u64> = const { Cell::new(0) };
+    /// How many windows are being drawn, one in another where that is as it is drawn.
+    static DRAWING: Cell<usize> = const { Cell::new(0) };
     /// How many of them there were as a window was last drawn.
     static SHOWN: Cell<u64> = const { Cell::new(0) };
     /// How far what moves is behind the display, for a press whose frame took long ([`Held`]).
@@ -134,6 +136,28 @@ pub fn presses() -> u64 {
 /// Whether what was pressed last is yet to show: no window was drawn since.
 pub fn press_is_to_show() -> bool {
     SHOWN.get() != PRESSES.get()
+}
+
+/// Whether a window of this thread is being drawn: what its views are built of, laid out and painted. What says then that
+/// something they show changed has them drawn again for it, and where it does each time, without end.
+pub fn is_drawing() -> bool {
+    DRAWING.get() > 0
+}
+
+/// A window is being drawn, for as long as this is held.
+pub(crate) struct Drawing(());
+
+impl Drawing {
+    pub(crate) fn begin() -> Drawing {
+        DRAWING.set(DRAWING.get() + 1);
+        Drawing(())
+    }
+}
+
+impl Drop for Drawing {
+    fn drop(&mut self) {
+        DRAWING.set(DRAWING.get() - 1);
+    }
 }
 
 /// A window is drawn: what was pressed until now shows in it.
