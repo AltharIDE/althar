@@ -271,6 +271,14 @@ const withoutName = (reason: string, name: string) => {
  * Why a press's merge came back without merging, as the person reads it under the pull request (`whenGreen`): what happened,
  * in a few words. Pressing Merge when checks pass again puts it back.
  */
+/** Why a merge an agent takes waits for commits its pull request lacks: for its lead to send, or the person. */
+const lacking = (by: 'unsent' | 'persons', name: string) =>
+  `Commits on its task’s branch aren’t on ${name} yet${
+    by === 'unsent'
+      ? ': they go up before it merges, with its lead’s push_to_pull_request.'
+      : ', and this project leaves pushing to the person: they push them before it merges.'
+  }`
+
 export const sentBack = {
   failed: 'Not merged: its checks failed.',
   cancelled: 'Not merged: its checks were cancelled.',
@@ -1199,11 +1207,15 @@ export class MergeLine extends Context.Service<
                           message:
                             left === 'sent'
                               ? `Commits on its task’s branch weren’t on ${name} yet: Althar pushed them now, so it wasn’t merged. Read it again before merging what nobody saw.`
-                              : `Commits on its task’s branch aren’t on ${name} yet: they go up before it merges, with its lead’s push_to_pull_request.`,
+                              : lacking('unsent', name),
                         })
                       }
                       if (yield* changes.waitsForShip(entry.taskId!, entry.target))
                         return yield* new ActionNotPerformed({ message: 'Commits wait for Ship: ship them before merging.' })
+                      // The person's own Merge is their word for it without them, as it is once their card said why they wait, or where
+                      // their project leaves pushing to them; an agent's never is.
+                      const lacks = entry.pressed ? null : yield* changes.lacksForAgent(entry.taskId!, entry.target)
+                      if (lacks !== null) return yield* new ActionNotPerformed({ message: lacking(lacks, seen.current!.name) })
                       // A press is the person's word only while it stands: Don't merge may have come while this waited on the
                       // task's lock, so it is read again here, the last moment before the host is written to.
                       if (entry.pressed && !(yield* pressStands(entry)))

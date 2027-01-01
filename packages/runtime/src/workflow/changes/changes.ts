@@ -596,6 +596,11 @@ export class Changes extends Context.Service<
      * (`unsent`), its card saying why. Merged then, it would leave it out, or take in what nobody saw.
      */
     sendLeft(taskId: string, url: string): Effect.Effect<'nothing' | 'sent' | 'unsent', unknown>
+    /**
+     * What the task's pull request at `url` lacks of its branch that an agent's merge never leaves out, though the person's own
+     * Merge is their word for it: for its lead to send, or the person, where the project leaves pushing to them (`persons`).
+     */
+    lacksForAgent(taskId: string, url: string): Effect.Effect<'unsent' | 'persons' | null, unknown>
     /** Does something with a task's pull request as one action: one at a time with replying, pushing, marking ready and merging. */
     exclusive<A, E, R>(taskId: string, effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R>
     /**
@@ -1240,6 +1245,7 @@ export class Changes extends Context.Service<
         attachedOf,
         theirsOf,
         waitingChanges,
+        lacksForAgent,
         sendLeft,
         waitsForShip,
       } = makeChangeShipping({
@@ -2313,6 +2319,7 @@ export class Changes extends Context.Service<
         pushNow: (where) => Effect.asVoid(background.fork('Changes.pushNow', provide(pushNow(where)), scope)),
         publishLeft: (taskId) => provide(pushLeft(taskId, 'asked')).pipe(Effect.ignore),
         sendLeft: (taskId, url) => provide(sendLeft(taskId, url)),
+        lacksForAgent: (taskId, url) => provide(lacksForAgent(taskId, url)),
       })
     }),
   )
