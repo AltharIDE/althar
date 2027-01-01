@@ -26,6 +26,7 @@ althar-rt-store = { path = "../store" }
 althar-rt-workers = { path = "../workers" }
 althar-tools = { path = "../tools" }
 althar-wire = { path = "../../../../packages/contracts/rust" }
+base64.workspace = true
 futures-util = { workspace = true, features = ["std"] }
 regex.workspace = true
 rusqlite.workspace = true

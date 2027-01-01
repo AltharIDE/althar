@@ -1,8 +1,8 @@
 //! The bytes of the files a thread shows, for the window's viewer (a PDF, a spreadsheet, a video), a piece at a time
 //! (packages/runtime/src/read/queries/files.ts): one an agent handed back or the task changed, from its folder here as it
 //! is now, or from the commit kept as its folder went (ADR-056); as it was before the task changed it; one on the
-//! coordinator's default branch; one sent with a message; and a canvas's. One from the worker its task is on comes with the
-//! workers.
+//! coordinator's default branch; one sent with a message; and a canvas's. One of a task whose folder is open on its worker comes
+//! from there.
 
 use std::path::{MAIN_SEPARATOR, MAIN_SEPARATOR_STR, Path, PathBuf};
 
@@ -14,7 +14,10 @@ use althar_rt_place::worktrees::file_bytes::{HeldFiles, PieceAsked, blob_piece, 
 use althar_rt_place::worktrees::on_disk;
 use althar_rt_store::ReadError;
 use althar_rt_store::reads::first;
+use althar_rt_workers::execution::{At, Execution};
 use althar_wire::generated::{FilePiece, FileSide};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use rusqlite::Connection;
 
 use crate::Reading;
@@ -30,7 +33,7 @@ pub enum Source {
     /// In the task's worktrees, or on the worker its plan says it works on.
     Task {
         worktrees: Vec<Worktree>,
-        worker: bool,
+        on: Option<OnWorker>,
     },
     /// Sent with a message, and copied here.
     Sent(PathBuf),
@@ -38,17 +41,28 @@ pub enum Source {
     Default(Works),
 }
 
-/// Whether a task's accepted plan has it work on a worker (`taskWorker`).
-fn on_a_worker(connection: &Connection, task_id: &str) -> Result<bool, ReadError> {
+/// The worker a task works on, and its project.
+pub struct OnWorker {
+    worker_id: String,
+    project_id: String,
+}
+
+/// Where a task's accepted plan has it work on a worker (`taskWorker`).
+fn on_worker(connection: &Connection, task_id: &str) -> Result<Option<OnWorker>, ReadError> {
     let worker = first(
         connection,
-        "SELECT json_extract(parameters, '$.workerId') AS worker_id FROM task_plans
+        "SELECT json_extract(parameters, '$.workerId') AS worker_id, project_id FROM task_plans
     WHERE state = 'accepted' AND task_id = ?1
     ORDER BY decided_at DESC, rowid DESC LIMIT 1",
         [task_id],
-        |row| row.get::<_, Option<String>>(0),
+        |row| Ok((row.get::<_, Option<String>>(0)?, row.get(1)?)),
     )?;
-    Ok(worker.flatten().is_some())
+    Ok(worker.and_then(|(worker_id, project_id)| {
+        Some(OnWorker {
+            worker_id: worker_id?,
+            project_id,
+        })
+    }))
 }
 
 /// Where a file sent with a message of the thread was copied, by its copy's id: the message's and its place in it.
@@ -86,7 +100,7 @@ pub fn source(
     match task {
         Some(task_id) => Ok(Source::Task {
             worktrees: worktrees_of(connection, &reading.instance, &task_id)?,
-            worker: on_a_worker(connection, &task_id)?,
+            on: on_worker(connection, &task_id)?,
         }),
         None if side.is_some() => Err(gone(path)),
         None => Ok(Source::Default(works(connection, reading, thread_id)?)),
@@ -122,6 +136,8 @@ fn place_in<'a>(worktrees: &'a [Worktree], named: &str) -> Option<(&'a Worktree,
 pub struct Asking<'a> {
     pub git: &'a Git,
     pub held: &'a HeldFiles,
+    /// The workers, whose open folders are read there.
+    pub workers: &'a Execution,
 }
 
 impl Asking<'_> {
@@ -129,12 +145,12 @@ impl Asking<'_> {
     async fn of_task(
         &self,
         worktrees: &[Worktree],
-        worker: bool,
+        on: Option<&OnWorker>,
         asked: &str,
         before: bool,
         piece: &PieceAsked,
     ) -> Result<FilePiece, ReadError> {
-        let Self { git, held } = self;
+        let Self { git, held, workers } = self;
         let (owner, path) = place_in(worktrees, asked).ok_or_else(|| gone(asked))?;
         let started = owner.base_commit.as_deref();
         if !is_there(&owner.path).await {
@@ -154,9 +170,34 @@ impl Asking<'_> {
             let base = base_of(git, &owner.path, owner.base_ref.as_deref(), started).await;
             return blob_piece(git, held, &owner.path, &base, &path, piece).await;
         }
-        // Its folder open there may be ahead of the workspace's copy, so what is here is never given for it.
-        if worker {
-            return Err(ReadError::Owed("a file of a task on a worker"));
+        // On a worker, and its folder open there: the copy here may be behind it, so what the worker can't give is never taken
+        // from it.
+        if let Some(OnWorker {
+            worker_id,
+            project_id,
+        }) = on
+        {
+            let worktree = owner.path.to_string_lossy();
+            let at = At {
+                worker_id,
+                project_id,
+                worktree: &worktree,
+            };
+            if workers.holds_open(at) {
+                let length = usize::try_from(piece.length).unwrap_or(usize::MAX);
+                let read = workers.reads_part(at, &path, piece.offset, length).await;
+                let read = read.map_err(|error| ReadError::Refused {
+                    by: "Error",
+                    words: error.message,
+                })?;
+                let read = read.ok_or_else(|| gone(asked))?;
+                return Ok(FilePiece {
+                    body_base64: STANDARD.encode(&read.bytes),
+                    bytes: read.total as i64,
+                    version: read.version,
+                    extra: Default::default(),
+                });
+            }
         }
         let folder = [owner.path.clone()];
         disk_piece(&owner.path.join(&path), &folder, piece).await
@@ -185,9 +226,10 @@ impl Asking<'_> {
     ) -> Result<FilePiece, ReadError> {
         match source {
             Source::Sent(copy) => self.sent(&copy, piece).await,
-            Source::Task { worktrees, worker } => {
+            Source::Task { worktrees, on } => {
                 let before = side == Some(&FileSide::Before);
-                self.of_task(&worktrees, worker, path, before, piece).await
+                self.of_task(&worktrees, on.as_ref(), path, before, piece)
+                    .await
             }
             Source::Default(works) => {
                 let place = code_roots(self.git, works).await;

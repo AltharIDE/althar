@@ -213,6 +213,7 @@ Chromium's trace's (`PipelineReporter`, its compositor's deltas): what the page'
 `--before` measures the native app as it moved before its frames were drawn for when they are seen, in the same program, in a column
 of its own. `motions` sweeps each overlay, menu, dialog, panel and change of place, and `screens` flicks through each screen that
 scrolls: what to read of them is the work of every frame, and how many took longer than one of 120 Hz has.
+`pages`, named by itself, is the few of `motions` that a page's first frame is in, for two builds taken by turns (`heads`).
 
 A Mac's runner has a display of 60 Hz. For another rate `display.m` makes a virtual one, says what a display link really ticks at
 there, and has the menu bar put on it, so both apps open on it (`rates` of `native-budget`). It is no real one: nothing says how a

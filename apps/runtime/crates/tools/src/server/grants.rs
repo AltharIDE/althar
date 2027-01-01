@@ -19,20 +19,36 @@ pub(super) struct Grant {
     pub prepare: Option<Prepare>,
 }
 
-struct Kept {
+struct Kept<T> {
     token: String,
-    grant: Arc<Grant>,
+    opens: Arc<T>,
 }
 
-/// The sessions let in now.
-#[derive(Default)]
-pub(super) struct Grants(Mutex<Vec<Kept>>);
+/// What the tokens given now open.
+pub(super) struct Grants<T>(Mutex<Vec<Kept<T>>>);
+
+impl<T> Default for Grants<T> {
+    fn default() -> Self {
+        Self(Mutex::default())
+    }
+}
+
+/// Lets a token open nothing more.
+trait Forgets: Send + Sync {
+    fn forget(&self, token: &str);
+}
+
+impl<T: Send + Sync> Forgets for Grants<T> {
+    fn forget(&self, token: &str) {
+        self.lock().retain(|kept| kept.token != token);
+    }
+}
 
 /// A session's way in, for as long as it is held: dropped, its token opens nothing more. A call under way goes on.
 pub struct Granted {
     url: String,
     token: String,
-    grants: Arc<Grants>,
+    grants: Arc<dyn Forgets>,
 }
 
 impl Granted {
@@ -58,27 +74,29 @@ impl std::fmt::Debug for Granted {
 
 impl Drop for Granted {
     fn drop(&mut self) {
-        self.grants.lock().retain(|kept| kept.token != self.token);
+        self.grants.forget(&self.token);
     }
 }
 
-impl Grants {
-    fn lock(&self) -> MutexGuard<'_, Vec<Kept>> {
+impl<T> Grants<T> {
+    fn lock(&self) -> MutexGuard<'_, Vec<Kept<T>>> {
         (self.0.lock()).unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     pub(super) fn add(
         grants: &Arc<Self>,
         url: String,
-        access: Access,
-        prepare: Option<Prepare>,
-    ) -> Result<Granted, getrandom::Error> {
+        opens: T,
+    ) -> Result<Granted, getrandom::Error>
+    where
+        T: Send + Sync + 'static,
+    {
         let mut bytes = [0; TOKEN_BYTES];
         getrandom::fill(&mut bytes)?;
         let token: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
         grants.lock().push(Kept {
             token: token.clone(),
-            grant: Arc::new(Grant { access, prepare }),
+            opens: Arc::new(opens),
         });
         Ok(Granted {
             url,
@@ -87,13 +105,13 @@ impl Grants {
         })
     }
 
-    /// Whose token it is. Each is compared whole, whatever the ones before it said, so how long it takes says nothing of
+    /// What a token opens. Each is compared whole, whatever the ones before it said, so how long it takes says nothing of
     /// how much of a guess was right.
-    pub(super) fn whose(&self, token: &str) -> Option<Arc<Grant>> {
+    pub(super) fn whose(&self, token: &str) -> Option<Arc<T>> {
         let mut whose = None;
         for kept in self.lock().iter() {
             if bool::from(kept.token.as_bytes().ct_eq(token.as_bytes())) {
-                whose = Some(kept.grant.clone());
+                whose = Some(kept.opens.clone());
             }
         }
         whose
