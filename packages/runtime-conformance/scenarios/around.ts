@@ -85,7 +85,7 @@ export const around: ReadonlyArray<Scenario> = [
     },
     steps: [
       { call: 'ListProjects', keep: 'listed' },
-      { ...started('Split the ledger', 'one'), during: undefined },
+      { ...started('Split the ledger', 'one'), during: undefined } as Step,
       goesBy,
       ...child('Name the days', 'two'),
       ...child('Name the weeks', 'three'),
