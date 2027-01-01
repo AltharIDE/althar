@@ -1106,6 +1106,15 @@ describe('what a task plan item leaves out', () => {
       })
       const text = yield* briefFor(threadOf(created, project.projectId), { kind: 'start' })
       assert.include(text, 'The plan:\n- [done] Write the retry')
+      // One of a turn the person undid is no plan any more: the one before it is.
+      const sql = yield* SqlClient.SqlClient
+      const undone = yield* addItem({ projectId: project.projectId as ProjectId, threadId: created.threadId }, 'plan', {
+        entries: [{ content: 'Rewrite it all', status: 'pending' }],
+      })
+      yield* sql`UPDATE thread_items SET undone_at = ${new Date().toISOString()} WHERE id = ${undone}`
+      const again = yield* briefFor(threadOf(created, project.projectId), { kind: 'start' })
+      assert.include(again, 'The plan:\n- [done] Write the retry')
+      assert.notInclude(again, 'Rewrite it all')
     }).pipe(Effect.provide(runtime())),
   )
 })

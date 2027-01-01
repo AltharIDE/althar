@@ -61,7 +61,7 @@ async fn a_turn_that_is_over_holds_nothing_more() {
     turn(&home, FIRST, "delivered");
     let app = Arc::new(Hears::default());
     let reads = Reads::new(home.ledger.store().clone());
-    let holding = Holding::begin(app.clone(), reads, &home.background, &home.scope);
+    let holding = Holding::begin(Some(app.clone()), reads, &home.background, &home.scope);
     let ticks = || home.background.tick("ComputerTools.release");
     holding.asked(&owner(FIRST));
     holding.asked(&owner(FIRST));
@@ -85,4 +85,14 @@ async fn a_turn_that_is_over_holds_nothing_more() {
     holding.released(&owner(NEXT));
     ticks().await.unwrap();
     assert!(app.over().is_empty());
+}
+
+#[test]
+fn with_no_app_what_it_does_is_refused_at_once() {
+    let none: Option<Arc<Hears>> = None;
+    let Err(Failure::Refused(why)) = there(&none, "Only the app does.") else {
+        panic!("nothing was refused");
+    };
+    assert_eq!(why, "Only the app does.");
+    assert!(there(&Some(Arc::new(Hears::default())), "Only the app does.").is_ok());
 }

@@ -24,7 +24,7 @@ use crate::asking::{ANSWERS, Asking};
 use crate::environment::{Environment, last_opened_by};
 use crate::ground::Ground;
 use crate::host_answers::{ASKS, is_told_empty};
-use crate::runtime::{App, Runtime, StartError};
+use crate::runtime::{App, Runtime, StartError, UnderWay};
 use crate::sealing::Sealing;
 #[cfg(feature = "testing")]
 use crate::testing::control::{self, TestControl};
@@ -93,8 +93,8 @@ pub async fn run(environment: Environment, ground: Ground, pipe: Pipe, began: In
             sealing: sealing.clone(),
             control: control.clone(),
         }),
-        draws: Arc::new(asking.clone()),
-        agents: Arc::new(asking.clone()),
+        draws: Some(Arc::new(asking.clone())),
+        agents: Some(Arc::new(asking.clone())),
     };
     let mut host = Host {
         asking: asking.clone(),
@@ -115,8 +115,10 @@ pub async fn run(environment: Environment, ground: Ground, pipe: Pipe, began: In
         refuses: environment.specs.refuses.clone(),
     };
 
+    let under_way = UnderWay::default();
     let ending = {
-        let starting = Runtime::start(&environment, ground, app, after_open, &background, &scope);
+        let asks = (app, &under_way);
+        let starting = Runtime::start(&environment, ground, asks, after_open, &background, &scope);
         tokio::pin!(starting);
         let mut started = false;
         loop {
@@ -151,8 +153,9 @@ pub async fn run(environment: Environment, ground: Ground, pipe: Pipe, began: In
     // connection ends before the store is let go of, as its last handle goes with the runtime.
     let stopping = async {
         host.clients.close().await;
-        if let Some(runtime) = &host.runtime {
-            runtime.quit().await;
+        match &host.runtime {
+            Some(runtime) => runtime.quit().await,
+            None => under_way.quit().await,
         }
         scope.close().await;
     };
@@ -163,6 +166,9 @@ pub async fn run(environment: Environment, ground: Ground, pipe: Pipe, began: In
             testing.down();
         }
         runtime.stop().await;
+    } else if matches!(ending, Ending::Stopped) {
+        // Stopped before it was ready. One that failed says no end: the next launch follows a failure.
+        under_way.stop().await;
     }
     ending
 }

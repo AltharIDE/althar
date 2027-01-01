@@ -307,9 +307,12 @@ const pushFailed = (error: unknown): string | undefined => (tagOf(error) === 'Pu
 const gitFailed = (error: unknown): string | undefined =>
   tagOf(error) === 'GitFailed' ? sentence(gitSummary(error as GitFailure)) : undefined
 
-/** A disk without room for a task's folder, or a task's work its worker couldn't push, in the words a client says it by. */
-const noRoom = (error: unknown): string | undefined => {
-  const code = tagOf(error) === 'NoRoom' || tagOf(error) === 'NotInWorkspace' ? codeOf(error) : undefined
+/**
+ * A disk without room for a task's folder, a task's work its worker couldn't push, or a service Althar isn't connected to, in the
+ * words a client says it by.
+ */
+const saidByCode = (error: unknown): string | undefined => {
+  const code = ['NoRoom', 'NotInWorkspace', 'NotConnected'].includes(tagOf(error)) ? codeOf(error) : undefined
   return code === undefined ? undefined : codeWords(code)
 }
 
@@ -324,7 +327,7 @@ export const summarize = (cause: Cause.Cause<unknown>, whose?: Whose): string =>
       hostFailed(error.value) ??
       pushFailed(error.value) ??
       gitFailed(error.value) ??
-      noRoom(error.value) ??
+      saidByCode(error.value) ??
       storeFailed(error.value))
     : undefined
   if (said !== undefined) return said

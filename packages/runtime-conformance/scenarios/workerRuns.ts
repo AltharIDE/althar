@@ -52,9 +52,12 @@ export const withWorker = (runs: true | Readonly<Record<string, ReadonlyArray<st
   { worker: 'box', does: { connects: {}, works: runs } },
 ]
 
-/** A task placed on it, or as its plan says. */
-export const placedAs = (parameters?: Readonly<Record<string, unknown>>): Scenario['steps'] => [
-  { call: 'CreateTask', with: { projectId: BOOKS, title: 'Round it', repositories: ['ledger'] }, keep: 'task' },
+/** A task placed on it, or as its plan says, in the ledger unless. */
+export const placedAs = (
+  parameters?: Readonly<Record<string, unknown>>,
+  repositories: ReadonlyArray<string> = ['ledger'],
+): Scenario['steps'] => [
+  { call: 'CreateTask', with: { projectId: BOOKS, title: 'Round it', repositories }, keep: 'task' },
   {
     beside: [
       { into: 'workflow_definitions', row: { id: `wdef_${'5'.repeat(32)}`, name: 'by hand', created_at: AT } },
@@ -74,8 +77,11 @@ export const placedAs = (parameters?: Readonly<Record<string, unknown>>): Scenar
   },
 ]
 
-/** The books' project with a task of it placed on a worker that does the work, as an accepted plan places it. */
-export const onWorker: Scenario['steps'] = [...withWorker(), ...placedAs()]
+/** The books' project with a task in these repositories placed on a worker that does the work, as an accepted plan places it. */
+export const placedIn = (repositories: ReadonlyArray<string>): Scenario['steps'] => [...withWorker(), ...placedAs(undefined, repositories)]
+
+/** With the task in the one repository. */
+export const onWorker = placedIn(['ledger'])
 
 export const LAUNCHES = { call: 'ListLaunches', with: { projectId: BOOKS } } as const
 export const THREAD = { call: 'GetThread', with: { threadId: '$task.threadId' } } as const

@@ -293,11 +293,9 @@ export const taskParts: ReadonlyArray<Scenario> = [
           { call: 'attach_pull_request', input: { task: 'retry-checkout', pull_request: '#1', start_from_head: true } },
           { say: 'It follows it.' },
         ],
-        [
-          part('add_part', 'output', { pull_request: '#1' }, 'retry-checkout'),
-          part('remove_part', 'output', { pull_request: '#1' }, 'retry-checkout'),
-          { say: 'It follows it no more.' },
-        ],
+        [part('add_part', 'output', { pull_request: '#1' }, 'retry-checkout'), { say: 'It follows it still.' }],
+        // Apart: following it has it looked at beside what comes next, which is over before it is let go.
+        [part('remove_part', 'output', { pull_request: '#1' }, 'retry-checkout'), { say: 'It follows it no more.' }],
       ],
     },
     steps: [
@@ -307,6 +305,8 @@ export const taskParts: ReadonlyArray<Scenario> = [
       ...opens('sam/retry'),
       { byHand: commits('mine.txt', 'mine') },
       toCoordinator('Follow Sam’s pull request.'),
+      goesBy,
+      toCoordinator('Follow it still.'),
       goesBy,
       toCoordinator('Let it go.'),
       goesBy,

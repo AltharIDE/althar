@@ -29,16 +29,6 @@ pub fn at_once_key(worker_id: &str) -> String {
     format!("{KEY}{worker_id}")
 }
 
-/// The person's own number for each of the workspace's workers that has one, by the worker.
-pub fn own_numbers(connection: &Connection) -> Result<HashMap<String, i64>, ReadError> {
-    let kept = "SELECT key, value FROM settings WHERE key LIKE 'agents_at_once:%'";
-    let kept: Vec<(String, String)> =
-        rows(connection, kept, [], |row| Ok((row.get(0)?, row.get(1)?)))?;
-    let number =
-        |(key, value): (String, String)| Some((key.strip_prefix(KEY)?.to_owned(), own(&value)?));
-    Ok(kept.into_iter().filter_map(number).collect())
-}
-
 /// The workspace's worker each task's accepted plan placed it on, by task; one on this computer isn't in it.
 pub type Placed = HashMap<String, String>;
 
@@ -184,7 +174,12 @@ pub fn seats(
         .into_iter()
         .collect(),
     };
-    let own_numbers = own_numbers(connection)?;
+    let own_numbers = "SELECT key, value FROM settings WHERE key LIKE 'agents_at_once:%'";
+    let own_numbers: HashMap<String, String> = rows(connection, own_numbers, [], |row| {
+        Ok((row.get(0)?, row.get(1)?))
+    })?
+    .into_iter()
+    .collect();
     let seat = |one: &althar_rt_workers::enrolled::Enrolled| {
         let is_side_by_side = one.is_side_by_side();
         let is_update_asked = one.is_connected() && one.is_update_pending();
@@ -204,7 +199,7 @@ pub fn seats(
                 .then(|| tasks.get(one.folder_id.as_deref()?).cloned()),
             seen_free_mib: minding.most_free(&one.worker_id, free),
             capacity,
-            own: own_numbers.get(&one.worker_id).copied(),
+            own: (own_numbers.get(&at_once_key(&one.worker_id))).and_then(|kept| own(kept)),
         }
     };
     let seats = enrolled.iter();

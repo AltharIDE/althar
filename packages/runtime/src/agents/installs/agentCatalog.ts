@@ -297,7 +297,7 @@ export class AgentCatalog extends Context.Service<
               const liveCheck = Effect.gen(function* () {
                 const processId = yield* newId(Ids.process)
                 const spec = entry.definition.launch(adapterNode())
-                yield* sql`INSERT INTO processes ${sql.insert({ id: processId, deviceId: instance.deviceId, runtimeInstanceId: instance.id, purpose: 'probe', executable: spec.command, argsRedacted: redact(JSON.stringify(spec.args)), controllerGeneration: 1, state: 'launching', launchedAt: yield* timestamp })}`
+                yield* sql`INSERT INTO processes ${sql.insert({ id: processId, deviceId: instance.deviceId, runtimeInstanceId: instance.id, purpose: 'probe', executable: spec.command, argsRedacted: JSON.stringify(spec.args.map(redact)), controllerGeneration: 1, state: 'launching', launchedAt: yield* timestamp })}`
                 return yield* qualifyAcp(entry.definition, entry.transport, config.probeRoot, (process) =>
                   change('processes', processId, {
                     pid: process.pid,

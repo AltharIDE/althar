@@ -44,7 +44,7 @@ pub struct After {
     /// The agents turned off as a whole (true) or on again.
     pub agents: Vec<(String, bool)>,
     pub places: bool,
-    /// A worker's own number changed.
+    /// Whether a worker's number changed, which the cards of what waits for it may say.
     pub workers: bool,
     pub folders: bool,
     pub automations: bool,
@@ -223,7 +223,7 @@ impl Making<'_> {
             "althar/agents" => after.agents = agents(writing, change, ready)?,
             "althar/skills" => self.skills(writing, change, ready)?,
             "althar/computers" => {
-                after.workers = workers_at_once(writing, change, ready)?;
+                after.workers = computers(writing, change, ready)?;
             }
             "althar/this-mac" => this_mac(writing, change, &mut after)?,
             "althar/tasks" => every_task(writing, change)?,
@@ -424,22 +424,23 @@ fn agents(
     Ok(turned)
 }
 
-/// Sets each worker's own number a change names: whether it names any.
-fn workers_at_once(writing: &Writing<'_>, change: &Json, ready: &Ready) -> Result<bool, ActError> {
+/// The numbers of the workers named, each one the workspace enrolled: whether any was.
+fn computers(writing: &Writing<'_>, change: &Json, ready: &Ready) -> Result<bool, ActError> {
     let asked = entries(change, "workersAtOnce");
-    let unknown: Vec<&str> = (asked.iter())
-        .map(|(worker, _)| worker.as_str())
-        .filter(|worker| !ready.workers.iter().any(|one| one == worker))
+    let unknown = asked.iter().map(|(worker, _)| worker);
+    let unknown: Vec<&str> = (unknown.filter(|worker| !ready.enrolled.contains(worker)))
+        .map(String::as_str)
         .collect();
     if !unknown.is_empty() {
-        // No refusal of a tool's own: told as a failure is.
-        return Err(ActError::Read(ReadError::Refused {
-            by: "Error",
-            words: format!("This workspace has no worker {}.", unknown.join(", ")),
-        }));
+        return Err(refused(format!(
+            "This workspace has no worker {}.",
+            unknown.join(", ")
+        )));
     }
-    for (worker, count) in asked {
-        places::set_worker_at_once(writing, worker, as_wire(count)?)?;
+    for (worker_id, count) in asked {
+        places::set_worker_at_once(writing, worker_id, as_wire(count)?)?;
+    }
+    if !asked.is_empty() {
         kept::say(writing, "workerAgentsAtOnce")?;
     }
     Ok(!asked.is_empty())

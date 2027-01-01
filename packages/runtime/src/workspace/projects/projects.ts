@@ -1671,6 +1671,10 @@ export class Projects extends Context.Service<
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           const binding = yield* bindingOf(input.projectId, input.repositoryId)
+          // Each part is looked at before any is written, and they are written together: one refused changes nothing.
+          const role = input.role
+          if (role !== undefined && !Schema.is(RepositoryRole)(role)) return yield* new ProjectRefused({ reason: 'no_role' })
+          const writes: Array<Effect.Effect<void, Failure | NotFound, Store>> = []
           if (input.workToward !== undefined) {
             const [bound] = yield* sql<{ base: string | null; changeTarget: string | null; workToward: string | null }>`
               SELECT default_base_ref AS base, change_target, work_toward FROM repository_bindings WHERE id = ${binding.id}`
@@ -1686,7 +1690,7 @@ export class Projects extends Context.Service<
                   workToward,
                 )
               }
-              yield* sql.withTransaction(
+              writes.push(
                 Effect.gen(function* () {
                   yield* sql`UPDATE repository_bindings SET work_toward = ${workToward} WHERE id = ${binding.id}`
                   yield* changed(input.projectId, 'project.work_toward_set', { repository: binding.name, workToward }, input.commandId)
@@ -1696,7 +1700,7 @@ export class Projects extends Context.Service<
           }
           if (input.setup === null) {
             // Cleared: nothing is kept, so the next task's lead works it out and records it again.
-            yield* sql.withTransaction(
+            writes.push(
               Effect.gen(function* () {
                 yield* sql`UPDATE repository_bindings SET recorded_setup = NULL WHERE id = ${binding.id}`
                 yield* changed(input.projectId, 'project.setup_cleared', { repository: binding.name }, input.commandId)
@@ -1713,34 +1717,33 @@ export class Projects extends Context.Service<
             const teardown = input.setup.teardown ?? recordedOf(bound?.recorded ?? null)?.teardown ?? []
             const tidy = setupOf({ ...input.setup, teardown })
             if ('refused' in tidy) return yield* new ProjectRefused({ reason: 'bad_setup' })
-            // The person's: no task's lead recorded it (taskId null), so a lead asks before replacing it.
-            const recorded = JSON.stringify({ ...tidy, at: yield* timestamp, taskId: null })
-            yield* sql.withTransaction(
+            writes.push(
               Effect.gen(function* () {
+                // The person's: no task's lead recorded it (taskId null), so a lead asks before replacing it.
+                const recorded = JSON.stringify({ ...tidy, at: yield* timestamp, taskId: null })
                 yield* sql`UPDATE repository_bindings SET recorded_setup = ${recorded} WHERE id = ${binding.id}`
                 yield* changed(input.projectId, 'project.setup_changed', { repository: binding.name, ...tidy }, input.commandId)
               }),
             )
           }
-          const role = input.role
-          if (role !== undefined && !Schema.is(RepositoryRole)(role)) return yield* new ProjectRefused({ reason: 'no_role' })
           const target = input.changeTarget
           const forked = target !== undefined || input.notNow === true
           if (forked && ((target !== undefined && !Schema.is(ChangeTarget)(target)) || (yield* forkAt(binding.path)) === null))
             return yield* new ProjectRefused({ reason: 'not_a_fork' })
-          // Pushing upstream, chosen here or from the offer, answers the offer, as not now does: it isn't made again, switched back or not.
-          const set = {
-            ...(role === undefined ? {} : { role }),
-            ...(target === undefined ? {} : { changeTarget: target }),
-            ...(target === 'upstream_branch' || input.notNow === true ? { upstreamOfferAt: yield* timestamp } : {}),
-          }
-          if (Object.keys(set).length === 0) return
-          yield* sql.withTransaction(
-            Effect.gen(function* () {
-              yield* sql`UPDATE repository_bindings SET ${sql.update(set)} WHERE id = ${binding.id}`
-              yield* changed(input.projectId, 'project.repository_changed', { repository: binding.name, ...set }, input.commandId)
-            }),
-          )
+          if (role !== undefined || forked)
+            writes.push(
+              Effect.gen(function* () {
+                // Pushing upstream, chosen here or from the offer, answers the offer, as not now does: it isn't made again, switched back or not.
+                const set = {
+                  ...(role === undefined ? {} : { role }),
+                  ...(target === undefined ? {} : { changeTarget: target }),
+                  ...(target === 'upstream_branch' || input.notNow === true ? { upstreamOfferAt: yield* timestamp } : {}),
+                }
+                yield* sql`UPDATE repository_bindings SET ${sql.update(set)} WHERE id = ${binding.id}`
+                yield* changed(input.projectId, 'project.repository_changed', { repository: binding.name, ...set }, input.commandId)
+              }),
+            )
+          if (writes.length > 0) yield* sql.withTransaction(Effect.all(writes, { discard: true }))
         })
 
       /** One add of a parent remote at a time in a clone, so two asked at once add it once: the second finds it there. */
@@ -1817,7 +1820,8 @@ export class Projects extends Context.Service<
                   SELECT a.id FROM node_attempts a JOIN nodes n ON n.id = a.node_id JOIN workflow_executions e ON e.id = n.execution_id
                   WHERE e.run_id = ${runRow.id} AND a.state IN ('ready', 'admitted', 'running', 'waiting_attention', 'verifying', 'held', 'reconciling')`
                 for (const attempt of attempts)
-                  yield* moveAttempt(attempt.id, { to: 'cancelled', set: { endedAt: at }, by: 'Projects.remove' })
+                  // One held is held no longer: its row refuses a reason to hold once it is over.
+                  yield* moveAttempt(attempt.id, { to: 'cancelled', set: { endedAt: at, holdReason: null }, by: 'Projects.remove' })
                 const live = yield* sql<{ id: string; kind: 'run_attempts' | 'workflow_executions' }>`
                   SELECT id, 'run_attempts' AS kind FROM run_attempts WHERE run_id = ${runRow.id} AND state = 'active'
                   UNION ALL SELECT id, 'workflow_executions' AS kind FROM workflow_executions WHERE run_id = ${runRow.id} AND state = 'running'`

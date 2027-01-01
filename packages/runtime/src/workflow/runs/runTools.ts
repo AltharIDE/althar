@@ -298,7 +298,7 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
           const ahead = worktree.base === null ? 1 : yield* commitsAhead(worktree.path, worktree.base).pipe(Effect.orElseSucceed(() => 1))
           if (ahead === 0) continue
           const [open] = yield* sql<{ n: number }>`
-              SELECT count(*) AS n FROM repository_changes c JOIN external_links l ON l.kind = 'change' AND l.url = c.pull_request_url
+              SELECT count(*) AS n FROM repository_changes c JOIN external_links l ON l.kind = 'change' AND l.url = c.pull_request_url AND l.task_id = (SELECT task_id FROM folders WHERE id = c.folder_id)
               WHERE c.folder_id = ${worktree.id} AND l.state = 'open'`
           if ((open?.n ?? 0) > 0) continue
           const [before] = yield* sql<{ n: number }>`

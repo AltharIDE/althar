@@ -249,6 +249,27 @@ describe('downloading an agent', () => {
     assert.deepStrictEqual(readdirSync(join(root, 'opencode')).toSorted(), ['current', 'v2.1.0'])
   })
 
+  it('keeps no release whose tag can’t name its folder, and touches nothing beside it', async () => {
+    for (const tag of ['..', '.', 'current', '.v2']) {
+      const { root, run } = using({ fetch: github(archive(), { tag }).fetch })
+      writeFileSync(join(root, 'kept'), '')
+      const definition = { ...opencode, cli: { ...opencode.cli!, download: { ...opencode.cli!.download!, line: tag.slice(0, 1) } } }
+      const refused = await run(Effect.flatMap(Installs, (installs) => installs.install(definition as typeof opencode)))
+      assert.include(JSON.stringify(refused), 'has no download for this computer')
+      assert.isTrue(existsSync(join(root, 'kept')))
+    }
+  })
+
+  // Not on Windows: the release it downloads is a shell script, which Althar runs (--version) to check it.
+  it.skipIf(windows)('clears away what a download cut short by a crash left', async () => {
+    const { root, run } = using({ fetch: github(archive()).fetch })
+    const home = join(root, 'opencode')
+    for (const left of ['.download-1', '.adopt-2']) mkdirSync(join(home, left, 'unpacked'), { recursive: true })
+    symlinkSync('v2.0.0', join(home, '.current-3'))
+    assert.isTrue(Exit.isSuccess(await run(Effect.flatMap(Installs, (installs) => installs.install(opencode)))))
+    assert.deepStrictEqual(readdirSync(home).toSorted(), ['current', 'v2.2.5'])
+  })
+
   it('keeps nothing that isn’t exactly the release’s file, or that its release gives no digest for', async () => {
     const wrong = using({ fetch: github(archive(), { digest: `sha256:${'0'.repeat(64)}` }).fetch })
     const refused = await wrong.run(Effect.flatMap(Installs, (installs) => installs.install(opencode)))

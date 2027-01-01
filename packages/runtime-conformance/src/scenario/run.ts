@@ -114,7 +114,7 @@ const nameOf = (step: Step) =>
                                           ? 'there'
                                           : step.do
 
-/** `value` with each reference in it (`Ref`), a field's name too, what it names among `kept`, and a path after one's, of what is in that folder. */
+/** `value` with each reference in it (`Ref`), a key's too, what it names among `kept`, and a path after one's, of what is in that folder. */
 const resolved = (value: unknown, kept: Readonly<Record<string, unknown>>): unknown => {
   if (typeof value === 'string' && value.startsWith('$')) {
     let at: unknown = kept

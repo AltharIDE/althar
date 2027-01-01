@@ -294,7 +294,7 @@ impl Planner {
         };
         let (here, said) = (self.workers.clone(), said.to_owned());
         let found = on_disk(move || {
-            let workers = Workers::now(&*here, &project.id);
+            let workers = Workers::now(&here, &project.id);
             Placing::of(&said, &project, &workers)
         });
         let gone = || ReadError::unreadable("the workspace’s workers", "the read was let go");

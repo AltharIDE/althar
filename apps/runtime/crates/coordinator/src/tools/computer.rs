@@ -23,7 +23,7 @@ use althar_tools::registry::{Answer, Call};
 
 use super::app::{App, ComputerAnswer, ComputerPicture, Owner};
 use super::pages::sent;
-use super::planner::{Planner, Planning, text, turn_of};
+use super::planner::{Planner, Planning, text, there, turn_of};
 
 /// How often what turns hold is looked at, to let go of what one that is over held.
 const LOOKED_EVERY: Duration = Duration::from_secs(1);
@@ -35,7 +35,7 @@ const TITLE: usize = 240;
 pub struct Holding(Arc<Inner>);
 
 struct Inner {
-    app: Arc<dyn App>,
+    app: Option<Arc<dyn App>>,
     reads: Reads,
     owners: Mutex<HashMap<String, Owner>>,
 }
@@ -53,7 +53,12 @@ fn under_way(connection: &Connection, turns: &[String]) -> Result<Vec<String>, R
 
 impl Holding {
     /// Nobody holds it yet. From now on, a turn that asked for it and is over lets go of it.
-    pub fn begin(app: Arc<dyn App>, reads: Reads, background: &Background, scope: &Scope) -> Self {
+    pub fn begin(
+        app: Option<Arc<dyn App>>,
+        reads: Reads,
+        background: &Background,
+        scope: &Scope,
+    ) -> Self {
         let this = Self(Arc::new(Inner {
             app,
             reads,
@@ -99,8 +104,15 @@ impl Holding {
                 theirs
             };
             if theirs {
-                self.0.app.computer_ended(owner);
+                self.ended(owner);
             }
+        }
+    }
+
+    /// The app lets go of what a turn held.
+    fn ended(&self, owner: &Owner) {
+        if let Some(app) = &self.0.app {
+            app.computer_ended(owner);
         }
     }
 
@@ -108,7 +120,7 @@ impl Holding {
     fn asked(&self, owner: &Owner) {
         let before = self.owners().insert(owner.task_id.clone(), owner.clone());
         if let Some(before) = before.filter(|before| before.turn_id != owner.turn_id) {
-            self.0.app.computer_ended(&before);
+            self.ended(&before);
         }
     }
 
@@ -213,7 +225,12 @@ pub(super) async fn computer(planning: Planning, call: Call) -> Result<Answer, F
     if op == "request" {
         planner.computer.asked(&owner);
     }
-    let answered = planner.app.computer(&owner, sent(Some(&given))).await;
+    // No session is offered it where there is no app, nor is one that was granted it before.
+    let app = there(
+        &planner.app,
+        "This Althar can’t use apps: only the desktop app does.",
+    )?;
+    let answered = app.computer(&owner, sent(Some(&given))).await;
     let ComputerAnswer {
         text: said,
         picture,

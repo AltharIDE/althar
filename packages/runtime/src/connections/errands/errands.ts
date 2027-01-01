@@ -842,6 +842,8 @@ export class Errands extends Context.Service<
                       request: action.request,
                     },
                     retryable: false,
+                    // Read again as its intent is recorded: a word called off, or a turn ended, since stops it before it is asked.
+                    stands: Effect.asVoid(authorize),
                     perform:
                       fresh.state === 'done'
                         ? Effect.succeed(fresh.answer ?? 'Already done.')
@@ -867,7 +869,7 @@ export class Errands extends Context.Service<
                             typeof value.answer === 'string'
                           ? { pending: true as const, answer: value.answer }
                           : undefined,
-                  }).pipe(Effect.tapError(sayFailure))
+                  }).pipe(Effect.tapError((error) => (error instanceof ToolRefused ? Effect.void : sayFailure(error))))
             if (typeof answer !== 'string') {
               yield* sql.withTransaction(
                 Effect.gen(function* () {
