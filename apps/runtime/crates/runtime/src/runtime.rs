@@ -82,6 +82,7 @@ use althar_rt_store::artifacts::handed::Keeper;
 use althar_rt_store::follow_ups::FollowUps;
 use althar_rt_store::launch::LaunchError;
 use althar_rt_store::presence::Presence;
+use althar_rt_store::search_rows::fill_index;
 use althar_rt_store::{
     ActError, Artifacts, Config, Cpu, Failures, Instance, Lane, Launch, Live, ReadError, Reads,
 };
@@ -1082,6 +1083,12 @@ impl Runtime {
         overlaps.begin();
         sessions.recover_goals();
         out_of_usage.begin(background, scope);
+        fill_index(
+            (ledger.clone(), reads.clone()),
+            after_open.clone(),
+            background,
+            scope,
+        );
         let verifier = attestations(environment, &web, background, scope);
         let approvers = Approvers::new(
             ledger.clone(),
@@ -1120,6 +1127,8 @@ impl Runtime {
             installed.iter().map(|agent| agent.id.clone()).collect()
         });
         let services = Services {
+            failures: failures.clone(),
+            says_late: environment.says_late,
             queries,
             workers: workers.clone(),
             worker_lists,

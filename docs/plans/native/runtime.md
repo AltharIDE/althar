@@ -776,6 +776,9 @@ Tasks 1 to 4 run in parallel. Task 5 needs 1 and 2, and task 4's clock and regis
 14. **Owed with the workers (R5): what a run on a worker was to send.** A run on a worker, stuck before its publishing kept what it was to send, doesn't know that:
     its work isn't here yet to be kept (`keepSends`, `stepPublishing.ts`), so gone on without, nothing is held for Ship, and tried again, the branch goes as it is
     by then. The same in both runtimes; to be kept as the work is brought back (`crates/place/src/workers/back.rs`).
+15. **A call that waits while the person is away is never set aside, in either runtime.** ADR-097 has its lead go on without the answer three minutes after the call
+    reached one of the person's devices (`away`, `packages/runtime/src/workflow/tasks/situations.ts`). That it did is kept by `Permissions.reached`, which nothing but
+    tests calls, so the look never finds one, and the lead waits for as long as the person is away. The app lacks what tells the runtime that a device was reached.
 
 ### Critical files for implementation
 

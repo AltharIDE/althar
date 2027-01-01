@@ -97,6 +97,7 @@ use althar_rt_read::storage_sizes::StorageSizes;
 use althar_rt_read::workers::WorkerLists;
 use althar_rt_read::{Connection, Queries, Reading};
 use althar_rt_sessions::sessions::Sessions;
+use althar_rt_store::failures::Failures;
 use althar_rt_store::presence::Presence;
 use althar_rt_store::{Lane, Live, ReadError};
 use althar_rt_workers::execution::Execution;
@@ -171,6 +172,10 @@ pub trait Editors: Send + Sync + 'static {
 
 /// What the handlers answer from. One a runtime, behind an `Arc`.
 pub struct Services {
+    /// What failed that nobody expected, which the app is told.
+    pub failures: Failures,
+    /// Whether the app asked for the log of what is late: a call that took long says so there.
+    pub says_late: bool,
     pub queries: Queries,
     /// The window's first screen shown: what a call may wait for before it does work nobody sees yet.
     pub after_open: AfterOpen,

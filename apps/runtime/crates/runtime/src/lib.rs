@@ -8,6 +8,7 @@ pub mod agents_log;
 pub mod around;
 pub mod asking;
 pub mod connections;
+pub mod crashes;
 mod editors;
 pub mod environment;
 pub mod going;
