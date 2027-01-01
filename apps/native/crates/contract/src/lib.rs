@@ -15,6 +15,7 @@ pub mod client;
 // rustfmt leaves it as it's written.
 #[rustfmt::skip]
 mod methods;
+pub mod snapshots;
 pub mod subscription;
 pub mod transport;
 

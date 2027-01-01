@@ -4,7 +4,7 @@
 
 pub mod options;
 mod printer;
-mod reach;
+pub mod reach;
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
