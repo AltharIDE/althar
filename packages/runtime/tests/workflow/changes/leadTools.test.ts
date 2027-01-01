@@ -217,6 +217,20 @@ describe('a lead’s pull request tools, at their edges', () => {
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 
+  it.live('say it isn’t known whether a reply went where its host’s answer was lost', () => {
+    const { working, bare } = hosted()
+    const github = makeFakeService({ pushUrl: () => bare, headOf: tipOf(bare) })
+    github.addRepository(['meridian', 'api'])
+    return Effect.gen(function* () {
+      const { lead } = yield* withPullRequest(working)
+      github.failNext('reply', 'unreachable')
+      assert.match(
+        yield* callTool(lead, 'reply_on_pull_request', { body: 'Seconds, everywhere.' }),
+        /^Althar couldn't tell whether the reply went on PR #1: .+ Read it with read_pull_request before you do it again\.$/,
+      )
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
   it.live('ask the person to push a fix for failed checks where pushing it alone was refused', () => {
     const { working, bare } = hosted()
     const github = makeFakeService({
