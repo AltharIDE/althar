@@ -272,7 +272,7 @@ impl Listening {
             self.not_sent(of, unsent).await?;
             return Ok(false);
         }
-        let Some(says) = self.asks_nobody(of.0).await? else {
+        let Some(says) = self.asks_nobody() else {
             return Ok(true);
         };
         // Pressed, what kept it from its lead stays said.

@@ -423,6 +423,7 @@ dependencies = [
  "althar-record",
  "althar-rt-place",
  "althar-rt-store",
+ "althar-rt-workers",
  "althar-rules",
  "althar-tools",
  "althar-web",

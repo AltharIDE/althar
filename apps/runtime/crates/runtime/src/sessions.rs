@@ -23,6 +23,7 @@ use althar_rt_place::policy::revisions::Policies;
 use althar_rt_place::projects::grants::Grants;
 use althar_rt_place::repository_instructions::Instructions;
 use althar_rt_place::setups::Setups;
+use althar_rt_place::workers::opening::Openings;
 use althar_rt_place::worktrees::bring_back::Folders;
 use althar_rt_place::worktrees::coordinator_folder::coordinator_folder_at;
 use althar_rt_place::worktrees::copies::{Copies, NotSigned, SignIns};
@@ -34,7 +35,7 @@ use althar_rt_sessions::sessions::beside::Later;
 use althar_rt_sessions::sessions::fresh_copies::{self, FreshCopies};
 use althar_rt_sessions::sessions::here::Here;
 use althar_rt_sessions::sessions::ports::{FoldersReady, Times};
-use althar_rt_sessions::sessions::{self, Sessions};
+use althar_rt_sessions::sessions::{self, OnWorkers, Sessions};
 use althar_rt_sessions::turns::checkpoints::Checkpoints;
 use althar_rt_sessions::turns::undo::TurnUndo;
 use althar_rt_store::evidence::for_review;
@@ -46,6 +47,7 @@ use althar_rt_workflow::busy::Busy;
 use althar_rt_workflow::runs::TurnsBegin;
 use althar_rules::system::Machine;
 use althar_tools::server::ToolServer;
+use althar_web::Web;
 use futures_util::future::BoxFuture;
 
 use crate::around::Around;
@@ -76,6 +78,9 @@ pub struct Shared {
     pub busy: Busy,
     /// What is kept as their turns begin.
     pub begins: TurnsBegin,
+    /// How tasks' folders open on their workers, and what an agent there reaches the person's servers over.
+    pub openings: Openings,
+    pub web: Web,
     /// What the services made before them have them by.
     pub later: Later,
 }
@@ -220,6 +225,8 @@ pub async fn open(
         later,
         busy,
         begins,
+        openings,
+        web,
     } = shared;
     let instance = launch.instance.clone();
     let device_id = instance.device_id.clone();
@@ -290,6 +297,7 @@ pub async fn open(
         connector: agents.connector.clone(),
         agents: Arc::new(Here::new(agents)),
         outfit: Arc::new(own),
+        workers: Some(OnWorkers { openings, web }),
         folders: Arc::new(ready),
         may_run: Arc::new(leading),
         around: Arc::new(Around { busy, begins }),

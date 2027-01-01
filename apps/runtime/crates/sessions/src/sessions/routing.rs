@@ -13,6 +13,7 @@ use super::Core;
 use super::errors::{SessionError, SessionFailed};
 use super::ports::{Gone, Onward, Route, Routing};
 use super::starting::{Asked, Starts};
+use super::worker_waits::WAITS;
 use crate::thread_place::{ThreadPlace, place_of};
 
 /// How one is started on the next agent: its session's id.
@@ -166,7 +167,8 @@ impl Core {
         let at = At {
             project_id: place.project_id,
             thread_id: thread_id.to_owned(),
-            session_id: Some(session_id.to_owned()),
+            // One that waits for its worker has none yet.
+            session_id: (session_id != WAITS).then(|| session_id.to_owned()),
             delivery_id: None,
         };
         let another = said.contains("a different model") || said.contains("no other agent");

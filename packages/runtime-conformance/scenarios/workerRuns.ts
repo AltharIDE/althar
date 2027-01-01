@@ -21,6 +21,23 @@ const books = {
   },
 } as const
 
+/** A task placed on the worker, as an accepted plan places it. */
+const placed = (digit: string, taskId: '$task.id' | '$other.id') =>
+  ({
+    into: 'task_plans',
+    row: {
+      id: `plan_${digit.repeat(32)}`,
+      project_id: BOOKS,
+      task_id: taskId,
+      workflow_version_id: `wver_${'5'.repeat(32)}`,
+      parameters: { steps: [], reason: null, end: null, here: true, workerId: '$added.workerId' },
+      proposed_by_actor_id: { lastOf: 'actors' },
+      state: 'accepted',
+      proposed_at: AT,
+      decided_at: AT,
+    },
+  }) as const
+
 /** The books' project with a task of it placed on a worker that does the work, as an accepted plan places it. */
 export const onWorker: Scenario['steps'] = [
   { call: 'GrantWorkspaceFolder', with: { path: '$made.books' }, keep: 'folder' },
@@ -44,20 +61,7 @@ export const onWorker: Scenario['steps'] = [
           created_at: AT,
         },
       },
-      {
-        into: 'task_plans',
-        row: {
-          id: `plan_${'5'.repeat(32)}`,
-          project_id: BOOKS,
-          task_id: '$task.id',
-          workflow_version_id: `wver_${'5'.repeat(32)}`,
-          parameters: { steps: [], reason: null, end: null, here: true, workerId: '$added.workerId' },
-          proposed_by_actor_id: { lastOf: 'actors' },
-          state: 'accepted',
-          proposed_at: AT,
-          decided_at: AT,
-        },
-      },
+      placed('5', '$task.id'),
     ],
   },
 ]
@@ -179,6 +183,138 @@ export const workerRuns: ReadonlyArray<Scenario> = [
       { call: 'GetTaskFolders' },
       { call: 'RemoveTaskFolder', with: { taskId: '$task.id', seen: null } },
       THREAD,
+    ],
+  },
+  {
+    name: 'a task’s lead on its worker, which commits there, calls Althar’s tools from there, and is said to again',
+    seed: 'opened',
+    folders: books,
+    turns: {
+      lead: [
+        [
+          { commit: 'amount.txt', message: 'Round each amount' },
+          { call: 'read_errands', input: {} },
+          { call: 'record_setup', input: { commands: ['echo ready'], copy: ['.env'] } },
+          { say: 'Each amount is rounded.' },
+        ],
+        [{ say: 'It is.' }],
+      ],
+    },
+    steps: [
+      ...onWorker,
+      { call: 'StartSession', with: { threadId: '$task.threadId', agentId: 'codex' } },
+      { ...THREAD, until: 'Each amount is rounded.' },
+      { do: 'advance', ms: 60_000 },
+      { worker: 'box', does: 'holds' },
+      { call: 'GetWorkers' },
+      { call: 'Send', with: { threadId: '$task.threadId', body: 'Is it?', disposition: 'after_current' } },
+      { do: 'advance', ms: 60_000, during: true },
+      { ...THREAD, until: 'It is.' },
+      { do: 'advance', ms: 60_000 },
+      { call: 'StopSession', with: { threadId: '$task.threadId' } },
+      THREAD,
+      { call: 'GetWorkers' },
+    ],
+  },
+  {
+    name: 'a lead that waits for its worker to connect, stopped as it waits, and started once it is back, and quit on',
+    seed: 'opened',
+    // The TypeScript settles with the start still behind the answer, so when the feed says of it is a matter of time.
+    compared: ['answers', 'agents', 'database', 'disk'],
+    folders: books,
+    turns: { lead: [[{ say: 'Rounding.' }]] },
+    steps: [
+      ...onWorker,
+      { worker: 'box', does: 'leaves' },
+      { call: 'GetWorkers', until: '"connected":false' },
+      { call: 'StartSession', with: { threadId: '$task.threadId', agentId: 'codex' } },
+      { do: 'advance', ms: 4_000, during: true },
+      { ...THREAD, until: 'to connect again', during: true },
+      { call: 'StopSession', with: { threadId: '$task.threadId' } },
+      { ...THREAD, until: 'Stopped while it waited' },
+      { worker: 'box', does: { connects: {}, works: true } },
+      { call: 'StartSession', with: { threadId: '$task.threadId', agentId: 'codex' } },
+      { ...THREAD, until: 'Rounding.' },
+      { do: 'advance', ms: 60_000 },
+      THREAD,
+    ],
+  },
+  {
+    name: 'a lead whose worker runs as many tasks as it may, which waits its turn, stopped, and again until one is done',
+    seed: 'opened',
+    // When a card is read again beside what else goes on is a matter of time: each is compared as it is asked for.
+    compared: ['answers', 'agents', 'database', 'disk'],
+    folders: books,
+    turns: { lead: [[{ say: 'Rounding.' }, { steered: 'takes' }], [{ say: 'Counting.' }]] },
+    steps: [
+      ...onWorker,
+      { call: 'CreateTask', with: { projectId: BOOKS, title: 'Count it', repositories: ['ledger'] }, keep: 'other' },
+      { beside: [placed('6', '$other.id')] },
+      { call: 'SetWorkerAgentsAtOnce', with: { workerId: '$added.workerId', count: 1 } },
+      { call: 'StartSession', with: { threadId: '$task.threadId', agentId: 'codex' }, during: true },
+      { ...THREAD, until: 'Rounding.', during: true },
+      { call: 'StartSession', with: { threadId: '$other.threadId', agentId: 'codex', model: 'small' }, during: true },
+      { call: 'GetThread', with: { threadId: '$other.threadId' }, during: true },
+      { call: 'GetHome', during: true },
+      { call: 'StopSession', with: { threadId: '$other.threadId' }, during: true },
+      { call: 'GetThread', with: { threadId: '$other.threadId' }, during: true },
+      { call: 'StartSession', with: { threadId: '$other.threadId', agentId: 'codex' }, during: true },
+      { call: 'StopSession', with: { threadId: '$task.threadId' } },
+      { do: 'advance', ms: 60_000 },
+      { call: 'GetThread', with: { threadId: '$other.threadId' }, until: 'Counting.' },
+      { call: 'GetBoard', with: { projectId: BOOKS } },
+      { do: 'advance', ms: 60_000 },
+      { call: 'StopSession', with: { threadId: '$other.threadId' } },
+    ],
+  },
+  {
+    name: 'a merge here that conflicts, resolved by its lead on its worker, where what it merges is brought first',
+    seed: 'opened',
+    folders: books,
+    turns: {
+      lead: [
+        [{ commit: 'Procfile', message: 'Serve it twice' }, { say: 'Served twice.' }],
+        [{ merge: 'main' }, { say: 'Both are served.' }],
+      ],
+    },
+    steps: [
+      { call: 'SetCoAuthor', with: { on: false } },
+      ...onWorker,
+      { call: 'StartSession', with: { threadId: '$task.threadId', agentId: 'codex' } },
+      { ...THREAD, until: 'Served twice.' },
+      { do: 'advance', ms: 60_000 },
+      { call: 'PushFromWorker', with: { taskId: '$task.id' } },
+      { commitAt: WORKTREE, keep: 'head' },
+      {
+        byHand: [
+          { write: '$made.books/ledger/Procfile', text: 'web: sh serve.sh --once\n' },
+          { git: ['commit', '-qam', 'Serve it once'], at: '$made.books/ledger' },
+        ],
+      },
+      {
+        beside: [
+          {
+            into: 'runs',
+            row: {
+              id: `run_${'5'.repeat(32)}`,
+              project_id: BOOKS,
+              task_id: '$task.id',
+              workflow_version_id: `wver_${'5'.repeat(32)}`,
+              policy_id: { lastOf: 'policies' },
+              state: 'succeeded',
+              created_at: AT,
+              ended_at: AT,
+            },
+          },
+        ],
+      },
+      { call: 'MergeHere', with: { taskId: '$task.id', heads: [{ repository: 'ledger', head: '$head' }] }, refused: true },
+      { do: 'advance', ms: 60_000, during: true },
+      { ...THREAD, until: 'Both are served.' },
+      { do: 'advance', ms: 60_000 },
+      { call: 'GetBoard', with: { projectId: BOOKS } },
+      THREAD,
+      { call: 'StopSession', with: { threadId: '$task.threadId' } },
     ],
   },
 ]

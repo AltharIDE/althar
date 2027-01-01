@@ -6,12 +6,34 @@ use std::sync::Mutex;
 
 use althar_rt_place::workers::back::SendsWork;
 use althar_rt_workers::execution::{At, BranchPush, Bundled, NotPushed, PushFailed, SentBack};
+use althar_rt_workers::runs::files::Ref;
+use althar_rt_workers::runs::settled::Refused;
 use futures_util::future::BoxFuture;
 
+use crate::merged::id;
+use crate::stage::{Stage, TASK};
 use crate::waiting::git;
 
 /// The worker the task is placed on.
 pub const WORKER: &str = "wrk_00000000000000000000000000000001";
+
+impl Stage {
+    /// Has the task's accepted plan place it on the worker.
+    pub fn places_on_worker(&self) {
+        self.run(&format!(
+        "INSERT INTO workflow_definitions (id, name, created_at) VALUES ('{definition}', 'by hand', '2026-11-02T08:00:00.000Z');
+         INSERT INTO workflow_versions (id, definition_id, version, content_hash, definition, created_at)
+           VALUES ('{version}', '{definition}', 1, '{hash}', '{{}}', '2026-11-02T08:00:00.000Z');
+         INSERT INTO task_plans (id, project_id, task_id, workflow_version_id, state, parameters, proposed_by_actor_id, proposed_at, decided_at)
+           SELECT '{plan}', project_id, id, '{version}', 'accepted', '{{\"workerId\":\"{WORKER}\"}}', created_by_actor_id, created_at, created_at
+           FROM tasks WHERE id = '{TASK}'",
+        hash = "5".repeat(64),
+        definition = id("wdef", 7),
+        version = id("wver", 7),
+        plan = id("plan", 7),
+    ));
+    }
+}
 
 type Meanwhile = Box<dyn FnOnce() + Send>;
 
@@ -26,6 +48,8 @@ pub struct FakeWorkers {
     /// The pushes asked of it, each time, and whether it keeps a folder to push from.
     pub pushes: Mutex<Vec<BranchPush>>,
     pub keeps: Mutex<bool>,
+    /// The refs brought to its checkout, by name, each time.
+    pub brought: Mutex<Vec<String>>,
 }
 
 impl FakeWorkers {
@@ -49,6 +73,7 @@ impl FakeWorkers {
     }
 
     /// Refuses pushes in git's words there.
+    #[cfg(unix)]
     pub fn refuses_pushes(&self, said: &str) {
         *self.refusing.lock().unwrap() = Some(said.to_owned());
     }
@@ -128,6 +153,12 @@ impl SendsWork for FakeWorkers {
             git(&there, &["push", "-q", &push.url, &spec]);
             Ok(true)
         })
+    }
+
+    fn brings<'a>(&'a self, _: At<'a>, refs: &'a [Ref]) -> BoxFuture<'a, Result<(), Refused>> {
+        let names = refs.iter().map(|one| one.name.clone());
+        self.brought.lock().unwrap().extend(names);
+        Box::pin(async { Ok(()) })
     }
 
     fn connected(&self) -> Vec<String> {

@@ -38,22 +38,36 @@ pub struct Cause {
     pub command_id: Option<String>,
 }
 
+/// What a task answers, for as long as it does.
+#[derive(Clone)]
+struct Answering {
+    cause: Cause,
+    /// Whether it is still being answered; none where it is as long as the work goes on.
+    still: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
+}
+
 tokio::task_local! {
     /// What the task's writes are caused by where they don't say, as it answers a command.
-    static ANSWERED: Cause;
+    static ANSWERED: Answering;
 }
 
 impl Cause {
     /// Does `work`, all of whose own writes this causes, wherever in the layers below they are made. What it starts in the
     /// background is that work's own.
     pub async fn over<F: Future>(self, work: F) -> F::Output {
-        ANSWERED.scope(self, work).await
+        let answering = Answering {
+            cause: self,
+            still: None,
+        };
+        ANSWERED.scope(answering, work).await
     }
 
     /// What is answered now, where something is: for work started on its own that is still part of the answer, as it is
     /// waited for.
     pub fn answered() -> Option<Self> {
-        ANSWERED.try_with(Clone::clone).ok()
+        let answering = ANSWERED.try_with(Clone::clone).ok()?;
+        let still = answering.still.is_none_or(|still| still());
+        still.then_some(answering.cause)
     }
 
     /// The same `work`, caused as what the task asking for it now is, where that answers a command: for a part of the
@@ -68,6 +82,24 @@ impl Cause {
             Some(cause) => cause.over(work).await,
             None => work.await,
         }
+    }
+
+    /// The same, for a part of the answer that goes on once it was given: what it writes once `still` says it is no longer
+    /// being answered is caused by nothing.
+    pub fn carried_while<F: Future>(
+        still: impl Fn() -> bool + Send + Sync + 'static,
+        work: F,
+    ) -> impl Future<Output = F::Output> {
+        let answering = Self::answered().map(|cause| Answering {
+            cause,
+            still: Some(Arc::new(still)),
+        });
+        pressed::carried(async move {
+            match answering {
+                Some(answering) => ANSWERED.scope(answering, work).await,
+                None => work.await,
+            }
+        })
     }
 }
 

@@ -83,6 +83,24 @@ fn recorded(name: &str, tidy: &Tidy, brought: &[String]) -> String {
     )
 }
 
+/// What a lead on a worker is told of a setup it recorded.
+fn recorded_for_workers(name: &str, tidy: &Tidy) -> String {
+    let undone = match tidy.teardown.is_empty() {
+        true => "",
+        false => " Its teardown is kept for workers, which don't run one yet.",
+    };
+    if tidy.commands.is_empty() {
+        return format!("Recorded that {name} needs nothing more set up on a worker.{undone}");
+    }
+    let copied = match tidy.copy.is_empty() {
+        true => "",
+        false => " Files to copy aren’t taken to a worker: record them on the workspace.",
+    };
+    format!(
+        "Recorded {name}'s setup for workers: every worker runs it before a later task's lead starts there. The setup on the workspace stays as it was.{undone}{copied}"
+    )
+}
+
 /// `record_setup`.
 pub(super) async fn record_setup(planning: Planning, call: Call) -> Result<Answer, Failure> {
     let planner = planning.get()?;
@@ -102,6 +120,12 @@ pub(super) async fn record_setup(planning: Planning, call: Call) -> Result<Answe
     let recording = setups.recording(&task_id, given).await;
     let recording = recording.map_err(|error| planner.not_set_up(error))?;
     let (ours, by) = (recording.clone(), planner.parts.instance.system_id.clone());
+    if recording.is_for_workers {
+        let kept = planner.write(move |writing| ours.keep_for_workers(writing, &by));
+        kept.await?;
+        let said = recorded_for_workers(&recording.name, &recording.tidy);
+        return Ok(Answer::Text(said));
+    }
     // Decided and written in one transaction, so what the person changes meanwhile is never replaced without their yes.
     let kept = planner
         .write(move |writing| ours.keep(writing, &by, |before| !setup_waits(before, &ours.tidy)));
@@ -156,6 +180,14 @@ mod tests {
                 &["Copied .env".to_owned(), "Already there: a".to_owned()]
             ),
             "Recorded ledger's setup: Althar gets every later task's folder ready with it before its lead starts. In your folder now: Copied .env; Already there: a."
+        );
+        assert_eq!(
+            recorded_for_workers("ledger", &tidy(&[".env"], &[], &["make down"])),
+            "Recorded that ledger needs nothing more set up on a worker. Its teardown is kept for workers, which don't run one yet."
+        );
+        assert_eq!(
+            recorded_for_workers("ledger", &tidy(&[".env"], &["make"], &["make down"])),
+            "Recorded ledger's setup for workers: every worker runs it before a later task's lead starts there. The setup on the workspace stays as it was. Its teardown is kept for workers, which don't run one yet. Files to copy aren’t taken to a worker: record them on the workspace."
         );
     }
 }

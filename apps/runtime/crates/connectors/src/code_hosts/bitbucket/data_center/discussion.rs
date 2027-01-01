@@ -3,7 +3,7 @@
 
 use serde_json::json;
 
-use super::answers::{Listed, UserAnswer, time_of};
+use super::answers::{Listed, Moment, UserAnswer};
 use super::{BitbucketDataCenter, PRODUCT, key_of, slug_of};
 use crate::code_hosts::host_reviews::{Review as Posting, post_host_review};
 use crate::errors::{ConnectorFailed, Reason};
@@ -32,7 +32,7 @@ shape! {
         id: Num,
         text?: Option<String>,
         author: UserAnswer,
-        updated("updatedDate"): Num,
+        updated("updatedDate"): Moment,
         // A comment of a review not yet finished, which only its author sees.
         pending?: bool,
         // A reply's: the comment it answers.
@@ -46,7 +46,7 @@ shape! {
     struct ActivityAnswer {
         id: Num,
         action: String,
-        created("createdDate"): Num,
+        created("createdDate"): Moment,
         user: UserAnswer,
         did("commentAction")?: String,
         comment?: CommentAnswer,
@@ -96,7 +96,7 @@ fn walk(
             id: comment.id,
             author: comment.author,
             body: comment.text.flatten().unwrap_or_default(),
-            at: time_of(comment.updated)?,
+            at: comment.updated.at,
             thread: thread.clone(),
         });
     }
@@ -191,14 +191,16 @@ impl BitbucketDataCenter {
                     let thread = Thread::at(comment.id, activity.anchor.take().flatten());
                     walk(comment, &thread, &mut said)?;
                 }
-                (Some("REPLIED"), Some(comment)) => replies.push((comment.id, activity.created)),
+                (Some("REPLIED"), Some(comment)) => {
+                    replies.push((comment.id, activity.created.at.clone()));
+                }
                 _ => {}
             }
         }
         // A reply since the cursor in a thread begun before the activities read: its top-level comment is found from it, up.
         for (id, created) in replies {
             let known = said.iter().any(|one: &Said| one.id == id);
-            if known || !since(&time_of(created)?, cursor) {
+            if known || !since(&created, cursor) {
                 continue;
             }
             if let Some(mut top) = self.top_of(repository, number, id).await? {
@@ -227,7 +229,7 @@ impl BitbucketDataCenter {
                 "REVIEWED" => Verdict::ChangesRequested,
                 _ => continue,
             };
-            let at = time_of(activity.created)?;
+            let at = activity.created.at.clone();
             if since(&at, cursor) {
                 verdicts.push((verdict, activity, at));
             }
@@ -292,7 +294,7 @@ impl BitbucketDataCenter {
             id: comment.id,
             author: comment.author,
             body: comment.text.flatten().unwrap_or_default(),
-            at: time_of(comment.updated)?,
+            at: comment.updated.at,
             thread: Thread {
                 id: thread.cloned().unwrap_or_else(|| comment.id.to_string()),
                 ..Thread::default()

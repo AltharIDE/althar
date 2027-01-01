@@ -2228,7 +2228,7 @@ export class Changes extends Context.Service<
         reply: (taskId, input) => provide(locked(taskId)(reply(taskId, input))),
         edit: (taskId, asked, by) => provide(locked(taskId)(edit(taskId, asked, by))),
         followTitle: (taskId) => provide(locked(taskId)(followTitle(taskId))),
-        followTitleLater,
+        followTitleLater: (taskId) => followTitleLater(taskId, locked(taskId)),
         redescribe: (taskId, given, built) => provide(locked(taskId)(redescribe(taskId, given, built))),
         read: (taskId) => provide(read(taskId)),
         ofTask: (taskId) => provide(Effect.flatMap(linksOf(taskId), (links) => Effect.forEach(links, summaryOf))),

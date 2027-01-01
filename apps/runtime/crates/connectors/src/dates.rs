@@ -47,6 +47,16 @@ pub fn iso(at: i64) -> Option<String> {
     })
 }
 
+/// The day of a time `iso` wrote, in UTC: none in a year not of four digits, which no day is written with.
+pub fn day_in(at: &str) -> Option<String> {
+    let day = at.get(..10)?;
+    let shaped = day.bytes().enumerate().all(|(index, byte)| match index {
+        4 | 7 => byte == b'-',
+        _ => byte.is_ascii_digit(),
+    });
+    shaped.then(|| day.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -60,6 +70,13 @@ mod tests {
         );
         assert_eq!(iso(8_640_000_000_000_001), None);
         assert_eq!(iso(i64::MAX), None);
+    }
+
+    #[test]
+    fn has_the_day_of_a_time_with_four_digits_to_its_year() {
+        let day = |at: i64| day_in(&iso(at)?);
+        assert_eq!(day(0).as_deref(), Some("1970-01-01"));
+        assert_eq!(day(1_000_000_000_000_000), None);
     }
 
     #[test]

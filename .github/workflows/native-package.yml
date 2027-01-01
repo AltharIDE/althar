@@ -361,6 +361,9 @@ jobs:
           path: ${{ runner.temp }}/packages
           run-id: ${{ inputs.launch }}
           github-token: ${{ github.token }}
+      # Bun opens the system's SQLite on a Mac, which can't make the store.
+      - if: runner.os == 'macOS'
+        run: brew list sqlite > /dev/null 2>&1 || brew install sqlite
       - env:
           PACKAGES: ${{ runner.temp }}/packages
         run: ${{ runner.os == 'Linux' && 'xvfb-run -a -s "-screen 0 1400x900x24 -noreset" ' || '' }}bun scripts/package/launchTimes.ts "$PACKAGES" 10

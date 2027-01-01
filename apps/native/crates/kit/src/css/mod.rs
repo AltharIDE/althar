@@ -12,6 +12,7 @@
 //! - [`value`]: what declarations come to ([`Css`]): each property an element sets, its values read through the
 //!   theme's tokens and the custom properties set above it.
 
+mod coming;
 pub mod el;
 mod gradient;
 pub mod kept;
@@ -30,6 +31,7 @@ pub mod tree;
 mod turned;
 pub mod value;
 
+pub use coming::Comes;
 pub(crate) use el::at_the_root;
 pub use el::{El, Environment, colour_here, el, is_a_step, measured_anew};
 pub use kept::{Anew, Latest, kept};

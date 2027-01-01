@@ -159,8 +159,8 @@ const saidOf = (said: HomeSaid) => {
   return { says: said.case, ...value }
 }
 
-/** The workers of a run. */
-export const workersHere = () => {
+/** The workers of a run, whose agents play the script at a socket. */
+export const workersHere = (script: string) => {
   const grants = new Map<string, Omit<WorkerTarget, 'key'> & { readonly workerId: string }>()
   const open = new Map<string, { readonly leave: () => void; readonly heard: Array<HomeSaid>; readonly why: () => string | undefined }>()
   const folders = new Map<string, ReturnType<typeof workerFolders>>()
@@ -176,7 +176,7 @@ export const workersHere = () => {
     const heard: Array<HomeSaid> = []
     let why: string | undefined
     const target = { ...grant, key: keyOf(name).key }
-    const does = works ? (folders.get(name) ?? workerFolders()) : undefined
+    const does = works ? (folders.get(name) ?? workerFolders(script)) : undefined
     if (does !== undefined) folders.set(name, does)
     connections += 1
     const ids = {
@@ -194,7 +194,7 @@ export const workersHere = () => {
     const waits = () => {
       if (gone) return
       const mine: { said?: ((said: HomeSaid) => void) | undefined } = {}
-      const { say, leave, previews } = connectWorker(
+      const { say, leave, previews, tools } = connectWorker(
         target,
         (said) => {
           if (said.case !== 'heartbeat') heard.push(said)
@@ -214,7 +214,7 @@ export const workersHere = () => {
       const stream = { say, sequence: 0 }
       streams.push({ leave })
       // Beside what it does now: what it answers this one goes first.
-      mine.said = does?.serves(say, () => {
+      mine.said = does?.serves(say, tools, () => {
         if (waiting === stream) waiting = undefined
         void setTimeout(5).then(waits)
       })

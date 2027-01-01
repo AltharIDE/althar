@@ -193,8 +193,14 @@ async fn without_a_push_it_finds_the_result_and_leaves_the_remote_as_it_is() {
 /// Has a repository run this as a push reaches it, as a server would its own rules.
 #[cfg(unix)]
 fn on_push(host: &Hosting, script: &str) {
+    on(host, "pre-receive", script);
+}
+
+/// Has a repository run this at one of git's hooks.
+#[cfg(unix)]
+fn on(host: &Hosting, hook: &str, script: &str) {
     use std::os::unix::fs::PermissionsExt as _;
-    let hook = host.bare.join("hooks").join("pre-receive");
+    let hook = host.bare.join("hooks").join(hook);
     std::fs::write(&hook, format!("#!/bin/sh\n{script}\n")).expect("a hook");
     let mode = std::fs::Permissions::from_mode(0o755);
     std::fs::set_permissions(&hook, mode).expect("a hook that runs");
@@ -227,6 +233,19 @@ async fn it_says_where_a_branch_is_that_another_push_reached_first() {
     );
     let done = merged(host.merge(before)).await;
     assert_eq!(done, CopyMerged::Moved(Some(main)));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn it_says_a_push_that_landed_is_done_though_its_answer_was_lost() {
+    let host = Hosting::new();
+    // The host's end goes away once the branch is written, before it says so.
+    let leaves = "if [ \"$1\" = committed ]; then kill -9 $PPID; fi";
+    on(&host, "reference-transaction", leaves);
+    let before = host.tip("refunds");
+    let done = merged(host.merge(before.clone())).await;
+    assert_ne!(host.tip("refunds"), before);
+    assert_eq!(done, CopyMerged::Updated(host.tip("refunds")));
 }
 
 #[tokio::test]

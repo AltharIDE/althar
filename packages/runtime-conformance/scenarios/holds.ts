@@ -138,6 +138,48 @@ export const holds: ReadonlyArray<Scenario> = [
     ],
   },
   {
+    name: 'a step held for a reset by an earlier Althar, naming no account or model: it goes on at it, as its agent picks',
+    seed: 'opened',
+    // All but the feed: which step tells of the card is a matter of when it is read again after the hold is written beside.
+    compared: ['answers ›', 'database ›', 'disk ›'],
+    folders: MADE,
+    turns: { lead: [reading] },
+    leftAtWork: true,
+    steps: [
+      ...waiting,
+      {
+        beside: [
+          {
+            last: 'node_attempts',
+            set: { hold_reason: 'usage_limit', output: { heldFor: 'claude-code', until: RESETS, why: 'waits', choices: [], left: 4 } },
+          },
+        ],
+      },
+      { online: true },
+      minutes(10),
+      ...looked,
+      minutes(15),
+      works,
+      ...looked,
+    ],
+  },
+  {
+    name: 'a step whose wait for a place can’t be read: its plan can’t be changed, and it goes on as after a restart',
+    seed: 'opened',
+    folders: MADE,
+    turns: { lead: [reading] },
+    leftAtWork: true,
+    steps: [
+      ...waiting,
+      { beside: [{ last: 'node_attempts', set: { output: null } }] },
+      // Answered, and nothing changes: only a step that waits to start for the first time has its plan changed.
+      planned('checkout'),
+      { online: true },
+      works,
+      ...looked,
+    ],
+  },
+  {
     name: 'a step held as another agent takes it over waits for its time, though the agent it was on is turned off',
     seed: 'opened',
     folders: MADE,

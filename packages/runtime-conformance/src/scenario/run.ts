@@ -241,7 +241,10 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
       const cloud = scenario.steps.some((step) => 'cloud' in step)
         ? yield* Effect.acquireRelease(Effect.promise(cloudHere), (here) => Effect.promise(here.close))
         : undefined
-      const workers = yield* Effect.acquireRelease(Effect.sync(workersHere), (here) => Effect.sync(here.close))
+      const workers = yield* Effect.acquireRelease(
+        Effect.sync(() => workersHere(path)),
+        (here) => Effect.sync(here.close),
+      )
       let launches = 0
       const launched = (clock: string) =>
         Effect.gen(function* () {

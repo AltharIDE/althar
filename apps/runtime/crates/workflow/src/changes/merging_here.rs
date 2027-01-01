@@ -463,7 +463,7 @@ impl Listening {
         let why = match self.askable(task_id, None, Asking::default()).await? {
             Askable::Resolving | Askable::Checking => MergeRefusal::Resolving,
             // One whose lead this runtime reaches no way is the person's, as it stands.
-            Askable::Yes if self.asks_nobody(task_id).await?.is_some() => MergeRefusal::Conflicts,
+            Askable::Yes if self.asks_nobody().is_some() => MergeRefusal::Conflicts,
             Askable::Yes => {
                 let mut found = Vec::new();
                 for (one, files) in conflicting {

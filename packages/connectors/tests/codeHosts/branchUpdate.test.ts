@@ -289,6 +289,51 @@ describe('The merge in a copy', () => {
     }),
   )
 
+  it.effect('says a push that landed is done, though its answer was lost on the way', () =>
+    Effect.gen(function* () {
+      const { bare, tip } = hosting()
+      // The host's end goes away once the branch is written, before it says so.
+      const hook = join(bare, 'hooks', 'reference-transaction')
+      writeFileSync(hook, '#!/bin/sh\nif [ "$1" = committed ]; then kill -9 $PPID; fi\n')
+      chmodSync(hook, 0o755)
+      const before = tip('refunds')
+      const merged = yield* mergeInCopy({
+        into: { target: target(bare), branch: 'refunds', head: before },
+        from: { target: target(bare), branch: 'main' },
+        push: true,
+      })
+      assert.notStrictEqual(tip('refunds'), before)
+      assert.deepStrictEqual(merged, { outcome: 'updated', head: tip('refunds') })
+    }),
+  )
+
+  it.effect('says a branch git can’t be given, and a folder that can’t be made, as refused', () =>
+    Effect.gen(function* () {
+      const { root, bare, tip } = hosting()
+      const merge = (branch: string) =>
+        mergeInCopy({
+          into: { target: target(bare), branch, head: tip('refunds') },
+          from: { target: target(bare), branch: 'main' },
+          push: true,
+        })
+      assert.deepStrictEqual(yield* merge('refu\0nds'), {
+        outcome: 'refused',
+        message: 'Althar could not read the branch refu\0nds: git failed',
+      })
+      const where = process.env.TMPDIR
+      process.env.TMPDIR = join(root, 'nowhere')
+      const refused = yield* Effect.ensuring(
+        merge('refunds'),
+        Effect.sync(() => {
+          if (where === undefined) delete process.env.TMPDIR
+          else process.env.TMPDIR = where
+        }),
+      )
+      assert.strictEqual(refused.outcome, 'refused')
+      assert.match(refused.outcome === 'refused' ? refused.message : '', /^Althar could not make a folder to merge in: /)
+    }),
+  )
+
   it.effect('brings a fork’s branch up to date from the repository it goes into, and touches only the fork', () =>
     Effect.gen(function* () {
       const { root, bare, tip } = hosting()

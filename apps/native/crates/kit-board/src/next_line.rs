@@ -224,36 +224,10 @@ struct State {
     came: usize,
 }
 
-/// How a line's rows come in ([`coming`]).
-struct ComingIn {
-    /// How many are drawn.
-    came: usize,
-    /// All there were.
-    all: bool,
-    /// How large they were drawn.
-    large: (f32, Pixels),
-    /// More are due in the next frame.
-    more: bool,
-    /// They wait for what moves to be still.
-    waits: bool,
-}
-
-/// How many rows more each time has, once those that show at first do.
-const COME: usize = 10;
-/// How low a row is at the least, in px, for how many show at first; and how tall one not in yet is taken to be.
-const LOW: f32 = 60.;
+/// How its rows come in: a row is 60px at the least.
+const COMES: css::Comes = css::Comes { low: 60., each: 10 };
+/// How tall one not in yet is taken to be, in px.
 const TALL: f32 = 84.;
-
-/// How many of a line's `count` rows are drawn in this frame, `came` in the last, where `more` are due: a lane come to shows its first rows at once
-/// and has the rest over the frames after, so a long one doesn't hold back the page it is on. All of them where it is
-/// scrolled, or read whole.
-fn coming(count: usize, came: usize, more: bool, whole: bool, view: f32) -> usize {
-    let first = (view / LOW).ceil() as usize;
-    match whole || count <= first + COME {
-        true => count,
-        false => (came + if more { COME } else { 0 }).max(first).min(count),
-    }
-}
 
 fn same(a: &[SharedString], b: &[SharedString]) -> bool {
     a == b
@@ -777,39 +751,9 @@ impl NextLine {
             || copying_all(cx)
             || dragging.is_some()
             || (line.scroller.as_ref()).is_some_and(|scroller| scroller.offset().y != px(0.));
-        let view = f32::from(window.viewport_size().height);
-        // Apart from what else the line keeps, which its rows may read: more coming in has those there stay as they are. Gone
-        // with the lane, so one come back to starts with its first again.
-        // Drawn larger or smaller, it is all drawn anew, and has its first rows first too.
-        let large = (window.scale_factor(), window.rem_size());
-        let coming_in = window.use_passing_state((id.clone(), "came"), cx, |_, _| ComingIn {
-            came: 0,
-            all: false,
-            large,
-            more: false,
-            waits: false,
-        });
-        let came = coming_in.update(cx, |kept, _| {
-            if kept.large != large {
-                (kept.came, kept.all, kept.large) = (0, false, large);
-            }
-            let more = std::mem::take(&mut kept.more);
-            // One that joins a line all there is in with it.
-            kept.came = coming(shown.len(), kept.came, more, whole || kept.all, view);
-            kept.all = kept.came == shown.len();
-            kept.came
-        });
+        // Apart from what else the line keeps, which its rows may read: more coming in has those there stay as they are.
+        let came = COMES.of((id.clone(), "came").into(), shown.len(), whole, window, cx);
         state.update(cx, |kept, _| kept.came = came);
-        if came < shown.len() && !coming_in.read(cx).waits {
-            coming_in.update(cx, |kept, _| kept.waits = true);
-            // Under what shows, so nothing misses them: the page they are on is still coming in, which they would hold up.
-            window.once_still(cx, move |_, cx| {
-                coming_in.update(cx, |kept, cx| {
-                    (kept.more, kept.waits) = (true, false);
-                    cx.notify();
-                })
-            });
-        }
         let mut rows = Vec::new();
         for (index, row_id) in shown.iter().enumerate().take(came) {
             let Some(row) = given.get(row_id) else {
@@ -1404,24 +1348,6 @@ mod tests {
         time::Duration,
     };
 
-    #[test]
-    fn a_long_line_shows_its_first_rows_and_has_the_rest_some_at_a_time() {
-        let first = coming(60, 0, false, false, 900.);
-        assert_eq!(first, 15);
-        assert_eq!(coming(60, first, false, false, 900.), 15, "none are due");
-        let mut came = first;
-        let times: Vec<usize> = std::iter::from_fn(|| {
-            (came < 60).then(|| {
-                came = coming(60, came, true, false, 900.);
-                came
-            })
-        })
-        .collect();
-        assert_eq!(times, [25, 35, 45, 55, 60]);
-        assert_eq!(coming(20, 0, false, false, 900.), 20);
-        assert_eq!(coming(60, 0, false, true, 900.), 60);
-    }
-
     /// Its rows still to come wait for what moves, as the page the line is on: no frame of that has the time for them.
     #[test]
     fn the_rows_still_to_come_wait_for_nothing_to_move() {
@@ -1488,9 +1414,7 @@ mod tests {
         StatefulInteractiveElement as _, Styled as _, VisualTestContext, Window, div, point, px,
     };
 
-    use super::{
-        LAND, MoveAnswer, NextLine, NextLineProps, NextLineRow, NextLineSplit, SETTLE, coming,
-    };
+    use super::{LAND, MoveAnswer, NextLine, NextLineProps, NextLineRow, NextLineSplit, SETTLE};
     use crate::harness::{after, app, click, frame, keys, open};
 
     const PLAIN: Modifiers = Modifiers {
