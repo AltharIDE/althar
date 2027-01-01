@@ -84,7 +84,9 @@ test('a day at Althar, hour by hour', async () => {
   const holds = (hour: number, when: string) => {
     const pid = root()
     const runtime = (one: { command: string }) =>
-      appKind() === 'native' ? /runtime\.js(\s|$)/.test(one.command) : /utility-sub-type=node\.mojom\.NodeService/.test(one.command)
+      appKind() === 'native'
+        ? /runtime\.js(\s|$)|(^|[\\/])althar-runtime(\.exe)?"?(\s|$)/.test(one.command)
+        : /utility-sub-type=node\.mojom\.NodeService/.test(one.command)
     const taken = sample(pid, runtime, new Map(), 0)
     const roles: Record<string, number> = {}
     for (const one of taken.processes) roles[one.role] = Math.round((roles[one.role] ?? 0) + one.mb)
