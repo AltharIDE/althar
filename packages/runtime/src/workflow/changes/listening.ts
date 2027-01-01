@@ -13,7 +13,7 @@ import type {
 } from '@althar/connectors'
 import { Ids, type ProjectId, newId } from '@althar/domain'
 import type { Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
-import { Clock, Duration, Effect, Option, Schema, type Scope } from 'effect'
+import { Clock, Duration, Effect, Option, type Queue, Schema, type Scope } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 import {
@@ -34,6 +34,7 @@ import { LOGS_TO_LEAD, logForLead, queueDetailOf, readLog } from '../../connecti
 import { RuntimeConfig } from '../../store/instance/config'
 import { Ended, type FailedChecks } from '../conflicts/conflicts'
 import type { Bases, HowLooked } from '../conflicts/bases'
+import type { Loop } from '../../kit/background/background'
 import type { Connections } from '../../connections/connections'
 import { envelope } from '../../store/records/envelope'
 import type { PushRefused } from '../../kit/errors/errors'
@@ -93,6 +94,30 @@ import { spanOf } from '../../sessions/stalls/stallWatch'
 import { nowUntil } from '../../kit/git/standsOn'
 import { addItem } from '../../store/threads/threads'
 import { summarize } from '../../store/words/words'
+
+/**
+ * Listens in turns, one `every` so long to everything, and sooner to a task that asks (null asks for everything): its own look takes
+ * none of the rest's time, so tasks opened one after another never keep the others from being asked about.
+ */
+export const inTurns = <E, R>(
+  loop: Pick<Loop, 'take' | 'round'>,
+  wake: Queue.Dequeue<string | null>,
+  every: Duration.Duration,
+  listen: (only: string | null) => Effect.Effect<unknown, E, R>,
+): Effect.Effect<never, E, R> =>
+  Effect.gen(function* () {
+    const turn = Duration.toMillis(every)
+    let due = (yield* Clock.currentTimeMillis) + turn
+    return yield* Effect.forever(
+      Effect.gen(function* () {
+        // Never longer than a turn is, though the clock was set back since the last.
+        const left = Math.min(due - (yield* Clock.currentTimeMillis), turn)
+        const only = left <= 0 ? null : Option.getOrNull(yield* loop.take(wake, Duration.millis(left)))
+        yield* loop.round(listen(only))
+        if (only === null) due = (yield* Clock.currentTimeMillis) + turn
+      }),
+    )
+  })
 
 /** One run of a check, by its name and when it ended. */
 export const runOf = (check: Check) => `${check.name}@${check.completedAt ?? ''}`
