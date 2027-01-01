@@ -103,12 +103,33 @@ impl Serving {
         }
     }
 
+    /// The API over the command line's own task's connection, in the program that hosts the runtime: the person's, as a window's
+    /// is, and said to be there where an answer is kept.
+    pub fn serve_command_line<I: Incoming, O: Outgoing>(
+        &self,
+        identity: ClientIdentity,
+        incoming: I,
+        outgoing: O,
+    ) -> impl Future<Output = Ended> + use<I, O> {
+        self.served((identity, true), incoming, outgoing, true)
+    }
+
     /// The API over a connection, as `identity` may use it, until it closes or its device's leave to come in is taken: then it
     /// is cut, and nothing more of it is said. `admin_listener` is whether it came in where the person's own clients may make
     /// the calls that are theirs alone.
     pub fn serve<I: Incoming, O: Outgoing>(
         &self,
         identity: ClientIdentity,
+        incoming: I,
+        outgoing: O,
+        admin_listener: bool,
+    ) -> impl Future<Output = Ended> + use<I, O> {
+        self.served((identity, false), incoming, outgoing, admin_listener)
+    }
+
+    fn served<I: Incoming, O: Outgoing>(
+        &self,
+        (identity, command_line): (ClientIdentity, bool),
         incoming: I,
         outgoing: O,
         admin_listener: bool,
@@ -128,6 +149,7 @@ impl Serving {
                 device_id: instance.device_id.clone(),
             },
             admin_listener,
+            command_line,
             behind: self.behind.clone(),
             authority: Some(Arc::new(StillMay {
                 identities: services.identities.clone(),

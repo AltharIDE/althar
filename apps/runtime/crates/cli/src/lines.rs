@@ -1,33 +1,35 @@
 //! The lines typed, one pulled at a time: no more is read while a call is under way, so nothing piles up here
-//! (apps/cli/src/attachment/attachmentInput.ts).
+//! (apps/cli/src/attachment/attachmentInput.ts). One typed to a workspace elsewhere is no longer than it says.
 
 use althar_kit::js::Decoder;
 use tokio::io::{AsyncRead, AsyncReadExt as _};
 
 use crate::failure::Failure;
 
-const MOST: usize = 1024 * 1024;
-
 pub struct Lines<R> {
     from: R,
     decoder: Decoder,
     pending: String,
     ended: bool,
+    /// The longest a line may be, where one may not be any.
+    most: Option<usize>,
 }
 
 impl<R: AsyncRead + Unpin> Lines<R> {
-    pub fn of(from: R) -> Self {
+    pub fn of(from: R, most: Option<usize>) -> Self {
         Self {
             from,
             decoder: Decoder::default(),
             pending: String::new(),
             ended: false,
+            most,
         }
     }
 
     /// The next line; none once there are no more.
     pub async fn next(&mut self) -> Result<Option<String>, Failure> {
-        let most = |text: &str| match text.len() > MOST {
+        let longest = self.most.unwrap_or(usize::MAX);
+        let most = |text: &str| match text.len() > longest {
             true => Err(Failure::said("Input lines must be at most 1 MiB.")),
             false => Ok(()),
         };
@@ -61,8 +63,10 @@ impl<R: AsyncRead + Unpin> Lines<R> {
 mod tests {
     use super::*;
 
+    const MOST: usize = 1024 * 1024;
+
     async fn lines(from: &[u8]) -> Result<Vec<String>, Failure> {
-        let (mut lines, mut all) = (Lines::of(from), Vec::new());
+        let (mut lines, mut all) = (Lines::of(from, Some(MOST)), Vec::new());
         while let Some(line) = lines.next().await? {
             all.push(line);
         }

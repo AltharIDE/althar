@@ -2,7 +2,6 @@
 //! which keeps its store and runs its agents, so this may come and go. Each command it gives is durable and named before
 //! it goes, so one whose answer was lost can be given again and is done once.
 
-mod lines;
 pub mod options;
 mod printer;
 mod reach;
@@ -20,10 +19,13 @@ use sha2::{Digest as _, Sha256};
 use tokio::io::AsyncRead;
 
 use crate::failure::Failure;
+use crate::lines::Lines;
 use crate::terminal::{Action, Output, parse_line, terminal_text};
-use lines::Lines;
 use options::{ATTACH_USAGE, At, AttachmentOptions, Command, Selection};
 use printer::Printer;
+
+/// The longest line taken here.
+const MOST_TYPED: usize = 1024 * 1024;
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().fold(String::new(), |mut hex, byte| {
@@ -313,7 +315,7 @@ impl Session<'_> {
 
     /// Does what each line typed asks, one after another, until one leaves or there are no more.
     async fn hears(&self, thread_id: &str, input: impl AsyncRead + Unpin) -> Result<(), Failure> {
-        let mut lines = Lines::of(input);
+        let mut lines = Lines::of(input, Some(MOST_TYPED));
         while let Some(line) = lines.next().await? {
             let action = parse_line(&line);
             if action == Action::Quit {
@@ -368,7 +370,7 @@ impl Session<'_> {
                 };
                 Ok(self.client.stop_session(stop).await.map(drop)?)
             }
-            Action::Answer => {
+            Action::Answer { .. } => {
                 let said = "This terminal can’t answer permissions or questions: answer them in the Althar window.\n";
                 self.out.write(said).await
             }

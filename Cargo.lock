@@ -87,14 +87,21 @@ dependencies = [
 name = "althar-cli"
 version = "0.0.0"
 dependencies = [
+ "althar-agents",
  "althar-contract",
  "althar-kit",
+ "althar-rt-sessions",
+ "althar-rules",
+ "althar-runtime",
+ "althar-web",
  "althar-words",
  "getrandom 0.4.3",
  "serde_json",
  "sha2",
+ "tempfile",
  "tokio",
  "tokio-util",
+ "tracing",
 ]
 
 [[package]]
