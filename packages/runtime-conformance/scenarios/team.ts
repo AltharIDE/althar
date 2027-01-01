@@ -1,6 +1,7 @@
 import type { Scenario } from '../src/index'
 import { goesOn, looked, MADE, onHost, reports, tells, under } from './finishing'
 import { folders as hosted } from './pushes'
+import { finds, fixed, half, passes, settles } from './reviewing'
 import type { Step } from './turns'
 
 type With = Readonly<Record<string, unknown>>
@@ -52,6 +53,24 @@ const inIt = (words: string): ReadonlyArray<Step> => [...goesOn(1), { call: 'Get
 
 /** All but the feed: which step hears a turn begin is a matter of how long starting an agent takes. */
 const APART = ['answers ›', 'database ›', 'disk ›']
+
+/** What a review of a pull request did and said: not how often its host was looked at, which is each runtime's own. */
+const READ = [
+  'answers',
+  'agents',
+  'disk',
+  ...[
+    'record_events',
+    'external_links',
+    'repository_changes',
+    'node_attempts',
+    'runs',
+    'task_plans',
+    'tasks',
+    'thread_items',
+    'user_inputs',
+  ].map((table) => `database › ${table} `),
+]
 
 const commits = { commit: 'one.ts', message: 'Round the amounts' } as const
 const nowhere = { taskId: 'task_no_such' }
@@ -391,5 +410,41 @@ export const teams: ReadonlyArray<Scenario> = [
       team([off]),
       ...looked,
     ],
+  },
+  {
+    name: 'a review put on a task whose pull request is open reads what is up there, once, and passes it',
+    seed: 'opened',
+    compared: READ,
+    looksInOwnTime: true,
+    folders: hosted,
+    turns: {
+      lead: [[commits, reports({ descriptions: [{ text: 'Rounds each amount to a whole cent.' }] }), { say: 'It is on its way.' }]],
+      reviewer: [passes('Each amount is rounded as it says.')],
+    },
+    steps: [
+      ...onHost(true),
+      ...until('It is on its way.'),
+      ...goesOn(2),
+      ...looked,
+      team([review], { command: 'put' }),
+      team([review], { command: 'put' }),
+      ...goesOn(6),
+      ...looked,
+    ],
+  },
+  {
+    name: 'a review put on a task whose pull request is open finds something: its lead settles it, and the fix waits for Ship',
+    seed: 'opened',
+    compared: READ,
+    looksInOwnTime: true,
+    folders: hosted,
+    turns: {
+      lead: [
+        [commits, reports({ descriptions: [{ text: 'Rounds each amount to a whole cent.' }] }), { say: 'It is on its way.' }],
+        settles('two.ts', [fixed]),
+      ],
+      reviewer: [finds(half), passes('It holds.')],
+    },
+    steps: [...onHost(true), ...until('It is on its way.'), ...goesOn(2), team([review]), ...goesOn(12), ...looked],
   },
 ]
