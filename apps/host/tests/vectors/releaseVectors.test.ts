@@ -228,7 +228,9 @@ const archives: ReadonlyArray<{ readonly entries: ReadonlyArray<Entry>; readonly
     ...x,
   },
   { entries: [{ path: 'others', text: 'x', mode: 0o611 }], ...x },
-  // One its owner may read: whether another could be opened again depends on the account the tests run as.
+  // One its owner may read. One nobody may, mode 0, this host refuses but as root, as it opens each file again by the mode it came
+  // with to set its own. The Rust takes it under any account: it makes each file with the mode it ends with, 0600 or 0700, so
+  // what is installed is the same and as private.
   { entries: [{ ...a, mode: 0o400 }], ...x },
   { entries: [{ path: 'empty' }, a], files: 2, unpackedBytes: 1 },
   { entries: [a], files: 2, unpackedBytes: 1 },

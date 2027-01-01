@@ -273,6 +273,7 @@ fn unpack(archive: &Path, folder: &Path) -> io::Result<()> {
                 #[cfg(unix)]
                 {
                     use std::os::unix::fs::OpenOptionsExt as _;
+                    // The mode it ends with from the first, so one that comes unreadable by its owner is taken too.
                     options.mode(if mode & 0o111 == 0 { 0o600 } else { 0o700 });
                 }
                 let _ = mode;
