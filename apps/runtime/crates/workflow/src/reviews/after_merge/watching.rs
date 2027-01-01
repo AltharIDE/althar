@@ -76,7 +76,13 @@ impl MergeReviews {
         }
         let first_time = inner.reminded().insert(row.url.clone());
         if first_time {
-            return inner.reminds(&row, &turn.thread_id).await;
+            let reminded = inner.reminds(&row, &turn.thread_id).await;
+            // Never reminded, it would be waited on with nobody at it: owed again, it is tried from the start.
+            if reminded.is_err() {
+                inner.reminds_anew(&row.url);
+                inner.failed(&row, "not_reminded").await?;
+            }
+            return reminded;
         }
         inner.reminds_anew(&row.url);
         let (of, id) = (row.clone(), turn.turn_id.clone());

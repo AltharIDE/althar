@@ -5,14 +5,14 @@ use std::fmt::Write as _;
 
 use althar_connectors::json::Num;
 use althar_kit::errors::{ErrorCode, MergeReviewRefusedWhy};
-use althar_record::fields;
 use althar_record::json::Json;
+use althar_record::{Writing, fields};
 use althar_rt_place::code_hosts::descriptions::DESCRIPTION_SHAPE;
 use althar_rt_sessions::sessions::sending::{Message, Sender};
 use althar_rt_store::cards::touch_task;
 use althar_rt_store::{ActError, content};
 
-use super::record::{Row, rows_of, say, set_state, thread_of};
+use super::record::{Row, row_of, rows_of, say, set_state, thread_of};
 use super::{Inner, MergeReviews, Ships};
 use crate::changes::follow_up_words::{Answered, answers_of};
 
@@ -68,6 +68,19 @@ fn finding_json(finding: &Answered) -> Json {
     }
 }
 
+/// A review moved from where the person saw it; refused where it isn't there any more.
+fn moved(
+    writing: &Writing<'_>,
+    url: &str,
+    (from, to): (&'static str, &'static str),
+) -> Result<(), ActError> {
+    let now = writing.read(|connection| row_of(connection, url).map_err(ActError::from))?;
+    if now.is_none_or(|now| now.state != from) {
+        return Err(refused(MergeReviewRefusedWhy::NoneWaiting));
+    }
+    set_state(writing, url, (to, None))
+}
+
 impl MergeReviews {
     /// Fix it: the findings go to the task's lead as the person's word, and once its turn is over its fix goes out, as
     /// `ships` has it, the task's next pull request. A settled task's lead has gone, and starts again for this.
@@ -121,9 +134,10 @@ impl MergeReviews {
     pub async fn leave(&self, task_id: &str, url: Option<&str>) -> Result<(), ActError> {
         let inner = &self.0;
         let (row, _) = inner.waiting(task_id, url).await?;
-        inner.moves(&row, "found", "left").await?;
         let findings = answers_of(Some(&row.findings));
+        // With its line: closed without it, pressed again there would be none waiting.
         let saying = inner.write(move |writing| {
+            moved(writing, &row.url, ("found", "left"))?;
             let (count, words) = (count_of(&findings), row.words());
             let said = content!(Notice;
                 "source" => "runtime",
@@ -161,16 +175,8 @@ impl Inner {
     /// Moves a review from where the person saw it: answered twice at once, the second finds nothing waiting.
     async fn moves(&self, row: &Row, from: &'static str, to: &'static str) -> Result<(), ActError> {
         let url = row.url.clone();
-        self.write(move |writing| {
-            let now = writing.read(|connection| {
-                super::record::row_of(connection, &url).map_err(ActError::from)
-            })?;
-            if now.is_none_or(|now| now.state != from) {
-                return Err(refused(MergeReviewRefusedWhy::NoneWaiting));
-            }
-            set_state(writing, &url, (to, None))
-        })
-        .await
+        self.write(move |writing| moved(writing, &url, (from, to)))
+            .await
     }
 
     /// Tells the lead what to fix, as the person: the message's id.

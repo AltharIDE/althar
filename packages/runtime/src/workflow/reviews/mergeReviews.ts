@@ -879,15 +879,21 @@ export class MergeReviews extends Context.Service<
         Effect.gen(function* () {
           const row = yield* waitingOf(taskId, url)
           const findings = Option.getOrElse(decodeFindings(row.findings), (): ReadonlyArray<Found> => [])
-          yield* setState(row.url, { state: 'left' })
           const threadId = yield* taskThreadOf(taskId)
-          if (threadId !== undefined)
-            yield* addItem({ projectId: row.projectId, threadId }, 'notice', {
-              source: 'runtime',
-              severity: 'info',
-              title: `Left the ${countOf(findings.length, 'finding')} after ${wordsOf(row)} merged.`,
-              description: null,
-            })
+          // With its line: closed without it, pressed again there would be none waiting.
+          const sql = yield* SqlClient.SqlClient
+          yield* sql.withTransaction(
+            Effect.gen(function* () {
+              yield* setState(row.url, { state: 'left' })
+              if (threadId !== undefined)
+                yield* addItem({ projectId: row.projectId, threadId }, 'notice', {
+                  source: 'runtime',
+                  severity: 'info',
+                  title: `Left the ${countOf(findings.length, 'finding')} after ${wordsOf(row)} merged.`,
+                  description: null,
+                })
+            }),
+          )
           yield* touchTask(taskId)
         })
 
@@ -1018,12 +1024,21 @@ export class MergeReviews extends Context.Service<
           }
           if (!reminded.has(key)) {
             reminded.add(key)
-            return yield* sessions.send({
-              envelope: yield* envelope('thread.send', { threadId: event.threadId, remind: row.url }, undefined, instance.systemId),
-              threadId: event.threadId,
-              body: "Your review isn't done until you call Althar's report_review tool. Call it now with your verdict, a summary and your findings.",
-              quiet: true,
-            })
+            const reminding = yield* envelope('thread.send', { threadId: event.threadId, remind: row.url }, undefined, instance.systemId)
+            return yield* sessions
+              .send({
+                envelope: reminding,
+                threadId: event.threadId,
+                body: "Your review isn't done until you call Althar's report_review tool. Call it now with your verdict, a summary and your findings.",
+                quiet: true,
+              })
+              .pipe(
+                // Never reminded, it would be waited on with nobody at it: owed again, it is tried from the start.
+                Effect.tapCause(() => {
+                  reminded.delete(key)
+                  return Effect.ignore(owedAgain(row, 'not_reminded'))
+                }),
+              )
           }
           reminded.delete(key)
           yield* setState(row.url, { state: 'stopped', message: 'Its reviewer ended without saying what it found.' })

@@ -4,8 +4,12 @@ import { type Cut, cut, FACTS } from './cutElsewhere'
 import { goesOn, looked, MADE, under } from './finishing'
 import { BOOKS, opened as books, pair } from './made'
 import { atWork, folders } from './pushes'
+import { finds, half, passes } from './reviewing'
+import { merges, opened as afterMerge, press, works as merging } from './reviewsAfterMerge'
 import { coordinator, goesBy, opened, said, type Step, works } from './turns'
 
+/** What became of a review after a merge, and what its task's threads say of it. */
+const REVIEWED = ['answers ›', 'database › merge_reviews ', 'database › thread_items ', 'disk ›']
 const its = { taskId: '$task.id' }
 const reads: Step = { call: 'GetThread', with: { threadId: '$task.threadId' }, during: true }
 const board: Step = { call: 'GetBoard', with: { projectId: BOOKS } }
@@ -114,6 +118,40 @@ export const cutLater: ReadonlyArray<Scenario> = [
       },
       works,
       ...looked,
+    ],
+  },
+  {
+    name: 'what a review after a merge found, left but for its line, and left again',
+    seed: 'opened',
+    folders,
+    compared: REVIEWED,
+    looksInOwnTime: true,
+    turns: { lead: [merging], reviewer: [finds(half)] },
+    steps: [
+      ...afterMerge,
+      ...merges,
+      ...goesOn(8),
+      { beside: [{ refuses: 'INSERT', of: 'thread_items', when: "NEW.content LIKE '%Left the 1 finding%'" }], during: true },
+      press('LeaveAfterMerge', { refused: true }),
+      { beside: [{ takes: 'thread_items' }], during: true },
+      press('LeaveAfterMerge'),
+      reads,
+    ],
+  },
+  {
+    name: 'a reviewer after a merge that couldn’t be reminded to report: its review is started again, and passes',
+    seed: 'opened',
+    folders,
+    compared: REVIEWED,
+    looksInOwnTime: true,
+    turns: { lead: [merging], reviewer: [[{ say: 'I read it.' }], passes('Each amount is rounded as it says.')] },
+    steps: [
+      ...afterMerge,
+      { beside: [{ refuses: 'INSERT', of: 'user_inputs', when: "NEW.body LIKE '%report_review tool%'" }], during: true },
+      ...merges,
+      ...goesOn(40),
+      { recorded: { last: 'merge_reviews', says: { state: 'clear' } }, during: true },
+      reads,
     ],
   },
 ]
