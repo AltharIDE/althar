@@ -337,6 +337,39 @@ describe('Althar’s Copilot account', () => {
     expect(requested).toEqual(['https://github.com/login/oauth/access_token'])
   })
 
+  it('keeps a renewed sign-in though the turn that asked for it is stopped as GitHub answers', async () => {
+    const expired = { ...saved.token, expiresAt: '2020-01-01T00:00:00Z', refreshToken: 'test-refresh-token' }
+    const kept = new Map([['copilot-account-a', JSON.stringify({ ...saved, token: expired })]])
+    const stopped = new AbortController()
+    const asked: string[] = []
+    const layer = Copilot.layer({
+      fetch: async (url) => {
+        asked.push(url)
+        // The turn is stopped once GitHub has spent the old token.
+        stopped.abort()
+        return Response.json({ access_token: 'fresh-test-token', refresh_token: 'next-refresh-token', expires_in: 3600 })
+      },
+    }).pipe(Layer.provideMerge(Secrets.memory(kept)))
+    const copilot = await Effect.runPromise(Copilot.pipe(Effect.provide(layer)))
+    await expect(copilot.provider('account-a').models(stopped.signal)).rejects.toThrow()
+    await expect.poll(() => kept.get('copilot-account-a')).toContain('next-refresh-token')
+    expect(asked).toEqual(['https://github.com/login/oauth/access_token'])
+  })
+
+  it('follows no redirect with the credential', async () => {
+    const kept = new Map([['copilot-account-a', JSON.stringify(saved)]])
+    const redirects: Array<RequestInit['redirect']> = []
+    const layer = Copilot.layer({
+      fetch: async (_url, input) => {
+        redirects.push(input?.redirect)
+        return new Response(null, { status: 307, headers: { location: 'https://elsewhere.example/models' } })
+      },
+    }).pipe(Layer.provideMerge(Secrets.memory(kept)))
+    const copilot = await Effect.runPromise(Copilot.pipe(Effect.provide(layer)))
+    await expect(copilot.provider('account-a').models(new AbortController().signal)).rejects.toThrow()
+    expect(redirects).toEqual(['manual'])
+  })
+
   it('authenticates image and compaction requests to the advertised Messages API', async () => {
     const kept = new Map([['copilot-account-a', JSON.stringify(saved)]])
     const headers: Headers[] = []

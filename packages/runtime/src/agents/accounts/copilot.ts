@@ -83,7 +83,10 @@ export class Copilot extends Context.Service<
         const failed = (message: string) => new CopilotFailed({ message })
         const request = (url: string, init: RequestInit) =>
           Effect.tryPromise({
-            try: (signal) => fetcher(url, { ...init, signal: init.signal ? AbortSignal.any([init.signal, signal]) : signal }),
+            // No redirect is followed: `fetch` would take the credential along (Electron's does), and no address of Copilot's
+            // has moved for it to follow.
+            try: (signal) =>
+              fetcher(url, { ...init, redirect: 'manual', signal: init.signal ? AbortSignal.any([init.signal, signal]) : signal }),
             catch: () => failed('GitHub Copilot could not be reached. Check your connection and try again.'),
           }).pipe(
             Effect.timeout(Duration.seconds(45)),
@@ -115,16 +118,23 @@ export class Copilot extends Context.Service<
               const endsAt = saved.token.expiresAt === null ? null : Date.parse(saved.token.expiresAt)
               if (endsAt === null || endsAt > (yield* Clock.currentTimeMillis) + 60_000) return saved
               if (!saved.token.refreshToken) return yield* failed('GitHub Copilot authentication required. Sign in again.')
-              const token = yield* refreshToken({
-                product: 'github',
-                fetch: fetcher,
-                tokenUrl: `https://${saved.host}/login/oauth/access_token`,
-                clientId: saved.clientId,
-                refreshToken: saved.token.refreshToken,
-              }).pipe(Effect.mapError(() => failed('GitHub Copilot authentication required. Sign in again.')))
-              const next = { ...saved, token }
-              yield* keep(accountId, next)
-              return next
+              const refresh = saved.token.refreshToken
+              // GitHub ends the old sign-in as it gives the new one: the renewal and its keeping finish whatever becomes of the
+              // turn that asked, and the request has a time of its own.
+              return yield* Effect.uninterruptible(
+                Effect.gen(function* () {
+                  const token = yield* refreshToken({
+                    product: 'github',
+                    fetch: fetcher,
+                    tokenUrl: `https://${saved.host}/login/oauth/access_token`,
+                    clientId: saved.clientId,
+                    refreshToken: refresh,
+                  }).pipe(Effect.mapError(() => failed('GitHub Copilot authentication required. Sign in again.')))
+                  const next = { ...saved, token }
+                  yield* keep(accountId, next)
+                  return next
+                }),
+              )
             }),
           )
         const run = <A, E>(effect: Effect.Effect<A, E>, signal: AbortSignal) =>
