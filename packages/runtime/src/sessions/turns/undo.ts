@@ -28,6 +28,7 @@ const SavedPrompts = Schema.Array(
     links: Schema.optional(content.links),
     pictures: Schema.optional(content.pictures),
     files: Schema.optional(content.files),
+    comments: content.comments,
   }),
 )
 const RestorePlans = Schema.Array(

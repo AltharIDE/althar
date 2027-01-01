@@ -38,6 +38,8 @@ const TEXTS = [
   ...new Set([
     ...['failures.test.ts', 'localCause.test.ts', 'startFailure.test.ts', 'startAnswers.test.ts'].flatMap(textsOf),
     'resets Oct 24, 3pm (Europe/Budapest)',
+    'usage limit: back at 2026-13-45T10:00:00Z',
+    'usage limit: reset after 99999999999999h',
     'usage limit: resets 2:30am (America/New_York)',
     'usage limit: resets Mar 28, 2:30am (Europe/Budapest)',
     'usage limit: resets 3pm (Not/AZone)',

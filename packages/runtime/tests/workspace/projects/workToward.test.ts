@@ -150,6 +150,25 @@ describe('a project working toward a release branch', () => {
     }).pipe(Effect.provide(runtimeWith({ github })))
   })
 
+  it.live('sets nothing of a repository where one part of the change is refused', () => {
+    const root = repository()
+    branchOff(root)
+    return Effect.gen(function* () {
+      const { projectId, repositoryId } = yield* opened(root)
+      const projects = yield* Projects
+      const refused = yield* Effect.flip(
+        projects.setRepository({ projectId, repositoryId, workToward: RELEASE, setup: null, changeTarget: 'upstream_branch' }),
+      )
+      assert.strictEqual(refused._tag, 'ProjectRefused')
+      assert.isNull((yield* projects.repositories(projectId))[0]?.workToward)
+      const sql = yield* SqlClient.SqlClient
+      assert.deepStrictEqual(
+        yield* sql`SELECT type FROM record_events WHERE type IN ('project.work_toward_set', 'project.setup_cleared')`,
+        [],
+      )
+    }).pipe(Effect.provide(planning()))
+  })
+
   it.live('refuses a Work toward its repository has no branch for, and back to null goes to the default', () => {
     const root = repository()
     branchOff(root)

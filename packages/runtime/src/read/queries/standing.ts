@@ -934,7 +934,8 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
                 preset: yield* Effect.gen(function* () {
                   const shape = {
                     steps: planned,
-                    end: end ?? null,
+                    // None said is none: a task in its copy then ends where it is, as its preset does.
+                    end: end || null,
                     here: field(parameters, 'here') === true,
                     reads: field(parameters, 'reads') === true,
                     reviewAfterMerge: field(parameters, 'reviewAfterMerge') === true,

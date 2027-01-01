@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util'
+
 import {
   AccountStrategy,
   type AfterMergeRule,
@@ -189,18 +191,25 @@ export type Remembered = AlwaysRule
 /**
  * The rules with one kept: a never in place of an allow for the same words,
  * an allow only where nothing is kept for them, and a kind on its list (a
- * never takes it off the allowed).
+ * never takes it off the allowed). The same rules where it holds already.
  */
 export const withRemembered = (rules: ProjectRules, rule: Remembered): ProjectRules => {
   if ('kind' in rule) {
     const allow = rules.alwaysAllow ?? []
     const never = rules.never ?? []
+    // Kept already; or an allow of a kind never allowed, which a card can't loosen.
+    if (
+      rule.decision === 'allow'
+        ? allow.includes(rule.kind) || never.includes(rule.kind)
+        : never.includes(rule.kind) && !allow.includes(rule.kind)
+    )
+      return rules
     return rule.decision === 'allow'
-      ? { ...rules, alwaysAllow: allow.includes(rule.kind) ? allow : [...allow, rule.kind] }
+      ? { ...rules, alwaysAllow: [...allow, rule.kind] }
       : {
           ...rules,
           never: never.includes(rule.kind) ? never : [...never, rule.kind],
-          alwaysAllow: allow.filter((kind) => kind !== rule.kind),
+          ...(allow.includes(rule.kind) ? { alwaysAllow: allow.filter((kind) => kind !== rule.kind) } : {}),
         }
   }
   const same = (each: NonNullable<ProjectRules['commands']>[number]) =>
@@ -517,14 +526,17 @@ export class Policies extends Context.Service<
           provide(
             revise(projectId, actorId, (rules) => {
               const next = withRemembered(rules, rule)
-              return JSON.stringify(next) === JSON.stringify(rules) ? undefined : { ...next, source: 'person' }
+              return next === rules ? undefined : { ...next, source: 'person' }
             }),
           ),
         setAccounts: (projectId, accounts, actorId) =>
           provide(
-            revise(projectId, actorId, (rules) =>
-              JSON.stringify(accountsOf(rules)) === JSON.stringify(accounts) ? undefined : { ...rules, accounts },
-            ),
+            revise(projectId, actorId, (rules) => {
+              const now = accountsOf(rules)
+              // How it picks among them, which this doesn't say, stays as the person chose it.
+              const next = { ...(now.strategy === undefined ? {} : { strategy: now.strategy }), ...accounts }
+              return isDeepStrictEqual(now, next) ? undefined : { ...rules, accounts: next }
+            }),
           ),
       })
     }),

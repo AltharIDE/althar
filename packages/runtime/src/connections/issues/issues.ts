@@ -891,11 +891,11 @@ export class Issues extends Context.Service<
         })
 
       /** What kept an issue where it was, in a line: the tracker's own words where it gave some. */
-      const whyNot = (error: unknown) =>
+      const whyNot = (error: unknown, product: Product) =>
         error instanceof ConnectorFailed
           ? error.message.replace(/[\s.]+$/, '')
-          : error instanceof NotConnected
-            ? `Althar isn’t connected to ${error.product} any more`
+          : error instanceof NotConnected || (error instanceof NotFound && error.kind === 'connection')
+            ? `Althar isn’t connected to ${products[product].name} any more`
             : error instanceof OutwardUncertain
               ? 'its answer was lost, so it may or may not have moved'
               : 'something went wrong'
@@ -918,13 +918,14 @@ export class Issues extends Context.Service<
           const [link] = yield* sql<{
             id: string
             projectId: ProjectId
+            product: Product
             ref: string
             key: string
             snapshot: string
             connectionId: string | null
             threadId: string | null
           }>`
-            SELECT x.id, x.project_id, x.ref, x.key, x.snapshot, x.connection_id,
+            SELECT x.id, x.project_id, x.product, x.ref, x.key, x.snapshot, x.connection_id,
               (SELECT id FROM threads WHERE task_id = x.task_id AND kind = 'task') AS thread_id
             FROM external_links x WHERE x.id = ${linkId}`
           if (link === undefined || link.connectionId === null || link.threadId === null) return
@@ -981,7 +982,7 @@ export class Issues extends Context.Service<
                 type: started === null ? 'external_link.issue_start_failed' : 'external_link.issue_started',
                 payload:
                   started === null
-                    ? { key: link.key, error: whyNot(failure) }
+                    ? { key: link.key, error: whyNot(failure, link.product) }
                     : { key: link.key, moved: started.moved, status: started.status },
                 actorId: instance.systemId,
               })
@@ -992,7 +993,7 @@ export class Issues extends Context.Service<
                 severity: 'info',
                 title:
                   started === null
-                    ? `Couldn’t move ${link.key} to In Progress: ${whyNot(failure)}`
+                    ? `Couldn’t move ${link.key} to In Progress: ${whyNot(failure, link.product)}`
                     : `Moved ${link.key} to ${started.status.name}`,
                 description: null,
               })

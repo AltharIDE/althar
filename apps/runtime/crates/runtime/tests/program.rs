@@ -5,6 +5,7 @@
 
 mod support;
 
+use std::io::Read;
 use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -296,4 +297,29 @@ fn records_its_launch_and_settles_what_an_earlier_one_left() {
         .unwrap();
     // Nothing runs by its pid, nor its group: gone, and how is unknown.
     assert_eq!(process, ("unknown".into(), None));
+}
+
+/// Quit before it is ready is a quit all the same: the next launch follows no crash.
+#[test]
+fn told_to_stop_while_it_starts_it_records_that_it_ended() {
+    // Told a little later each time, until it was past settling what an earlier launch left, before which its own isn't ended;
+    // one never recorded as ended comes to be ready first.
+    for wait in (0..).step_by(5) {
+        let profile = profile();
+        let mut app = start(profile.path());
+        app.begins();
+        std::thread::sleep(Duration::from_millis(wait));
+        app.post(0, json!({ "type": "shutdown" }));
+        // Nothing more is said on its pipe where it was still starting.
+        let was_starting = app.pipe.read_exact(&mut [0; 4]).is_err();
+        assert!(was_starting, "it was never told while it started");
+        assert_eq!(app.ended().0, Some(0));
+        let launches = "SELECT count(*), count(ended_at) FROM runtime_instances";
+        let launches: (i64, i64) = support::store(profile.path())
+            .query_row(launches, [], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap();
+        if launches == (1, 1) {
+            return;
+        }
+    }
 }

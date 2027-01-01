@@ -134,6 +134,16 @@ export const signInFailureOf = (agent: string, raw: string): string =>
 /** A failure in the agent's own words: the short line, and its words for the log. */
 const failure = (agent: string, raw: string): SignInFlowEvent => ({ kind: 'failed', message: signInFailureOf(agent, raw), detail: raw })
 
+/** The message on a line of an agent's JSON-RPC: none where the line isn't one, such as words, a number or `null`. */
+const messageIn = (line: string): Readonly<Record<string, unknown>> | undefined => {
+  try {
+    const message: unknown = JSON.parse(line)
+    return typeof message === 'object' && message !== null ? (message as Readonly<Record<string, unknown>>) : undefined
+  } catch {
+    return undefined
+  }
+}
+
 const FIFTEEN_MINUTES = 15 * 60_000
 /** How long a sign-in told to stop has to read that, before it is killed. */
 const CANCEL_GRACE = 2_000
@@ -328,16 +338,12 @@ const codex = (
     }
   })
   const heard = (line: string) => {
-    let message: Record<string, unknown>
-    try {
-      message = JSON.parse(line) as Record<string, unknown>
-    } catch {
-      return
-    }
+    const message = messageIn(line)
+    if (message === undefined) return
     if (typeof message.id === 'number' && waiting.has(message.id)) {
       const then = waiting.get(message.id)
       waiting.delete(message.id)
-      const error = message.error as { message?: unknown } | undefined
+      const error = (message.error ?? undefined) as { message?: unknown } | undefined
       then?.(
         (message.result as Record<string, unknown> | undefined) ?? null,
         error === undefined ? null : typeof error.message === 'string' ? error.message : 'Codex refused.',
@@ -408,16 +414,13 @@ const acpAuthenticate = (
     say({ kind: 'browser', link: page, paste: false })
   }
   const heard = (line: string) => {
-    let message: { readonly id?: unknown; readonly error?: { readonly message?: unknown } }
-    try {
-      message = JSON.parse(line) as typeof message
-    } catch {
-      return look(line)
-    }
+    const message = messageIn(line)
+    if (message === undefined) return look(line)
     if (typeof message.id !== 'number') return
     const then = waiting.get(message.id)
     waiting.delete(message.id)
-    then?.(message.error === undefined ? null : typeof message.error.message === 'string' ? message.error.message : 'It refused.')
+    const error = (message.error ?? undefined) as { message?: unknown } | undefined
+    then?.(error === undefined ? null : typeof error.message === 'string' ? error.message : 'It refused.')
   }
   // Each stream a whole line at a time, as a pipe keeps no writes' bounds: the page is never read from half its line.
   // A last line left unended counts once the stream ends.
