@@ -1,8 +1,9 @@
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { pathToFileURL } from 'node:url'
 
 import { afterAll, assert, beforeAll, describe, it } from '@effect/vitest'
 import { Effect, type Scope } from 'effect'
@@ -42,9 +43,30 @@ const MODES = 'default,plan,yolo'
 
 type Kind = 'Rust' | 'TypeScript'
 
+/**
+ * The fake agent as Qwen Code's own program, which reads its turns from beside the folder it is in. A program and no script, as on
+ * Windows an agent is started from nothing else: made by Bun there.
+ */
+const standIn = (into: string) => {
+  const source = join(into, 'qwen.mjs')
+  const program = join(into, windows ? 'qwen.exe' : 'qwen')
+  writeFileSync(
+    source,
+    `import { dirname, join } from 'node:path'
+if (process.argv.includes('--version')) { console.log('0.99.0'); process.exit(0) }
+process.env.ALTHAR_FAKE_AGENT_SCRIPT = join(dirname(${windows ? 'process.execPath' : 'process.argv[2]'}), '..', 'turns.json')
+process.env.ALTHAR_FAKE_MODES = '${MODES}'
+await import(${JSON.stringify(windows ? FAKE_AGENT : pathToFileURL(FAKE_AGENT).href)})
+`,
+  )
+  if (windows) execFileSync('bun', ['build', '--compile', source, '--outfile', program], { stdio: 'inherit' })
+  else writeFileSync(program, `#!/bin/sh\nexec '${process.execPath}' '${source}' "$0" "$@"\n`, { mode: 0o755 })
+  return program
+}
+
 /** The packaged app on each, unpacked once for all of these. */
 const apps = (() => {
-  let at: Readonly<Record<Kind, string>> | undefined
+  let at: Readonly<Record<Kind | 'agent', string>> | undefined
   return () => {
     if (at !== undefined) return at
     const into = realpathSync(folder('apps'))
@@ -57,7 +79,7 @@ const apps = (() => {
       cwd: join(root, 'packages/runtime-conformance'),
       stdio: 'inherit',
     })
-    return (at = made)
+    return (at = { ...made, agent: standIn(into) })
   }
 })()
 
@@ -78,11 +100,7 @@ const personsHome = () => {
   const inside = (name: string) => join(at, name)
   for (const name of ['home', 'bin', 'worktrees', 'logs', 'books/ledger']) mkdirSync(inside(name), { recursive: true })
   const turns = inside('turns.json')
-  const shim = windows
-    ? `@echo off\r\nif "%~1"=="--version" (echo 0.99.0& exit /b 0)\r\nset "ALTHAR_FAKE_AGENT_SCRIPT=${turns}"\r\nset "ALTHAR_FAKE_MODES=${MODES}"\r\n"${process.execPath}" "${FAKE_AGENT}"\r\n`
-    : `#!/bin/sh\nif [ "$1" = --version ]; then echo 0.99.0; exit 0; fi\nALTHAR_FAKE_AGENT_SCRIPT='${turns}' ALTHAR_FAKE_MODES='${MODES}' exec '${process.execPath}' '${FAKE_AGENT}'\n`
-  writeFileSync(join(inside('bin'), windows ? 'qwen.cmd' : 'qwen'), shim)
-  if (!windows) chmodSync(join(inside('bin'), 'qwen'), 0o755)
+  copyFileSync(apps().agent, join(inside('bin'), windows ? 'qwen.exe' : 'qwen'))
   const gitconfig = join(inside('home'), '.gitconfig')
   writeFileSync(gitconfig, '[user]\n\tname = Test\n\temail = test@althar.test\n[init]\n\tdefaultBranch = main\n')
   const env = {
