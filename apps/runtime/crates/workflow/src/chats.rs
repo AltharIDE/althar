@@ -94,7 +94,7 @@ impl Chats {
             // On the heap: all that settling a task does is in it.
             Box::pin(async move {
                 if let Err(error) = chats.sweep(&iso_of_millis(before)).await {
-                    tracing::warn!(%error, "Could not look for chats with no project to put away");
+                    tracing::warn!(place = "ComputerChats.archive", %error, "Could not look for chats with no project to put away");
                 }
             })
         };
@@ -235,7 +235,7 @@ impl Chats {
                 self.0.course.put_away(said, &chat, before).await
             };
             if let Some(Err(error)) = contained(Box::pin(putting)).await {
-                tracing::warn!(%error, "Could not put a chat with no project away");
+                tracing::warn!(place = "ComputerChats.archive", %error, "Could not put a chat with no project away");
             }
         }
         Ok(())

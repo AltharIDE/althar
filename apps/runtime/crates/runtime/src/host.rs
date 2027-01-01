@@ -25,6 +25,7 @@ use crate::asking::{ANSWERS, Asking};
 use crate::environment::{Environment, last_opened_by};
 use crate::ground::Ground;
 use crate::host_answers::{ASKS, is_told_empty};
+use crate::kept_failures;
 use crate::runtime::{App, Runtime, StartError, UnderWay};
 use crate::sealing::Sealing;
 #[cfg(feature = "testing")]
@@ -275,6 +276,7 @@ impl Host {
         runtime.tells_usage(self.control.clone(), background, scope);
         runtime.tells_workers(self.control.clone(), background, scope);
         let (failures, control) = (runtime.failures().clone(), self.control.clone());
+        kept_failures::tells(failures.clone());
         background.run("Host.failures", scope, |looping| async move {
             while let Ok(failure) = looping.take(failures.told()).await {
                 looping
@@ -492,10 +494,10 @@ fn said_proxies(message: &Value) -> Proxies {
 fn crash(failure: &Failure) -> Value {
     let mut crash = json!({
         "how": "handled",
-        "name": failure.name,
+        "name": &*failure.name,
         "message": slice_to(&failure.message, 4_000),
         "stack": "",
-        "where": failure.place,
+        "where": &*failure.place,
     });
     if let Some(agent) = &failure.agent {
         crash["agent"] = agent.as_str().into();

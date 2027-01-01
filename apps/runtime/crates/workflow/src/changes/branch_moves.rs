@@ -375,7 +375,7 @@ impl Listening {
         let moving = match self.still_moving().await {
             Ok(moving) => moving,
             Err(error) => {
-                tracing::warn!(%error, "Could not read which worktrees were moving to another branch as Althar stopped");
+                tracing::warn!(place = "Changes.sweep", %error, "Could not read which worktrees were moving to another branch as Althar stopped");
                 return;
             }
         };
@@ -386,7 +386,7 @@ impl Listening {
             });
             let took = contained(self.locks.with_lock(&task_id, taking)).await;
             if let Some(Err(error)) = took {
-                tracing::warn!(%error, "Could not finish a worktree’s move to its next pull request’s branch");
+                tracing::warn!(place = "Changes.sweep", %error, "Could not finish a worktree’s move to its next pull request’s branch");
             }
         }
     }

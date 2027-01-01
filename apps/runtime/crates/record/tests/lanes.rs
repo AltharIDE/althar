@@ -5,12 +5,13 @@
 // A test may start a bare task: the rule is the runtime's, whose work a test waits for by name.
 #![allow(clippy::disallowed_methods)]
 
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use althar_record::rusqlite::{self, ErrorCode};
 use althar_record::{Lane, Options, Store, StoreError, Version};
 use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
 
 const PERSON: &str = "act_0123456789abcdef0123456789abcdef";
 const AT: &str = "2026-12-20T10:00:00.000Z";
@@ -249,6 +250,67 @@ async fn a_lane_holds_thirty_two_reads_and_one_past_waits() {
     for (n, read) in reads.into_iter().enumerate() {
         assert_eq!(read.await.unwrap().unwrap(), i64::try_from(n).unwrap());
     }
+    assert_eq!(store.held(Lane::Background), 0);
+}
+
+/// A read of `n`, which notes that it ran.
+fn noted(store: &Store, n: i64, ran: &Arc<Mutex<Vec<i64>>>) -> JoinHandle<Result<i64, StoreError>> {
+    let (store, ran) = (store.clone(), ran.clone());
+    tokio::spawn(async move {
+        let read = store.read(Lane::Background, move |connection| {
+            ran.lock().unwrap().push(n);
+            connection.query_row("SELECT ?1", [n], |row| row.get::<_, i64>(0))
+        });
+        read.await
+    })
+}
+
+#[tokio::test]
+async fn a_read_given_up_as_it_runs_or_waits_leaves_the_lane_to_the_rest() {
+    let (_folder, store) = file_store();
+    let (open, wait) = gate();
+    let (started, has_started) = oneshot::channel::<()>();
+    let slow = {
+        let store = store.clone();
+        tokio::spawn(async move {
+            let read = store.read(Lane::Background, move |connection| {
+                let _ = started.send(());
+                wait();
+                connection.query_row("SELECT 1", [], |row| row.get::<_, i64>(0))
+            });
+            read.await
+        })
+    };
+    let begun = tokio::time::timeout(STARTS, has_started);
+    begun.await.unwrap().unwrap();
+    // Seven are at the lane's thread behind the slow one, and the two after wait in the lane.
+    let ran = Arc::new(Mutex::new(Vec::new()));
+    let mut reads = Vec::new();
+    for n in 2..=10 {
+        reads.push(noted(&store, n, &ran));
+        let deadline = Instant::now() + STARTS;
+        while store.held(Lane::Background) < usize::try_from(n).unwrap() {
+            assert!(Instant::now() < deadline, "the lane never held {n}");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+    // Given up: the slow one while it runs, the second at the thread, and the ninth still in the lane.
+    slow.abort();
+    assert!(slow.await.unwrap_err().is_cancelled());
+    for at in [7, 0] {
+        let given_up = reads.remove(at);
+        given_up.abort();
+        assert!(given_up.await.unwrap_err().is_cancelled());
+    }
+    drop(open);
+    let mut answers = Vec::new();
+    for read in reads {
+        answers.push(read.await.unwrap().unwrap());
+    }
+    assert_eq!(answers, [3, 4, 5, 6, 7, 8, 10]);
+    // Neither given up before its turn was ever read, and the lane has its whole room again.
+    assert_eq!(*ran.lock().unwrap(), answers);
+    assert_eq!(noted(&store, 11, &ran).await.unwrap().unwrap(), 11);
     assert_eq!(store.held(Lane::Background), 0);
 }
 

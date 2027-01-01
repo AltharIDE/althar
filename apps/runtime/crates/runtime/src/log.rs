@@ -11,9 +11,13 @@ use tracing::{Event, Level, Subscriber};
 use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
 use tracing_subscriber::util::SubscriberInitExt;
 
-/// Says each line from `INFO` up on stdout, from now on. Said once a process: a second time, the first goes on.
+use crate::kept_failures::Kept;
+
+/// Says each line from `INFO` up on stdout, from now on, and has the app told what background work went on without. Said once a process: a second time, the first goes on.
 pub fn to_stdout() {
-    let _ = tracing_subscriber::registry().with(Lines).try_init();
+    let _ = (tracing_subscriber::registry().with(Lines))
+        .with(Kept)
+        .try_init();
 }
 
 /// Has each warning and error heard by `hears`, from now on, in a program that keeps its log itself: the command line.

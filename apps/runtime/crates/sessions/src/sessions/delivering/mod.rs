@@ -117,8 +117,14 @@ impl Core {
                         continue;
                     }
                     Err(why) => {
-                        let session = of.session_id.as_str();
-                        tracing::warn!(session, why, "Could not deliver a turn");
+                        let (session, agent) = (of.session_id.as_str(), of.agent.id.as_str());
+                        tracing::warn!(
+                            place = "Sessions.deliver",
+                            agent,
+                            session,
+                            error = why,
+                            "Could not deliver a turn"
+                        );
                     }
                 }
                 // What waits still does, and its wake is used up: it is looked at again after a rest, or as soon as something

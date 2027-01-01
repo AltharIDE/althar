@@ -1,6 +1,9 @@
 //! What failed that Althar didn't expect (`Failures`, packages/runtime/src/store/instance/failures.ts; ADR-047), said to the
 //! app beside its line in the log: it sends each as a crash report while the person allows it, masked there. What the person
-//! caused or can put right is theirs to see, and never comes here.
+//! caused or can put right is theirs to see, and never comes here. What a loop keeps to one part of a round comes by its line in
+//! the log, which names its `place` (crates/runtime/src/log.rs).
+
+use std::borrow::Cow;
 
 use althar_kit::background::Queue;
 
@@ -11,11 +14,11 @@ const KEPT: usize = 64;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Failure {
     /// Althar's own name for the place it failed: never anything the person wrote or named.
-    pub place: &'static str,
+    pub place: Cow<'static, str>,
     /// Whose it was, by its agent's id.
     pub agent: Option<String>,
     /// What kind of error it is.
-    pub name: &'static str,
+    pub name: Cow<'static, str>,
     /// What it says: never what an agent wrote.
     pub message: String,
 }

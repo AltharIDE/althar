@@ -16,6 +16,7 @@ pub mod ground;
 pub mod hearing;
 pub mod host;
 mod host_answers;
+pub mod kept_failures;
 pub mod leads;
 pub mod left_behind;
 pub mod log;

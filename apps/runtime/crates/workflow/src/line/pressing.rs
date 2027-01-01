@@ -581,7 +581,7 @@ impl Line {
         let left = match self.read(move |connection| cut_short(connection, at)).await {
             Ok(left) => left,
             Err(error) => {
-                tracing::warn!(%error, "Could not read the presses a stop cut short");
+                tracing::warn!(place = "MergeLine.takeUp", %error, "Could not read the presses a stop cut short");
                 return;
             }
         };

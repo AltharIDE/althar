@@ -267,14 +267,14 @@ impl Changes {
         let tasks = match tasks.await {
             Ok(tasks) => tasks,
             Err(error) => {
-                tracing::warn!(%error, "Could not look for screenshots to post");
+                tracing::warn!(place = "Screenshots.sync", %error, "Could not look for screenshots to post");
                 return;
             }
         };
         for task_id in tasks {
             let syncing = Box::pin(self.sync_task(&task_id, force));
             if let Some(Err(error)) = contained(syncing).await {
-                tracing::warn!(%error, "Could not look at a task’s screenshots");
+                tracing::warn!(place = "Screenshots.sync", %error, "Could not look at a task’s screenshots");
             }
         }
     }

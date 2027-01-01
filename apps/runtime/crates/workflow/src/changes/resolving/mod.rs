@@ -196,7 +196,7 @@ impl Listening {
             return Ok(());
         };
         if let Err(error) = self.bring_conflicts(&round).await {
-            tracing::warn!(%error, "Could not bring what conflicts to a lead’s worker");
+            tracing::warn!(place = "Changes.bringConflicts", %error, "Could not bring what conflicts to a lead’s worker");
         }
         // By what it was asked last: told and not kept so as a stop came, it is asked by the same again.
         let last = round.asked_sequence.unwrap_or_default();
@@ -310,7 +310,7 @@ impl Listening {
         });
         let taking = Box::pin(self.locks.with_lock(task_id, taking));
         if let Some(Err(error)) = contained(taking).await {
-            tracing::warn!(%error, "Could not look at a conflict a lead was resolving");
+            tracing::warn!(place = "Changes.sweep", %error, "Could not look at a conflict a lead was resolving");
         }
     }
 

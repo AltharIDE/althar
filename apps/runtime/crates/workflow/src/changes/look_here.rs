@@ -310,7 +310,7 @@ impl Inner {
             rows(connection, projects, [], |row| row.get::<_, String>(0))
         });
         let warn = |error: &dyn std::fmt::Display| {
-            tracing::warn!(%error, "Could not remind of the errands that wait");
+            tracing::warn!(place = "Errands.remind", %error, "Could not remind of the errands that wait");
         };
         let projects = projects.await.inspect_err(|error| warn(error));
         for project in projects.unwrap_or_default() {
@@ -327,7 +327,7 @@ impl Inner {
     pub(super) async fn sweep_conflicts(&self) {
         let listening = &self.listening;
         self.remind_errands().await;
-        let warn = |error: &dyn std::fmt::Display| tracing::warn!(%error, "Could not look for a conflict to resolve");
+        let warn = |error: &dyn std::fmt::Display| tracing::warn!(place = "Changes.sweep", %error, "Could not look for a conflict to resolve");
         let how = How {
             sweep: true,
             ..listening.begins()
