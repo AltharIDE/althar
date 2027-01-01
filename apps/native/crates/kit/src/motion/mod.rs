@@ -46,6 +46,7 @@ pub use ended::{end_all, once_ended};
 pub use moved::{Moved, Transform, moved};
 pub use popped::{Popped, Popping};
 
+use std::cell::Cell;
 use std::time::{Duration, Instant};
 
 use althar_tokens as tokens;
@@ -134,6 +135,26 @@ pub fn mix(from: f32, to: f32, progress: f32) -> f32 {
 /// The kit's clock, as a motion reads it: the executor's, which the gallery and the tests step.
 pub fn now(cx: &App) -> Instant {
     cx.background_executor().now()
+}
+
+thread_local! {
+    /// Until when nothing is to be drawn again for what lands meanwhile ([`undisturbed`]).
+    static UNDISTURBED: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+/// What starts at `since` moves for `length`, and much of the window is in it, as a card on its way to another lane: what a
+/// screen is told of meanwhile may take longer to draw than one of its frames, and can wait for its end
+/// ([`undisturbed_for`]).
+pub fn undisturbed(since: Instant, length: Duration) {
+    let end = since + length;
+    UNDISTURBED.set(Some(UNDISTURBED.get().map_or(end, |was| was.max(end))));
+}
+
+/// How long something that asked to be [`undisturbed`] moves yet; `None` where nothing does.
+pub fn undisturbed_for(cx: &App) -> Option<Duration> {
+    let end = UNDISTURBED.get()?;
+    let left = end.saturating_duration_since(heard(cx));
+    (!left.is_zero()).then_some(left)
 }
 
 /// When what is happening now is heard, for what goes on a while after it: the time itself, where [`now`] is, for a

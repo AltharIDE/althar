@@ -57,7 +57,7 @@ import { timestamp } from '../store/records/records'
 import { Sessions } from '../sessions/sessions'
 import { addItem, updateItem } from '../store/threads/threads'
 import { ActionNotPerformed, ToolRefused } from '../kit/errors/toolErrors'
-import { refusalWords, toolRefusalOf } from '../store/tools/toolRefusal'
+import { personsWords, refusalWords, toolRefusalOf } from '../store/tools/toolRefusal'
 import { defineTool, POOL } from '../store/tools/toolDefinition'
 import { type ToolAccess, ToolServer } from '../agents/tools/toolServer'
 
@@ -243,6 +243,8 @@ const stepOf = (entry: Pick<Entry, 'errandId' | 'stepKey'>) => `${entry.errandId
 const refused = (message: string) => new ToolRefused({ message })
 /** Anything but a refusal said in words is said in the runtime's own words for it (store/tools/toolRefusal.ts), secrets taken out. */
 const asRefused = (error: unknown) => toolRefusalOf(error)
+/** The same for a press of the person's. */
+const pressRefused = (error: unknown) => new ToolRefused({ message: personsWords(error) })
 const queueWords = (ways: MergeWays) => (ways.queue === 'merge_train' ? 'merge train' : 'merge queue')
 /** The host's own button that puts a pull request in its queue, as its pull request's page shows it. */
 const addButton = (host: CodeHost) => host.hosting.says.queueButton
@@ -278,6 +280,8 @@ export const sentBack = {
   conflict: (branch: string) => `Not merged: it conflicts with ${branch}.`,
   stuck: (branch: string) => `Not merged: it can’t be brought up to date with ${branch}.`,
   held: 'Not merged: commits wait for Ship.',
+  /** Its lead's turn left commits Althar was to send, which wait for the person's push instead. */
+  unsent: 'Not merged: commits here aren’t on it yet. Push them, then press Merge when checks pass again.',
   refused: (host: string) => `Not merged: ${host} refused it`,
 } as const
 
@@ -1187,7 +1191,17 @@ export class MergeLine extends Context.Service<
                       // request has all of it: nor while it can't. Gone up, the head read moved, and the host says so.
                       const unpushed = yield* provide(fromWorker(entry.taskId!))
                       if (unpushed !== null) return yield* new ActionNotPerformed({ message: refusalWords(unpushed) })
-                      yield* changes.publishLeft(entry.taskId!)
+                      const left = yield* changes.sendLeft(entry.taskId!, entry.target)
+                      if (left !== 'nothing') {
+                        if (entry.pressed) yield* sendBack(projectId, entry, left === 'sent' ? sentBack.pushed : sentBack.unsent)
+                        const { name } = seen.current!
+                        return yield* new ActionNotPerformed({
+                          message:
+                            left === 'sent'
+                              ? `Commits on its task’s branch weren’t on ${name} yet: Althar pushed them now, so it wasn’t merged. Read it again before merging what nobody saw.`
+                              : `Commits on its task’s branch aren’t on ${name} yet: they go up before it merges, with its lead’s push_to_pull_request.`,
+                        })
+                      }
                       if (yield* changes.waitsForShip(entry.taskId!, entry.target))
                         return yield* new ActionNotPerformed({ message: 'Commits wait for Ship: ship them before merging.' })
                       // A press is the person's word only while it stands: Don't merge may have come while this waited on the
@@ -1457,7 +1471,8 @@ export class MergeLine extends Context.Service<
             // Its lead's last work on its worker comes back first, and goes up as its turn's end would send it: what merges is all
             // of it, or the press comes back saying so.
             yield* provide(backFirst(input.taskId))
-            yield* changes.publishLeft(input.taskId)
+            const left = yield* changes.sendLeft(input.taskId, input.url)
+            if (left !== 'nothing') return yield* refused(left === 'sent' ? sentBack.pushed : sentBack.unsent)
             // Waiting already, however it was asked for: the one errand goes on, and this press follows it to its end, which
             // its card reads under this press (`whenGreen`), whoever kept it.
             const joined = (yield* provide(entriesOf(input.projectId))).find(
@@ -1542,14 +1557,14 @@ export class MergeLine extends Context.Service<
             keepPress({ ...input, url: link.url }).pipe(
               // Said to this press only while it is still the person's last word: a newer press, or Don't merge, isn't overwritten.
               Effect.catch((error: unknown) =>
-                locks.withLock(input.projectId, sayCame({ ...input, url: link.url }, 'asked', asRefused(error).message)),
+                locks.withLock(input.projectId, sayCame({ ...input, url: link.url }, 'asked', personsWords(error))),
               ),
               Effect.ensuring(Queue.offer(poke, true)),
               Effect.catchCause((cause) => Effect.logWarning('Could not keep a press’s merge', cause)),
             ),
             scope,
           )
-        }).pipe(Effect.mapError(asRefused))
+        }).pipe(Effect.mapError(pressRefused))
 
       /**
        * The errands with a merge of this pull request still to make: the next step of theirs or a later one, or a merge of its
@@ -1590,7 +1605,7 @@ export class MergeLine extends Context.Service<
           for (const errandId of yield* provide(waitingOn(link.url, input.taskId, input.errand))) yield* errands.callOff(errandId, '', true)
           yield* touchTask(input.taskId).pipe(provide)
           yield* Effect.forkIn(letGo({ ...input, url: link.url }), scope)
-        }).pipe(Effect.mapError(asRefused))
+        }).pipe(Effect.mapError(pressRefused))
 
       /** What Don't merge does with the host, behind it: lets go of the pull request, or says it may still merge there. */
       const letGo = (input: Parameters<typeof unpress>[0]) => {

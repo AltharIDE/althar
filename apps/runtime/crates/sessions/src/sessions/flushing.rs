@@ -108,6 +108,7 @@ impl SteeredSession for Steered {
                 noted: input.state == "noted",
                 compacts: input.body == COMPACT,
                 persons: super::delivering::is_persons_word(&input.author, &input.sender_kind),
+                untaken: false,
             }));
             turn.split = true;
         });
@@ -116,6 +117,14 @@ impl SteeredSession for Steered {
     fn given_back(&self, turn_id: &str, input_ids: &[String]) {
         self.with(turn_id, |turn| {
             turn.inputs.retain(|input| !input_ids.contains(&input.id));
+        });
+    }
+
+    fn untaken(&self, turn_id: &str, input_ids: &[String]) {
+        self.with(turn_id, |turn| {
+            for input in &mut turn.inputs {
+                input.untaken |= input_ids.contains(&input.id);
+            }
         });
     }
 

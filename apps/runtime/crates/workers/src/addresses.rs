@@ -12,7 +12,10 @@ const MOST: usize = 12;
 /// The addresses, `host:port`, as this computer stands now.
 pub fn home_addresses(port: u16) -> Vec<String> {
     let found = if_addrs::get_if_addrs().unwrap_or_default();
-    let found = found.into_iter().filter(|one| !one.is_loopback());
+    // One set up but not running, as Docker's with nothing in it, is reached by nobody, and Node doesn't name it.
+    let found = found
+        .into_iter()
+        .filter(|one| one.is_oper_up() && !one.is_loopback());
     // An IPv6 address good on one link alone names no way here from anywhere else.
     let found = found.map(|one| one.ip()).filter(|ip| !is_of_a_link(ip));
     ordered(&found.collect::<Vec<_>>(), &name(), port)

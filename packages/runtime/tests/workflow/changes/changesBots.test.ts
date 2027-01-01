@@ -53,6 +53,48 @@ describe('a look at a pull request cut short before its lead was told', () => {
       assert.lengthOf(yield* shown, 1)
     }).pipe(Effect.provide(runtimeWith({ github })))
   })
+
+  it.live('has its lead told that the merge queue took it out at the next, once, and its thread shows it once', () => {
+    const { working, bare } = hosted()
+    const github = makeFakeService({
+      pushUrl: () => bare,
+      headOf: tipOf(bare),
+      checksOn: (sha) => (sha === 'group-sha' ? [{ name: 'test', state: 'failed', log: 'boom' }] : [{ name: 'test', state: 'passed' }]),
+    })
+    github.addRepository(['meridian', 'api'])
+    github.mergeQueue()
+    identify(working, 'Fake', 'fake@althar.test')
+    return Effect.gen(function* () {
+      yield* connect('github', HOST)
+      const projectId = yield* ask(working, 'Add a retry. [coordinator:plan] [lead:finish] [lead:edit] [review:pass]')
+      const [ready] = yield* until(cards(projectId), (all) => all[0]?.phase === 'ready')
+      const changes = yield* Changes
+      const sql = yield* SqlClient.SqlClient
+      const threadId = ready?.threadId ?? ''
+      github.enqueueByHand(1)
+      const noticed = (words: string) =>
+        sql<{ id: string }>`SELECT id FROM thread_items WHERE thread_id = ${threadId} AND kind = 'notice' AND content LIKE ${`%${words}%`}`
+      yield* changes.refresh(ready?.taskId ?? '')
+      yield* until(sql`SELECT id FROM external_links WHERE json_extract(snapshot, '$.queued') = 1`, (rows) => rows.length === 1)
+      // What its lead is told can't be kept, as with the disk full a moment.
+      yield* sql.unsafe(
+        `CREATE TRIGGER held BEFORE INSERT ON user_inputs WHEN NEW.body LIKE '%took PR #1 out%' BEGIN SELECT RAISE(ABORT, 'held'); END`,
+      )
+      github.queueCommit(1, 'group-sha')
+      github.dequeue(1, 'checks')
+      const reads = () => github.calls.filter((call) => call === 'activity').length
+      yield* until(sql`SELECT id FROM observations WHERE kind = 'queue_left'`, (rows) => rows.length === 1)
+      const looks = reads()
+      yield* until(Effect.sync(reads), (now) => now > looks + 1)
+      yield* sql.unsafe('DROP TRIGGER held')
+      const told = sql<{ id: string }>`SELECT id FROM user_inputs WHERE body LIKE '%took PR #1 out%'`
+      yield* until(told, (rows) => rows.length > 0)
+      const after = reads()
+      yield* until(Effect.sync(reads), (now) => now > after + 1)
+      assert.lengthOf(yield* told, 1)
+      assert.lengthOf(yield* noticed('PR #1 out'), 1)
+    }).pipe(Effect.provide(runtimeWith({ github })))
+  })
 })
 
 describe('the bots a project trusts', () => {

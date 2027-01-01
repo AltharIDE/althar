@@ -455,6 +455,20 @@ async fn a_folder_that_could_not_be_made_is_said_failed_and_made_when_asked_agai
     assert!(Path::new(&made.worktree).join("README.md").exists());
 }
 
+/// A task discarded, its folder cleaned up since: the command that made it, asked again, makes it no other.
+#[tokio::test]
+async fn one_that_is_over_gets_no_folder_when_asked_for_again() {
+    let yard = Yard::new();
+    let made = yard.make(1, |_| {}).await.unwrap();
+    fs::remove_dir_all(&made.worktree).unwrap();
+    let over = "UPDATE folders SET state = 'cleaned'; UPDATE tasks SET state = 'abandoned'";
+    yard.home.beside.execute_batch(over).unwrap();
+    let again = yard.make(1, |_| {}).await.unwrap();
+    assert_eq!(again.task_id, made.task_id);
+    assert!(yard.folder(&made.task_id).starts_with(r#"[["cleaned""#));
+    assert!(!Path::new(&made.worktree).exists());
+}
+
 /// Althar stopped once git had made the worktree, before the record said so: what was made stays where it is, and the task
 /// has a folder with nothing of another's in it.
 #[tokio::test]

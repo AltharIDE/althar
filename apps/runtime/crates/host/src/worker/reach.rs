@@ -262,7 +262,10 @@ fn is_tailnet(address: &str) -> bool {
 /// This computer's addresses another could reach it at, and whether one is Tailscale's.
 pub fn own_network() -> OwnNetwork {
     let found = if_addrs::get_if_addrs().unwrap_or_default();
-    let found = found.into_iter().filter(|one| !one.is_loopback());
+    // One set up but not running, as Docker's with nothing in it, is reached by nobody, and Node doesn't name it.
+    let found = found
+        .into_iter()
+        .filter(|one| one.is_oper_up() && !one.is_loopback());
     let found: Vec<(String, IpAddr)> = found.map(|one| (one.name.clone(), one.ip())).collect();
     let of_a_link = |ip: &IpAddr| matches!(ip, IpAddr::V6(ip) if ip.is_unicast_link_local());
     let (four, six): (Vec<_>, Vec<_>) = found.iter().partition(|(_, ip)| ip.is_ipv4());

@@ -89,6 +89,10 @@ pub fn in_a_moment<V: 'static>(window: &Window, cx: &mut Context<V>) -> Task<()>
 fn whole(window: &mut Window, cx: &mut App) {
     #[cfg(feature = "test-hooks")]
     if checked() {
+        // What came as something moved is told as that ends: until then it is late, not stale.
+        if super::undisturbed::waits() {
+            return;
+        }
         if let Some(stale) = stale(window, cx) {
             eprintln!("stale in the window: {stale}");
         }

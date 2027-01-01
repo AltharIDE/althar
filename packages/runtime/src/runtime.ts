@@ -158,7 +158,6 @@ const registry = (stderr?: AgentStderr): Layer.Layer<Agents, never, Installs | C
  * can't be copied or migrated fails the build, so nothing runs on it.
  */
 export const layer = (options: RuntimeLayerOptions) => {
-  const copilotClientId = options.copilotClientId ?? options.clientIds?.github
   const clientIds =
     options.loopbackSignIn === false && options.clientIds !== undefined ? deviceSignInsOnly(options.clientIds) : options.clientIds
   const store = Layer.mergeAll(Ledger.layer, Commands.layer).pipe(
@@ -208,7 +207,8 @@ export const layer = (options: RuntimeLayerOptions) => {
     Layer.provideMerge(options.agents ?? registry(options.agentStderr)),
     Layer.provideMerge(
       Copilot.layer({
-        ...(copilotClientId ? { clientId: copilotClientId } : {}),
+        // Its own app's alone: Copilot takes no token of the GitHub App's.
+        ...(options.copilotClientId ? { clientId: options.copilotClientId } : {}),
         ...(options.copilotEnterpriseClientIds === undefined ? {} : { enterpriseClientIds: options.copilotEnterpriseClientIds }),
         ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
         appVersion: options.appVersion,
