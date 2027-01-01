@@ -433,6 +433,24 @@ The first three were built beside other work, so their minutes are rough. The la
 still, and slower than the TypeScript on a long thread. No other allocator was tried: 24 MB of what it holds is its own data, the rest the program. The app
 gives it Node's glibc tunable (`mmap_threshold`, `launch.rs`) too, which saves 3 MB at rest and costs 3 ms of a start and up to 8 ms of a long thread's work.
 
+**From the app's start to its first screen**, the packaged app on GitHub's runners, 1 January 2027: medians of ten launches by turns (least to most), in ms, on the
+start-up profile, each app opened once before, not counted. The very same app both times, the packages of run 53046899797 with the Rust alone, and a copy with the
+bundle in its place (`apps/native/scripts/package/launchTimes.ts`; by hand, `native-package.yml` with `-f 'inputs[launch]=<a run of rust packages>'`).
+
+| System | Ready, Rust | Ready, TypeScript | First screen, Rust | First screen, TypeScript |
+|---|---:|---:|---:|---:|
+| Linux, x64 | 81 (70–95) | 533 (527–595) | **293** (284–301) | 856 (826–911) |
+| Windows, x64 | 151 (118–310) | 691 (508–760) | **228** (211–377) | 920 (774–1012) |
+| macOS, Apple silicon | 412 (321–648) | 983 (777–1260) | **802** (697–1163) | 1326 (1020–1532) |
+
+Ready is the app's word that the runtime is, from the app's own start; a Mac takes some 320 ms of it before the app starts either. The launch not counted, the first
+of each copy on that machine, took 1.3 to 4.3 s on either runtime. There is one of each, the Rust's always the first, so it compares nothing. On the Mac the Rust was ready
+only after 3.0 s then, against 1.8 s: to be looked at, as it is what a person's first launch of a version is.
+
+**What the build costs there.** Fat LTO of the runtime took 21 min on Linux, 43 on Windows, and 85 and 75 on a Mac, once for each processor: with the rest, a Mac's job was 3 h 45 min,
+unsigned. `release.yml` gives it 5 hours, with notarizing to come on top. Should that be too slow, thin LTO of the same mix is the first thing to try:
+32 MB more, at 10 min against 18 where both were measured. Or each of a Mac's processors on a runner of its own.
+
 For scale: the runtime's own memory is 127 MiB in Electron's utility process, 268 MiB under plain Node 24, and 137 to 141 MiB after an hour on a Mac (`docs/research/idle-memory.md`). Expect tens of MiB in Rust, to be measured in R1. The process model is worth well under 5% of the app's total. Agents' process trees dominate once work runs: one warm coordinator was 216 MiB across three processes, and the adapter on Node is one of them. The next memory lever after this rewrite is the adapters (§3).
 
 ### 2.1 Work that outlives the app
