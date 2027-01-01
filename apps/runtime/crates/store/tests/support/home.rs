@@ -11,13 +11,15 @@ use althar_kit::clock::{Clock, SteppedClock};
 use althar_record::json::Json;
 use althar_record::rusqlite::Connection;
 use althar_record::rusqlite::types::ValueRef;
-use althar_record::{Ledger, Making, Options, Store};
+use althar_record::{Ledger, Making};
 use althar_rt_store::artifacts::Artifacts;
 use althar_rt_store::missing_mcp::{LeftOut, LeftWhy};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use regex::Regex;
 use tempfile::TempDir;
+
+use super::migrated;
 
 /// 2026-11-02T09:00:00.000Z, when every case starts.
 pub const STARTS: i64 = 1_793_610_000_000;
@@ -76,7 +78,7 @@ impl Home {
 
     fn over(root: TempDir, folder: PathBuf, now: i64, seed: u64) -> Self {
         let filename = root.path().join("profile.sqlite");
-        let store = Store::open(Options::file(&filename)).unwrap();
+        let store = migrated::open(&filename);
         let beside = Connection::open(&filename).unwrap();
         let clock = SteppedClock::at(now);
         let reads = clock.shared();
