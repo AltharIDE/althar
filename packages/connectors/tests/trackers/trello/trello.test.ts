@@ -243,6 +243,19 @@ describe('Trello', () => {
     }),
   )
 
+  it.effect('reads the day a card is due in UTC, and none from what is no day', () =>
+    Effect.gen(function* () {
+      for (const [said, due] of [
+        ['2026-10-01T23:30:00.000-02:00', '2026-10-02'],
+        ['soon', null],
+        ['+012026-01-05T12:00:00.000Z', null],
+      ] as const) {
+        const { tracker } = trello([['GET', /\/cards\/dRlAmgAi\?/, { json: card({ due: said }) }]])
+        assert.strictEqual((yield* tracker.issue('dRlAmgAi')).due, due)
+      }
+    }),
+  )
+
   it.effect('reads a card by its short link: its list is its status, its board its container', () =>
     Effect.gen(function* () {
       const { tracker, sent } = trello([['GET', /\/cards\/dRlAmgAi\?/, { json: card() }]])
