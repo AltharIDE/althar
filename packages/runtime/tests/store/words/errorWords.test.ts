@@ -51,11 +51,10 @@ describe('the words for what went wrong', () => {
     assert.strictEqual(summarize(Cause.die('The store went away!')), 'The store went away!')
   })
 
-  it('says an error that has words in them alone, without its name before them', () => {
-    assert.strictEqual(
-      summarize(Cause.fail(new NotConnected({ product: 'github', what: 'github.com/acme/app' }))),
-      "Althar isn't connected to GitHub. Connect it, then try again.",
-    )
+  it('says a service Althar isn’t connected to as a client does, without the name its log gives the error', () => {
+    const lost = new NotConnected({ product: 'github', what: 'the pull request' })
+    assert.strictEqual(summarize(Cause.fail(lost)), "Althar isn't connected to GitHub. Connect it, then try again.")
+    assert.strictEqual(said(lost), summarize(Cause.fail(lost)))
   })
 
   it('asks which repositories a task changes, where the project lists none', () => {
