@@ -57,14 +57,14 @@ struct Held {
     held_for: For,
 }
 
-/// The steps held so, of runs that go on. A review's waits until reviews are led here.
+/// The steps held so, of runs that go on.
 fn held(connection: &Connection) -> Result<Vec<Held>, ReadError> {
     let held = "SELECT r.task_id, r.project_id, a.id, n.node_key, n.iteration, a.output, a.hold_reason
         FROM runs r JOIN workflow_executions e ON e.run_id = r.id JOIN nodes n ON n.execution_id = e.id
         JOIN node_attempts a ON a.node_id = n.id
         JOIN tasks k ON k.id = r.task_id JOIN projects p ON p.id = r.project_id
         WHERE r.state = 'running' AND a.state = 'held' AND a.hold_reason IN ('usage_limit', 'agent_unavailable')
-          AND n.node_key = 'implement' AND k.state IN ('draft', 'open') AND p.archived_at IS NULL";
+          AND k.state IN ('draft', 'open') AND p.archived_at IS NULL";
     type Row = (String, String, String, String, i64, Option<String>, String);
     let kept: Vec<Row> = rows(connection, held, [], |row| {
         Ok((
