@@ -1,0 +1,134 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Bal=C3=A1zs?= <balazs@otakomaiya.com>
+Date: Fri, 1 Jan 2027 10:29:08 +0000
+Subject: [PATCH] What is scrolled past what was drawn of it has the rest moved
+ as it is
+
+---
+ gpui/src/kept.rs | 77 ++++++++++++++++++++++++++++++++++++++++++++----
+ 1 file changed, 72 insertions(+), 5 deletions(-)
+
+diff --git a/gpui/src/kept.rs b/gpui/src/kept.rs
+index 48a493f..9536b02 100644
+--- a/gpui/src/kept.rs
++++ b/gpui/src/kept.rs
+@@ -2120,8 +2120,9 @@ impl Window {
+         // As the window is sized, what stands in the middle of it, or at its other end, goes along with that: no pointer is at
+         // anything in it meanwhile.
+         let sized = self.keeping.drawn_in != self.viewport_size;
+-        if !(facts.travels.get() || sized)
+-            || self.cut.is_some() && !sized
++        // So does what a box holds that is scrolled past what was drawn of it ahead, and is drawn there.
++        let along = sized || self.cut.is_some();
++        if !(facts.travels.get() || along)
+             || self.keeping.pressing
+             || self.captured_hitbox().is_some()
+             || self.is_read_whole()
+@@ -2131,7 +2132,7 @@ impl Window {
+         let last = facts.last.borrow();
+         let was = last.place.as_ref()?;
+         // In a box drawn past what shows of it, all in reach of a scroll was.
+-        let ahead = (was.cut.filter(|_| sized)).map(|_| was.content_mask.bounds);
++        let ahead = (was.cut.filter(|_| along)).map(|_| was.content_mask.bounds);
+         let drawn_in = last.drawn_in.or(ahead)?;
+         let by = place.bounds.origin - was.bounds.origin;
+         // Neither its size nor how it is drawn changed. How it came there, by its own layout or by what scrolls it, is no
+@@ -2153,13 +2154,22 @@ impl Window {
+                 clip.corners_in(around).iter().all(Option::is_none)
+             })
+         };
+-        if sized && clear(was) && clear(place) {
++        if along && clear(was) && clear(place) {
+             there.rounded_mask = place.rounded_mask;
+             there.cut = was.cut.and(place.cut);
+         }
+         if last.restless > 0 || there != *place {
+             return None;
+         }
++        // In a box drawn past what shows of it, all of it was drawn and is to be: one at the end of that is drawn as it is cut there.
++        if place.cut.is_some() {
++            let went = ContentMask {
++                bounds: was.content_mask.bounds + by,
++            };
++            if !cut_the_same(&went, &place.content_mask, place.bounds) {
++                return None;
++            }
++        }
+         // By whole pixels of the device, or it would be drawn between them.
+         let scale = self.scale_factor() * place.paint_scale.scale;
+         let whole = |by: Pixels| {
+@@ -2174,9 +2184,10 @@ impl Window {
+         if !shown.is_empty() && drawn_in.intersect(&shown) != shown {
+             return None;
+         }
++        // Nothing in it stands where it was drawn, nor was laid out otherwise since, out of sight ([`Self::hides_at`]).
+         let mut stands = false;
+         facts.each(&|_| false, &mut |part| {
+-            stands |= part.stands.get();
++            stands |= part.stands.get() || part.hidden.get();
+         });
+         let record = self.rendered_frame.records.get(facts.record)?;
+         let paint = record.paint.as_ref()?;
+@@ -5590,6 +5601,62 @@ mod tests {
+         assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
+     }
+ 
++    /// And of what it holds, what was drawn and is to be again is moved there as it is, in the one frame.
++    #[gpui::test]
++    fn what_a_box_scrolled_past_holds_yet_is_moved_as_it_is(cx: &mut TestAppContext) {
++        struct Long(Rc<Cell<usize>>);
++        impl Render for Long {
++            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++                let drawn = self.0.clone();
++                kept("list", (), move |_, _: &mut App| {
++                    let rows = (0..400usize).map(|at| {
++                        let drawn = drawn.clone();
++                        kept(("row", at), (), move |_, _: &mut App| {
++                            let drawn = drawn.clone();
++                            let row = div().id("inside").flex_none().h(px(20.)).w_full();
++                            (row.bg(rgb(0x00ff00)).child("row"))
++                                .on_click(|_, _, _| {})
++                                .child(says_drawn(move || drawn.set(drawn.get() + 1)))
++                        })
++                    });
++                    let list = div().id("scrolls").w(px(200.)).h(px(300.));
++                    (list.overflow_y_scroll().slides().flex().flex_col()).children(rows)
++                })
++            }
++        }
++        let drawn = Rc::<Cell<usize>>::default();
++        let into = drawn.clone();
++        let (_, cx) = cx.add_window_view(|_, _| Long(into));
++        cx.simulate_resize(size(px(300.), px(400.)));
++        for _ in 0..3 {
++            cx.executor().advance_clock(READY);
++            cx.run_until_parked();
++        }
++        let turn = |by: f32, cx: &mut VisualTestContext| {
++            drawn.set(0);
++            cx.simulate_event(crate::ScrollEvent {
++                position: point(px(100.), px(150.)),
++                delta: crate::ScrollDelta::Pixels(point(px(0.), px(by))),
++                ..Default::default()
++            });
++            drawn.get()
++        };
++        let mut past = 0;
++        for step in 0..30 {
++            let rows = turn(-170., cx);
++            // Of some 215 rows drawn then, those 2,000 px on are new: the 15 that showed before aren't.
++            if rows > 20 {
++                past += 1;
++                assert!(rows < 120, "step {step}: {rows} rows");
++            }
++        }
++        assert_eq!(past, 2, "5,100 px, 2,000 at a time");
++        assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
++        cx.executor().advance_clock(RESTS * 2);
++        cx.run_until_parked();
++        assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
++    }
++
+     #[gpui::test]
+     fn a_click_lands_on_what_is_shown_however_the_row_came_there(cx: &mut TestAppContext) {
+         let (rows, cx) = travels(cx, 1.);
