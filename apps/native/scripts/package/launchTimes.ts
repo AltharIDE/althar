@@ -171,9 +171,46 @@ const seeded = await startupProfile(join(home, 'seeded'))
 // Closing it quits it, and work is nobody's here to be asked about.
 writeFileSync(join(seeded, 'desktop.json'), JSON.stringify({ keepWorkingOnClose: false, openAtLogin: false }))
 const profileOf = (name: string) => join(home, `profile-${name}`)
-for (const name of NAMES) {
+
+/**
+ * On a Mac, what the runtime does as it starts for the first time on this computer: where its threads stand, sampled, and the
+ * programs it starts, each by when it was first and last seen. In `ALTHAR_LOOKED`, a folder.
+ */
+const looked = async (into: string, ready: () => boolean) => {
+  const began = Date.now()
+  const seen = new Map<string, readonly [number, number]>()
+  let sampling = false
+  while (!ready() && Date.now() - began < 20_000) {
+    const all = spawnSync('ps', ['-axo', 'pid=,ppid=,command='], { encoding: 'utf8' }).stdout.split('\n')
+    const rows = all.flatMap((line) => {
+      const [, pid, parent, command] = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line) ?? []
+      return pid === undefined ? [] : [{ pid, parent, command: command ?? '' }]
+    })
+    const runtime = rows.find(({ command }) => command.startsWith(home) && /runtime\/(?:althar-runtime|runtime\.js)/.test(command))
+    if (runtime !== undefined) {
+      if (!sampling) spawn('sample', [runtime.pid, '6', '5', '-mayDie', '-file', join(into, 'sample.txt')], { stdio: 'ignore' })
+      sampling = true
+      for (const { pid, parent, command } of rows)
+        if (parent === runtime.pid) {
+          const key = `${pid} ${command.slice(0, 160)}`
+          seen.set(key, [seen.get(key)?.[0] ?? Date.now() - began, Date.now() - began])
+        }
+    }
+    await sleep(25)
+  }
+  await sleep(8_000)
+  writeFileSync(join(into, 'started.txt'), [...seen].map(([key, [from, to]]) => `${from}–${to} ms  ${key}`).join('\n'))
+}
+// Whichever is opened first pays for what the computer does once: `ALTHAR_FIRST` says which.
+const asked = process.env.ALTHAR_FIRST ?? ''
+for (const name of NAMES.toSorted((a, b) => Number(b === asked) - Number(a === asked))) {
   cpSync(seeded, profileOf(name), { recursive: true })
+  const into = process.env.ALTHAR_LOOKED ?? ''
+  const own = join(profileOf(name), 'logs', 'runtime.log')
+  const looks = mac && into !== '' && name === asked ? looked(into, () => read(own).includes('Runtime ready')) : undefined
   const first = await launch(at(name), profileOf(name), SETTLES)
+  await looks
+  if (looks !== undefined) cpSync(own, join(into, 'runtime.log'))
   process.stdout.write(`${name}, not counted: ${JSON.stringify(first)}\n`)
 }
 
