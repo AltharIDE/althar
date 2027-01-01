@@ -66,3 +66,26 @@ export const scansOf = (text: string, plan: ReadonlyArray<PlanStep>, times: numb
     return costly ? [`${tables.join(' or ')}: ${step.detail}`] : []
   })
 }
+
+/** The tables that grow with every agent's turn: what the window asks for as it opens Home never reads one whole. */
+const GROWING = new Set([
+  'thread_items',
+  'change_log',
+  'change_log_of',
+  'change_log_history',
+  'change_log_causes',
+  'record_events',
+  'observations',
+  'finder_rows',
+  'turn_deliveries',
+  'tool_call_stops',
+])
+
+/** Each step of a statement's plan that reads the whole of a table that grows with every agent's turn. */
+export const growingScansOf = (text: string, plan: ReadonlyArray<Pick<PlanStep, 'detail'>>): ReadonlyArray<string> =>
+  plan.flatMap(({ detail }) => {
+    const table = /^SCAN (\w+)/.exec(detail)?.[1]
+    if (table === undefined) return []
+    const named = new RegExp(`\\b(?:FROM|JOIN)\\s+(\\w+)\\s+(?:AS\\s+)?${table}\\b`, 'i').exec(text)?.[1] ?? table
+    return GROWING.has(named) ? [`${detail} (${named})`] : []
+  })

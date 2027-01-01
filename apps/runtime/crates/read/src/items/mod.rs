@@ -434,7 +434,12 @@ fn notice(kept: &Value) -> Option<Value> {
     let step = step.filter(|step| decoded::<NoticeItemContentStep>(Some(step)).is_some());
     put(&mut content, "step", step.cloned());
     let offer = offer.filter(|offer| decoded::<NoticeItemContentOffer>(Some(offer)).is_some());
-    put(&mut content, "offer", offer.cloned());
+    let mut offer = offer.cloned();
+    // What didn't come in from other tools is kept with the notice's title, which the notice alone says.
+    if let Some(Value::Object(offer)) = &mut offer {
+        offer.remove("title");
+    }
+    put(&mut content, "offer", offer);
     Some(Value::Object(content))
 }
 

@@ -375,7 +375,7 @@ impl SignIns {
     ) -> Option<Vec<ProviderStands>> {
         let agent = self.0.base.agents.find(&of.agent_id)?;
         let spec = agent.sign_in.providers.as_ref()?;
-        let turns = self.turns(&of.id).await;
+        let turns = self.turns(of).await;
         let latest = latest_refusals(&turns, |model| spec.of(model));
         let listed = &check.providers;
         let refused = |id: &str| {
@@ -414,18 +414,19 @@ impl SignIns {
         Some(all)
     }
 
-    /// The latest turns of an account's that said whether a provider's sign-in works; none where they can't be read.
-    async fn turns(&self, account_id: &str) -> Vec<Turn> {
-        let id = account_id.to_owned();
+    /// The latest turns of an account's that said whether a provider's sign-in works; none where they can't be read. From the
+    /// account's sessions to their turns (`CROSS JOIN` keeps that order), never every turn there is.
+    async fn turns(&self, of: &Account) -> Vec<Turn> {
+        let of = [of.agent_id.clone(), of.id.clone()];
         let read = self.0.base.reads.run(Lane::Interactive, move |connection| {
             rows(
                 connection,
-                "SELECT t.model, t.ended_at, t.error_class FROM turn_deliveries t
-            JOIN provider_sessions s ON s.id = t.provider_session_id
-            WHERE s.account_id = ?1 AND t.model IS NOT NULL AND t.ended_at IS NOT NULL
+                "SELECT t.model, t.ended_at, t.error_class FROM provider_sessions s
+            CROSS JOIN turn_deliveries t ON t.provider_session_id = s.id
+            WHERE s.agent_id = ?1 AND s.account_id = ?2 AND t.model IS NOT NULL AND t.ended_at IS NOT NULL
               AND (t.error_class = 'auth_required' OR (t.error_class IS NULL AND t.state = 'completed'))
             ORDER BY t.ended_at DESC LIMIT 300",
-                [id],
+                of,
                 |row| {
                     Ok(Turn {
                         model: row.get(0)?,

@@ -3532,6 +3532,338 @@
         "packages/runtime-conformance/scenarios/rounds.ts",
         "packages/runtime-conformance/scenarios/coordinatorsMoves.ts"
       ]
+    },
+    "packages/runtime/tests/api/answeredFrom.test.ts": {
+      "scenarios": ["packages/runtime-conformance/scenarios/approvals.ts", "packages/runtime-conformance/scenarios/turns.ts"]
+    },
+    "packages/runtime/tests/api/api.test.ts": {
+      "rust": [
+        "apps/runtime/crates/place/tests/agents/copilot.rs",
+        "apps/runtime/crates/git/tests/git/forks.rs",
+        "apps/runtime/crates/sessions/tests/live/goals.rs",
+        "apps/runtime/crates/skills/tests/store.rs",
+        "apps/runtime/compare/reads.test.ts",
+        "apps/runtime/compare/code.test.ts"
+      ],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/accounts.ts",
+        "packages/runtime-conformance/scenarios/answers.ts",
+        "packages/runtime-conformance/scenarios/commands.ts",
+        "packages/runtime-conformance/scenarios/connections.ts",
+        "packages/runtime-conformance/scenarios/editors.ts",
+        "packages/runtime-conformance/scenarios/folders.ts",
+        "packages/runtime-conformance/scenarios/handedBack.ts",
+        "packages/runtime-conformance/scenarios/hosting.ts",
+        "packages/runtime-conformance/scenarios/issues.ts",
+        "packages/runtime-conformance/scenarios/keeps.ts",
+        "packages/runtime-conformance/scenarios/leads.ts",
+        "packages/runtime-conformance/scenarios/made.ts",
+        "packages/runtime-conformance/scenarios/marks.ts",
+        "packages/runtime-conformance/scenarios/models.ts",
+        "packages/runtime-conformance/scenarios/onTheHost.ts",
+        "packages/runtime-conformance/scenarios/openings.ts",
+        "packages/runtime-conformance/scenarios/plans.ts",
+        "packages/runtime-conformance/scenarios/projects.ts",
+        "packages/runtime-conformance/scenarios/resolving.ts",
+        "packages/runtime-conformance/scenarios/resuming.ts",
+        "packages/runtime-conformance/scenarios/rules.ts",
+        "packages/runtime-conformance/scenarios/settings.ts",
+        "packages/runtime-conformance/scenarios/team.ts",
+        "packages/runtime-conformance/scenarios/terminals.ts",
+        "packages/runtime-conformance/scenarios/tools.ts",
+        "packages/runtime-conformance/scenarios/turns.ts",
+        "packages/runtime-conformance/scenarios/windows.ts"
+      ],
+      "owed": "A version check or a sign-in's that fails once and is found again, one shared by windows that ask at once, and a terminal a paired window opens have no case of their own; that a goal goes on with another agent after its lead is switched is held by the goals' own cases alone."
+    },
+    "packages/runtime/tests/api/apiCalls.test.ts": {
+      "rust": ["apps/runtime/crates/api/tests/commands.rs", "apps/runtime/compare/reads.test.ts"],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/keeps.ts",
+        "packages/runtime-conformance/scenarios/leads.ts",
+        "packages/runtime-conformance/scenarios/missing.ts",
+        "packages/runtime-conformance/scenarios/openings.ts",
+        "packages/runtime-conformance/scenarios/questions.ts",
+        "packages/runtime-conformance/scenarios/rules.ts",
+        "packages/runtime-conformance/scenarios/runs.ts",
+        "packages/runtime-conformance/scenarios/turns.ts",
+        "packages/runtime-conformance/scenarios/windows.ts"
+      ]
+    },
+    "packages/runtime/tests/api/apiLanes.test.ts": {
+      "rust": [
+        "apps/runtime/crates/api/src/live_lane.rs",
+        "apps/runtime/crates/protocol/tests/server.rs",
+        "apps/runtime/compare/threads.test.ts"
+      ],
+      "scenarios": ["packages/runtime-conformance/scenarios/turns.ts", "packages/runtime-conformance/scenarios/windows.ts"]
+    },
+    "packages/runtime/tests/api/apiMore.test.ts": {
+      "rust": [
+        "apps/runtime/crates/workers/src/placement.rs",
+        "apps/runtime/crates/workflow/tests/busy/on_workers.rs",
+        "apps/runtime/crates/workers/tests/execution.rs",
+        "apps/runtime/crates/workers/src/runs/tests/workers.rs",
+        "apps/runtime/crates/runtime/tests/plans.rs"
+      ],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/answers.ts",
+        "packages/runtime-conformance/scenarios/projects.ts",
+        "packages/runtime-conformance/scenarios/recovering.ts",
+        "packages/runtime-conformance/scenarios/workerCrews.ts",
+        "packages/runtime-conformance/scenarios/workerMoves.ts",
+        "packages/runtime-conformance/scenarios/workerRuns.ts",
+        "packages/runtime-conformance/scenarios/workers.ts",
+        "packages/runtime-conformance/scenarios/windows.ts"
+      ],
+      "owed": "A start that waits for a worker through several of its own reconnects, and two leads that find one worker free at once, have no case of their own."
+    },
+    "packages/runtime/tests/api/apiProjectsFollowEdges.test.ts": {
+      "rust": ["apps/runtime/crates/git/tests/git/forks.rs", "apps/runtime/compare/found.test.ts"],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/drafts.ts",
+        "packages/runtime-conformance/scenarios/editors.ts",
+        "packages/runtime-conformance/scenarios/elsewhere.ts",
+        "packages/runtime-conformance/scenarios/missing.ts",
+        "packages/runtime-conformance/scenarios/openings.ts",
+        "packages/runtime-conformance/scenarios/pullRequests.ts",
+        "packages/runtime-conformance/scenarios/towards.ts",
+        "packages/runtime-conformance/scenarios/workers.ts"
+      ]
+    },
+    "packages/runtime/tests/api/approvedAnswers.test.ts": {
+      "scenarios": ["packages/runtime-conformance/scenarios/approvals.ts"]
+    },
+    "packages/runtime/tests/api/clientStore.test.ts": {
+      "rust": ["apps/runtime/compare/reads.test.ts", "apps/runtime/compare/threads.test.ts"],
+      "scenarios": ["packages/runtime-conformance/scenarios/reads.ts"],
+      "none": "It holds the TypeScript client's own store of what the feed sends; what the Rust sends it is compared object by object in every scenario's feed."
+    },
+    "packages/runtime/tests/api/clients/apiCommands.test.ts": {
+      "rust": ["apps/runtime/crates/api/tests/commands.rs"],
+      "vectors": ["apps/runtime/crates/api/tests/vectors/requestDigests.json"]
+    },
+    "packages/runtime/tests/api/clients/apiSocket.test.ts": {
+      "rust": [
+        "apps/runtime/crates/reach/tests/local.rs",
+        "apps/runtime/crates/api/src/workspace.rs",
+        "apps/runtime/crates/protocol/tests/server.rs",
+        "apps/runtime/crates/protocol/tests/vectors.rs"
+      ],
+      "vectors": ["apps/runtime/crates/protocol/tests/vectors/callAuthority.json"],
+      "scenarios": ["packages/runtime-conformance/scenarios/commandLine.ts", "packages/runtime-conformance/scenarios/devices.ts"]
+    },
+    "packages/runtime/tests/api/clients/approvals.test.ts": {
+      "rust": [
+        "apps/runtime/crates/reach/tests/approvals.rs",
+        "apps/runtime/crates/reach/src/approvals/challenges.rs",
+        "apps/runtime/crates/reach/src/approvals/attestation/tests.rs"
+      ],
+      "scenarios": ["packages/runtime-conformance/scenarios/approvals.ts"]
+    },
+    "packages/runtime/tests/api/clients/attestation.test.ts": {
+      "rust": [
+        "apps/runtime/crates/reach/src/approvals/attestation/tests.rs",
+        "apps/runtime/crates/reach/src/approvals/attestation/revocations.rs"
+      ],
+      "vectors": ["apps/runtime/crates/reach/tests/vectors/attestation.json"]
+    },
+    "packages/runtime/tests/api/clients/attestationVectors.test.ts": {
+      "none": "It writes the vectors the Rust's verifier is held to (attestation.test.ts)."
+    },
+    "packages/runtime/tests/api/clients/callAuthority.test.ts": {
+      "rust": ["apps/runtime/crates/protocol/tests/vectors.rs", "apps/runtime/crates/protocol/tests/server.rs"],
+      "vectors": ["apps/runtime/crates/protocol/tests/vectors/callAuthority.json"]
+    },
+    "packages/runtime/tests/api/clients/clientIdentities.test.ts": {
+      "rust": [
+        "apps/runtime/crates/reach/tests/devices.rs",
+        "apps/runtime/crates/reach/tests/owner.rs",
+        "apps/runtime/crates/reach/src/encoded.rs"
+      ],
+      "scenarios": ["packages/runtime-conformance/scenarios/devices.ts"]
+    },
+    "packages/runtime/tests/api/clients/devicePairings.test.ts": {
+      "rust": ["apps/runtime/crates/reach/tests/devices.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/devices.ts"],
+      "owed": "That its workers are told its relay names as its door gives them, again as they change, and none once it closes, has no case of its own."
+    },
+    "packages/runtime/tests/api/clients/machineFacts.test.ts": {
+      "rust": ["apps/runtime/crates/kit/src/machine/system.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/handedBack.ts"]
+    },
+    "packages/runtime/tests/api/clients/networkApi.test.ts": {
+      "rust": [
+        "apps/runtime/crates/reach/tests/network.rs",
+        "apps/runtime/crates/reach/tests/devices.rs",
+        "apps/runtime/crates/reach/src/certificates.rs",
+        "apps/runtime/crates/reach/src/phones.rs"
+      ],
+      "scenarios": ["packages/runtime-conformance/scenarios/approvals.ts", "packages/runtime-conformance/scenarios/devices.ts"],
+      "owed": "A terminal opened by a paired window over its own connection has no case."
+    },
+    "packages/runtime/tests/api/clients/relayReach.test.ts": {
+      "rust": ["apps/runtime/crates/reach/tests/here.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/devices.ts"]
+    },
+    "packages/runtime/tests/api/clients/relayedDoor.test.ts": {
+      "rust": [
+        "apps/runtime/crates/reach/src/relay/door.rs",
+        "apps/runtime/crates/reach/src/door/limits.rs",
+        "apps/runtime/crates/reach/src/relay/link.rs",
+        "apps/runtime/crates/reach/tests/relay.rs"
+      ],
+      "owed": "A worker's stream handed to its listener as it came, held to a phone's limits until its TLS is through, has no case of the door's own."
+    },
+    "packages/runtime/tests/api/clients/rpcFrames.test.ts": {
+      "none": "It writes the frames Effect's server says, which the Rust's protocol is held to (crates/protocol/tests/frames.rs)."
+    },
+    "packages/runtime/tests/api/clients/socketPort.test.ts": {
+      "rust": [
+        "apps/runtime/crates/protocol/tests/frames.rs",
+        "apps/runtime/crates/protocol/tests/pipe.rs",
+        "apps/runtime/crates/reach/tests/local.rs"
+      ]
+    },
+    "packages/runtime/tests/api/clients/windowActions.test.ts": {
+      "none": "It holds a list of the window's buttons to the tools' definitions, which both runtimes serve from one file (packages/runtime/tools.json)."
+    },
+    "packages/runtime/tests/api/collections.test.ts": {
+      "rust": ["apps/runtime/compare/reads.test.ts", "apps/runtime/compare/threads.test.ts"],
+      "scenarios": ["packages/runtime-conformance/scenarios/missing.ts", "packages/runtime-conformance/scenarios/reads.ts"]
+    },
+    "packages/runtime/tests/api/conformance.test.ts": {
+      "none": "It plays the contract's own cases against the TypeScript in process; the harness plays them against both as processes (packages/runtime-conformance/tests)."
+    },
+    "packages/runtime/tests/api/homeScans.test.ts": {
+      "rust": ["apps/runtime/compare/threadPlans.test.ts"]
+    },
+    "packages/runtime/tests/api/objectsOnTheFeed.test.ts": {
+      "rust": ["apps/runtime/crates/read/tests/kept_cards.rs", "apps/runtime/crates/api/src/workspace.rs"],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/turns.ts",
+        "packages/runtime-conformance/scenarios/steps.ts",
+        "packages/runtime-conformance/scenarios/marks.ts",
+        "packages/runtime-conformance/scenarios/commands.ts"
+      ]
+    },
+    "packages/runtime/tests/api/readPicture.test.ts": {
+      "scenarios": ["packages/runtime-conformance/scenarios/handedBack.ts"]
+    },
+    "packages/runtime/tests/api/windowBoundaryReads.test.ts": {
+      "rust": ["apps/runtime/compare/reads.test.ts", "apps/runtime/compare/code.test.ts"],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/connections.ts",
+        "packages/runtime-conformance/scenarios/drafts.ts",
+        "packages/runtime-conformance/scenarios/editors.ts",
+        "packages/runtime-conformance/scenarios/elsewhere.ts",
+        "packages/runtime-conformance/scenarios/mergeLine.ts",
+        "packages/runtime-conformance/scenarios/missing.ts",
+        "packages/runtime-conformance/scenarios/stacks.ts",
+        "packages/runtime-conformance/scenarios/workerRuns.ts",
+        "packages/runtime-conformance/scenarios/workers.ts",
+        "packages/runtime-conformance/scenarios/windows.ts"
+      ]
+    },
+    "packages/runtime/tests/api/windowGone.test.ts": {
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/missing.ts",
+        "packages/runtime-conformance/scenarios/questions.ts",
+        "packages/runtime-conformance/scenarios/turns.ts"
+      ]
+    },
+    "packages/runtime/tests/api/workerWorkspace/canvasMirror.test.ts": {
+      "rust": ["apps/runtime/crates/workers/src/folder/canvases.rs", "apps/runtime/crates/workers/tests/execution.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/workerCanvases.ts"],
+      "owed": "A folder past the worker's list limit, and a destination that is a directory, have no case of their own."
+    },
+    "packages/runtime/tests/api/workerWorkspace/ledgerStates.test.ts": {
+      "rust": ["apps/runtime/crates/workers/src/ledger/states.rs"]
+    },
+    "packages/runtime/tests/api/workerWorkspace/workerAuthority.test.ts": {
+      "rust": ["apps/runtime/crates/workers/tests/joining.rs"]
+    },
+    "packages/runtime/tests/api/workerWorkspace/workerFolder.test.ts": {
+      "rust": [
+        "apps/runtime/crates/workers/tests/folder.rs",
+        "apps/runtime/crates/workers/src/runs/checkout.rs",
+        "apps/runtime/crates/workers/src/runs/files.rs"
+      ],
+      "scenarios": ["packages/runtime-conformance/scenarios/workerRuns.ts"],
+      "owed": "A merge of a large main brought home whole, or kept aside where the checkout moved, and a rename of a name's case alone, have no case of their own."
+    },
+    "packages/runtime/tests/api/workerWorkspace/workerStore.test.ts": {
+      "rust": [
+        "apps/runtime/crates/workers/tests/ledger.rs",
+        "apps/runtime/crates/workers/src/ledger/states.rs",
+        "apps/runtime/compare/workerLedger.test.ts"
+      ]
+    },
+    "packages/runtime/tests/api/workerWorkspace/workerWorkspaceAdd.test.ts": {
+      "rust": ["apps/runtime/crates/workers/tests/network.rs", "apps/runtime/crates/workers/tests/joining.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/workers.ts"]
+    },
+    "packages/runtime/tests/api/workerWorkspace/workerWorkspaceBusy.test.ts": {
+      "rust": ["apps/runtime/crates/workers/tests/ledger.rs", "apps/runtime/crates/workers/tests/listener.rs"],
+      "owed": "A frame answered once a ledger an operator holds is free, on a run's stream and a project command's, has no case of its own."
+    },
+    "packages/runtime/tests/api/workerWorkspace/workerWorkspaceCodes.test.ts": {
+      "rust": ["apps/runtime/crates/workers/tests/joining.rs", "apps/runtime/crates/workers/tests/network.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/workers.ts"]
+    },
+    "packages/runtime/tests/api/workerWorkspace/workerWorkspaceExecution.test.ts": {
+      "rust": [
+        "apps/runtime/crates/workers/tests/execution.rs",
+        "apps/runtime/crates/workers/tests/runs.rs",
+        "apps/runtime/crates/workers/src/runs/checkout.rs"
+      ],
+      "scenarios": ["packages/runtime-conformance/scenarios/workerRuns.ts", "packages/runtime-conformance/scenarios/workers.ts"]
+    },
+    "packages/runtime/tests/api/workerWorkspace/workerWorkspaceHistory.test.ts": {
+      "rust": [
+        "apps/runtime/crates/workers/tests/folder.rs",
+        "apps/runtime/crates/workers/src/runs/checkout.rs",
+        "apps/runtime/crates/workers/src/protocol.rs"
+      ]
+    },
+    "packages/runtime/tests/api/workerWorkspace/workerWorkspaceHold.test.ts": {
+      "rust": [
+        "apps/runtime/crates/workers/tests/execution.rs",
+        "apps/runtime/crates/workers/src/runs/tests/folders.rs",
+        "apps/runtime/crates/workers/src/runs/tests/workers.rs"
+      ],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/workerCanvases.ts",
+        "packages/runtime-conformance/scenarios/workerRuns.ts",
+        "packages/runtime-conformance/scenarios/workers.ts"
+      ]
+    },
+    "packages/runtime/tests/api/workerWorkspace/workerWorkspaceNetwork.test.ts": {
+      "rust": ["apps/runtime/crates/workers/tests/network.rs"]
+    },
+    "packages/runtime/tests/api/workerWorkspace/workerWorkspaceRemove.test.ts": {
+      "rust": ["apps/runtime/crates/workers/tests/runs.rs", "apps/runtime/crates/workers/src/runs/tests/workers.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/workers.ts"]
+    },
+    "packages/runtime/tests/api/workerWorkspace/workerWorkspaceSideBySide.test.ts": {
+      "rust": [
+        "apps/runtime/crates/workers/tests/execution.rs",
+        "apps/runtime/crates/workers/src/runs/tests/kept.rs",
+        "apps/runtime/crates/workers/src/runs/tests/folders.rs",
+        "apps/runtime/crates/workers/src/runs/tests/runs.rs",
+        "apps/runtime/crates/workers/src/execution/pushes.rs"
+      ],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/workerCanvases.ts",
+        "packages/runtime-conformance/scenarios/workerCrews.ts",
+        "packages/runtime-conformance/scenarios/workerMoves.ts",
+        "packages/runtime-conformance/scenarios/workerRuns.ts"
+      ],
+      "owed": "Canvases kept through a while away beside what the workspace did meanwhile, a folder opened as its task moves off, and a part of a file from an earlier release read by its whole have no case of their own."
+    },
+    "packages/runtime/tests/api/workerWorkspace/workerWorkspaceUpdate.test.ts": {
+      "rust": ["apps/runtime/crates/workers/src/runs/tests/workers.rs", "apps/runtime/crates/workers/src/protocol.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/workers.ts"]
     }
   }
 }
