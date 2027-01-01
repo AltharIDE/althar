@@ -5,7 +5,7 @@ import { programs } from './tools'
 export const coordinator = '$listed.projects.1.coordinatorThreadId'
 
 /** One dot, as a PNG. */
-const PICTURE = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+export const DOT_PICTURE = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
 
 export type Step = Scenario['steps'][number]
 
@@ -370,7 +370,7 @@ export const turns: ReadonlyArray<Scenario> = [
           threadId: coordinator,
           body: 'What is this?',
           disposition: 'after_current',
-          images: [{ data: PICTURE, name: 'dot.png' }],
+          images: [{ data: DOT_PICTURE, name: 'dot.png' }],
           dictated: true,
         },
       },
