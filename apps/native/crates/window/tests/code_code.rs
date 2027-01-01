@@ -9,6 +9,7 @@ mod support;
 use std::rc::Rc;
 
 use althar_contract::{CodeFile, CodeFound, CodePlace, ErrorCode, ErrorCodeNotFound};
+use althar_window::model;
 use althar_window::model::{Scope, moved};
 use althar_window::shared::code::bench::{BENCH, BenchWidth, PAGE_BENCH};
 use althar_window::shared::code::code_host::{
@@ -402,6 +403,14 @@ fn is_dragged_wider_by_its_edge_and_keeps_the_width() {
     let bench = BenchWidth::new(saved.clone(), BENCH, 1_200.0, &opened.scope);
     let was = bench.width(None);
     assert_eq!(was, 400.0, "a third of the window, between 400 and 520");
+    let (all, told) = (model::moved(), opened.told.get());
+    bench.set(was + 8.0);
+    assert!(opened.told.get() > told, "its screen is told");
+    assert_eq!(
+        model::moved(),
+        all,
+        "and nothing else, for each step of the drag"
+    );
     bench.keep(was + 16.0);
     assert_eq!(bench.width(None), was + 16.0);
     assert_eq!(saved.get("althar.bench"), Some((was + 16.0).to_string()));
