@@ -87,6 +87,7 @@ on:
       - 'packages/runtime/tests/api/clients/callAuthority.test.ts'
       - 'packages/runtime/tests/api/clients/rpcFrames.test.ts'
       - 'packages/runtime/tools.json'
+      - 'packages/runtime/bundledApps.json'
       - 'packages/runtime/tools.md'
       - 'apps/desktop/e2e/startupProfile.ts'
       - 'apps/desktop/src/runtime/parent/**'

@@ -26,7 +26,8 @@ export const BUNDLES_OWN: ReadonlyArray<string> = ['node-pty']
 
 /**
  * The public ids of Althar's own apps, for signing in through the browser: the build is given each in its environment and
- * keeps it, as the bundle's is (apps/desktop/vite.node.config.ts). None is a secret, and none is in the repository.
+ * keeps it, as the bundle's is (apps/desktop/vite.node.config.ts). None is a secret. Copilot's alone is in the repository
+ * (packages/runtime/bundledApps.json), which every build has unless it is given another.
  */
 export const APP_IDS: Readonly<Record<string, string>> = {
   ALTHAR_GITHUB_CLIENT_ID: "GitHub's sign-in in the browser",
@@ -34,8 +35,11 @@ export const APP_IDS: Readonly<Record<string, string>> = {
   ALTHAR_GITLAB_CLIENT_ID: "GitLab's sign-in in the browser",
   ALTHAR_LINEAR_CLIENT_ID: "Linear's sign-in in the browser",
   ALTHAR_TRELLO_CLIENT_ID: "Trello's sign-in in the browser",
-  ALTHAR_COPILOT_CLIENT_ID: "Copilot's accounts",
 }
+
+/** Those of `env` that the runtime in Rust keeps, Copilot's too where another than the repository's is given. */
+export const idsIn = (env: Readonly<Record<string, string | undefined>>): Readonly<Record<string, string>> =>
+  Object.fromEntries([...Object.keys(APP_IDS), 'ALTHAR_COPILOT_CLIENT_ID'].map((name) => [name, env[name] ?? '']))
 
 /** What a runtime built in this environment lacks, a line for each id it isn't given; none where it has them all. */
 export const lacking = (env: Readonly<Record<string, string | undefined>>): ReadonlyArray<string> =>
