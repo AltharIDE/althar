@@ -35,6 +35,7 @@ import { coordinatorsTools } from './coordinatorsTools'
 import { folders } from './folders'
 import { integrations } from './integrations'
 import { issues } from './issues'
+import { issuesFollow } from './issuesFollow'
 import { keeps } from './keeps'
 import { leadPushes } from './leadPushes'
 import { leads } from './leads'
@@ -119,6 +120,7 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...drafts,
   ...errands,
   ...issues,
+  ...issuesFollow,
   ...integrations,
   ...stacks,
   ...mergeLine,
