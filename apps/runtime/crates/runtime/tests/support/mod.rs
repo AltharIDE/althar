@@ -12,10 +12,12 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use althar_record::{Options, Store};
 use althar_wire::{API_VERSION, wire};
 use serde_json::{Value, json};
 use tempfile::TempDir;
+
+#[path = "../../../store/tests/support/migrated.rs"]
+mod migrated;
 
 pub const PROGRAM: &str = env!("CARGO_BIN_EXE_althar-runtime");
 
@@ -138,7 +140,7 @@ impl App {
 pub fn profile() -> TempDir {
     let folder = tempfile::tempdir().unwrap();
     let database = folder.path().join("althar.sqlite");
-    drop(Store::open(Options::file(&database)).unwrap());
+    drop(migrated::open(&database));
     let connection = rusqlite::Connection::open(&database).unwrap();
     connection
         .execute_batch(

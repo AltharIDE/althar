@@ -5,7 +5,9 @@ import { answers } from './answers'
 import { approvals } from './approvals'
 import { askedReviews } from './askedReviews'
 import { attention } from './attention'
+import { cutActs } from './cutActs'
 import { cutElsewhere } from './cutElsewhere'
+import { cutLater } from './cutLater'
 import { cutHalfWay } from './cutHalfWay'
 import { commandLine } from './commandLine'
 import { devices } from './devices'
@@ -23,6 +25,7 @@ import { asked } from './asked'
 import { app } from './app'
 import { appTools } from './appTools'
 import { around } from './around'
+import { asides } from './asides'
 import { attaching } from './attaching'
 import { canvases } from './canvases'
 import { computerChats } from './chats'
@@ -177,7 +180,9 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...reviewing,
   ...reviewsCut,
   ...askedReviews,
+  ...cutActs,
   ...cutElsewhere,
+  ...cutLater,
   ...cutHalfWay,
   ...shipReviews,
   ...handing,
@@ -190,6 +195,7 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...questions,
   ...turns,
   ...meanwhile,
+  ...asides,
   ...missing,
   ...windows,
   ...leads,

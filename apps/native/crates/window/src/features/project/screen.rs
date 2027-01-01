@@ -929,7 +929,8 @@ impl Render for ProjectScreen {
         });
         let conversation = match &self.talk {
             Some(talk) if talk.read(cx).leaves_a_bench() => talk.clone().into_any_element(),
-            Some(talk) => parts::view_by(talk, over_board).into_any_element(),
+            // Where the board is matters to it once a panel opens over that, which it is told of then.
+            Some(talk) => parts::view_by(talk, over_board.is_some()).into_any_element(),
             // Its thread isn't known: being read, or why it couldn't be.
             None => match self.model.error() {
                 None => el(&STYLES, "reading").element(ThreadMeasure::new().child(

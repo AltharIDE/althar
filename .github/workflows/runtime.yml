@@ -16,7 +16,7 @@ name: runtime
 #   protocol's cases, and every scenario run on two of the TypeScript's, which must differ in nothing; then the Rust
 #   one held to the TypeScript's on the scenarios whose calls it serves.
 # - `specs`: the app's own end-to-end specs on the native app with this runtime in the TypeScript's place, on Linux: those
-#   held to pass there (apps/runtime/specs.json). macOS and Windows by hand, with native.yml's `rust`.
+#   held to pass there (apps/runtime/specs.json). On macOS and Windows native.yml runs them, by hand.
 #
 # Until the Rust runtime ships it holds up nobody else's change: the merge queue doesn't wait for this workflow.
 on:
@@ -298,8 +298,8 @@ jobs:
         working-directory: packages/runtime
         run: bunx vp test run --config ../../apps/runtime/compare/vite.config.ts
 
-  # The harness, and the TypeScript runtime held to itself on half of the scenarios, enough to reach the harness:
-  # what it gives twice alike is what the Rust one is held to. The rest are held in `again`, with these.
+  # The harness, and the TypeScript runtime held to itself on a seventh of the scenarios, and those that reach all of the harness:
+  # what it gives twice alike is what the Rust one is held to. All of them are held in `again`, twice.
   compared:
     name: Runtimes compared
     runs-on: ubuntu-24.04
@@ -320,7 +320,7 @@ jobs:
       - run: bun run test:coverage
         working-directory: packages/runtime-conformance
         env:
-          ALTHAR_SCENARIOS_PART: '1/2'
+          ALTHAR_SCENARIOS_PART: '1/7'
           ALTHAR_SCENARIOS_EACH_STEP: '1'
 
   # Every scenario twice, for what differs only now and then, a seventh of them on each machine.

@@ -9,7 +9,7 @@ use althar_agents::system::Variables;
 use althar_domain::{MovePolicy, kinds};
 use althar_git::push_guard::Guards;
 use althar_git::{Git, Parts};
-use althar_kit::background::{AfterOpen, Background, Queue, Scope};
+use althar_kit::background::{AfterOpen, Background, Over, Queue, Scope};
 use althar_kit::machine::name::name;
 use althar_kit::machine::spawner::Lanes;
 use althar_protocol::Ended;
@@ -175,8 +175,7 @@ impl UnderWay {
     /// Stops what agents it had started. Before its scope closes, as [`Runtime::quit`].
     pub async fn quit(&self) {
         if let Some((sessions, above)) = self.sessions.get() {
-            above.close().await;
-            sessions.stop_all().await;
+            sessions.stop_all(above.over().await).await;
         }
     }
 
@@ -1414,12 +1413,17 @@ impl Runtime {
                     .map(|(phones, relay)| future::join(phones.end(), relay.end()))
             ),
         );
-        // First, so what they free starts nothing, and nothing takes their end for one of its own: it is the next launch's.
+        let over = self.stands_down().await;
+        self.sessions.stop_all(over).await;
+        self.services().workers.close().await;
+    }
+
+    /// Puts away what stands on its agents' sessions, before they stop: so what they free starts nothing, and nothing takes their
+    /// end for one of its own, which is the next launch's.
+    pub(crate) async fn stands_down(&self) -> Over {
         self.serving.api.0.busy.closes();
         self.follow_ups.close().await;
-        self.above.close().await;
-        self.sessions.stop_all().await;
-        self.services().workers.close().await;
+        self.above.over().await
     }
 
     /// Records that it ended, once nothing of it runs any more.

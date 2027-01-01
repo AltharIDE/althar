@@ -1,6 +1,7 @@
 //! A session's life: started, stopped, lost, called off as it starts, and what a restart finds.
 
 use althar_kit::background::Latch;
+use althar_kit::background::Scope;
 use althar_rt_sessions::sessions::Asked;
 use althar_rt_sessions::sessions::errors::SessionError;
 use althar_rt_sessions::sessions::ports::{Further, Onward, Route};
@@ -243,7 +244,7 @@ async fn quitting_ends_every_session_and_calls_off_every_start() {
     let starting = tokio::spawn(async move { sessions.start(coordinator).await });
     until("the coordinator's is started", || is_there("98432")).await;
 
-    runtime.sessions().stop_all().await;
+    runtime.sessions().stop_all(Scope::new().over().await).await;
     assert!(starting.await.unwrap().is_err());
     assert!(!runs(pid) && !is_there("98432"));
     assert_eq!(

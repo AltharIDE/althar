@@ -1679,8 +1679,9 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
           if (unavailable !== undefined)
             return yield* new SessionFailed({ agentId: held.agentId, reason: unavailable, summary: unavailable })
           const resuming = yield* envelope('thread.send', { threadId: current.threadId, resumed: held.attemptId })
-          if (connection !== undefined) {
-            // Its turn again, in the session it was in, where that is still there on the agent it was on.
+          /** Its turn again, in the session it was in, where that is still there on the agent it was on: whether it is. */
+          const goesOnThere = Effect.gen(function* () {
+            if (connection === undefined) return false
             const [review] =
               held.nodeKey === 'review'
                 ? yield* sql<{
@@ -1702,9 +1703,11 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
                 quiet: true,
               })
               yield* sessions.wake(threadId)
-              return yield* touchCard(held.taskId)
+              yield* touchCard(held.taskId)
+              return true
             }
-          }
+            return false
+          })
           const info: StuckInfo = {
             step: stepOf(held.nodeKey),
             why: connection === undefined ? 'usage_limit' : 'transient',
@@ -1719,10 +1722,12 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
             ...(held.accountId === null ? {} : { accountId: held.accountId }),
             ...(held.model === null ? {} : { model: held.model }),
           } as const
-          const carrying = carryOn(current, held.attemptId, info, again, resuming)
+          const carrying = Effect.flatMap(goesOnThere, (there) =>
+            there ? Effect.void : carryOn(current, held.attemptId, info, again, resuming),
+          )
           // One a worker is still to start stays held, and is tried again.
           if (worker !== undefined) return yield* carrying
-          // Its hold is over, so nothing tries it again: an agent that can't start leaves the step needing the person.
+          // Its hold is over, so nothing tries it again: an agent that can't start, or be told, leaves the step needing the person.
           const carried = yield* Effect.exit(carrying)
           if (carried._tag === 'Failure')
             yield* refusedOr(carried.cause, stuck(current, { id: held.attemptId }, couldNotStart(info, again, carried.cause)))
