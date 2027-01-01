@@ -10,6 +10,7 @@ use althar_agents::connection::ServerNotice;
 use althar_agents::processes::child_environment;
 use althar_agents::system::Variables;
 use althar_kit::background::Latch;
+use althar_kit::background::Scope;
 use althar_rt_place::agents::tools::HeldSkills;
 use althar_rt_place::policy::permissions::Reach;
 use althar_rt_sessions::sessions::Asked;

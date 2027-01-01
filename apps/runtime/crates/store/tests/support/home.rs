@@ -19,7 +19,8 @@ use base64::engine::general_purpose::STANDARD;
 use regex::Regex;
 use tempfile::TempDir;
 
-use super::migrated;
+#[path = "migrated.rs"]
+mod migrated;
 
 /// 2026-11-02T09:00:00.000Z, when every case starts.
 pub const STARTS: i64 = 1_793_610_000_000;
