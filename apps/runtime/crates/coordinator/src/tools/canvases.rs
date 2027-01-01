@@ -20,11 +20,13 @@ use althar_rt_store::artifacts::{About, Put, Subject, record};
 use althar_rt_store::items::{At, Content, add_item};
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, Artifacts, ReadError, content};
+use althar_rt_workers::execution as there;
 use althar_rules::json::Json;
 use althar_tools::access::Access;
 use althar_tools::catalog::Role;
 use althar_tools::failure::Failure;
 use althar_tools::registry::{Answer, Call, Handlers};
+use bytes::Bytes;
 
 use super::planner::{Planner, Planning};
 use crate::canvases::boards::{BOARDS_ENTRY, read_boards};
@@ -338,14 +340,13 @@ impl Planner {
 
     /// Puts a version's files in the caller's folder, never over edits: at `<name>/` where nothing is there or what is there is
     /// a version untouched; else beside it, at `<name>@<n>/`. What it did, in words.
-    async fn place_canvas(
+    async fn put_here(
         &self,
         access: &Access,
+        at: &Folder,
         canvas: &Canvas,
         version: &Version,
     ) -> Result<Placed, Failure> {
-        let (folder, root) = self.canvas_folder(access).await?;
-        let at = Folder { folder, root };
         let (artifacts, manifest) = (self.artifacts(), version.manifest.clone());
         let files = on_the_disk(move || Ok(version_files(&artifacts, &manifest))).await?;
         let Some((_, files)) = files else {
@@ -359,7 +360,7 @@ impl Planner {
         let record = self.copy_record(&at.folder, name).await?;
         let main = at.root.join(name);
         let there = on_the_disk(move || Ok(main.exists())).await?;
-        let clean = there && self.untouched(&at, name, &canvas.id, None).await?;
+        let clean = there && self.untouched(at, name, &canvas.id, None).await?;
         if !there || clean {
             let path = name.to_owned();
             let was = record.as_ref().map(|record| record.version);
@@ -370,7 +371,7 @@ impl Planner {
                 );
                 return Ok(Placed { path, said });
             }
-            self.put_copy(access, &at, name, &canvas.id, version, files)
+            self.put_copy(access, at, name, &canvas.id, version, files)
                 .await?;
             let was = was.map_or_else(|| "?".to_owned(), |was| was.to_string());
             let said = match clean {
@@ -390,7 +391,7 @@ impl Planner {
             if !on_the_disk(move || Ok(beside.exists())).await? {
                 break;
             }
-            let untouched = self.untouched(&at, &path, &canvas.id, Some(number)).await?;
+            let untouched = self.untouched(at, &path, &canvas.id, Some(number)).await?;
             same.insert(path, untouched);
         }
         let (root, of) = (at.root.clone(), name.to_owned());
@@ -401,7 +402,7 @@ impl Planner {
         });
         let (path, reuse) = aside.await?;
         if !reuse {
-            self.put_copy(access, &at, &path, &canvas.id, version, files)
+            self.put_copy(access, at, &path, &canvas.id, version, files)
                 .await?;
         }
         let base = match record.filter(|record| record.canvas_id == canvas.id) {
@@ -415,6 +416,72 @@ impl Planner {
             named(&path)
         );
         Ok(Placed { path, said })
+    }
+
+    /// Puts a version's files in the caller's folder, here ([`Self::put_here`]) and, for a task on a worker, there.
+    async fn place_canvas(
+        &self,
+        access: &Access,
+        canvas: &Canvas,
+        version: &Version,
+    ) -> Result<Placed, Failure> {
+        let (folder, root) = self.canvas_folder(access).await?;
+        let at = Folder { folder, root };
+        let placed = self.put_here(access, &at, canvas, version).await?;
+        self.put_there(access, &at.folder, &placed.path, version)
+            .await?;
+        Ok(placed)
+    }
+
+    /// On a task whose folder is on a worker, a version put here goes to its lead's folder there too, with the `.gitignore` that
+    /// keeps it out of the lead's commits: its lead changes it there, and its checkpoints bring it back to publish. Nothing where
+    /// the task works here.
+    async fn put_there(
+        &self,
+        access: &Access,
+        folder: &str,
+        path: &str,
+        version: &Version,
+    ) -> Result<(), Failure> {
+        let Some(task_id) = access.task_id.clone() else {
+            return Ok(());
+        };
+        let Some(worker_id) = self.work_back.worker_of(&task_id).await.map_err(died)? else {
+            return Ok(());
+        };
+        let (artifacts, manifest) = (self.artifacts(), version.manifest.clone());
+        let files = on_the_disk(move || Ok(version_files(&artifacts, &manifest))).await?;
+        let Some((_, files)) = files else {
+            return Ok(());
+        };
+        // A task of several repositories keeps its canvases above them, in its lead's own folder there, which no checkout carries:
+        // they go there as they are put here, and come back with its checkpoints (`althar_rt_workers::folder::canvases`).
+        let worktrees = self.reads(move |connection| {
+            let its = "SELECT path FROM folders WHERE task_id = ?1 AND access = 'write' AND state = 'ready' ORDER BY rowid";
+            let mut listing = connection.prepare_cached(its)?;
+            let listed = listing.query_map([&task_id], |row| row.get::<_, String>(0))?;
+            Ok(listed.collect::<Result<Vec<_>, _>>()?)
+        });
+        let worktrees = worktrees.await?;
+        let several = worktrees.len() > 1;
+        let worktree = worktrees.first().filter(|_| several);
+        let ignored = (format!("{FOLDER}/.gitignore"), Bytes::from_static(b"*\n"));
+        let files = files.into_iter().map(|file| {
+            let named = format!("{FOLDER}/{path}/{}", file.path);
+            (named, Bytes::from(file.bytes))
+        });
+        let at = there::At {
+            worker_id: &worker_id,
+            project_id: &access.project_id,
+            worktree: worktree.map_or(folder, String::as_str),
+        };
+        let files = std::iter::once(ignored).chain(files).collect();
+        let put = self.workers.puts_files(at, files, several).await;
+        put.map_err(|error| {
+            refuse(format!(
+                "The version is on the workspace, but not in your folder on the worker: {error}"
+            ))
+        })
     }
 }
 

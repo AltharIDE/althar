@@ -44,6 +44,8 @@ pub struct After {
     /// The agents turned off as a whole (true) or on again.
     pub agents: Vec<(String, bool)>,
     pub places: bool,
+    /// Whether a worker's number changed, which the cards of what waits for it may say.
+    pub workers: bool,
     pub folders: bool,
     pub automations: bool,
 }
@@ -221,15 +223,7 @@ impl Making<'_> {
             "althar/agents" => after.agents = agents(writing, change, ready)?,
             "althar/skills" => self.skills(writing, change, ready)?,
             "althar/computers" => {
-                let asked: Vec<&str> = (entries(change, "workersAtOnce").iter())
-                    .map(|(worker, _)| worker.as_str())
-                    .collect();
-                if !asked.is_empty() {
-                    return Err(refused(format!(
-                        "This workspace has no worker {}.",
-                        asked.join(", ")
-                    )));
-                }
+                after.workers = computers(writing, change, ready)?;
             }
             "althar/this-mac" => this_mac(writing, change, &mut after)?,
             "althar/tasks" => every_task(writing, change)?,
@@ -428,6 +422,28 @@ fn agents(
         }
     }
     Ok(turned)
+}
+
+/// The numbers of the workers named, each one the workspace enrolled: whether any was.
+fn computers(writing: &Writing<'_>, change: &Json, ready: &Ready) -> Result<bool, ActError> {
+    let asked = entries(change, "workersAtOnce");
+    let unknown = asked.iter().map(|(worker, _)| worker);
+    let unknown: Vec<&str> = (unknown.filter(|worker| !ready.enrolled.contains(worker)))
+        .map(String::as_str)
+        .collect();
+    if !unknown.is_empty() {
+        return Err(refused(format!(
+            "This workspace has no worker {}.",
+            unknown.join(", ")
+        )));
+    }
+    for (worker_id, count) in asked {
+        places::set_worker_at_once(writing, worker_id, as_wire(count)?)?;
+    }
+    if !asked.is_empty() {
+        kept::say(writing, "workerAgentsAtOnce")?;
+    }
+    Ok(!asked.is_empty())
 }
 
 fn this_mac(writing: &Writing<'_>, change: &Json, after: &mut After) -> Result<(), ActError> {

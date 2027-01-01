@@ -199,6 +199,17 @@ impl Inner {
         Ok(seen)
     }
 
+    /// Whether a review of it was read to its end: taken off as it waited, or stopped, it wasn't.
+    async fn is_read(&self, run: &Run) -> Result<bool, Failed> {
+        let execution = run.execution.clone();
+        let read = self.listening.read(move |connection| {
+            let read = "SELECT 1 FROM node_attempts a JOIN nodes n ON n.id = a.node_id
+                WHERE n.execution_id = ?1 AND n.node_key = 'review' AND a.state = 'succeeded' LIMIT 1";
+            first(connection, read, [execution], |_| Ok(()))
+        });
+        Ok(read.await?.is_some())
+    }
+
     async fn ending(
         self: &Arc<Self>,
         run: &Run,
@@ -242,7 +253,8 @@ impl Inner {
             false => ship,
         };
         self.say_shipped(run, &ship, &sent.went).await?;
-        let said = said_of(&ship, &kept, &sent);
+        let is_read = ship.review_only && self.is_read(run).await?;
+        let said = said_of(&ship, &kept, &sent, is_read);
         let output = fields! {
             "shipped" => Json::List(sent.went.iter().map(Went::json).collect()),
             "published" if sent.published.as_deref().map(published_json),
@@ -613,7 +625,7 @@ impl Inner {
 }
 
 /// What a Ship says it did.
-fn said_of(ship: &Ship, kept: &[Snapshot], sent: &Sent) -> Content {
+fn said_of(ship: &Ship, kept: &[Snapshot], sent: &Sent, is_read: bool) -> Content {
     let went = sent.went.iter();
     let went: Vec<String> = went
         .map(|one| format!("{} to {}", commits_word(one.count), one.to))
@@ -638,8 +650,10 @@ fn said_of(ship: &Ship, kept: &[Snapshot], sent: &Sent) -> Content {
             )
         } else if ship.stays {
             "Kept here: nothing went up.".to_owned()
-        } else if ship.review_only {
+        } else if ship.review_only && is_read {
             "Reviewed.".to_owned()
+        } else if ship.review_only {
+            "Not reviewed.".to_owned()
         } else {
             "Shipped.".to_owned()
         };
