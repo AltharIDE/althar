@@ -14,7 +14,7 @@ use althar_record::rusqlite::{Connection, OptionalExtension};
 use althar_record::{Envelope, sql};
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, Lane, ReadError, Reads};
-use althar_wire::generated::{AttachedFile, Picture, Unfurl};
+use althar_wire::generated::{AttachedFile, Picture, SentLineComment, Unfurl};
 use serde::{Deserialize, Serialize};
 
 use super::checkpoints::{Checkpoints, UndoError, kept, to_keep};
@@ -23,7 +23,7 @@ use super::snapshots::{
 };
 use super::undone::Undoing;
 
-/// A message as it is given back: its words, and the links, pictures and files it was sent with.
+/// A message as it is given back: its words, the links, pictures and files it was sent with, and what it said of lines of the diff.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GivenBack {
     pub text: String,
@@ -33,6 +33,8 @@ pub struct GivenBack {
     pub pictures: Vec<Picture>,
     #[serde(default)]
     pub files: Vec<AttachedFile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comments: Option<Vec<SentLineComment>>,
 }
 
 /// What an undo gives back: what the person had said, for the composer, and how many files went back.

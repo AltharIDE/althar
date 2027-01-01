@@ -500,7 +500,7 @@ served! {
     command TakeBack => sending::take_back;
     command Interrupt => sessions::interrupt;
     command StopSession => sessions::stop_session;
-    command UndoTurn gives("prompt", "restored", "messages", "text", "links", "pictures", "files") => sessions::undo_turn;
+    command UndoTurn gives("prompt", "restored", "messages", "id", "name", "kind", "text", "links", "pictures", "files", "comments", "mediaType", "bytes", "entries", "path", "side", "start", "end", "under", "code", "note") => sessions::undo_turn;
     command SetThreadGoal gives("revision", "objective", "status", "rounds", "roundLimit", "progress", "detail", "waiting", "setBy") => goals::set_thread_goal;
     command TryAgain => sessions::try_again;
     command CompactContext => sessions::compact_context;
