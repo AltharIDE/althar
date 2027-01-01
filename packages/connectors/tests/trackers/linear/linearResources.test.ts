@@ -90,6 +90,33 @@ describe('Linear workspace resources', () => {
     }),
   )
 
+  it.effect('sends a file with one media type, Linear’s own where it says one, however it writes the header', () =>
+    Effect.gen(function* () {
+      const uploadFile = {
+        uploadUrl: 'https://uploads.linear.app/put',
+        assetUrl: 'https://uploads.linear.app/report.txt',
+        headers: [{ key: 'Content-Type', value: 'text/plain; charset=utf-8' }],
+      }
+      const { fetch } = stubFetch([
+        ['POST', 'https://api.linear.app/graphql', { json: { data: { result: { success: true, uploadFile } } } }],
+        ['PUT', uploadFile.uploadUrl, { status: 200 }],
+      ])
+      const types: Array<string | null> = []
+      const api = makeServiceApi('linear', {
+        fetch: (input, init) => {
+          // As `fetch` itself reads them: two of a name are one, their values joined.
+          if (init?.method === 'PUT') types.push(new Headers(init.headers).get('content-type'))
+          return fetch(input, init)
+        },
+        apiUrl: 'https://api.linear.app',
+        webUrl: 'https://linear.app',
+        credential: Effect.succeed({ kind: 'key', token: 't' }),
+      })
+      yield* api.uploadAttachment('i', 'report.txt', 'text/plain', new Uint8Array([1]))
+      assert.deepStrictEqual(types, ['text/plain; charset=utf-8'])
+    }),
+  )
+
   it.effect('never links a failed upload and refuses an attachment larger than its limit', () =>
     Effect.gen(function* () {
       const { fetch, sent } = stubFetch([
