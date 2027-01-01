@@ -39,7 +39,7 @@ use crate::{
 };
 
 /// What is said of a failure there are no other words for.
-const UNSAID: &str = "Althar's runtime couldn't do that. Its log has the details.";
+pub(crate) const UNSAID: &str = "Althar's runtime couldn't do that. Its log has the details.";
 
 /// A call whose handler panicked, as the window gets it: what it said is for the log and the app's report, never for the person.
 pub(crate) fn panicked() -> Failure {

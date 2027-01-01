@@ -242,7 +242,8 @@ impl ApiCommands {
         let this = self.clone();
         self.background
             .fork("ApiCommands.perform", &self.scope, async move {
-                let work = AssertUnwindSafe(work()).catch_unwind().await;
+                let work = AssertUnwindSafe(async { work().await });
+                let work = work.catch_unwind().await;
                 // The app has heard of the panic itself, and where it was.
                 let outcome = match work.unwrap_or_else(|_| Err(Failure::die("It panicked"))) {
                     Ok(answer) => Ok(answer),
