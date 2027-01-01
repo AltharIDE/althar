@@ -22,9 +22,11 @@ use althar_rt_host::updates::store::stamp_of;
 use althar_rt_host::worker_port::read_workspace_id;
 use althar_web::Web;
 use futures_util::future::BoxFuture;
-use serde_json::{Value, json};
+use serde_json::json;
+use tokio_util::sync::CancellationToken;
 
 use super::commands::{Failed, Io, Out};
+use super::workspace::initialize;
 use super::{say, version};
 
 /// Asks the system for what an update needs of it.
@@ -39,35 +41,17 @@ fn asks(
     })
 }
 
-/// Makes the workspace in a process of its own, whose end lets go of its store for the service that is started next: its id, or
-/// why it couldn't.
-async fn initialize(options: &HostOptions, io: &Io) -> Result<String, String> {
-    let starts = io.starts();
-    let (program, first) = starts.split_first().ok_or("This program has no path.")?;
-    let mut init = tokio::process::Command::new(program);
-    init.args(first).args(["init", "--json"]);
-    init.args([
-        "--profile",
-        &options.profile,
-        "--key-file",
-        &options.key_file,
-    ]);
-    if options.worktrees_explicit {
-        init.args(["--worktrees", &options.worktrees]);
+/// Makes the workspace, and lets go of it for the service that is started next: its id, or why it couldn't.
+async fn make(options: &HostOptions, io: &Io) -> Result<String, String> {
+    let options = HostOptions {
+        projects: Vec::new(),
+        ..options.clone()
+    };
+    match initialize(&options, io, &CancellationToken::new()).await {
+        Ok(Some(made)) => Ok(made.workspace_id),
+        Ok(None) => Err("The workspace wasn’t initialized.".to_owned()),
+        Err(error) => Err(error.said().0.into_owned()),
     }
-    init.stdin(std::process::Stdio::null()).kill_on_drop(true);
-    let ended = init.output().await.map_err(|error| error.to_string())?;
-    if !ended.status.success() {
-        // Why comes last, after what its log says.
-        let said = String::from_utf8_lossy(&ended.stderr);
-        let why = said.lines().next_back().unwrap_or_default();
-        return Err(why.to_owned());
-    }
-    let said = String::from_utf8_lossy(&ended.stdout);
-    let made = said.lines().next_back().unwrap_or_default();
-    let made: Value = serde_json::from_str(made).unwrap_or_default();
-    let id = made["homeId"].as_str().map(str::to_owned);
-    id.ok_or_else(|| "The workspace didn’t say which it is.".to_owned())
 }
 
 /// Migrates the workspace's database and nothing else: no runtime, agent, connection or API of the release starts while what
@@ -138,7 +122,7 @@ pub async fn run(
                 path: &io.path,
                 say: &say,
             };
-            setup_workspace(options, &host, async || initialize(options, io).await).await?;
+            setup_workspace(options, &host, async || make(options, io).await).await?;
         }
         Command::SetupStatus => {
             let status = setup_status(options).await?;

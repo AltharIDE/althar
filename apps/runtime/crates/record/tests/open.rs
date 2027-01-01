@@ -7,7 +7,9 @@ use std::sync::Arc;
 
 use althar_record::backups::{KEEP_BACKUPS, list_backups};
 use althar_record::rusqlite::Connection;
-use althar_record::{Migration, OpenError, Options, Store, migrations::migrations};
+use althar_record::{
+    Lane, Migration, OpenError, Options, Store, StoreError, migrations::migrations,
+};
 
 fn store_in(folder: &Path) -> PathBuf {
     folder.join("althar.sqlite")
@@ -228,4 +230,33 @@ fn opens_a_reserved_store_only_with_its_permit() {
         Err(OpenError::DatabaseInMaintenance { .. })
     ));
     Store::open(Options::file(&database).maintenance_token(token)).unwrap();
+}
+
+#[tokio::test]
+async fn a_store_closed_lets_go_of_the_profile_though_a_handle_to_it_is_left() {
+    let folder = tempfile::tempdir().unwrap();
+    let database = store_in(folder.path());
+    let store = Store::open(Options::file(&database)).unwrap();
+    let left = store.clone();
+    // What was asked before is done first.
+    let asked = store.write(|writing| {
+        writing.execute_batch("CREATE TABLE made_up (id)")?;
+        Ok::<_, StoreError>(())
+    });
+    asked.await.unwrap();
+    store.close();
+    store.close();
+    let refused = left.write(|_| Ok::<_, StoreError>(())).await;
+    assert!(matches!(refused, Err(StoreError::Closed)));
+    for lane in [Lane::Interactive, Lane::Background] {
+        let refused = left.read(lane, |_| Ok(())).await;
+        assert!(matches!(refused, Err(StoreError::Closed)));
+    }
+    let other = Store::open(Options::file(&database)).unwrap();
+    let there = other.read(Lane::Interactive, |connection| {
+        connection.query_row("SELECT count(*) FROM made_up", [], |row| {
+            row.get::<_, i64>(0)
+        })
+    });
+    assert_eq!(there.await.unwrap(), 0);
 }
