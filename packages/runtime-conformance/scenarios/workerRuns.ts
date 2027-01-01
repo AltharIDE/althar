@@ -109,7 +109,8 @@ export const workerRuns: ReadonlyArray<Scenario> = [
     steps: [
       ...onWorker,
       { call: 'OpenTerminal', with: { id: FIRST, projectId: BOOKS, taskId: '$task.id', cols: 90, rows: 30 } },
-      { call: 'AttachTerminal', with: { id: FIRST }, until: '# ' },
+      // Its prompt, which ends in a space whoever runs it.
+      { call: 'AttachTerminal', with: { id: FIRST }, until: ' ' },
       { call: 'WriteTerminal', with: { id: FIRST, data: 'stty size; ls; echo d""one\r' } },
       { call: 'AttachTerminal', with: { id: FIRST }, until: 'done' },
       { call: 'ListTerminals', with: { projectId: BOOKS }, until: '"title":"sh"' },
