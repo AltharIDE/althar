@@ -125,15 +125,23 @@ fn trusting(authority: CertificateDer<'static>) -> TlsConnector {
     TlsConnector::from(Arc::new(config))
 }
 
-/// What the enrollment port of a code answers a request, by the workspace's own certificate alone; none where it lets go of it.
-async fn said(code: &Value, method: &str, path: &str, body: &str) -> Option<(u16, String, Value)> {
+/// What the enrollment port of a code answers a request, by the workspace's own certificate alone; else why it gave none, as
+/// where it lets go of it.
+async fn said(
+    code: &Value,
+    method: &str,
+    path: &str,
+    body: &str,
+) -> Result<(u16, String, Value), String> {
     let port = u16::try_from(code["port"].as_u64().unwrap()).unwrap();
     let authority = BASE64_URL_SAFE_NO_PAD.decode(code["authority"].as_str().unwrap());
     let tls = trusting(CertificateDer::from(authority.unwrap()));
-    let socket = TcpStream::connect(("127.0.0.1", port)).await.ok()?;
+    let socket = TcpStream::connect(("127.0.0.1", port)).await;
+    let socket = socket.map_err(|error| format!("nothing is open on {port}: {error}"))?;
     let name = ServerName::try_from(SERVER_NAME).unwrap();
     // A port let go of may be another test's by now, with certificates of its own.
-    let mut socket = tls.connect(name, socket).await.ok()?;
+    let socket = tls.connect(name, socket).await;
+    let mut socket = socket.map_err(|error| format!("{port} isn't its own: {error}"))?;
     let length = body.len();
     let asked = format!(
         "{method} {path} HTTP/1.1\r\nhost: {SERVER_NAME}\r\nconnection: close\r\ncontent-length: {length}\r\n\r\n{body}"
@@ -141,11 +149,13 @@ async fn said(code: &Value, method: &str, path: &str, body: &str) -> Option<(u16
     socket.write_all(asked.as_bytes()).await.unwrap();
     let mut heard = Vec::new();
     // One let go of may end unsaid.
-    let _ = socket.read_to_end(&mut heard).await;
+    let ended = socket.read_to_end(&mut heard).await;
     let heard = String::from_utf8(heard).unwrap();
-    let (head, body) = heard.split_once("\r\n\r\n")?;
+    let Some((head, body)) = heard.split_once("\r\n\r\n") else {
+        return Err(format!("{port} ended {ended:?} after saying {heard:?}"));
+    };
     let status = head.split(' ').nth(1).unwrap().parse().unwrap();
-    Some((status, head.to_owned(), serde_json::from_str(body).unwrap()))
+    Ok((status, head.to_owned(), serde_json::from_str(body).unwrap()))
 }
 
 async fn enrolls(code: &Value, key: &[u8]) -> (u16, Value) {
@@ -279,7 +289,7 @@ async fn a_machine_without_ssh_enrolls_with_a_one_time_code_once_and_again_for_a
     assert!(
         said(&code, "POST", "/v1/workers/enroll", &long)
             .await
-            .is_none()
+            .is_err()
     );
 }
 
