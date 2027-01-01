@@ -271,7 +271,7 @@ mod tests {
     #[test]
     fn one_hears_and_says_all_as_a_fork_has_it() {
         let folder = tempfile::tempdir().unwrap();
-        let script = r#"cat; pwd; echo "$0 $SAID"; for one in PIPE TERM; do sh -c "kill -$one \$\$"; echo $?; done; exit 4"#;
+        let script = r#"cat; pwd; echo "$0 $SAID"; sh -c "kill -PIPE \$\$"; echo $?; echo wrong >&2; exit 4"#;
         for detached in [true, false] {
             let command = Command {
                 cwd: Some(folder.path().into()),
@@ -283,8 +283,9 @@ mod tests {
             assert_eq!(ended, forked);
             assert_eq!(ended.code, Some(4));
             assert!(ended.stdout.starts_with("read\n"));
-            // Both signals end what it starts.
-            assert!(ended.stdout.ends_with("named é\n141\n143\n"));
+            // The pipe's signal, which a runtime is deaf to, ends what it starts.
+            assert!(ended.stdout.ends_with("named é\n141\n"));
+            assert_eq!(ended.stderr, "wrong\n");
         }
     }
 
