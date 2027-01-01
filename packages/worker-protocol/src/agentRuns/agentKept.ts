@@ -220,10 +220,14 @@ export const makeKeptRun = (
   return { workerId, assignment, toolPort, repositories, helpers: new Map(), exit }
 }
 
-/** Ends a kept run for good, its helpers with it, as its worker said or as it was lost. */
-export const settleKeptRun = (run: KeptRun, how: { readonly exit: AgentRunExit } | { readonly error: Error }): void => {
+/** Ends a kept run for good, its helpers with it, as its worker said, which may be that it has it no more (`gone`), or as it was lost. */
+export const settleKeptRun = (
+  run: KeptRun,
+  how: { readonly exit: AgentRunExit; readonly gone?: boolean } | { readonly error: Error },
+): void => {
   delete run.process
-  for (const helper of run.helpers.values()) helper.lose('error' in how ? how.error : new Error('The worker folder ended.'))
+  for (const helper of run.helpers.values())
+    helper.lose('error' in how ? how.error : new Error(how.gone === true ? KEPT_RUN_GONE : 'The worker folder ended.'))
   run.helpers.clear()
   if ('exit' in how) {
     if (run.given !== undefined && !run.given.output.writableEnded) run.given.output.end()

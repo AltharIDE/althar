@@ -36,11 +36,12 @@ import { Instance } from '../../store/instance/instance'
 import type { ItemContent } from '../../store/threads/itemContent'
 import { makeKeyedLock } from '../../kit/background/keyedLock'
 import { outward } from '../../store/records/outward'
+import { OutwardUncertain } from '../../kit/errors/errors'
 import { type ErrandRecord, mergeGoes } from './errandWords'
 import { change, fact, timestamp } from '../../store/records/records'
 import { addItem } from '../../store/threads/threads'
 import { ActionNotPerformed, ToolRefused } from '../../kit/errors/toolErrors'
-import { toolRefusalOf } from '../../store/tools/toolRefusal'
+import { personsWords, toolRefusalOf } from '../../store/tools/toolRefusal'
 import type { ToolAccess } from '../../agents/tools/toolServer'
 
 /** Inputs the host recorded for the live turn, never claims from a tool's arguments. */
@@ -409,6 +410,16 @@ export class Errands extends Context.Service<
                     ? refused('Althar could not keep or read the errand. Try again, or tell the person.')
                     : toolRefusalOf(error, 'Althar could not keep or read the errand'),
             )
+          }),
+        )
+      /** The same for a press of the person's, whose card says what came of it: what broke is the log's. */
+      const pressed = <A, E>(effect: Effect.Effect<A, E, Store>) =>
+        provide(
+          Effect.catchCause(effect, (cause): Effect.Effect<never, E | ToolRefused> => {
+            const error = Option.getOrUndefined(Cause.findErrorOption(cause))
+            return error instanceof ToolRefused || error instanceof ActionNotPerformed || error instanceof ConnectorFailed
+              ? Effect.failCause(cause)
+              : Effect.andThen(Effect.logWarning('Could not keep a press’s errand', cause), Effect.fail(refused(personsWords(error))))
           }),
         )
       const turn = (access: ToolAccess) =>
@@ -816,9 +827,9 @@ export class Errands extends Context.Service<
             const sayFailure = (error: unknown) =>
               Effect.gen(function* () {
                 const message =
-                  typeof error === 'object' && error !== null && 'message' in error && typeof error.message === 'string'
+                  error instanceof ConnectorFailed || error instanceof ActionNotPerformed || error instanceof OutwardUncertain
                     ? error.message
-                    : 'It did not go through.'
+                    : personsWords(error)
                 const note = failedNote(
                   tool,
                   action.target,
@@ -913,9 +924,9 @@ export class Errands extends Context.Service<
         turn: (access) => provide(turn(access)),
         keep: (access, message, steps) => provide(keep(access, message, steps)),
         keepPressed: (projectId, threadId, pressId, words, steps) =>
-          provide(keep({ role: 'coordinator', projectId, threadId, sessionId: '', taskId: null }, `${PRESSED}${pressId}`, steps, words)),
+          pressed(keep({ role: 'coordinator', projectId, threadId, sessionId: '', taskId: null }, `${PRESSED}${pressId}`, steps, words)),
         callOff: (errandId, reason, byPerson = false) =>
-          provide(
+          (byPerson ? pressed : provide)(
             Effect.gen(function* () {
               const [row] = yield* sql<ErrandRow>`SELECT * FROM errands WHERE id = ${errandId}`
               if (row === undefined || row.state === 'done' || row.state === 'cancelled') return

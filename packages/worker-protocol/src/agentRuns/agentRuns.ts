@@ -2826,8 +2826,8 @@ export const makeAgentWorkerPool = (
           return
         }
         // Asked to take up one it no longer holds, its folder kept: reconciled on its next stream (`unheld`).
-        if (speaks >= 2 && exit.outcome === AgentRunOutcome.UNCONFIRMED && current.resumed && current.phase === 'starting')
-          unheld.add(exit.runId)
+        const gone = speaks >= 2 && exit.outcome === AgentRunOutcome.UNCONFIRMED && current.resumed && current.phase === 'starting'
+        if (gone) unheld.add(exit.runId)
         if (exit.outcome !== AgentRunOutcome.UNCONFIRMED && !frames.before(() => ledger.finish(workerId, exit)))
           return fail(status.FAILED_PRECONDITION, 'The agent run is no longer current.')
         clearTimeout(current.starting)
@@ -2852,7 +2852,7 @@ export const makeAgentWorkerPool = (
         const keptRun = current.kept
         if (keptRun !== undefined) {
           if (keptRuns.get(keptRun.assignment.runId) === keptRun) keptRuns.delete(keptRun.assignment.runId)
-          settleKeptRun(keptRun, { exit: payload.value })
+          settleKeptRun(keptRun, { exit: payload.value, gone })
         }
         run = undefined
         resuming = undefined

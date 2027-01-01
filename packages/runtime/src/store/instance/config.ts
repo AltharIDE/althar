@@ -217,7 +217,7 @@ export interface ConnectionsConfig {
    * GitHub's and GitLab's.
    */
   readonly loopbackSignIn?: boolean
-  /** Althar's public OAuth app ID for native Copilot; falls back to its own GitHub app ID. */
+  /** Althar's public OAuth app ID for native Copilot; without it, no sign-in for it is offered: the GitHub App's tokens aren't ones it takes. */
   readonly copilotClientId?: string
   readonly copilotEnterpriseClientIds?: Readonly<Record<string, string>>
   /** Althar's GitHub App, by its slug, for where it is installed on an owner. */
