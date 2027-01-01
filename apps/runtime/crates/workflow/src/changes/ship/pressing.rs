@@ -58,6 +58,8 @@ pub(super) struct Asked {
     pub seen: Option<Heads>,
     /// A new pull request opens a draft, whatever the task's ending.
     pub open_draft: bool,
+    /// A review put on once the work went up: it reads what is on the branch now, whatever waits there, and sends nothing.
+    pub review_only: bool,
     /// What each change was at as the person pressed, by folder, read before the press waited for its turn.
     pub at: Heads,
     /// The person's own press, which may take the committed work of a stopped run, without resuming it.
@@ -373,31 +375,41 @@ impl Listening {
         if task.unbranched {
             return Err(nothing());
         }
-        self.back_first(task_id).await?;
+        // What its lead did on its worker comes back first, but where nothing is to go up.
+        if !asked.review_only {
+            self.back_first(task_id).await?;
+        }
         let at = self.at_press(task_id, &asked.at).await?;
         // A move onto a next branch that a stop kept from the record is taken up first, and a base a history rewrite pruned is
         // found again: what waits, and its push, are read from them. What is in a folder on another branch isn't its change's.
         self.take_up_in(task_id).await?;
         self.bases_found(task_id).await?;
-        self.on_its_branches(task_id).await?;
-        let unpushed = self.waits_on_open(task_id, None).await? > 0;
-        let after = self.unshipped_of(task_id).await?;
-        if !task.held && !unpushed && after.is_empty() {
-            return Err(nothing());
+        // A review put on once the work went up reads the branch as it stands, whatever waits for Ship with it.
+        let mut after = Vec::new();
+        if !asked.review_only {
+            self.on_its_branches(task_id).await?;
+            let unpushed = self.waits_on_open(task_id, None).await? > 0;
+            after = self.unshipped_of(task_id).await?;
+            if !task.held && !unpushed && after.is_empty() {
+                return Err(nothing());
+            }
         }
         let of = (task.project.clone(), task_id.to_owned());
+        // It sends nothing, so it has no route.
         let route = match &asked.route {
-            Some(route) => route.clone(),
+            _ if asked.review_only => None,
+            Some(route) => Some(route.clone()),
             None => {
                 let own =
                     self.queries
                         .read_afresh(Lane::Interactive, move |connection, reading| {
                             thread::route_of(connection, reading, (&of.0, &of.1))
                         });
-                own.await?.ok_or_else(nothing)?
+                Some(own.await?.ok_or_else(nothing)?)
             }
         };
-        let base_only = after.is_empty()
+        let base_only = !asked.review_only
+            && after.is_empty()
             && asked.change.is_none()
             && asked.queued.is_none()
             && !task.kept_open
@@ -405,11 +417,16 @@ impl Listening {
         // To merge, it is a Ship of its own, with no review: its push has its checks run again, which its merge stop waits on. As is
         // one that takes the place of a Ship that couldn't go up, so the one before ends with it.
         let over_waiting = replaces && last.state == RunState::Running.as_str();
-        if base_only && route.far != "merge" && !over_waiting {
+        if let Some(route) = &route
+            && base_only
+            && route.far != "merge"
+            && !over_waiting
+        {
             self.send_base_only(task_id, asked.claim.as_ref()).await?;
-            return Ok(Pressed::Sent(route.far));
+            return Ok(Pressed::Sent(route.far.clone()));
         }
-        let (groups, left) = self.groups_of(task_id, asked, task.changes > 1).await?;
+        let several = task.changes > 1 && !asked.review_only;
+        let (groups, left) = self.groups_of(task_id, asked, several).await?;
         let (only, next) = match groups.split_first() {
             None => (None, Vec::new()),
             Some((only, rest)) => {
@@ -418,10 +435,14 @@ impl Listening {
             }
         };
         let plan = plan_of(task.planned.as_deref().unwrap_or(&last.parameters))?;
-        let kept = Route {
+        // Taken off again before it could begin, a review put on once the work went up has no one to read it: none starts.
+        if asked.review_only && !reviews_before(&plan) {
+            return Err(nothing());
+        }
+        let kept = route.map(|route| Route {
             review: route.review && !base_only && reviews_before(&plan),
             far: route.far,
-        };
+        });
         let mut parameters = plan;
         if asked.open_draft {
             parameters.set_before("end", "draft", &[]);
@@ -431,7 +452,7 @@ impl Listening {
             for step in steps {
                 let skipped = match step.text_of("key") {
                     Some("implement") => true,
-                    Some("review") => after_merge || !kept.review,
+                    Some("review") => after_merge || kept.as_ref().is_some_and(|kept| !kept.review),
                     _ => false,
                 };
                 if skipped {
@@ -461,7 +482,8 @@ impl Listening {
             "from" => texts(&from),
             "openDraft" if asked.open_draft.then_some(true),
             "heads" => texts(&heads),
-            "route" => route_json(&kept),
+            "reviewOnly" if asked.review_only.then_some(true),
+            "route" if kept.as_ref().map(route_json),
             "only" if only.clone(),
             "next" if only.is_some().then_some(next),
             "nextHeads" if (groups.len() > 1).then(|| texts(&next_heads)),

@@ -215,6 +215,8 @@ struct Written {
     /// Who its session is told leads it from its next turn.
     tells: Option<Planned>,
     review: Option<ReviewChanged>,
+    /// The review put on has no round to come in it, and the work is up in an open pull request: it reads that now.
+    reads_head: bool,
 }
 
 fn of_step(step: &PlanStep) -> Planned {
@@ -360,6 +362,7 @@ impl Inner {
                 lead: None,
                 tells: Some(lead),
                 review: None,
+                reads_head: false,
             }));
         }
         let comes_off = review_changes && !reviews;
@@ -383,16 +386,12 @@ impl Inner {
         };
         // Put on where its run is over, or at its ending, it has no round to come in it: where its work is up in an open pull
         // request, it reads that now.
-        let reads_head = review_changes && reviews && !reviewed && when == Reviews::Now;
-        if reads_head
+        let puts_on = review_changes && reviews && !reviewed && when == Reviews::Now;
+        let reads_head = puts_on
             && !asked.at_ship
             && is_open
-            && writing.read(|connection| comes_late(connection, task_id).map_err(ActError::from))?
-        {
-            return Err(ActError::owed(
-                "a review put on a task whose pull request is open",
-            ));
-        }
+            && writing
+                .read(|connection| comes_late(connection, task_id).map_err(ActError::from))?;
         let review = wanted_review
             .filter(|_| review_changes)
             .map(|wanted| reviews.then(|| wanted.clone()));
@@ -416,6 +415,7 @@ impl Inner {
                 reviewer: review.as_ref().and_then(Planned::of),
                 when,
             }),
+            reads_head,
         }))
     }
 
@@ -519,8 +519,11 @@ impl Runs {
             return Ok(TeamChanged::default());
         }
         let lead = (written.lead).map(|(lead, was)| LeadChanged { lead, was, when });
-        let task = asked.task_id;
+        let task = asked.task_id.clone();
         (inner.write(move |writing| touch_card(writing, &task))).await?;
+        if written.reads_head {
+            (inner.changes).review_head(&asked.task_id, &asked.actor_id);
+        }
         Ok(TeamChanged {
             lead,
             review: written.review,

@@ -32,14 +32,6 @@
       "what": "Nothing of a call: a step the TypeScript runtime left waiting for a place as a restart had it carried on."
     },
     {
-      "of": [
-        "ChangeTeam"
-      ],
-      "part": "a review put on a task whose pull request is open",
-      "waits": "A reviewer's session, a review that reads a pull request's head",
-      "what": "Put on once its run is over, or at its ending: refused before anything changes."
-    },
-    {
       "of": [],
       "part": "moving a task that works on a worker",
       "waits": "Workers (R5)",
