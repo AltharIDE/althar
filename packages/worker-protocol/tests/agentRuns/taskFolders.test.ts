@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { status } from '@grpc/grpc-js'
 import { describe, expect, it } from 'vitest'
 
+import { WorkerGone } from '../../src/agentRuns/agentRuns.ts'
 import { SET_ASIDE_MOST, validBranchName, type WorkerCheckout } from '../../src/agentRuns/agentCheckout.ts'
 import { connect, current, ended, home, kinds, last, projectId, send, workerId, folderId } from './worker.ts'
 
@@ -289,6 +290,15 @@ describe('the task folders a worker keeps', () => {
       value: { keepId, dropped: [], torn: [{ folder: { projectId: elsewhere, workspaceId: folderId }, result: { exitCode: 0 } }] },
     })
     expect(ended(call)).toEqual([{ code: status.INVALID_ARGUMENT, message: 'The worker said how a teardown went that it can’t have run.' }])
+  })
+
+  it('are asked of it again once it is there: its connection went before it said, or there is none', async () => {
+    const { pool } = home()
+    const call = connect(pool, { ...keeping, capabilities })
+    const kept = pool.keepFolders(workerId, [projectId], [])
+    send(call, { case: 'foldersKept', value: { keepId: `wfk_${'0'.repeat(32)}`, dropped: [] } })
+    await expect(kept).rejects.toThrow(WorkerGone)
+    await expect(pool.keepFolders(workerId, [projectId], [])).rejects.toThrow(WorkerGone)
   })
 
   it('aren’t named to a worker that doesn’t keep them, and end the stream of one that answers unasked', async () => {

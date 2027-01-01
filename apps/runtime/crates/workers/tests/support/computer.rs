@@ -94,6 +94,9 @@ struct State {
     connection: u32,
     heard: Vec<Said>,
     starts: usize,
+    cuts_keeping: bool,
+    /// Where its workspace answers now, where that isn't where it first did.
+    port: Option<u16>,
 }
 
 struct Shared {
@@ -172,8 +175,14 @@ impl Computer {
             .ca_certificate(Certificate::from_pem(&grant.authority))
             .identity(Identity::from_pem(&grant.certificate, &self.0.key))
             .domain_name(&grant.server_name);
-        let to = Endpoint::from_shared(format!("https://127.0.0.1:{}", grant.port)).unwrap();
+        let port = self.state().port.unwrap_or(grant.port);
+        let to = Endpoint::from_shared(format!("https://127.0.0.1:{port}")).unwrap();
         to.tls_config(tls).unwrap().connect().await.unwrap()
+    }
+
+    /// Its workspace answers there from now on: its own port may be another test's by the time it starts again.
+    pub fn finds_it_at(&self, port: u16) {
+        self.state().port = Some(port);
     }
 
     /// Comes in, and beats until it goes.
@@ -238,6 +247,11 @@ impl Computer {
     /// What its workspace has said to it since it was last asked.
     pub fn heard(&self) -> Vec<Said> {
         std::mem::take(&mut self.state().heard)
+    }
+
+    /// Its stream ends as it is next told which folders to keep, before it hears it, and it comes back at once.
+    pub fn cuts_keeping(&self) {
+        self.state().cuts_keeping = true;
     }
 
     /// How many folders it was asked to open.
@@ -1024,6 +1038,14 @@ async fn serves(
                 tokio::time::sleep(Duration::from_millis(5)).await;
                 own.opens(client).await;
             });
+        }
+        if matches!(frame, Said::FoldersKeep(_)) && std::mem::take(&mut own.state().cuts_keeping) {
+            // Gone with what it was asked on it, and another in its place a moment later.
+            own.state().waiting = None;
+            drop(on);
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            own.opens(client).await;
+            return;
         }
         match frame {
             Said::Start(start) => {

@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import { PassThrough } from 'node:stream'
 
 import { AgentRunOutcome, type AgentManagedExit, type AgentRunExit } from '@althar/worker-protocol'
-import { KEPT_RUN_GONE } from '@althar/worker-protocol/agent-runs'
+import { KEPT_RUN_GONE, WorkerGone } from '@althar/worker-protocol/agent-runs'
 import type {
   AgentKeptRuns,
   AgentRunAssignment,
@@ -83,6 +83,8 @@ const newerWorker = (options: { readonly keepsFolders?: boolean } = {}) => {
   }
   /** How the teardowns it runs as it next lets task folders go go. */
   const tearing: WorkerTorn[] = []
+  /** Why the next times it is told which folders to keep are lost. */
+  const losing: Array<Error> = []
   /** The worker's canvases above a set's repositories, by path. */
   const rootFiles = new Map<string, string>()
   /** How each run ends without its workspace asking, as when the worker drops out. */
@@ -255,6 +257,8 @@ const newerWorker = (options: { readonly keepsFolders?: boolean } = {}) => {
     history: () => undefined,
     keepFolders: async (_worker, projectIds, folders) => {
       asked.keeps.push({ projectIds, folders })
+      const lost = losing.shift()
+      if (lost !== undefined) throw lost
       return { dropped: [], torn: tearing.splice(0) }
     },
     checkRepository: () => Promise.reject(new Error('Not asked here.')),
@@ -302,7 +306,7 @@ const newerWorker = (options: { readonly keepsFolders?: boolean } = {}) => {
       return listed.length === 0 ? agent : { ...agent, setAside: listed }
     },
   }
-  return { pool, asked, rootFiles, agentOf, failing, ends, away, helpersLost, aside, tearing, kept: () => kept }
+  return { pool, asked, rootFiles, agentOf, failing, ends, away, helpersLost, aside, losing, tearing, kept: () => kept }
 }
 
 /** The workspace's ledger as the worker port keeps it, the folders it keeps of each run included. */
@@ -452,6 +456,21 @@ it.live('opens a task’s own folder on a worker that keeps them, and tells it w
     service.settleFolders!([worktree])
     yield* waitFor(() => worker.asked.stopped.length === 1 && worker.asked.keeps.length === 2)
     assert.deepStrictEqual(worker.asked.keeps[1], { projectIds: [projectId], folders: elsewhere })
+  }),
+)
+
+it.live('tells a worker again which folders to keep where its connection went before it answered', () =>
+  Effect.gen(function* () {
+    const worker = newerWorker({ keepsFolders: true })
+    const { ledger } = ledgerOf()
+    const service = workerExecution(
+      () => worker.pool,
+      () => ledger,
+    )
+    service.ownedOn!(async () => ({ projectIds: [projectId], folders: [] }))
+    worker.losing.push(new WorkerGone('The worker’s connection ended.'))
+    service.settleFolders!([])
+    yield* waitFor(() => worker.asked.keeps.length === 2)
   }),
 )
 
