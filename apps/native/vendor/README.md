@@ -1108,6 +1108,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 256. **What comes as something moves once can wait for its end** (`gpui`). `Window::once_moved` runs something as what the scene
     moves once ends, and says whether anything does: a diff that arrives as its dialog opens takes three or four of that
     opening's frames to draw.
+257. **A view is told once of what ends one after another** (`gpui`). What moves once tells its view as it ends, to be drawn as it
+    rests. Of several as long as each other that start one after another, it hears once the last is over, a quarter of a second
+    after the first at most: squares that come in by their columns had their page drawn again for each frame of 200 ms.
 
 ### What the patches don't do yet
 
