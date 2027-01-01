@@ -3,7 +3,6 @@
 //! code in it; and the units that look for releases and carry out what is asked.
 
 use std::fs;
-use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
 use althar_kit::files::{existing_directory, private_directory, write_private};
@@ -27,8 +26,10 @@ use crate::service::unit::{Runs, ServiceCommands, install_service};
 use crate::worker_port::read_workspace_id;
 
 const MARKER: &str = "# Althar host updater v1";
-/// The longest a release's public key file is, and how many keys are kept at once.
+/// The longest a release's public key file is.
+#[cfg(unix)]
 const MOST_KEY: u64 = 4096;
+/// How many keys are kept at once.
 const MOST_KEYS: usize = 8;
 
 fn failed(words: &'static str) -> HostError {
@@ -42,6 +43,8 @@ fn busy(words: &'static str) -> HostError {
 /// A release's public key, as its operator keeps it: anyone may read it, and nobody else may change which one is trusted.
 #[cfg(unix)]
 pub fn read_release_key(path: &Path) -> Hosted<String> {
+    use std::io::Read as _;
+
     use rustix::fs::OFlags;
     use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 

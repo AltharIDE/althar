@@ -2,6 +2,7 @@
 //! with it, as the launcher and the units have it; but Node lets nothing it was given but its own streams go on to the program
 //! it becomes, so this takes it again, for as long as it runs.
 
+#[cfg(target_os = "linux")]
 use std::fs::File;
 use std::io;
 use std::path::Path;
