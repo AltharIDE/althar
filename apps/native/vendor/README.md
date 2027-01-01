@@ -1129,6 +1129,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     patch 259 moves them, where they were built again. None is that was laid out otherwise since it was drawn, out of sight: the
     window being sized showed one as wide as it had been. Nor one the end of what is drawn ahead cuts, which was drawn a
     second time in the same frame.
+262. **A part that is sized is drawn again around one in it that changes** (`gpui`). Of patch 260's, one that held a part drawn alone
+    was built anew with it: a conversation in each step of a sizing, for its composer, whose field says each time that it is laid out
+    otherwise. The one drawn alone takes its place in the other as that is prepainted.
 
 ### What the patches don't do yet
 

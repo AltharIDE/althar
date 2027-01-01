@@ -101,11 +101,16 @@ impl Benches {
     }
 
     /// Both are told the window's width, whichever shows: one opened later starts as wide as the window it was made in says,
-    /// as the web's.
+    /// as the web's. What is drawn goes by it only where one shows, which asks for it itself ([`Self::shows`]).
     fn resized(&self, window: &Window) {
-        let width = f64::from(f32::from(window.viewport_size().width));
+        let width = f64::from(f32::from(window.viewport_size_unasked().width));
         self.page.resized(width);
         self.document.resized(width);
+    }
+
+    /// A panel shows, as wide as the window leaves it: what it is beside is drawn again as that is sized.
+    fn shows(window: &Window) {
+        window.viewport_size();
     }
 
     /// `panel` on a workbench beside what isn't the conversation, as a task's outputs, and how wide it is.
@@ -121,6 +126,7 @@ impl Benches {
         let width = bench.width(None) as f32;
         let (min, max) = (bench.min() as f32, bench.max(None) as f32);
         let panel = panel(width, window, cx)?;
+        Self::shows(window);
         Some((width, workbench(bench, width, min, max, panel)))
     }
 
@@ -151,6 +157,7 @@ impl Benches {
         let max = if whole { over.room } else { over.room - LANE };
         let width = if whole { max } else { bench.width(Some(max)) };
         if let Some(panel) = panel(width as f32, window, cx) {
+            Self::shows(window);
             let min = if whole { max } else { bench.min() };
             let class = if over.swapped {
                 "over overLeft"

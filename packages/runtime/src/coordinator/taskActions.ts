@@ -799,8 +799,13 @@ export class TaskActions extends Context.Service<
           if (card.state !== 'open') return
           const task = yield* taskOf(item.projectId, card.taskId).pipe(Effect.option)
           if (!yes || Option.isNone(task)) {
-            yield* settle(item.projectId, itemId, card, 'declined', null)
-            yield* heard(item.projectId, card, 'declined', null, actorId)
+            // Settled and heard as one: settled alone, a second press would be the first, and the coordinator would never hear.
+            yield* sql.withTransaction(
+              Effect.gen(function* () {
+                yield* settle(item.projectId, itemId, card, 'declined', null)
+                yield* heard(item.projectId, card, 'declined', null, actorId)
+              }),
+            )
             return
           }
           const outcome = yield* perform(task.value, card.move, actorId, {
@@ -810,10 +815,14 @@ export class TaskActions extends Context.Service<
             attentionId: card.attentionId,
             answer: card.answer,
           })
-          yield* settle(item.projectId, itemId, card, outcome.done ? 'done' : 'moot', outcome.said)
-          if (outcome.done)
-            yield* line(task.value.projectId, task.value.threadId, `You ${DID_HERE[card.move]}, from the coordinator’s card.`)
-          yield* heard(item.projectId, card, outcome.done ? 'done' : 'moot', outcome.said, actorId)
+          yield* sql.withTransaction(
+            Effect.gen(function* () {
+              yield* settle(item.projectId, itemId, card, outcome.done ? 'done' : 'moot', outcome.said)
+              if (outcome.done)
+                yield* line(task.value.projectId, task.value.threadId, `You ${DID_HERE[card.move]}, from the coordinator’s card.`)
+              yield* heard(item.projectId, card, outcome.done ? 'done' : 'moot', outcome.said, actorId)
+            }),
+          )
         })
 
       /** What the person answered, kept for the coordinator to hear at its next turn. */

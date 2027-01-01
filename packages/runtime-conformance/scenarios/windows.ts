@@ -122,6 +122,40 @@ export const windows: ReadonlyArray<Scenario> = [
     ],
   },
   {
+    name: 'a project that is a folder inside its repository: its words are that folder’s, and a repository nested in its task’s worktree isn’t its work',
+    seed: 'opened',
+    folders: {
+      mono: {
+        git: 'committed',
+        files: {
+          'packages/refunds/ledger.ts': 'export const settleRefundLedger = (refundBatch: number) => refundBatch\n',
+          'packages/refunds/blob.ts': 'ex\u0000makeBlob',
+          'packages/charges/charge.ts': 'export const captureChargeIntent = () => 1\n',
+        },
+      },
+    },
+    steps: [
+      { call: 'GrantWorkspaceFolder', with: { path: '$made.mono/packages/refunds' }, keep: 'folder' },
+      { call: 'OpenProject', with: { grant: '$folder.grant' }, keep: 'books' },
+      { call: 'GetRepositories', with: { projectId: BOOKS }, keep: 'all' },
+      { call: 'GetVocabulary', with: { projectId: BOOKS } },
+      { call: 'CreateTask', with: { projectId: BOOKS, title: 'Round it' }, keep: 'task' },
+      { call: 'PlaceInTask', with: { taskId: '$task.id' }, keep: 'place' },
+      {
+        byHand: [
+          { write: '$worktrees/refunds/round-it/mono/packages/refunds/more.ts', text: 'export {}\n' },
+          { write: '$worktrees/refunds/round-it/mono/packages/charges/more.ts', text: 'export {}\n' },
+          { write: '$worktrees/refunds/round-it/mono/vendor/theirs/one.ts', text: 'export {}\n' },
+          { git: ['init', '-q'], at: '$worktrees/refunds/round-it/mono/vendor/theirs' },
+        ],
+      },
+      { call: 'GetThread', with: { threadId: '$task.threadId', fresh: true } },
+      { call: 'GetFileDiff', with: { taskId: '$task.id', path: 'packages/refunds/more.ts', untouched: false }, either: true },
+      { call: 'GetFileDiff', with: { taskId: '$task.id', path: 'vendor/theirs/one.ts', untouched: false }, either: true },
+      { call: 'GetSearchFiles', with: { threadId: '$task.threadId' } },
+    ],
+  },
+  {
     name: 'plans that count down, each put on a worker, off it, and on it again as it changes, and started there as their time comes',
     seed: 'opened',
     // When a card is read again beside what else goes on is a matter of time: each is compared as it is asked for.

@@ -380,11 +380,7 @@ const inspected = spawnSync(node, [commandLine, 'inspect', '--profile', join(hom
   timeout: 60_000,
 })
 const reached = inspected.status === 0 && /home_[0-9a-f]{32}/.test(inspected.stdout)
-if (carries.bundle)
-  check('`althar` on the command line reaches it', reached, `${inspected.stdout}${inspected.stderr}${inspected.error?.message ?? ''}`)
-// Owed before the switch: the runtime in Rust doesn't listen on the profile's private socket. Once it does, this says so.
-else
-  check('OWED: `althar` on the command line doesn’t reach the runtime in Rust yet', !reached, 'it does now: ask it as the bundle is asked')
+check('`althar` on the command line reaches it', reached, `${inspected.stdout}${inspected.stderr}${inspected.error?.message ?? ''}`)
 check('it quits when asked, its runtime stopped', await quit(first))
 if (failed > 0) logs(first)
 
