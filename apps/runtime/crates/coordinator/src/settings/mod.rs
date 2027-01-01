@@ -627,6 +627,9 @@ impl Settings {
         if after.places {
             parts.busy.wake();
         }
+        if after.workers {
+            parts.busy.says_again();
+        }
         if after.folders {
             parts.cleanup.sweep_now();
         }

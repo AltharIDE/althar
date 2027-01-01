@@ -48,6 +48,13 @@ pub fn set_worker_at_once(
     keep(writing, &at_once_key(worker_id), count)
 }
 
+/// The person's own number for one of the workspace's workers, where they set one.
+pub fn worker_own(connection: &Connection, worker_id: &str) -> Result<Option<i64>, ReadError> {
+    let kept = "SELECT value FROM settings WHERE key = ?1";
+    let kept: Option<String> = first(connection, kept, [at_once_key(worker_id)], |row| row.get(0))?;
+    Ok(kept.as_deref().and_then(own))
+}
+
 fn keep(writing: &Writing<'_>, key: &str, count: Option<i64>) -> Result<(), ActError> {
     let Some(count) = count else {
         writing.run(sql!("DELETE FROM settings WHERE key = ?1"), [key])?;

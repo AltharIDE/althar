@@ -1,7 +1,7 @@
 import type { Scenario } from '../src/index'
 import { goesOn, looked, onHost, reports, tells } from './finishing'
 import { commits, folders } from './pushes'
-import { finds, fixed, half, lead, passes, reviewer, settles } from './reviewing'
+import { passes, reviewer } from './reviewing'
 import { compared as shipped } from './shipping'
 import type { Step } from './turns'
 
