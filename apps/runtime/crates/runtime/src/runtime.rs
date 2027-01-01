@@ -3,7 +3,7 @@
 //! earlier one up to date; records its launch and settles what an earlier one left; and serves its clients until it stops.
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use althar_agents::system::Variables;
 use althar_domain::MovePolicy;
@@ -153,6 +153,36 @@ pub enum StartError {
     Sessions(ActError),
 }
 
+/// What a start has under way, for one that is stopped before it is done: its launch, and its agents' sessions once they are open.
+#[derive(Default)]
+pub struct UnderWay {
+    launch: OnceLock<(Launch, Ledger)>,
+    sessions: OnceLock<Sessions>,
+}
+
+impl UnderWay {
+    /// Stops what agents it had started. Before its scope closes, as [`Runtime::quit`].
+    pub async fn quit(&self) {
+        if let Some(sessions) = self.sessions.get() {
+            sessions.stop_all().await;
+        }
+    }
+
+    /// Records that its launch ended, as quitting a runtime that is open does: told to stop, it didn't crash.
+    pub async fn stop(&self) {
+        if let Some((launch, ledger)) = self.launch.get() {
+            ends(launch, ledger).await;
+        }
+    }
+}
+
+/// Records that a launch ended, once nothing of it runs any more.
+async fn ends(launch: &Launch, ledger: &Ledger) {
+    if let Err(error) = launch.ended(ledger).await {
+        tracing::warn!(error = %error, "The end of the launch couldn't be recorded");
+    }
+}
+
 /// What only the app can do, which the runtime asks of it.
 pub struct App {
     /// Its keychain.
@@ -188,11 +218,12 @@ pub struct Runtime {
 
 impl Runtime {
     /// Opens the profile, records this launch and makes the services over it, on `ground`. Its loops start through
-    /// `background` and go on until `scope` closes, which its host does before it stops it.
+    /// `background` and go on until `scope` closes, which its host does before it stops it. What it has `under_way` is kept there,
+    /// for a host that stops before it is done.
     pub async fn start(
         environment: &Environment,
         ground: Ground,
-        asks: App,
+        (asks, under_way): (App, &UnderWay),
         after_open: AfterOpen,
         background: &Background,
         scope: &Scope,
@@ -260,6 +291,8 @@ impl Runtime {
             }
         });
         let launch = Launch::begin(&ledger, &environment.app_version, &name()).await?;
+        // Each is given once, by the one start there is.
+        let _ = under_way.launch.set((launch.clone(), ledger.clone()));
         let identities = ClientIdentities::new(
             ledger.clone(),
             reads.clone(),
@@ -517,6 +550,7 @@ impl Runtime {
         };
         let sessions = sessions::open(environment, shared, background, scope).await;
         let sessions = sessions.map_err(StartError::Sessions)?;
+        let _ = under_way.sessions.set(sessions.clone());
         let coordinator = Coordinator::new(saying::Parts {
             sessions: sessions.clone(),
             limits: agents.services.limits.clone(),
@@ -1267,9 +1301,7 @@ impl Runtime {
 
     /// Records that it ended, once nothing of it runs any more.
     pub async fn stop(&self) {
-        if let Err(error) = self.launch.ended(&self.ledger).await {
-            tracing::warn!(error = %error, "The end of the launch couldn't be recorded");
-        }
+        ends(&self.launch, &self.ledger).await;
     }
 
     /// Who one of the app's connections is: a window's, or the app's own, each the person's.
