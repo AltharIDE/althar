@@ -23,11 +23,9 @@ use althar_rt_coordinator::canvases::saves::{self, CanvasSaves};
 use althar_rt_coordinator::drafting::{self, Drafting};
 use althar_rt_coordinator::helpers::{self, Helpers};
 use althar_rt_coordinator::moving::Moves;
-use althar_rt_coordinator::overlaps::{self, Overlaps};
 use althar_rt_coordinator::picks::Picks;
 use althar_rt_coordinator::saying::{self, Coordinator};
 use althar_rt_coordinator::settings::{self, Settings};
-use althar_rt_coordinator::situations::{self, Situations};
 use althar_rt_coordinator::tools::app::App as AgentsApp;
 use althar_rt_coordinator::tools::computer::Holding;
 use althar_rt_coordinator::tools::planner::{Planner, Planning};
@@ -81,6 +79,7 @@ use althar_rt_store::artifacts::handed::Keeper;
 use althar_rt_store::follow_ups::FollowUps;
 use althar_rt_store::launch::LaunchError;
 use althar_rt_store::presence::Presence;
+use althar_rt_store::search_rows::fill_index;
 use althar_rt_store::{
     ActError, Artifacts, Config, Cpu, Failures, Instance, Lane, Launch, Live, ReadError, Reads,
 };
@@ -205,8 +204,6 @@ pub struct Runtime {
     ledger: Ledger,
     follow_ups: FollowUps,
     sessions: Sessions,
-    /// What looks at whether leads' work meets, which goes before its leads do.
-    overlaps: Overlaps,
     failures: Failures,
     /// The network its own requests go over.
     web: Web,
@@ -1028,19 +1025,6 @@ impl Runtime {
             says: tools::change_worded,
         });
         merge_line.begin();
-        // It listens before any turn of this launch's.
-        let overlaps = Overlaps::begin(
-            overlaps::Parts {
-                ledger: ledger.clone(),
-                reads: reads.clone(),
-                instance: launch.instance.clone(),
-                sessions: sessions.clone(),
-                git: git.clone(),
-                background: background.clone(),
-                scope: Arc::new(scope.child()),
-            },
-            &live,
-        );
         // A Ship whose work is going up carries on.
         changes.carry_ships_on(launch.after_crash);
         busy.launched();
@@ -1054,16 +1038,13 @@ impl Runtime {
         helpers.begin(scope);
         canvas_saves.begin();
         sessions.recover_goals();
-        let situations = Situations::new(situations::Parts {
-            ledger: ledger.clone(),
-            reads: reads.clone(),
-            instance: launch.instance.clone(),
-            sessions: sessions.clone(),
-            permissions: permissions.clone(),
-            clock: background.clock().clone(),
-        });
-        situations.begin(background, scope);
         out_of_usage.begin(background, scope);
+        fill_index(
+            (ledger.clone(), reads.clone()),
+            after_open.clone(),
+            background,
+            scope,
+        );
         let verifier = attestations(environment, &web, background, scope);
         let approvers = Approvers::new(
             ledger.clone(),
@@ -1219,7 +1200,6 @@ impl Runtime {
             ledger,
             follow_ups,
             sessions,
-            overlaps,
             failures,
             web,
             tools_port,
@@ -1311,7 +1291,7 @@ impl Runtime {
         tokio::join!(self.phones.end(), self.relay.end());
         // First, so what they free starts nothing, and nothing takes their end for one of its own: it is the next launch's.
         self.serving.api.0.busy.closes();
-        tokio::join!(self.follow_ups.close(), self.overlaps.close());
+        self.follow_ups.close().await;
         self.sessions.stop_all().await;
         self.services().workers.close().await;
     }
