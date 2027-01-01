@@ -1155,20 +1155,6 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
             WHERE w.task_id = ${link.taskId} AND w.waits_for IN (
               SELECT c.folder_id FROM repository_changes c WHERE c.pull_request_url = ${merged.url})`
       for (const one of waiting) {
-        yield* sql.withTransaction(
-          Effect.gen(function* () {
-            const revision = yield* change('folders', one.id, { waitsFor: null })
-            yield* fact({
-              projectId: one.projectId,
-              aggregateType: 'folder',
-              aggregateId: one.id,
-              revision,
-              type: 'folder.wait_over',
-              payload: { merged: merged.url },
-              actorId: instance.systemId,
-            })
-          }),
-        )
         const into = merged.target ?? one.toward ?? 'main'
         const brought = yield* Effect.exit(
           Effect.gen(function* () {
@@ -1201,12 +1187,25 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
           brought._tag === 'Success' && brought.value === 'merged'
             ? `${nameOf(merged)} merged: ${named} has ${into} in now, and waits no more.`
             : `${nameOf(merged)} merged: ${named} waits no more, but bringing ${into} in ${brought._tag === 'Success' && brought.value === 'conflicts' ? 'conflicts' : 'didn’t work'}; its lead brings it in.`
-        yield* dependencies.sayOn(link, said)
+        // It waits until it has what merged and its thread says so: a stop before then leaves it to the next look.
+        yield* sql.withTransaction(
+          Effect.gen(function* () {
+            const revision = yield* change('folders', one.id, { waitsFor: null })
+            yield* fact({
+              projectId: one.projectId,
+              aggregateType: 'folder',
+              aggregateId: one.id,
+              revision,
+              type: 'folder.wait_over',
+              payload: { merged: merged.url },
+              actorId: instance.systemId,
+            })
+            yield* dependencies.sayOn(link, said)
+            yield* touchCard(link.taskId)
+          }),
+        )
       }
-      if (waiting.length > 0) {
-        yield* touchCard(link.taskId)
-        yield* dependencies.pushLeft(link.taskId, 'itself').pipe(Effect.ignore)
-      }
+      if (waiting.length > 0) yield* dependencies.pushLeft(link.taskId, 'itself').pipe(Effect.ignore)
     })
 
   /**
@@ -1534,26 +1533,29 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
       for (const { settle } of moved) yield* settle
       // A merge commit git would have written as a test's identity was written as Althar's: said, with where it came from.
       const warnings = new Set(plans.flatMap(({ plan }) => (plan.kind === 'move' && plan.warning !== null ? [plan.warning] : [])))
-      for (const warning of warnings)
-        yield* addItem({ projectId: task.projectId, threadId: task.threadId }, 'notice', {
-          source: 'runtime',
-          severity: 'warning',
-          title: warning,
-          description: null,
-        })
       const merged = moved.map(({ repository }) => ({
         repository: repository.name,
         branch: repository.base,
         already: false,
       }))
-      yield* addItem({ projectId: task.projectId, threadId: task.threadId }, 'notice', {
-        source: 'runtime',
-        severity: 'info',
-        title:
-          merged.length > 1
-            ? `Merged ${merged.length} repositories here.`
-            : `Merged into ${merged[0]?.branch ?? 'its default branch'} here.`,
-      })
+      // It is merged in git by now: a line its thread couldn't take is logged, and never answered as a merge that didn't go.
+      yield* Effect.gen(function* () {
+        for (const warning of warnings)
+          yield* addItem({ projectId: task.projectId, threadId: task.threadId }, 'notice', {
+            source: 'runtime',
+            severity: 'warning',
+            title: warning,
+            description: null,
+          })
+        yield* addItem({ projectId: task.projectId, threadId: task.threadId }, 'notice', {
+          source: 'runtime',
+          severity: 'info',
+          title:
+            merged.length > 1
+              ? `Merged ${merged.length} repositories here.`
+              : `Merged into ${merged[0]?.branch ?? 'its default branch'} here.`,
+        })
+      }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not say in its thread that a task was merged here', cause)))
       // Merged, its task is done, as a merged pull request's is, once any others it has are merged too.
       yield* dependencies
         .settleIfDone(taskId, { actorId: instance.personId, here: merged })
@@ -2037,7 +2039,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
           source: 'runtime',
           severity: 'info',
           title: `Pushed tag ${tag} to ${remote}.`,
-        })
+        }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not say in its thread that a tag was pushed', cause)))
         return `Pushed ${tag}, on ${commit.slice(0, 8)}, to ${remote}.`
       }).pipe(
         Effect.catchTags({

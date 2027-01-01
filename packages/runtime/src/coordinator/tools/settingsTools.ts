@@ -1340,6 +1340,14 @@ export class SettingsTools extends Context.Service<
         })
 
       /**
+       * A change with what the record says of it, in one write where the section is rows alone: what couldn't be kept of it
+       * takes the setting back with it, so it can be pressed again. Where git, the agents or the skills' store are asked, the
+       * setting goes first.
+       */
+      const whole = <A, E, R>(section: Section, change: Effect.Effect<A, E, R>) =>
+        ROWS_ALONE.has(section.id) ? Effect.flatMap(SqlClient.SqlClient, (sql) => sql.withTransaction(change)) : change
+
+      /**
        * Puts back what a change was, only where its settings are still as it left them, looked at as it is written: in the
        * write's own transaction where that is rows alone, by the revision looked at for the rules, and right before it where
        * git, the agents or the skills' store are asked too. `SettingMoved` where they moved.
@@ -1354,7 +1362,7 @@ export class SettingsTools extends Context.Service<
             return yield* new SettingMoved()
           yield* section.write!(projectId, change, actorId, stood)
         }).pipe(Effect.catch((error) => Effect.fail(error instanceof RulesChanged ? new SettingMoved() : error)))
-        return ROWS_ALONE.has(section.id) ? Effect.flatMap(SqlClient.SqlClient, (sql) => sql.withTransaction(goes)) : goes
+        return whole(section, goes)
       }
 
       /** Makes a change, keeps it, and says it in the agent's thread with Undo. Its row's id. */
@@ -1371,85 +1379,91 @@ export class SettingsTools extends Context.Service<
         readonly words: string | null
         readonly actorId: ActorId
       }) =>
-        Effect.gen(function* () {
-          const sql = yield* SqlClient.SqlClient
-          const { access, section } = input
-          if (input.left === undefined) yield* section.write!(access.projectId, input.change, input.actorId)
-          else yield* putBack(section, access.projectId, input.left, input.change, input.actorId)
-          const id = yield* newId(Ids.threadItem)
-          const at = yield* timestamp
-          const card: SettingChangeCard = {
-            changeId: id,
-            section: section.id,
-            title: section.title,
-            project: section.scope === 'project' ? yield* projectNameOf(access.projectId) : null,
-            moves: yield* movesOf(section, input.before, input.after),
-            by: input.by,
-            loosens: input.loosens,
-            words: input.words,
-            why: null,
-            state: 'done',
-            said: null,
-          }
-          const itemId = yield* addItem({ projectId: access.projectId as ProjectId, threadId: access.threadId }, 'setting', card)
-          yield* sql`INSERT INTO setting_changes ${sql.insert({
-            id,
-            projectId: section.scope === 'project' ? access.projectId : null,
-            section: section.id,
-            change: stable(input.change),
-            before: stable(input.before),
-            after: stable(input.after),
-            byKind: input.by.kind === 'person' ? 'coordinator' : input.by.kind,
-            byTaskId: input.by.taskId,
-            threadId: access.threadId,
-            itemId,
-            words: input.words,
-            loosens: input.loosens ? 1 : 0,
-            state: 'done',
-            createdAt: at,
-            updatedAt: at,
-          })}`
-          yield* fact({
-            ...(section.scope === 'project' ? { projectId: access.projectId as ProjectId } : {}),
-            aggregateType: 'setting',
-            aggregateId: id,
-            revision: 1,
-            type: 'setting.changed',
-            payload: { section: section.id, before: input.before, after: input.after, by: input.by, words: input.words },
-            actorId: input.actorId,
-          })
-          return id
-        })
+        whole(
+          input.section,
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient
+            const { access, section } = input
+            if (input.left === undefined) yield* section.write!(access.projectId, input.change, input.actorId)
+            else yield* putBack(section, access.projectId, input.left, input.change, input.actorId)
+            const id = yield* newId(Ids.threadItem)
+            const at = yield* timestamp
+            const card: SettingChangeCard = {
+              changeId: id,
+              section: section.id,
+              title: section.title,
+              project: section.scope === 'project' ? yield* projectNameOf(access.projectId) : null,
+              moves: yield* movesOf(section, input.before, input.after),
+              by: input.by,
+              loosens: input.loosens,
+              words: input.words,
+              why: null,
+              state: 'done',
+              said: null,
+            }
+            const itemId = yield* addItem({ projectId: access.projectId as ProjectId, threadId: access.threadId }, 'setting', card)
+            yield* sql`INSERT INTO setting_changes ${sql.insert({
+              id,
+              projectId: section.scope === 'project' ? access.projectId : null,
+              section: section.id,
+              change: stable(input.change),
+              before: stable(input.before),
+              after: stable(input.after),
+              byKind: input.by.kind === 'person' ? 'coordinator' : input.by.kind,
+              byTaskId: input.by.taskId,
+              threadId: access.threadId,
+              itemId,
+              words: input.words,
+              loosens: input.loosens ? 1 : 0,
+              state: 'done',
+              createdAt: at,
+              updatedAt: at,
+            })}`
+            yield* fact({
+              ...(section.scope === 'project' ? { projectId: access.projectId as ProjectId } : {}),
+              aggregateType: 'setting',
+              aggregateId: id,
+              revision: 1,
+              type: 'setting.changed',
+              payload: { section: section.id, before: input.before, after: input.after, by: input.by, words: input.words },
+              actorId: input.actorId,
+            })
+            return id
+          }),
+        )
 
       /** Sets a row's state, and its line's. */
       const settle = (row: ChangeRow, state: SettingChangeCard['state'], said: string | null, changeId?: string) =>
-        Effect.gen(function* () {
-          const sql = yield* SqlClient.SqlClient
-          const at = yield* timestamp
-          yield* sql`UPDATE setting_changes SET state = ${state}, updated_at = ${at}, revision = revision + 1 WHERE id = ${row.id}`
-          if (row.itemId === null) return
-          const [item] = yield* sql<{
-            content: string
-            projectId: ProjectId
-          }>`SELECT content, project_id FROM thread_items WHERE id = ${row.itemId}`
-          if (item === undefined) return
-          const content = JSON.parse(item.content) as SettingChangeCard
-          yield* updateItem(item.projectId, row.itemId, 'setting', {
-            ...content,
-            state,
-            said,
-            ...(changeId === undefined ? {} : { changeId }),
-          })
-          yield* fact({
-            ...(row.projectId === null ? {} : { projectId: row.projectId as ProjectId }),
-            aggregateType: 'setting',
-            aggregateId: row.id,
-            revision: 2,
-            type: `setting.${state}`,
-            payload: { said },
-            actorId: instance.systemId,
-          })
-        })
+        Effect.flatMap(SqlClient.SqlClient, (sql) =>
+          sql.withTransaction(
+            Effect.gen(function* () {
+              const at = yield* timestamp
+              yield* sql`UPDATE setting_changes SET state = ${state}, updated_at = ${at}, revision = revision + 1 WHERE id = ${row.id}`
+              if (row.itemId === null) return
+              const [item] = yield* sql<{
+                content: string
+                projectId: ProjectId
+              }>`SELECT content, project_id FROM thread_items WHERE id = ${row.itemId}`
+              if (item === undefined) return
+              const content = JSON.parse(item.content) as SettingChangeCard
+              yield* updateItem(item.projectId, row.itemId, 'setting', {
+                ...content,
+                state,
+                said,
+                ...(changeId === undefined ? {} : { changeId }),
+              })
+              yield* fact({
+                ...(row.projectId === null ? {} : { projectId: row.projectId as ProjectId }),
+                aggregateType: 'setting',
+                aggregateId: row.id,
+                revision: 2,
+                type: `setting.${state}`,
+                payload: { said },
+                actorId: instance.systemId,
+              })
+            }),
+          ),
+        )
 
       /** Refuses an agent's undo where the settings aren't as its change left them, saying what changed. */
       const stillAs = (section: Section, left: Values, current: Values) =>
@@ -1650,26 +1664,30 @@ export class SettingsTools extends Context.Service<
           const after = JSON.parse(row.after) as Values
           // The person's press is their word: made as their own change, its line the card's. They wrote nothing, so no words
           // are kept: the card, pressed, is the record (`pressed` on the fact).
-          yield* section.write!(projectId, JSON.parse(row.change) as Values, instance.personId)
-          const at = yield* timestamp
-          yield* sql`UPDATE setting_changes SET state = 'done', updated_at = ${at}, revision = revision + 1 WHERE id = ${row.id}`
-          const [item] = yield* sql<{
-            content: string
-            projectId: ProjectId
-          }>`SELECT content, project_id FROM thread_items WHERE id = ${itemId}`
-          if (item !== undefined) {
-            const content = JSON.parse(item.content) as SettingChangeCard
-            yield* updateItem(item.projectId, itemId, 'setting', { ...content, state: 'done', changeId: row.id, said: null })
-          }
-          yield* fact({
-            ...(row.projectId === null ? {} : { projectId: row.projectId as ProjectId }),
-            aggregateType: 'setting',
-            aggregateId: row.id,
-            revision: 2,
-            type: 'setting.changed',
-            payload: { section: row.section, before: JSON.parse(row.before), after, pressed: true },
-            actorId: instance.personId,
-          })
+          const kept = sql.withTransaction(
+            Effect.gen(function* () {
+              const at = yield* timestamp
+              yield* sql`UPDATE setting_changes SET state = 'done', updated_at = ${at}, revision = revision + 1 WHERE id = ${row.id}`
+              const [item] = yield* sql<{
+                content: string
+                projectId: ProjectId
+              }>`SELECT content, project_id FROM thread_items WHERE id = ${itemId}`
+              if (item !== undefined) {
+                const content = JSON.parse(item.content) as SettingChangeCard
+                yield* updateItem(item.projectId, itemId, 'setting', { ...content, state: 'done', changeId: row.id, said: null })
+              }
+              yield* fact({
+                ...(row.projectId === null ? {} : { projectId: row.projectId as ProjectId }),
+                aggregateType: 'setting',
+                aggregateId: row.id,
+                revision: 2,
+                type: 'setting.changed',
+                payload: { section: row.section, before: JSON.parse(row.before), after, pressed: true },
+                actorId: instance.personId,
+              })
+            }),
+          )
+          yield* whole(section, Effect.andThen(section.write!(projectId, JSON.parse(row.change) as Values, instance.personId), kept))
         })
 
       const undo = (itemId: string) =>
@@ -1681,8 +1699,7 @@ export class SettingsTools extends Context.Service<
           if (section === undefined || projectId === undefined || !matches) return yield* moot
           // The person's press: what was there goes back at once, whatever it loosens.
           const back = putBack(section, projectId, JSON.parse(row.after) as Values, JSON.parse(row.before) as Values, instance.personId)
-          yield* back.pipe(
-            Effect.andThen(settle(row, 'undone', null)),
+          yield* whole(section, Effect.andThen(back, settle(row, 'undone', null))).pipe(
             Effect.catch((error) => (error instanceof SettingMoved ? moot : Effect.fail(error))),
           )
         })
