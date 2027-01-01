@@ -64,7 +64,8 @@ impl Play for Reviews {
     }
 }
 
-const AT: &str = "https://gitlab.test/api/v4/projects/1/merge_requests/2";
+/// None of the vectors', which are played beside this: one review at a time is posted on a merge request, in the whole program.
+const AT: &str = "https://gitlab.test/api/v4/projects/1/merge_requests/90";
 
 /// A merge request on GitLab whose second read never ends: a review of it waits there, its notes staged.
 fn stuck_after_staging() -> Arc<Service> {
