@@ -176,6 +176,15 @@ type Answered = { sure: boolean; again?: ReadonlyArray<string> }
 const targetOf = (repository: { readonly baseRef: string | null; readonly defaultBase: string | null }) =>
   (repository.baseRef ?? '').replace(/^origin\//, '') || repository.defaultBase
 
+/** What of a pull request's snapshot says how it stands, read alone so one in another shape says it all the same. */
+const Standing = Schema.Struct({
+  state: Schema.Literals(['open', 'merged', 'closed']),
+  url: Schema.String,
+  headSha: Schema.optional(Schema.NullOr(Schema.String)),
+})
+type Standing = typeof Standing.Type
+export const decodeStanding = Schema.decodeUnknownEffect(Schema.fromJsonString(Standing))
+
 export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => {
   const {
     acceptedHead,
@@ -2028,13 +2037,12 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
    * person, their merge is their word for it without them, as it is once their card said why what is there now waits for
    * their push. What waits for Ship is `waitsForShip`'s.
    */
-  const lacks = (taskId: string, link: LinkRow) =>
+  const lacks = (taskId: string, link: LinkRow, seen: Standing) =>
     Effect.gen(function* () {
-      const seen = yield* decodeSnapshot(link.snapshot)
       if (seen.state !== 'open' || link.listening !== 1) return null
       const folder = yield* worktreeOf(taskId, seen.url)
       if (folder === undefined || folder.heldAt !== null || !existsSync(folder.path)) return null
-      const here = yield* aheadOf(folder.path, null, [yield* sentTo(link.projectId, seen.url), seen.headSha])
+      const here = yield* aheadOf(folder.path, null, [yield* sentTo(link.projectId, seen.url), seen.headSha ?? null])
       if (here.kind !== 'ahead' || here.count === 0 || !(yield* isOnItsBranch(folder))) return null
       if (!(yield* pushesFor(taskId)) || (yield* keptOpenOf(taskId))) return null
       if ((yield* publishing(taskId)) || (yield* roundUnderWay(taskId)) || (yield* leadInTurn(taskId)) !== false) return null
@@ -2049,19 +2057,20 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
   const sendLeft = (taskId: string, url: string) =>
     Effect.gen(function* () {
       const linked = Effect.gen(function* () {
-        for (const link of yield* linksOf(taskId)) if ((yield* decodeSnapshot(link.snapshot)).url === url) return link
+        for (const link of yield* linksOf(taskId)) {
+          const seen = yield* decodeStanding(link.snapshot)
+          if (seen.url === url) return { link, seen }
+        }
         return undefined
       })
       const before = yield* linked
-      const lacked = before !== undefined && (yield* lacks(taskId, before)) !== null
+      const lacked = before !== undefined && (yield* lacks(taskId, before.link, before.seen)) !== null
       yield* pushLeft(taskId, 'asked').pipe(Effect.ignore)
       if (!lacked) return 'nothing' as const
       const after = yield* linked
       // The person's own work, held for Ship as it was looked at.
       if (after !== undefined && (yield* worktreeOf(taskId, url))?.heldAt != null) return 'nothing' as const
-      const headOf = (link: LinkRow | undefined) =>
-        link === undefined ? Effect.succeed(null) : Effect.map(decodeSnapshot(link.snapshot), (seen) => seen.headSha)
-      return (yield* headOf(after)) === (yield* headOf(before)) ? ('unsent' as const) : ('sent' as const)
+      return after?.seen.headSha === before.seen.headSha ? ('unsent' as const) : ('sent' as const)
     })
 
   /**
