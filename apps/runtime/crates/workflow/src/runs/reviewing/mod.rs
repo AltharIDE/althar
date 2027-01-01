@@ -16,6 +16,7 @@ use althar_record::states::Move;
 use althar_record::states::node_attempts::move_attempt;
 use althar_record::{fields, set};
 use althar_rt_read::standing::line::queue::Order;
+use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, content};
 use futures_util::future::BoxFuture;
 
@@ -90,7 +91,10 @@ impl Reviews for Called {
             let Some(Runs(inner)) = runs else {
                 return Ok(());
             };
-            inner.reviews(&run, 0, Reviewing::default()).await.map(drop)
+            match inner.reviews(&run, 0, Reviewing::default()).await {
+                Ok(_) => Ok(()),
+                Err(error) => inner.asks_where_none(&run, (0, 0), error).await,
+            }
         })
     }
 }
@@ -199,6 +203,40 @@ impl Inner {
         let detail = self.summarized(error);
         let asks = StuckInfo::new(on, "failed_to_start", detail.as_deref());
         self.stuck(run, Some(&attempt.id), asks).await.map(drop)
+    }
+
+    /// A report, or a Ship, is in the record by the time its run goes on: where what follows couldn't begin, the run would read
+    /// as going on with nothing under way, and nobody could do anything about it. The person is asked, as of a
+    /// review that couldn't start. Not where a step is under way: that one goes on, or asks itself; nor as Althar closes.
+    pub(in crate::runs) async fn asks_where_none(
+        &self,
+        run: &Run,
+        (round, open): (i64, usize),
+        error: ActError,
+    ) -> Result<(), ActError> {
+        if self.scope.is_closed() {
+            return Err(error);
+        }
+        tracing::warn!(%error, "Could not start what follows in a run");
+        let execution = run.execution.clone();
+        let under_way = self.read(move |connection| {
+            let left = "SELECT 1 FROM node_attempts a JOIN nodes n ON n.id = a.node_id
+                WHERE n.execution_id = ?1 AND a.ended_at IS NULL LIMIT 1";
+            Ok(first(connection, left, [&execution], |_| Ok(()))?.is_some())
+        });
+        if under_way.await? {
+            return Ok(());
+        }
+        let reviewer = run.steps()?.review;
+        let on = On {
+            step: StepKind::Review,
+            round,
+            agent_id: reviewer.as_ref().map(|one| one.agent_id.as_str()),
+        };
+        let detail = self.summarized(error.into());
+        let asks = StuckInfo::new(on, "failed_to_start", detail.as_deref());
+        let asks = asks.with("open", open as i64);
+        self.stuck(run, None, asks).await.map(drop)
     }
 
     /// Nothing of the task's own is on its branch: no review runs, and its thread says so rather than the line vanishing.
