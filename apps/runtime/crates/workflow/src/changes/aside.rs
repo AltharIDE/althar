@@ -14,6 +14,7 @@ use althar_rt_store::items::{At, add_item};
 
 use super::turns::Listening;
 use crate::conflicts::base_only::is_clean_merge;
+use crate::conflicts::resolution::names;
 use crate::failed::Failed;
 
 /// Where Althar makes commits off to the side, in a clone's own git folder: a folder by the worktree each is for.
@@ -200,8 +201,9 @@ impl Listening {
             let Err(failed) = git.git_with(who.clone(), path, picking).await else {
                 continue;
             };
-            let unmerged = ["diff", "--name-only", "--diff-filter=U"];
-            let conflicted = lines(&git.outcome(path, unmerged).await.stdout);
+            // As they are named, where git's own list would quote what isn't plain.
+            let unmerged = ["diff", "--name-only", "--diff-filter=U", "-z"];
+            let conflicted = names(&git.outcome(path, unmerged).await.stdout);
             if conflicted.is_empty() && self.picked_nothing(path).await {
                 // Picked with nothing of it left to commit: its change is there already. Anything it still holds isn't.
                 let skip = ["cherry-pick", "--skip"];
