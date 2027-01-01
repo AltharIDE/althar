@@ -5,9 +5,9 @@ use althar_wire::generated::{
     ClosePullRequestSuccess, DropChangePayload, JoinChangesPayload, LeaveMergeLinePayload,
     LeaveOutCommitsPayload, LookForConflictsPayload, MarkReadyPayload, MergeHerePayload,
     MergeNotePayload, MergeNoteSuccess, MergePayload, MergePayloadHow, MergeWhenGreenPayload,
-    OpenChangePayload, PostScreenshotsPayload, PushBranchPayload, PushHerePayload, PushPayload,
-    RefreshTaskPayload, ReplacePullRequestPayload, ResolveConflictsNowPayload, RouteShipPayload,
-    ShipPayload, ShipRoute, StopListeningPayload,
+    OpenChangePayload, PostScreenshotsPayload, PushBranchPayload, PushFromWorkerPayload,
+    PushHerePayload, PushPayload, RefreshTaskPayload, ReplacePullRequestPayload,
+    ResolveConflictsNowPayload, RouteShipPayload, ShipPayload, ShipRoute, StopListeningPayload,
 };
 use althar_wire::server::Answered;
 
@@ -140,6 +140,13 @@ pub async fn merge_note(asked: Commanded<MergeNotePayload>) -> Answered<MergeNot
         note,
         ..Default::default()
     })
+}
+
+/// `PushFromWorker`.
+pub async fn push_from_worker(asked: Commanded<PushFromWorkerPayload>) -> Answered<()> {
+    let cause = asked.cause();
+    let brought = (asked.services.changes).push_from_worker(cause, asked.payload.task_id);
+    brought.await.map_err(change_failed("PushFromWorker"))
 }
 
 /// `PushBranch`.

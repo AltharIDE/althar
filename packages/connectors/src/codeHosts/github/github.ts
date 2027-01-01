@@ -12,7 +12,7 @@ import {
 import { type AdapterOptions, authorizationOf } from '../../credentials/credential'
 import { mergeInCopy } from '../branchCopy'
 import { authorAsCommitted, botName, mentioned } from '../mentions'
-import { ConnectorFailed, nothingDone } from '../../http/errors'
+import { ConnectorFailed, nothingDone, onceDone } from '../../http/errors'
 import { makeHttp, paged, withoutTrailingSlashes } from '../../http/http'
 import { makeGitHubReleases } from './githubReleases'
 import { mergeRulesOf, mergeRulesQuery, NEWER_FIELDS, NO_RULESETS, PullRulesAnswer, RulesetsAnswer, rulesetsOf } from './githubRules'
@@ -1190,7 +1190,7 @@ export const makeGitHub = (options: AdapterOptions): CodeHost & Tracker => {
           queued: false,
           updatedAt: new Date(yield* Clock.currentTimeMillis).toISOString(),
         } as const
-      return changeOf(yield* http.json(PullAnswer, 'GET', `${repo(repository)}/pulls/${change.number}`))
+      return changeOf(yield* onceDone(http.json(PullAnswer, 'GET', `${repo(repository)}/pulls/${change.number}`)))
     })
   /**
    * Validate a removal's candidate against merge-group workflow runs for this

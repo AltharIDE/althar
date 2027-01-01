@@ -345,8 +345,11 @@ impl GitHub {
                 refused
             }
         })?;
-        let now: RunAnswer = self.http.get(&at).await?;
-        self.run_of(repository, now).await
+        let reading = async {
+            let now: RunAnswer = self.http.get(&at).await?;
+            self.run_of(repository, now).await
+        };
+        reading.await.map_err(ConnectorFailed::once_done)
     }
 
     pub(super) async fn rerun_failed(

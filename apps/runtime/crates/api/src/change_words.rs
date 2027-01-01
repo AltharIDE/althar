@@ -4,10 +4,10 @@
 use althar_connectors::products::info_of;
 use althar_git::redact::redacted;
 use althar_kit::errors::{
-    AttachRefusedWhy, ChangeRefusedWhy, ErrorCode as Code, MergeRefusal, OpenRefusal, PushRefusal,
-    ScreenshotsRefusedWhy, ShipRefusal,
+    AttachRefusedWhy, ChangeRefusedWhy, ErrorCode as Code, MergeRefusal, NotInWorkspaceWhy,
+    OpenRefusal, PushRefusal, ScreenshotsRefusedWhy, ShipRefusal,
 };
-use althar_kit::js::patterns;
+use althar_kit::js::{patterns, trim};
 use althar_rt_workflow::failed::{PushRefused, RefusedBy, SignInRefused};
 use althar_words::args::{Attach, Merge, Push};
 use althar_words::words;
@@ -164,6 +164,23 @@ pub fn code_words(code: &Code) -> Option<String> {
                 MergeRefusal::Nothing => table.nothing(of),
                 MergeRefusal::Astray => table.astray(of),
                 MergeRefusal::Unknown => return None,
+            }
+        }
+        Code::NotInWorkspace { why, name, said } => {
+            let table = &general.not_in_workspace;
+            let said = trim(said.as_deref().unwrap_or_default());
+            let said = match said {
+                "" => String::new(),
+                said if said.ends_with(['.', '!', '?']) => format!(" {said}"),
+                said => format!(" {said}."),
+            };
+            match why {
+                NotInWorkspaceWhy::Unsent => table.unsent(name),
+                NotInWorkspaceWhy::Kept => table.kept(name),
+                NotInWorkspaceWhy::Old => table.old(name),
+                NotInWorkspaceWhy::SignIn => table.sign_in(name, &said),
+                NotInWorkspaceWhy::Push => table.push(name, &said),
+                NotInWorkspaceWhy::Unknown => return None,
             }
         }
         Code::NoChangeToOpen {

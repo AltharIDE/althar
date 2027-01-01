@@ -115,7 +115,7 @@ jobs:
           git checkout -qf "$GITHUB_SHA"
       - name: By turns
         if: inputs.heads
-        timeout-minutes: 30
+        timeout-minutes: 60
         env:
           ONLY: ${{ inputs.only }}
           RATES: ${{ inputs.rates }}

@@ -37,6 +37,7 @@ pub(super) use self::marks::Worktree;
 use self::parameters::owes_review;
 use self::pressing::{Asked, Pressed};
 use super::merging::StandsStill;
+use super::open_change::Asks;
 use super::records::{Snapshot, seen_of};
 use super::shipping::{Heads, Sending};
 use super::{Changes, Inner, cut_short};
@@ -94,6 +95,7 @@ pub enum MergeHow {
     Now,
 }
 
+/// Still at work after the turn, or its last work still on its worker: a Ship asked for waits for that too.
 fn is_working(failed: &Failed) -> bool {
     let Failed::Act(ActError::Refused(code)) = failed else {
         return false;
@@ -102,7 +104,7 @@ fn is_working(failed: &Failed) -> bool {
         **code,
         ErrorCode::ShipRefused {
             why: ShipRefusal::Working
-        }
+        } | ErrorCode::NotInWorkspace { .. }
     )
 }
 
@@ -122,6 +124,53 @@ impl Changes {
             at: self.0.listening.heads_at_press(&task_id).await?,
             pressed: true,
             ..Asked::default()
+        };
+        self.0.presses(cause, task_id, asked).await
+    }
+
+    /// Whether what waits on the task's branches for a pull request is to be reviewed before one opens, as its plan has it. A
+    /// sibling's open pull request doesn't count for one that has none.
+    pub(super) async fn is_reviewed_first(
+        &self,
+        task_id: &str,
+        asks: Asks,
+    ) -> Result<bool, Failed> {
+        let task = task_id.to_owned();
+        let read = self.0.listening.read(move |connection| {
+            let last = "SELECT state FROM runs WHERE task_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1";
+            let last: Option<String> = first(connection, last, [&task], |row| row.get(0))?;
+            // Work cut short goes nowhere by itself, to a review neither.
+            if asks == Asks::Itself && last.is_some_and(|state| state != "succeeded") {
+                return Ok(false);
+            }
+            let plan = "SELECT parameters FROM task_plans WHERE task_id = ?1 AND state IN ('proposed', 'accepted')
+                ORDER BY proposed_at DESC, rowid DESC LIMIT 1";
+            let plan: Option<String> = first(connection, plan, [&task], |row| row.get(0))?;
+            let plan = plan.map(|plan| parameters::plan_of(&plan)).transpose()?;
+            Ok(plan.is_some_and(|plan| parameters::reviews_before(&plan)))
+        });
+        if !read.await? {
+            return Ok(false);
+        }
+        let waiting = self.0.listening.unshipped_of(task_id).await?;
+        Ok(waiting.iter().any(|one| !one.commits.is_empty()))
+    }
+
+    /// Ships what waits, reviewed first, as far as a draft pull request.
+    pub(super) async fn ship_a_draft(&self, cause: Cause, task_id: String) -> Result<(), Failed> {
+        let asked = Asked {
+            route: Some(Route {
+                review: true,
+                far: "push".to_owned(),
+            }),
+            open_draft: true,
+            at: self.0.listening.heads_at_press(&task_id).await?,
+            pressed: true,
+            ..Asked::default()
+        };
+        let cause = Cause {
+            actor_id: self.0.listening.instance.person_id.clone(),
+            ..cause
         };
         self.0.presses(cause, task_id, asked).await
     }
@@ -302,7 +351,7 @@ impl Inner {
         url: Option<&str>,
     ) -> Result<(), Failed> {
         let listening = &self.listening;
-        listening.is_here(task_id).await?;
+        listening.back_first(task_id).await?;
         let at = listening.at_press(task_id, pressed).await?;
         listening.take_up_in(task_id).await?;
         listening.on_its_branches(task_id).await?;

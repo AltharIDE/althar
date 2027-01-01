@@ -19,18 +19,20 @@ use althar_agents::system::Variables;
 use althar_git::environment::Environment;
 use althar_git::{Git, Parts};
 use althar_kit::background::AfterOpen;
-use althar_kit::errors::ErrorCode;
+use althar_kit::errors::{ErrorCode, NotInWorkspaceWhy};
 use althar_kit::files::Disk;
 use althar_kit::machine::size::Size;
 use althar_kit::machine::spawner::Lanes;
 use althar_record::json::Json;
 use althar_rt_place::going::{Going, NothingGoes, Quiet};
 use althar_rt_place::setups::{self, Setups};
+use althar_rt_place::workers::back::{self, SendsWork, WorkBack};
 use althar_rt_place::worktrees::bring_back::{self, Folders, KEPT};
 use althar_rt_place::worktrees::review_copy::review_copy_of;
 use althar_rt_place::worktrees::room::Room;
 use althar_rt_read::{Queries, Reading};
 use althar_rt_store::{ActError, Artifacts, Config, Instance, Reads};
+use althar_rt_workers::execution::{Away, Behind};
 use althar_rt_workflow::folders::{self, Cleanup, Disks};
 use althar_wire::generated::{FolderHeld, FolderHold, FolderWait};
 
@@ -97,6 +99,26 @@ struct Yard {
     trees: PathBuf,
     cleanup: Cleanup,
     setups: Setups,
+    /// The worker that still has work of a task, by why, and where its folder is here.
+    kept: Kept,
+}
+
+type Kept = Arc<Mutex<Option<(PathBuf, Option<Behind>)>>>;
+
+/// The workers, of which one keeps what `Kept` says.
+struct Keeps(Kept);
+
+impl SendsWork for Keeps {
+    fn called(&self, _: &str, _: &str) -> String {
+        "hermes-box".to_owned()
+    }
+
+    fn away(&self, worktree: &str) -> Option<Away> {
+        let kept = self.0.lock().unwrap().clone();
+        let (_, why) = kept.filter(|(at, _)| at == Path::new(worktree))?;
+        let worker_id = id("wrk", 1);
+        Some(Away { worker_id, why })
+    }
 }
 
 fn repository(at: &Path) {
@@ -184,6 +206,17 @@ impl Yard {
             background: home.background.clone(),
             scope: home.scope.child(),
         });
+        let kept = Kept::default();
+        let work_back = WorkBack::new(back::Parts {
+            sends: Arc::new(Keeps(kept.clone())),
+            ledger: home.ledger.clone(),
+            reads: Reads::new(home.ledger.store().clone()),
+            instance: instance.clone(),
+            git: git.clone(),
+            clock: home.clock.shared(),
+            not_back: Default::default(),
+            says: |code| serde_json::to_string(code).unwrap(),
+        });
         let cleanup = Cleanup::new(folders::Parts {
             git,
             ledger: home.ledger.clone(),
@@ -193,6 +226,7 @@ impl Yard {
             folders: Arc::new(task_folders),
             going: going(&trees),
             setups: setups.clone(),
+            work_back,
             disks,
             background: home.background.clone(),
             scope: home.scope.child(),
@@ -203,6 +237,7 @@ impl Yard {
             trees,
             cleanup,
             setups,
+            kept,
         }
     }
 
@@ -901,5 +936,36 @@ async fn a_removed_projects_folders_are_held_back_from_the_sweep_alone() {
     yard.cleanup.sweep().await.unwrap();
     assert!(at.exists() && !yard.cleaned(1));
     assert_eq!(yard.cleans().await, 0);
+    assert!(!at.exists() && yard.cleaned(1));
+}
+
+/// Its lead's work still on its worker comes into its folder: it goes only once that isn't so, whoever asks, and isn't listed till then.
+#[tokio::test]
+async fn one_whose_worker_still_has_work_of_it_stays() {
+    let yard = Yard::new();
+    let at = yard.task(1, "pay");
+    let keeps = |why| *yard.kept.lock().unwrap() = Some((at.clone(), why));
+    for (why, says) in [
+        (None, NotInWorkspaceWhy::Push),
+        (Some(Behind::Kept), NotInWorkspaceWhy::Kept),
+    ] {
+        keeps(why);
+        yard.cleanup.sweep().await.unwrap();
+        assert_eq!(yard.cleans().await, 0);
+        let ActError::Refused(code) = yard.removes(1, None).await.unwrap_err() else {
+            panic!("a refusal by its code")
+        };
+        let refused = ErrorCode::NotInWorkspace {
+            why: says,
+            name: "hermes-box".to_owned(),
+            said: None,
+        };
+        assert_eq!(*code, refused);
+        assert!(yard.cleanup.list().await.unwrap().folders.is_empty());
+        assert!(at.exists() && !yard.cleaned(1));
+    }
+    // What went with it there, nothing brings back: the folder goes as any does.
+    keeps(Some(Behind::Lost));
+    yard.cleanup.sweep().await.unwrap();
     assert!(!at.exists() && yard.cleaned(1));
 }

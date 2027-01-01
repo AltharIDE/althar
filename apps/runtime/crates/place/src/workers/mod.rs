@@ -1,10 +1,13 @@
 //! What a project's work needs of the workspace's workers: the tools its files name ([`needs`]), and its code, which a worker fetches
 //! from its host itself ([`fetching`]). Each is read behind the lists that show it, never on their way ([`KeptBehind`]).
 
+pub mod back;
 pub mod fetching;
 pub mod needs;
 pub mod opening;
+pub mod snapshots;
 pub mod tells;
+pub mod waiting;
 
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;

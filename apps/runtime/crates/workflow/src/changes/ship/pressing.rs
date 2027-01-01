@@ -377,7 +377,7 @@ impl Listening {
         }
         // What its lead did on its worker comes back first; a review put on after reads only.
         if !asked.review_only {
-            self.is_here(task_id).await?;
+            self.back_first(task_id).await?;
         }
         let at = self.at_press(task_id, &asked.at).await?;
         // A move onto a next branch that a stop kept from the record is taken up first, and a base a history rewrite pruned is

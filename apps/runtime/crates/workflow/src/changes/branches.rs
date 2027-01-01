@@ -171,7 +171,7 @@ impl Listening {
         task_id: &str,
         heads: &[(String, String)],
     ) -> Result<Vec<(String, String)>, Failed> {
-        self.is_here(task_id).await?;
+        self.back_first(task_id).await?;
         let (task, device) = (task_id.to_owned(), self.instance.device_id.clone());
         let read = self.read(move |connection| {
             Ok((

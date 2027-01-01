@@ -3,8 +3,8 @@
 
 use althar_kit::errors::{
     ApprovalRefusedWhy, ApproverRefusedWhy, CloudRefusedWhy, ConnectionRefusedWhy,
-    DeviceRefusedWhy, ErrorCode as Code, ForbiddenWhy, PairingRefusedWhy, PhonesRefusedWhy,
-    RelayRefusedWhy,
+    DeviceRefusedWhy, ErrorCode as Code, FolderSnapshotRefusedWhy, ForbiddenWhy, PairingRefusedWhy,
+    PhonesRefusedWhy, RelayRefusedWhy,
 };
 use althar_rt_reach::relay::reaches::Problem;
 use althar_words::words;
@@ -121,6 +121,19 @@ pub fn code_words(code: &Code) -> Option<String> {
                 ApprovalRefusedWhy::Mismatch => table.mismatch,
                 ApprovalRefusedWhy::NotNeeded => table.not_needed,
                 ApprovalRefusedWhy::Unknown => return None,
+            }
+        }
+        Code::FolderSnapshotRefused { why } => {
+            let table = &workspace.folder_snapshot_refused;
+            match why {
+                FolderSnapshotRefusedWhy::Downloading => table.downloading,
+                FolderSnapshotRefusedWhy::Unavailable => table.unavailable,
+                FolderSnapshotRefusedWhy::Unstaged => table.unstaged,
+                FolderSnapshotRefusedWhy::Moved => table.moved,
+                FolderSnapshotRefusedWhy::Unverified => table.unverified,
+                FolderSnapshotRefusedWhy::Behind
+                | FolderSnapshotRefusedWhy::WorkerSaid
+                | FolderSnapshotRefusedWhy::Unknown => return None,
             }
         }
         Code::ApprovalRequired => workspace.approval_required,

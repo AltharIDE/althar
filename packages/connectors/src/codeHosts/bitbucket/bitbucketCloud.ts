@@ -3,7 +3,7 @@ import { Effect, Schema } from 'effect'
 import { type Access, type AccessLine, type AccessReason, line } from '../../checks/access'
 import { type AdapterOptions, authorizationOf } from '../../credentials/credential'
 import { updateInCopy } from '../branchUpdate'
-import { ConnectorFailed, nothingDone } from '../../http/errors'
+import { ConnectorFailed, nothingDone, onceDone } from '../../http/errors'
 import { tail } from '../github/github'
 import { CloudParticipants, CloudRestrictions, cloudRulesOf } from './bitbucketRules'
 import { makeHttp, paged, withoutTrailingSlashes } from '../../http/http'
@@ -750,7 +750,7 @@ export const makeBitbucketCloud = (options: AdapterOptions): CodeHost => {
       Effect.gen(function* () {
         if (how?.auto === true) return yield* noAutoMerge
         yield* postMerge(repository, change, how)
-        return changeOf(repository, yield* http.json(PullAnswer, 'GET', pull(repository, change.number)))
+        return changeOf(repository, yield* onceDone(http.json(PullAnswer, 'GET', pull(repository, change.number))))
       }),
     // Bitbucket Cloud has no auto-merge. Its merge queue is read and left through its API, and entered by its merge.
     mergeWays: (repository, target) =>
@@ -765,8 +765,8 @@ export const makeBitbucketCloud = (options: AdapterOptions): CodeHost => {
         const queue = yield* queueOn(repository, change.target)
         if (queue === null) return yield* noQueue
         yield* postMerge(repository, change, how)
-        const read = changeOf(repository, yield* http.json(PullAnswer, 'GET', pull(repository, change.number)))
-        return read.state === 'open' ? { ...read, queued: yield* inQueue(repository, queue, change.number) } : read
+        const read = changeOf(repository, yield* onceDone(http.json(PullAnswer, 'GET', pull(repository, change.number))))
+        return read.state === 'open' ? { ...read, queued: yield* onceDone(inQueue(repository, queue, change.number)) } : read
       }),
     // Taken out as Bitbucket does it, a moment later: one in no queue is left as it is.
     leaveQueue: (repository, change) =>

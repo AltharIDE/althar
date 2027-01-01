@@ -67,6 +67,7 @@ use crate::standing::asked::Asked;
 use crate::standing::keeping::Keeping;
 use crate::standing::line::minding::Minding;
 use crate::standing::looked_for::LookedFor;
+use althar_rt_place::workers::back::NotBack;
 
 /// How many times a read's cards may ask git more: what a stack of changes carries is asked a change at a time.
 const ASKS: usize = 12;
@@ -90,6 +91,8 @@ pub struct Reading {
     pub looked_for: Arc<LookedFor>,
     /// Which connections' conversations take a picture.
     pub takes_pictures: TakesPictures,
+    /// Which tasks' work on their workers didn't come back when last asked for, and why.
+    pub not_back: Arc<NotBack>,
     /// How far each card was worked out here.
     pub looked: Arc<Looked>,
     /// What a read asks git of its cards: nothing, but in [`Queries::read_cards`].
@@ -109,6 +112,7 @@ impl Reading {
             minding: Minding::default(),
             looked_for: Arc::default(),
             takes_pictures: standing::pictures::by_product,
+            not_back: Arc::default(),
             looked: Arc::default(),
             asked: Arc::new(Asked::nothing()),
             showing: None,

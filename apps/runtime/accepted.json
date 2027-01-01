@@ -79,6 +79,16 @@
       "reason": "What followed a turn is kept a week once done: the TypeScript has let the first ones go by the end, and the Rust still owes them something it doesn't do yet."
     },
     {
+      "at": "database › work_items › * › attempts",
+      "scenario": "a lead’s question, its answer kept for a place as Althar closed: told as it is back",
+      "reason": "What is looked at two seconds after a turn was cut short by the quit itself: the Rust has quit by then and looks as it is back, once more in the count; the TypeScript takes longer to quit and has looked."
+    },
+    {
+      "at": "database › work_items › * › attempts",
+      "scenario": "a lead’s question after its plan, answered once Althar was quit and is back: a lead starts to read it",
+      "reason": "What is looked at two seconds after a turn was cut short by the quit itself: the Rust has quit by then and looks as it is back, once more in the count; the TypeScript takes longer to quit and has looked."
+    },
+    {
       "at": "database › work_items › * › updated_at",
       "scenario": "a merge waiting put in its branch’s queue once green, and taken out of it again as the person says",
       "reason": "What a merge its host was asked for came to once Don't merge took it out again: the Rust settles it then, and the TypeScript as it is next asked for."

@@ -182,7 +182,8 @@ impl BitbucketCloud {
         repository: &Repository,
         change: &ChangeRequest,
     ) -> Result<ChangeRequest, ConnectorFailed> {
-        let now: PullAnswer = self.read(repository, change.number).await?;
+        let now = self.read(repository, change.number).await;
+        let now: PullAnswer = now.map_err(ConnectorFailed::once_done)?;
         now.change(repository, None)
     }
 
@@ -232,9 +233,9 @@ impl BitbucketCloud {
         if read.state != ChangeState::Open {
             return Ok(read);
         }
-        let queued = self.in_queue(repository, &queue, change.number).await?;
+        let queued = self.in_queue(repository, &queue, change.number).await;
         Ok(ChangeRequest {
-            queued: Some(queued),
+            queued: Some(queued.map_err(ConnectorFailed::once_done)?),
             ..read
         })
     }

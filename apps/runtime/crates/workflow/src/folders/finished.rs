@@ -65,8 +65,6 @@ pub struct Candidate {
     pub opened: Option<i64>,
     /// Its project was removed from Althar: its folder is held back from the sweep, but listed, and goes on Clean up.
     pub removed: bool,
-    /// Its plan has it on a worker, whose work may not have come back into its folder.
-    pub on_worker: bool,
     pub folders: Vec<Folder>,
     pub task_folders: Vec<TaskFolder>,
 }
@@ -85,7 +83,6 @@ struct Task {
     opened_at: Option<String>,
     review: bool,
     quick: bool,
-    on_worker: bool,
 }
 
 /// A folder here, or where one was.
@@ -115,9 +112,7 @@ pub fn recorded(connection: &Connection, device_id: &str) -> Result<Recorded, Re
                 AND coalesce(json_extract(qp.parameters, '$.end'), '') NOT IN ('draft', 'ready', 'none')
               FROM task_plans qp WHERE qp.task_id = k.id AND qp.state IN ('proposed', 'accepted') ORDER BY qp.proposed_at DESC LIMIT 1), 0) = 1
               AND NOT EXISTS (SELECT 1 FROM external_links ql WHERE ql.task_id = k.id AND ql.kind = 'change')),
-            (SELECT t.id FROM threads t WHERE t.task_id = k.id AND t.kind = 'task' ORDER BY t.created_at, t.rowid LIMIT 1),
-            (SELECT json_extract(parameters, '$.workerId') FROM task_plans WHERE state = 'accepted' AND task_id = k.id
-              ORDER BY decided_at DESC, rowid DESC LIMIT 1) IS NOT NULL
+            (SELECT t.id FROM threads t WHERE t.task_id = k.id AND t.kind = 'task' ORDER BY t.created_at, t.rowid LIMIT 1)
           FROM tasks k JOIN projects p ON p.id = k.project_id
           WHERE ((k.state IN ('done', 'abandoned') AND k.settled_at IS NOT NULL) OR p.archived_at IS NOT NULL)
             -- An artifact's own chat keeps its folder while the artifact is there: its canvas's files are drawn there.
@@ -146,7 +141,6 @@ pub fn recorded(connection: &Connection, device_id: &str) -> Result<Recorded, Re
                 review: row.get(10)?,
                 quick: row.get(11)?,
                 thread_id: row.get(12)?,
-                on_worker: row.get(13)?,
             })
         },
     )?;
@@ -286,7 +280,6 @@ fn candidate(recorded: &Recorded, task: &Task, its: &[&Place]) -> Option<Candida
             .max(opened.unwrap_or(0)),
         opened,
         removed: task.removed,
-        on_worker: task.on_worker,
         folders: mine,
         task_folders,
     })

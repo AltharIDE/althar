@@ -296,8 +296,14 @@ impl Listening {
             );
             return Ok((words, false));
         }
-        // On a worker, the branch goes up from there, where the lead committed it.
-        self.is_here(task_id).await?;
+        // On a worker, the branch goes up from there, where the lead committed it: where it can't, nothing goes, and why.
+        if let Some(refused) = self.work_back.from_worker(task_id, None).await? {
+            let words = format!(
+                "Nothing pushed: {} Call push_to_pull_request again once that's fixed.",
+                refused.words
+            );
+            return Ok((words, false));
+        }
         // In a turn the person's words began, what it committed so far is held now, before its end would hold it.
         let mut unheld = self.hold_before_push(task_id).await?;
         let push = self.chosen_to_push(task_id, &seen, named).await?;
