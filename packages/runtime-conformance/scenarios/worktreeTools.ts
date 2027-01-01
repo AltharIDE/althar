@@ -89,6 +89,10 @@ export const worktreeTools: ReadonlyArray<Scenario> = [
           { call: 'keep_run', input: { name: 'docs', command: 'echo docs' } },
           { call: 'keep_run', input: { name: 'Docs', command: '' } },
           { call: 'set_run_command', input: { command: null } },
+          // It has no pull request yet, whichever it names.
+          { call: 'read_check_log', input: { check: 'unit', pull_request: 'ledger#3' }, ...refused },
+          { call: 'rerun_check', input: { pull_request: 'ledger#3' }, ...refused },
+          { call: 'edit_pull_request', input: { title: 'Round it', pull_request: 'ledger#3' }, ...refused },
           { say: 'It runs.' },
           waits,
         ],

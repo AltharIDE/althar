@@ -331,6 +331,7 @@ fn code_words(code: &Code) -> Option<String> {
                 LaunchRefusedWhy::NoWayToRun => Some(table.no_way_to_run(&of)),
                 LaunchRefusedWhy::ProjectRemoved => Some(table.project_removed()),
                 LaunchRefusedWhy::OtherRepository => Some(table.other_repository(&of)),
+                LaunchRefusedWhy::WhichRepository => Some(table.which_repository(&of)),
                 LaunchRefusedWhy::WhichRepositoryIn => Some(table.which_repository_in(&of)),
                 LaunchRefusedWhy::PreviewStopped => Some(table.preview_stopped()),
                 LaunchRefusedWhy::PreviewUnreached => {
