@@ -2435,6 +2435,46 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
           }
         return session.cancelled ? { stopReason: 'cancelled' } : ended()
       }
+      // At work, `[works:40]` rounds of it, as an agent is for minutes: words at a model's uneven pace, with a list and a block of
+      // code in them, then a file read and a command that prints as it runs (apps/native/conformance/budget/feel.ts, `busy`).
+      const works = [...text.matchAll(/\[works:(\d+)\]/g)].at(-1)
+      if (works?.[1] !== undefined) {
+        for (let round = 1; round <= Number(works[1]) && !session.cancelled; round++) {
+          const words = [
+            `Round ${round}: the limiter says why **refunds** wrap the handler, and what it does with a partner that never picks up.\n\n`,
+            '- The first try goes at once, and is `counted`\n- The second waits a second\n- The third is the last, and says so\n\n',
+            `\`\`\`ts\nexport const retry = async (times: number) => {\n  for (let at = 1; at <= times; at++) {\n    if (await sent(at)) return at\n  }\n  return ${round}\n}\n\`\`\`\n\n`,
+          ]
+          for (const [at, word] of words
+            .join('')
+            .split(/(?<=\s)(?=\S)/)
+            .entries()) {
+            if (session.cancelled) break
+            await say(word)
+            await pause(30 + ((at * 7) % 31))
+          }
+          const command = `npm test -- round-${round}`
+          const calls = [
+            { toolCallId: `read-${round}`, title: `Read checkout-${round}.ts`, kind: 'read', prints: 0 },
+            { toolCallId: `run-${round}`, title: command, kind: 'execute', prints: 8, rawInput: { command } },
+          ] as const
+          for (const { prints, ...call } of calls) {
+            if (session.cancelled) break
+            await update({ sessionUpdate: 'tool_call', status: 'in_progress', ...call })
+            for (let line = 1; line <= prints && !session.cancelled; line++) {
+              await update({
+                sessionUpdate: 'tool_call_update',
+                toolCallId: call.toolCallId,
+                _meta: { terminal_output_delta: { terminal_id: call.toolCallId, data: `test ${line} passed in ${line * 3} ms\n` } },
+              })
+              await pause(60)
+            }
+            await pause(150)
+            await update({ sessionUpdate: 'tool_call_update', toolCallId: call.toolCallId, status: 'completed' })
+          }
+        }
+        return session.cancelled ? { stopReason: 'cancelled' } : ended()
+      }
       // Slow to say its first word, as a model can be, where the prompt says so: `[answers-after:5s]` says nothing for five
       // seconds, then a sentence; `[thinks-after:5s]` and `[reads-after:5s]` first think aloud, or read a file, for a second and a
       // half; `[fails-after:5s]` gives up after them, as when Anthropic's API fails; `[ends-after:5s]` ends its turn having said

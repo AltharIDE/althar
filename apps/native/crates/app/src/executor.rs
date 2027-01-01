@@ -35,8 +35,30 @@ struct GpuiSpawn {
 
 impl Spawn for GpuiSpawn {
     fn spawn(&self, task: BoxedLocal<()>) {
+        #[cfg(feature = "test-hooks")]
+        let task = said_where_long(task);
         self.executor.spawn(task).detach();
     }
+}
+
+/// `task`, each part of which that keeps the window's thread for long is said, where it is asked for (`landed`).
+#[cfg(feature = "test-hooks")]
+fn said_where_long(mut task: BoxedLocal<()>) -> BoxedLocal<()> {
+    use althar_window::model::landed;
+    const LONG: Duration = Duration::from_millis(2);
+    if !landed::said() {
+        return task;
+    }
+    std::future::poll_fn(move |context| {
+        let began = Instant::now();
+        let polled = task.as_mut().poll(context);
+        let took = began.elapsed();
+        if took > LONG {
+            landed::say(&format!("work of {:.1} ms", took.as_secs_f64() * 1000.));
+        }
+        polled
+    })
+    .boxed_local()
 }
 
 /// The store's runtime on GPUI's executors.

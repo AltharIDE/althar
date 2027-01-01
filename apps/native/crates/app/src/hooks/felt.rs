@@ -18,13 +18,16 @@
 //! what was scrolled had gone; `seen_by` is who says when each was
 //! seen: the `display`, that it was; the graphics `card`, that it was done with it; or the `window`, that it handed it over.
 //!
+//! `felt longest <ms>` has each answer by then though frames go on coming, as with agents at work.
+//!
 //! `felt before on|off` has all that follows drawn as it was before what moves was drawn for when it is seen, and a trackpad's
 //! scroll with the frame: for the two to be held side by side in one program.
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use althar_window::model::landed;
 use gpui_kit::{
     AnyWindowHandle, AsyncApp, BackgroundExecutor, Keystroke, PinchEvent, PlatformInput,
     ScrollDelta, ScrollEvent, Showed, Window, point, px, size,
@@ -39,7 +42,10 @@ const QUIET: Duration = Duration::from_millis(350);
 /// What a movement changes may take this long to begin to show.
 const FIRST: Duration = Duration::from_millis(1500);
 /// It is never waited for longer than this.
-const LONGEST: Duration = Duration::from_secs(15);
+const LONGEST: u64 = 15_000;
+
+/// The same where what goes on by itself never rests, in ms (`felt longest`).
+static LONGEST_NOW: AtomicU64 = AtomicU64::new(LONGEST);
 /// Between two places of a pointer that is dragged, and two sizes of a window.
 const MOVES: Duration = Duration::from_millis(8);
 const SIZES: Duration = Duration::from_millis(16);
@@ -101,6 +107,7 @@ pub fn showed(frame: Showed) {
 }
 
 fn begin() -> Instant {
+    landed::say("felt begins");
     if let Ok(mut showed) = SHOWED.lock() {
         showed.clear();
     }
@@ -193,7 +200,8 @@ impl Hand<'_> {
                 Some(frame) => now >= frame.max(ended) + QUIET,
                 None => now >= ended + FIRST,
             };
-            if over || now >= began + LONGEST {
+            let longest = Duration::from_millis(LONGEST_NOW.load(Ordering::Relaxed));
+            if over || now >= began + longest {
                 return;
             }
             self.waits(Duration::from_millis(10)).await;
@@ -227,6 +235,11 @@ pub(super) async fn answer(
         BEFORE.store(rest == "on", Ordering::Relaxed);
         cx.update(|_| BackgroundExecutor::draw_by_the_clock(rest == "on"));
         return Ok(json!({ "before": rest == "on" }));
+    }
+    if does == "longest" {
+        let ms = rest.parse().map_err(|_| "how long, in ms")?;
+        LONGEST_NOW.store(ms, Ordering::Relaxed);
+        return Ok(json!({ "longest": ms }));
     }
     let numbers: Vec<f32> = rest
         .split_whitespace()
@@ -364,6 +377,7 @@ pub(super) async fn answer(
     if !matches!(does, "watch" | "send") {
         hand.rests(began, Instant::now()).await;
     }
+    landed::say("felt ends");
     let frames = FRAMES.lock().ok().and_then(|mut frames| frames.take());
     let since = WORKED.lock().map_or(Duration::ZERO, |since| *since);
     let cpu = worked().map(|now| now.saturating_sub(since).as_secs_f64() * 1000.);
@@ -434,6 +448,7 @@ pub(super) async fn answer(
         "late": late,
         "cpu": cpu,
         "showed": showed,
+        "clock": landed::now() - began.elapsed().as_secs_f64() * 1000.,
         "seen_by": seen_by,
     }))
 }

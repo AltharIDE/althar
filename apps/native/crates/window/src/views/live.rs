@@ -36,6 +36,8 @@ impl Live {
             }));
             let hearing = cx.spawn(async move |this, cx| {
                 while heard.recv().await.is_ok() {
+                    #[cfg(feature = "test-hooks")]
+                    crate::model::landed::say("the store moved");
                     undisturbed::until(cx).await;
                     while heard.try_recv().is_ok() {}
                     if this.update(cx, |_, cx| cx.notify()).is_err() {

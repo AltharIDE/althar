@@ -31,6 +31,8 @@ export interface Seen {
    * display's next beat is when it was seen, which is what Chromium says of its own on a Mac.
    */
   readonly seenBy?: string
+  /** When it began by the clock of the native app's log, in ms (`landed`). */
+  readonly clock?: number
 }
 
 /** A frame that was seen, in ms from when the act began. */
@@ -69,12 +71,18 @@ const NATIVE: Record<string, string> = {
   BackSpace: 'backspace',
   Escape: 'escape',
 }
-const PLAIN: Record<string, string> = { bracketleft: '[', bracketright: ']', colon: ':' }
+const PLAIN: Record<string, string> = { bracketleft: '[', bracketright: ']', colon: ':', slash: '/' }
 const nativeKey = (name: string) =>
-  name.replace(/^ctrl\+/, mac ? 'cmd-' : 'ctrl-').replace(/^\w+$/, (one) => NATIVE[one] ?? PLAIN[one] ?? one)
+  name
+    .replace(/^control\+grave$/, 'ctrl-`')
+    .replace(/^ctrl\+/, mac ? 'cmd-' : 'ctrl-')
+    .replace(/^\w+$/, (one) => NATIVE[one] ?? PLAIN[one] ?? one)
 const ELECTRON: Record<string, string> = { Return: 'Enter', BackSpace: 'Backspace', space: ' ' }
 const electronKey = (name: string) =>
-  name.replace(/^ctrl\+/, mac ? 'Meta+' : 'Control+').replace(/^\w+$/, (one) => ELECTRON[one] ?? PLAIN[one] ?? one)
+  name
+    .replace(/^control\+grave$/, 'Control+Backquote')
+    .replace(/^ctrl\+/, mac ? 'Meta+' : 'Control+')
+    .replace(/^\w+$/, (one) => ELECTRON[one] ?? PLAIN[one] ?? one)
 
 /** The display's beat a frame is seen at where the system doesn't say: the one it was for, or the first after it was handed over late. */
 export const beatAfter = (handed: number, at: number, every: number) => at + Math.max(0, Math.ceil((handed - at) / every)) * every
@@ -82,11 +90,12 @@ export const beatAfter = (handed: number, at: number, every: number) => at + Mat
 /** Acts in the native app, through its driver. */
 export const insideNative = (driver: NativeDriver) => {
   const felt = async (what: string) => {
-    const { frames, letters, late, showed, seen_by } = (await driver.ask(`felt ${what}`)) as {
+    const { frames, letters, late, showed, seen_by, clock } = (await driver.ask(`felt ${what}`)) as {
       frames: number[]
       letters: number[]
       late: number[]
       seen_by: string
+      clock: number
       showed: {
         began: number
         handed: number
@@ -103,6 +112,7 @@ export const insideNative = (driver: NativeDriver) => {
       ...seen(frames, letters),
       late,
       seenBy: seen_by,
+      clock,
       showed: showed.flatMap(({ began, handed, waited, planned, done, seen: at, every, timed, scrolled }) => {
         // One never shown, of a display that says which were, was seen by no one.
         if (planned === null || every === null || (seen_by === 'display' && at === null)) return []
