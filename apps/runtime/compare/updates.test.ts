@@ -17,9 +17,10 @@ import { createServer } from 'node:https'
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { join, relative } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 
 import { isoAfter, ownPort } from '@althar/testing'
-import { afterAll, beforeAll, describe, expect, it, vi } from '@effect/vitest'
+import { afterAll, beforeAll, describe, expect, it } from '@effect/vitest'
 
 import { authoritySignedCertificate, newAuthority } from '../../../packages/transport-node/src'
 import { program } from './compare'
@@ -343,7 +344,18 @@ echo $! > ${state}/althar-host-setup.service`,
         await on.run(first, args),
       ])
     }
-    const status = () => ask('update-status', ...managed, '--json')
+    // Systemd has the updater look again by itself, as its timer is turned on and after each request, which the stand-in leaves
+    // out. What it found is read once it rests: nothing of it runs, and nothing starts it again for a second.
+    const settled = async () => {
+      if (!SYSTEMD) return
+      const state = (unit: string) => on.systemctl('show', '--value', '--property=SubState', `${on.service}-update.${unit}`).trim()
+      for (let rested = 0; rested < 5; await sleep(200))
+        rested = state('service') === 'dead' && state('path') === 'waiting' ? rested + 1 : 0
+    }
+    const status = async () => {
+      await settled()
+      await ask('update-status', ...managed, '--json')
+    }
     const serving = () => ask('status', '--profile', join(on.root, 'profile'), '--json')
     // Each asks its own feed, as what the other publishes isn't its.
     const name = `feed-${which}`
@@ -375,15 +387,7 @@ echo $! > ${state}/althar-host-setup.service`,
       `${feed}/${name}.json`,
       '--json',
     )
-    // Systemd's timer has it look for a release as it is turned on, which the stand-in leaves out.
-    if (SYSTEMD)
-      await vi.waitFor(
-        () => {
-          expect(existsSync(join(on.app, 'last-check.json'))).toBe(true)
-          expect(on.systemctl('show', '--value', '--property=ActiveState', `${on.service}-update.service`).trim()).toBe('inactive')
-        },
-        { timeout: 60_000, interval: 200 },
-      )
+    await settled()
     sums.push(readlinkSync(join(on.app, 'current')).slice('releases/'.length))
     said.push(
       on
