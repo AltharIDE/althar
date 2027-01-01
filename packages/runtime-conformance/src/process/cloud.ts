@@ -78,6 +78,8 @@ export interface CloudHere {
   readonly act: (act: CloudAct) => void
   /** Every call made of it since this was last asked, in the order they came: the relay's last, which it asks beside the rest. */
   readonly heard: () => ReadonlyArray<Heard>
+  /** Whether a call that says this has come since. */
+  readonly hasHeard: (said: string) => boolean
   readonly close: () => Promise<void>
 }
 
@@ -252,6 +254,7 @@ export const cloudHere = async (): Promise<CloudHere> => {
       if ('fails' in act) fails = act.fails
       if ('now' in act) for (const me of people.values()) Object.assign(me, act.now)
     },
+    hasHeard: (said) => heard.some((call) => call.said.includes(said)),
     heard: () => {
       const all = heard
       heard = []

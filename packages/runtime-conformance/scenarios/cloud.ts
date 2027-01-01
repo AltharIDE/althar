@@ -12,6 +12,8 @@ const START = { call: 'StartCloudSignIn', keep: 'signing' } as const
 const STANDS = { call: 'GetCloudSignIn', with: { flowId: '$signing.flowId' } } as const
 const ACCOUNT = { call: 'GetCloudAccount' } as const
 const HEARD = { cloud: 'heard' } as const
+/** The same once the cloud has heard the last a sign-in sets going: this computer's key, and the pass for it. */
+const HEARD_SIGNED_IN = { ...HEARD, until: 'relay-pass' } as const
 
 /** Signed in, the code confirmed before it is asked for the first time. */
 const signedIn = (confirms: 'mara' | 'lena' = 'mara'): Steps => [{ cloud: { confirms } }, START, STANDS]
@@ -141,10 +143,10 @@ export const cloud: ReadonlyArray<Scenario> = [
     steps: [
       { accounts: true },
       ...signedIn(),
-      HEARD,
+      HEARD_SIGNED_IN,
       minutes(10),
       { call: 'GetCloudPlaces' },
-      HEARD,
+      HEARD_SIGNED_IN,
       { cloud: { turnsDown: 1 } },
       { call: 'GetCloudPlaces' },
       { cloud: { now: { name: 'Mara O.', avatar: 'avt_elsewhere' } } },

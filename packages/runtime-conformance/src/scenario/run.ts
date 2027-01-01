@@ -507,6 +507,8 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
             return { answer: null }
           }
           if ('cloud' in step) {
+            const { until } = step
+            if (until !== undefined) yield* comes(`the cloud asked ${until}`, () => cloud?.hasHeard(until) === true)
             if (step.cloud === 'heard') return { answer: cloud?.heard() }
             cloud?.act(step.cloud)
             return { answer: null }
