@@ -1,9 +1,11 @@
 import type { Scenario } from '../src/index'
+import type { ByHand } from '../src/process/home'
 import { listed, make, of } from './automations'
 import { type Cut, cut, FACTS } from './cutElsewhere'
 import { goesOn, looked, MADE, under } from './finishing'
 import { BOOKS, opened as books, pair } from './made'
-import { atWork, folders } from './pushes'
+import { CHANGES, changes } from './drafts'
+import { atWork, commits, folders } from './pushes'
 import { finds, half, passes } from './reviewing'
 import { merges, opened as afterMerge, press, works as merging } from './reviewsAfterMerge'
 import { coordinator, goesBy, opened, said, type Step, works } from './turns'
@@ -16,6 +18,18 @@ const board: Step = { call: 'GetBoard', with: { projectId: BOOKS } }
 const task: Step = { call: 'CreateTask', with: { projectId: BOOKS, title: 'Round the amounts', repositories: ['ledger'] }, keep: 'task' }
 const goal = (control: Readonly<Record<string, unknown>>) =>
   ({ call: 'SetThreadGoal', with: { threadId: '$task.threadId', control } }) as unknown as Step
+/** Changes to an issue as an earlier launch left them, being applied. */
+const applying = (digit: string) =>
+  changes(digit, '$task.threadId', 'lead', [{ comment: 'Done.' }]).map((put) =>
+    put.into === 'issue_changes' ? { ...put, row: { ...put.row, state: 'applying' } } : put,
+  )
+const inWorktree = (repository: string) => `$worktrees/books/round-the-amounts/${repository}`
+/** A repository's main branch kept where its remote is too, and following it. */
+const followed = (remote: string, repository: string): ReadonlyArray<ByHand> => [
+  { git: ['config', 'receive.denyCurrentBranch', 'ignore'], at: `$made.${remote}` },
+  { git: ['remote', 'set-url', 'origin', `$made.${remote}`], at: `$made.books/${repository}` },
+  { git: ['push', '-q', '--force', '--set-upstream', 'origin', 'main'], at: `$made.books/${repository}` },
+]
 const factOf = (type: string): Cut => ({ ...FACTS, when: `NEW.type = '${type}'` })
 
 /** What settles, goes and carries on beside the rest, each but for one write, and pressed again. */
@@ -151,6 +165,55 @@ export const cutLater: ReadonlyArray<Scenario> = [
       ...merges,
       ...goesOn(40),
       { recorded: { last: 'merge_reviews', says: { state: 'clear' } }, during: true },
+      reads,
+    ],
+  },
+  {
+    name: 'what merged here pushed from two repositories, the second refused: what went up is said, and the rest goes once it can',
+    seed: 'opened',
+    folders: {
+      books: {},
+      'books/ledger': { git: 'committed', files: { 'src/one.ts': 'export {}\n' }, remotes: { origin: '$made.first' } },
+      'books/reports': { git: 'committed', files: { 'src/two.ts': 'export {}\n' }, remotes: { origin: '$made.second' } },
+      first: { git: 'started' },
+      second: { git: 'started' },
+    },
+    steps: [
+      ...books,
+      { byHand: [...followed('first', 'ledger'), ...followed('second', 'reports')] },
+      { call: 'CreateTask', with: { projectId: BOOKS, title: 'Round the amounts', repositories: ['ledger', 'reports'] }, keep: 'task' },
+      { byHand: [...commits('a.txt', 'one', { at: inWorktree('ledger') }), ...commits('b.txt', 'two', { at: inWorktree('reports') })] },
+      { commitAt: inWorktree('ledger'), keep: 'one' },
+      { commitAt: inWorktree('reports'), keep: 'two' },
+      {
+        call: 'MergeHere',
+        with: {
+          ...its,
+          heads: [
+            { repository: 'ledger', head: '$one' },
+            { repository: 'reports', head: '$two' },
+          ],
+        },
+      },
+      { byHand: [{ git: ['config', 'receive.hideRefs', 'refs/heads/main'], at: '$made.second' }] },
+      { call: 'PushHere', with: its, refused: true },
+      reads,
+      { byHand: [{ git: ['config', '--unset-all', 'receive.hideRefs'], at: '$made.second' }] },
+      { call: 'PushHere', with: its },
+      reads,
+    ],
+  },
+  {
+    name: 'two changes to issues Althar closed while applying, one that can’t be settled: the other says so all the same',
+    seed: 'fresh',
+    folders,
+    compared: ['answers ›', 'database › issue_changes ', 'database › record_events '],
+    steps: [
+      ...atWork,
+      { beside: [...applying('5'), ...applying('6')] },
+      { beside: [{ refuses: 'UPDATE', of: 'issue_changes', when: `NEW.id = '${CHANGES}'` }] },
+      { relaunch: 'quit' },
+      { recorded: { last: 'issue_changes', says: { state: 'failed' } } },
       reads,
     ],
   },
