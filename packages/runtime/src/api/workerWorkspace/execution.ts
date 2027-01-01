@@ -51,6 +51,7 @@ import {
   KNOWN_MOST,
   setAsideRef,
   WORKER_UPDATE_UNSUPPORTED,
+  WorkerGone,
 } from '@althar/worker-protocol/agent-runs'
 import { CANVASES_FOLDER, cantFetchWords, relayWorkerNamesOf } from '@althar/contracts'
 import { Cause, Duration, Effect, Exit, Option, Result, Scope, Semaphore } from 'effect'
@@ -134,6 +135,9 @@ const gitSaid = (said: string) => {
 }
 /** As many refs as the workspace keeps bringing to a task's folder, the latest: as many as one bring sets. */
 const CARRIED_REFS = 16
+/** How often a worker is told again which task folders to keep, where its connection went before it said which it let go, and how soon. */
+const TOLD_AGAIN = 5
+const TOLD_AGAIN_AFTER = Duration.seconds(1)
 
 const OBJECT = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/
 /** What the workspace keeps of a task's folder open on a worker, to take it up again after a restart (`WorkerLedger.folders`). */
@@ -476,16 +480,19 @@ export const workerExecution = (
       // Each torn down first, where it kept a teardown: one that didn't go through is said in its task's thread.
       if (torn.length > 0) await tornBy?.(workerId, torn)
     }
+    const told = (lost = 0): Promise<void> =>
+      tell().catch((error: unknown) =>
+        // The stream it was told on may end first, as a run's does once it stopped there, another beside it.
+        error instanceof WorkerGone && lost < TOLD_AGAIN
+          ? Effect.runPromise(Effect.sleep(TOLD_AGAIN_AFTER)).then(() => told(lost + 1))
+          : Effect.runPromise(Effect.logWarning('Could not tell a worker which task folders to keep', unavailable(error))),
+      )
     const round = (): Promise<void> =>
-      tell()
-        .catch((error: unknown) =>
-          Effect.runPromise(Effect.logWarning('Could not tell a worker which task folders to keep', unavailable(error))),
-        )
-        .then(() => {
-          if (!state.again) return
-          state.again = false
-          return round()
-        })
+      told().then(() => {
+        if (!state.again) return
+        state.again = false
+        return round()
+      })
     void round().finally(() => telling.delete(workerId))
   }
   /** Tells each connected worker that keeps task folders which to keep: once a task settles or moves, any of them may hold it. */
