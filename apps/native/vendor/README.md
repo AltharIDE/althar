@@ -1116,6 +1116,14 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 259. **What goes along as the window is sized is moved as it is** (`gpui`). In a window that is sized, a row as large as it was, in a
     list drawn ahead of a scroll, is moved as it was drawn, as a scroll moves it, and drawn where it is once that rests or before
     a pointer or a key is heard: a dialog's list of files was built again in every frame. Not one a round corner comes near.
+260. **A part that is sized is drawn again of what it was built of** (`gpui`, `gpui-base`). As the window's edge or what divides it is
+    dragged, a part is laid out otherwise in each frame, and was built anew for that, which took more than half of the frame.
+    Its elements are now held from the first of those frames, in an arena of their own, and only laid out, prepainted and
+    painted in the next: `Element::again` readies one for that, and says whether it can be, which an element that gives away
+    what it was made with as it is drawn can't (`canvas`; `canvas_again` can). One of them that can't has its part built
+    anew, as has whatever it reads that says it changed: a container's query where its width crosses it. Nothing is held once
+    what is sized rests: each part is built once more, a few a frame. What an element hears is shared with the frame, not
+    given to it.
 
 ### What the patches don't do yet
 

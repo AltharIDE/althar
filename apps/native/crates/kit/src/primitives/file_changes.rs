@@ -7,8 +7,8 @@ use std::rc::Rc;
 use gpui_kit::{
     App, Bounds, Corners, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
     Pixels, Refineable, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
-    StyleRefinement, Styled, Window, canvas, div, fill, prelude::FluentBuilder as _, px, relative,
-    size,
+    StyleRefinement, Styled, Window, canvas_again, div, fill, prelude::FluentBuilder as _, px,
+    relative, size,
 };
 use serde::Deserialize;
 
@@ -233,7 +233,7 @@ impl RenderOnce for Bar {
             .child(
                 // `linear-gradient(to right, var(--ok) calc(var(--a) * 100%), var(--danger) 0)` on a pill of `--w`: a
                 // hard stop, so the pill in red with its green start over it.
-                canvas(
+                canvas_again(
                     |_, _, _| {},
                     move |bounds, _, window, _| {
                         let whole = bounds.size.width * share;

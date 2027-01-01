@@ -1,0 +1,1691 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Bal=C3=A1zs?= <balazs@otakomaiya.com>
+Date: Fri, 1 Jan 2027 08:45:02 +0000
+Subject: [PATCH] A part that is sized is drawn again of what it was built of
+
+---
+ gpui-base/src/test_support.rs |  19 +-
+ gpui/src/element.rs           | 106 ++++++++-
+ gpui/src/elements/canvas.rs   |  42 +++-
+ gpui/src/elements/div.rs      | 169 +++++++------
+ gpui/src/elements/img.rs      |   9 +
+ gpui/src/elements/svg.rs      |   4 +
+ gpui/src/elements/text.rs     |  16 ++
+ gpui/src/kept.rs              | 430 ++++++++++++++++++++++++++++++----
+ gpui/src/view.rs              |  13 +
+ gpui/src/window.rs            |   5 +
+ 10 files changed, 694 insertions(+), 119 deletions(-)
+
+diff --git a/gpui-base/src/test_support.rs b/gpui-base/src/test_support.rs
+index 88fddc7..87ed975 100644
+--- a/gpui-base/src/test_support.rs
++++ b/gpui-base/src/test_support.rs
+@@ -526,6 +526,13 @@ impl<E: Element<PrepaintState = Option<Hitbox>> + InteractiveElement> Element fo
+     ) -> (LayoutId, Self::RequestLayoutState) {
+         self.inner.request_layout(id, inspector, window, cx)
+     }
++    fn again(
++        &mut self,
++        layout: &mut Self::RequestLayoutState,
++        (prepaint, _): Self::PrepaintState,
++    ) -> bool {
++        self.inner.again(layout, prepaint)
++    }
+     fn prepaint(
+         &mut self,
+         id: Option<&GlobalElementId>,
+@@ -620,7 +627,10 @@ impl<E: Element<PrepaintState = Option<Hitbox>> + InteractiveElement> Element fo
+         let shown = window.paint_scale().map_bounds(bounds);
+         let clipped = shown
+             .intersect(&window.shown_mask().bounds)
+-            .intersect(&Bounds::new(Default::default(), window.viewport_size_unasked()));
++            .intersect(&Bounds::new(
++                Default::default(),
++                window.viewport_size_unasked(),
++            ));
+         let focused = self.focused(window, cx);
+         {
+             let mut facts = paint.1.facts.borrow_mut();
+@@ -723,6 +733,13 @@ impl<E: Element> Element for ObservedText<E> {
+     ) -> (LayoutId, Self::RequestLayoutState) {
+         self.inner.request_layout(id, inspector, window, cx)
+     }
++    fn again(
++        &mut self,
++        layout: &mut Self::RequestLayoutState,
++        prepaint: Self::PrepaintState,
++    ) -> bool {
++        self.inner.again(layout, prepaint)
++    }
+     fn prepaint(
+         &mut self,
+         id: Option<&GlobalElementId>,
+diff --git a/gpui/src/element.rs b/gpui/src/element.rs
+index 850abef..9d6cd24 100644
+--- a/gpui/src/element.rs
++++ b/gpui/src/element.rs
+@@ -107,6 +107,20 @@ pub trait Element: 'static + Sized {
+         cx: &mut App,
+     );
+ 
++    /// Readies it to be prepainted and painted once more in a frame that lays it out otherwise than the last did, from what
++    /// its layout was asked for with, which isn't asked for again: a part that is sized has all it was built of kept for as
++    /// long ([`crate::Kept`]). False where it can't be, and is built anew: where it gave away what it was built of as it was
++    /// drawn, or is laid out by what it draws itself.
++    ///
++    /// One that holds others asks it of each ([`AnyElement::again`]), and uses up nothing of its own as it is drawn.
++    fn again(
++        &mut self,
++        _request_layout: &mut Self::RequestLayoutState,
++        _prepaint: Self::PrepaintState,
++    ) -> bool {
++        false
++    }
++
+     /// Returns the accessible role for this element, if any.
+     /// Elements that return `None` are not included in the accessibility tree.
+     ///
+@@ -426,6 +440,8 @@ trait ElementObject {
+ 
+     fn paint(&mut self, window: &mut Window, cx: &mut App);
+ 
++    fn again(&mut self) -> bool;
++
+     fn layout_as_root(
+         &mut self,
+         available_space: Size<AvailableSpace>,
+@@ -459,6 +475,7 @@ enum ElementDrawPhase<RequestLayoutState, PrepaintState> {
+         request_layout: RequestLayoutState,
+     },
+     Prepaint {
++        layout_id: LayoutId,
+         node_id: DispatchNodeId,
+         global_id: Option<GlobalElementId>,
+         inspector_id: Option<InspectorElementId>,
+@@ -467,6 +484,14 @@ enum ElementDrawPhase<RequestLayoutState, PrepaintState> {
+         prepaint: PrepaintState,
+     },
+     Painted,
++    /// Painted, in a part that holds what it was built of ([`Element::again`]).
++    Held {
++        layout_id: LayoutId,
++        global_id: Option<GlobalElementId>,
++        inspector_id: Option<InspectorElementId>,
++        request_layout: RequestLayoutState,
++        prepaint: PrepaintState,
++    },
+ }
+ 
+ /// A wrapper around an implementer of [`Element`] that allows it to be drawn in a window.
+@@ -629,6 +654,7 @@ impl<E: Element> Drawable<E> {
+                 }
+ 
+                 self.phase = ElementDrawPhase::Prepaint {
++                    layout_id,
+                     node_id,
+                     global_id,
+                     inspector_id,
+@@ -683,6 +709,46 @@ impl<E: Element> Drawable<E> {
+         }
+     }
+ 
++    /// Readies it to be prepainted again, where what it was built of is held ([`Element::again`]).
++    fn again(&mut self) -> bool {
++        let (layout_id, global_id, inspector_id, mut request_layout, prepaint) = match mem::take(&mut self.phase) {
++                ElementDrawPhase::Held {
++                    layout_id,
++                    global_id,
++                    inspector_id,
++                    request_layout,
++                    prepaint,
++                }
++                // Prepainted and not painted, in what shows nothing.
++                | ElementDrawPhase::Prepaint {
++                    layout_id,
++                    global_id,
++                    inspector_id,
++                    request_layout,
++                    prepaint,
++                    ..
++                } => (layout_id, global_id, inspector_id, request_layout, prepaint),
++                // Not even that: it is as it was asked for, with all in it.
++                phase @ (ElementDrawPhase::RequestLayout { .. }
++                | ElementDrawPhase::LayoutComputed { .. }) => {
++                    self.phase = phase;
++                    return true;
++                }
++                _ => return false,
++            };
++        let again = self.element.again(&mut request_layout, prepaint);
++        if !again {
++            crate::kept::cant_go_again(std::any::type_name::<E>());
++        }
++        self.phase = ElementDrawPhase::RequestLayout {
++            layout_id,
++            global_id,
++            inspector_id,
++            request_layout,
++        };
++        again
++    }
++
+     pub(crate) fn layout_as_root(
+         &mut self,
+         available_space: Size<AvailableSpace>,
+@@ -757,7 +823,32 @@ where
+ 
+     #[inline]
+     fn paint(&mut self, window: &mut Window, cx: &mut App) {
+-        Drawable::paint(self, window, cx);
++        let ids = match &self.phase {
++            ElementDrawPhase::Prepaint {
++                layout_id,
++                global_id,
++                inspector_id,
++                ..
++            } if window.holds_what_it_paints() => {
++                Some((*layout_id, global_id.clone(), inspector_id.clone()))
++            }
++            _ => None,
++        };
++        let (request_layout, prepaint) = Drawable::paint(self, window, cx);
++        if let Some((layout_id, global_id, inspector_id)) = ids {
++            self.phase = ElementDrawPhase::Held {
++                layout_id,
++                global_id,
++                inspector_id,
++                request_layout,
++                prepaint,
++            };
++        }
++    }
++
++    #[inline]
++    fn again(&mut self) -> bool {
++        Drawable::again(self)
+     }
+ 
+     #[inline]
+@@ -820,6 +911,11 @@ impl AnyElement {
+         self.0.paint(window, cx);
+     }
+ 
++    /// Readies it to be prepainted and painted once more, laid out otherwise ([`Element::again`]): false where it can't be.
++    pub fn again(&mut self) -> bool {
++        self.0.again()
++    }
++
+     /// Performs layout for this element within the given available space and returns its size.
+     pub fn layout_as_root(
+         &mut self,
+@@ -903,6 +999,10 @@ impl Element for AnyElement {
+         self.paint(window, cx);
+     }
+ 
++    fn again(&mut self, _: &mut (), _: ()) -> bool {
++        self.0.again()
++    }
++
+     fn into_any(self) -> AnyElement {
+         self
+     }
+@@ -943,6 +1043,10 @@ impl Element for Empty {
+         )
+     }
+ 
++    fn again(&mut self, _: &mut Self::RequestLayoutState, _: Self::PrepaintState) -> bool {
++        true
++    }
++
+     fn prepaint(
+         &mut self,
+         _id: Option<&GlobalElementId>,
+diff --git a/gpui/src/elements/canvas.rs b/gpui/src/elements/canvas.rs
+index 8c06494..1756ed0 100644
+--- a/gpui/src/elements/canvas.rs
++++ b/gpui/src/elements/canvas.rs
+@@ -1,4 +1,5 @@
+ use refineable::Refineable as _;
++use std::rc::Rc;
+ 
+ use crate::{
+     App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, Pixels, Style,
+@@ -14,15 +15,44 @@ pub fn canvas<T>(
+     Canvas {
+         prepaint: Some(Box::new(prepaint)),
+         paint: Some(Box::new(paint)),
++        again: None,
+         style: StyleRefinement::default(),
+     }
+ }
+ 
++/// A [`canvas`] that can be drawn again where it is laid out otherwise ([`Element::again`]), by callbacks that use up nothing.
++pub fn canvas_again<T: 'static>(
++    prepaint: impl 'static + Fn(Bounds<Pixels>, &mut Window, &mut App) -> T,
++    paint: impl 'static + Fn(Bounds<Pixels>, T, &mut Window, &mut App),
++) -> Canvas<T> {
++    let (prepaint, paint) = (Rc::new(prepaint), Rc::new(paint));
++    let again = move || -> Callbacks<T> {
++        let (prepaint, paint) = (prepaint.clone(), paint.clone());
++        (
++            Box::new(move |bounds, window, cx| prepaint(bounds, window, cx)),
++            Box::new(move |bounds, prepainted, window, cx| paint(bounds, prepainted, window, cx)),
++        )
++    };
++    let (prepaint, paint) = again();
++    Canvas {
++        prepaint: Some(prepaint),
++        paint: Some(paint),
++        again: Some(Box::new(again)),
++        style: StyleRefinement::default(),
++    }
++}
++
++type Prepaint<T> = Box<dyn FnOnce(Bounds<Pixels>, &mut Window, &mut App) -> T>;
++type Paint<T> = Box<dyn FnOnce(Bounds<Pixels>, T, &mut Window, &mut App)>;
++type Callbacks<T> = (Prepaint<T>, Paint<T>);
++
+ /// A canvas element, meant for accessing the low level paint API without defining a whole
+ /// custom element
+ pub struct Canvas<T> {
+-    prepaint: Option<Box<dyn FnOnce(Bounds<Pixels>, &mut Window, &mut App) -> T>>,
+-    paint: Option<Box<dyn FnOnce(Bounds<Pixels>, T, &mut Window, &mut App)>>,
++    prepaint: Option<Prepaint<T>>,
++    paint: Option<Paint<T>>,
++    /// Its callbacks anew, where it has them to be drawn again.
++    again: Option<Box<dyn Fn() -> Callbacks<T>>>,
+     style: StyleRefinement,
+ }
+ 
+@@ -51,6 +81,14 @@ impl<T: 'static> Element for Canvas<T> {
+         (layout_id, style)
+     }
+ 
++    fn again(&mut self, _: &mut Self::RequestLayoutState, _: Self::PrepaintState) -> bool {
++        let Some((prepaint, paint)) = self.again.as_ref().map(|again| again()) else {
++            return false;
++        };
++        (self.prepaint, self.paint) = (Some(prepaint), Some(paint));
++        true
++    }
++
+     fn prepaint(
+         &mut self,
+         _id: Option<&GlobalElementId>,
+diff --git a/gpui/src/elements/div.rs b/gpui/src/elements/div.rs
+index dae6434..e1d57c9 100644
+--- a/gpui/src/elements/div.rs
++++ b/gpui/src/elements/div.rs
+@@ -134,7 +134,7 @@ impl Interactivity {
+         listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+     ) {
+         self.mouse_down_listeners
+-            .push(Box::new(move |event, phase, hitbox, window, cx| {
++            .push(Rc::new(move |event, phase, hitbox, window, cx| {
+                 if phase == DispatchPhase::Bubble
+                     && event.button == button
+                     && hitbox.is_hovered(window)
+@@ -153,7 +153,7 @@ impl Interactivity {
+         listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+     ) {
+         self.mouse_down_listeners
+-            .push(Box::new(move |event, phase, hitbox, window, cx| {
++            .push(Rc::new(move |event, phase, hitbox, window, cx| {
+                 if phase == DispatchPhase::Capture && hitbox.is_hovered(window) {
+                     (listener)(event, window, cx)
+                 }
+@@ -169,7 +169,7 @@ impl Interactivity {
+         listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+     ) {
+         self.mouse_down_listeners
+-            .push(Box::new(move |event, phase, hitbox, window, cx| {
++            .push(Rc::new(move |event, phase, hitbox, window, cx| {
+                 if phase == DispatchPhase::Bubble && hitbox.is_hovered(window) {
+                     (listener)(event, window, cx)
+                 }
+@@ -185,7 +185,7 @@ impl Interactivity {
+         listener: impl Fn(&MousePressureEvent, &mut Window, &mut App) + 'static,
+     ) {
+         self.mouse_pressure_listeners
+-            .push(Box::new(move |event, phase, hitbox, window, cx| {
++            .push(Rc::new(move |event, phase, hitbox, window, cx| {
+                 if phase == DispatchPhase::Bubble && hitbox.is_hovered(window) {
+                     (listener)(event, window, cx)
+                 }
+@@ -201,7 +201,7 @@ impl Interactivity {
+         listener: impl Fn(&MousePressureEvent, &mut Window, &mut App) + 'static,
+     ) {
+         self.mouse_pressure_listeners
+-            .push(Box::new(move |event, phase, hitbox, window, cx| {
++            .push(Rc::new(move |event, phase, hitbox, window, cx| {
+                 if phase == DispatchPhase::Capture && hitbox.is_hovered(window) {
+                     (listener)(event, window, cx)
+                 }
+@@ -218,7 +218,7 @@ impl Interactivity {
+         listener: impl Fn(&MouseUpEvent, &mut Window, &mut App) + 'static,
+     ) {
+         self.mouse_up_listeners
+-            .push(Box::new(move |event, phase, hitbox, window, cx| {
++            .push(Rc::new(move |event, phase, hitbox, window, cx| {
+                 if phase == DispatchPhase::Bubble
+                     && event.button == button
+                     && hitbox.is_hovered(window)
+@@ -237,7 +237,7 @@ impl Interactivity {
+         listener: impl Fn(&MouseUpEvent, &mut Window, &mut App) + 'static,
+     ) {
+         self.mouse_up_listeners
+-            .push(Box::new(move |event, phase, hitbox, window, cx| {
++            .push(Rc::new(move |event, phase, hitbox, window, cx| {
+                 if phase == DispatchPhase::Capture && hitbox.is_hovered(window) {
+                     (listener)(event, window, cx)
+                 }
+@@ -253,7 +253,7 @@ impl Interactivity {
+         listener: impl Fn(&MouseUpEvent, &mut Window, &mut App) + 'static,
+     ) {
+         self.mouse_up_listeners
+-            .push(Box::new(move |event, phase, hitbox, window, cx| {
++            .push(Rc::new(move |event, phase, hitbox, window, cx| {
+                 if phase == DispatchPhase::Bubble && hitbox.is_hovered(window) {
+                     (listener)(event, window, cx)
+                 }
+@@ -270,7 +270,7 @@ impl Interactivity {
+         listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+     ) {
+         self.mouse_down_listeners
+-            .push(Box::new(move |event, phase, hitbox, window, cx| {
++            .push(Rc::new(move |event, phase, hitbox, window, cx| {
+                 if phase == DispatchPhase::Capture
+                     && !window.has_active_prompt()
+                     && !hitbox.contains(&window.mouse_position())
+@@ -291,7 +291,7 @@ impl Interactivity {
+         listener: impl Fn(&MouseUpEvent, &mut Window, &mut App) + 'static,
+     ) {
+         self.mouse_up_listeners
+-            .push(Box::new(move |event, phase, hitbox, window, cx| {
++            .push(Rc::new(move |event, phase, hitbox, window, cx| {
+                 if phase == DispatchPhase::Capture
+                     && event.button == button
+                     && !hitbox.is_hovered(window)
+@@ -310,7 +310,7 @@ impl Interactivity {
+         listener: impl Fn(&MouseMoveEvent, &mut Window, &mut App) + 'static,
+     ) {
+         self.mouse_move_listeners
+-            .push(Box::new(move |event, phase, hitbox, window, cx| {
++            .push(Rc::new(move |event, phase, hitbox, window, cx| {
+                 if phase == DispatchPhase::Bubble && hitbox.is_hovered(window) {
+                     (listener)(event, window, cx);
+                 }
+@@ -326,7 +326,7 @@ impl Interactivity {
+         listener: impl Fn(&MouseExitEvent, &mut Window, &mut App) + 'static,
+     ) {
+         self.mouse_exit_listeners
+-            .push(Box::new(move |event, phase, hitbox, window, cx| {
++            .push(Rc::new(move |event, phase, hitbox, window, cx| {
+                 if phase == DispatchPhase::Bubble && hitbox.is_hovered(window) {
+                     (listener)(event, window, cx);
+                 }
+@@ -345,7 +345,7 @@ impl Interactivity {
+         listener: impl Fn(&FileDropEvent, &mut Window, &mut App) + 'static,
+     ) {
+         self.file_drop_exit_listeners
+-            .push(Box::new(move |event, phase, hitbox, window, cx| {
++            .push(Rc::new(move |event, phase, hitbox, window, cx| {
+                 if phase == DispatchPhase::Bubble
+                     && matches!(event, FileDropEvent::Exited)
+                     && hitbox.is_hovered(window)
+@@ -369,7 +369,7 @@ impl Interactivity {
+         T: 'static,
+     {
+         self.mouse_move_listeners
+-            .push(Box::new(move |event, phase, hitbox, window, cx| {
++            .push(Rc::new(move |event, phase, hitbox, window, cx| {
+                 if phase == DispatchPhase::Capture
+                     && let Some(drag) = &cx.active_drag
+                     && drag.value.as_ref().type_id() == TypeId::of::<T>()
+@@ -394,7 +394,7 @@ impl Interactivity {
+     /// See [`Context::listener`](crate::Context::listener) to get access to a view's state from this callback.
+     pub fn on_scroll(&mut self, listener: impl Fn(&ScrollEvent, &mut Window, &mut App) + 'static) {
+         self.scroll_listeners
+-            .push(Box::new(move |event, phase, hitbox, window, cx| {
++            .push(Rc::new(move |event, phase, hitbox, window, cx| {
+                 if phase == DispatchPhase::Bubble && hitbox.should_handle_scroll(window) {
+                     (listener)(event, window, cx);
+                 }
+@@ -415,7 +415,7 @@ impl Interactivity {
+     /// See [`Context::listener`](crate::Context::listener) to get access to a view's state from this callback.
+     pub fn on_pinch(&mut self, listener: impl Fn(&PinchEvent, &mut Window, &mut App) + 'static) {
+         self.pinch_listeners
+-            .push(Box::new(move |event, phase, hitbox, window, cx| {
++            .push(Rc::new(move |event, phase, hitbox, window, cx| {
+                 if phase == DispatchPhase::Bubble && hitbox.is_hovered(window) {
+                     (listener)(event, window, cx);
+                 }
+@@ -431,7 +431,7 @@ impl Interactivity {
+         listener: impl Fn(&BackGestureEvent, &mut Window, &mut App) + 'static,
+     ) {
+         self.back_gesture_listeners
+-            .push(Box::new(move |event, phase, hitbox, window, cx| {
++            .push(Rc::new(move |event, phase, hitbox, window, cx| {
+                 if phase == DispatchPhase::Bubble && hitbox.is_hovered(window) {
+                     (listener)(event, window, cx);
+                     window.prevent_default();
+@@ -448,7 +448,7 @@ impl Interactivity {
+         listener: impl Fn(&PinchEvent, &mut Window, &mut App) + 'static,
+     ) {
+         self.pinch_listeners
+-            .push(Box::new(move |event, phase, _hitbox, window, cx| {
++            .push(Rc::new(move |event, phase, _hitbox, window, cx| {
+                 if phase == DispatchPhase::Capture {
+                     (listener)(event, window, cx);
+                 } else {
+@@ -467,7 +467,7 @@ impl Interactivity {
+     ) {
+         self.action_listeners.push((
+             TypeId::of::<A>(),
+-            Box::new(move |action, phase, window, cx| {
++            Rc::new(move |action, phase, window, cx| {
+                 let action = action.downcast_ref().unwrap();
+                 if phase == DispatchPhase::Capture {
+                     (listener)(action, window, cx)
+@@ -487,7 +487,7 @@ impl Interactivity {
+     pub fn on_action<A: Action>(&mut self, listener: impl Fn(&A, &mut Window, &mut App) + 'static) {
+         self.action_listeners.push((
+             TypeId::of::<A>(),
+-            Box::new(move |action, phase, window, cx| {
++            Rc::new(move |action, phase, window, cx| {
+                 let action = action.downcast_ref().unwrap();
+                 if phase == DispatchPhase::Bubble {
+                     (listener)(action, window, cx)
+@@ -510,7 +510,7 @@ impl Interactivity {
+         let action = action.boxed_clone();
+         self.action_listeners.push((
+             (*action).type_id(),
+-            Box::new(move |_, phase, window, cx| {
++            Rc::new(move |_, phase, window, cx| {
+                 if phase == DispatchPhase::Bubble {
+                     (listener)(&*action, window, cx)
+                 }
+@@ -527,7 +527,7 @@ impl Interactivity {
+         listener: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
+     ) {
+         self.key_down_listeners
+-            .push(Box::new(move |event, phase, window, cx| {
++            .push(Rc::new(move |event, phase, window, cx| {
+                 if phase == DispatchPhase::Bubble {
+                     (listener)(event, window, cx)
+                 }
+@@ -543,7 +543,7 @@ impl Interactivity {
+         listener: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
+     ) {
+         self.key_down_listeners
+-            .push(Box::new(move |event, phase, window, cx| {
++            .push(Rc::new(move |event, phase, window, cx| {
+                 if phase == DispatchPhase::Capture {
+                     listener(event, window, cx)
+                 }
+@@ -556,7 +556,7 @@ impl Interactivity {
+     /// See [`Context::listener`](crate::Context::listener) to get access to a view's state from this callback.
+     pub fn on_key_up(&mut self, listener: impl Fn(&KeyUpEvent, &mut Window, &mut App) + 'static) {
+         self.key_up_listeners
+-            .push(Box::new(move |event, phase, window, cx| {
++            .push(Rc::new(move |event, phase, window, cx| {
+                 if phase == DispatchPhase::Bubble {
+                     listener(event, window, cx)
+                 }
+@@ -572,7 +572,7 @@ impl Interactivity {
+         listener: impl Fn(&KeyUpEvent, &mut Window, &mut App) + 'static,
+     ) {
+         self.key_up_listeners
+-            .push(Box::new(move |event, phase, window, cx| {
++            .push(Rc::new(move |event, phase, window, cx| {
+                 if phase == DispatchPhase::Capture {
+                     listener(event, window, cx)
+                 }
+@@ -587,7 +587,7 @@ impl Interactivity {
+         &mut self,
+         listener: impl Fn(&ModifiersChangedEvent, &mut Window, &mut App) + 'static,
+     ) {
+-        self.modifiers_changed_listeners.push(Box::new(listener));
++        self.modifiers_changed_listeners.push(Rc::new(listener));
+     }
+ 
+     /// Bind the given callback to drop events of the given type, whether or not the drag started on this element.
+@@ -597,7 +597,7 @@ impl Interactivity {
+     pub fn on_drop<T: 'static>(&mut self, listener: impl Fn(&T, &mut Window, &mut App) + 'static) {
+         self.drop_listeners.push((
+             TypeId::of::<T>(),
+-            Box::new(move |dragged_value, window, cx| {
++            Rc::new(move |dragged_value, window, cx| {
+                 listener(dragged_value.downcast_ref().unwrap(), window, cx);
+             }),
+         ));
+@@ -609,7 +609,7 @@ impl Interactivity {
+         &mut self,
+         predicate: impl Fn(&dyn Any, &mut Window, &mut App) -> bool + 'static,
+     ) {
+-        self.can_drop_predicate = Some(Box::new(predicate));
++        self.can_drop_predicate = Some(Rc::new(predicate));
+     }
+ 
+     /// Bind the given callback to click events of this element.
+@@ -656,7 +656,7 @@ impl Interactivity {
+         );
+         self.drag_listener = Some(DragListener {
+             value: Arc::new(value),
+-            render: Box::new(move |value, offset, window, cx| {
++            render: Rc::new(move |value, offset, window, cx| {
+                 constructor(value.downcast_ref().unwrap(), offset, window, cx).into()
+             }),
+             external_payload: None,
+@@ -686,7 +686,7 @@ impl Interactivity {
+             drag_listener.external_payload.is_none(),
+             "calling external_drag_payload more than once on the same element is not supported"
+         );
+-        drag_listener.external_payload = Some(Box::new(move |value, window, cx| {
++        drag_listener.external_payload = Some(Rc::new(move |value, window, cx| {
+             resolver(value.downcast_ref::<T>()?, window, cx)
+         }));
+     }
+@@ -705,11 +705,11 @@ impl Interactivity {
+         Self: Sized,
+     {
+         self.hover_listener = Some(match self.hover_listener.take() {
+-            Some(before) => Box::new(move |hovered, window, cx| {
++            Some(before) => Rc::new(move |hovered, window, cx| {
+                 before(hovered, window, cx);
+                 listener(hovered, window, cx);
+             }),
+-            None => Box::new(listener),
++            None => Rc::new(listener),
+         });
+     }
+ 
+@@ -1795,59 +1795,61 @@ pub trait StatefulInteractiveElement: InteractiveElement {
+ }
+ 
+ pub(crate) type MouseDownListener =
+-    Box<dyn Fn(&MouseDownEvent, DispatchPhase, &Hitbox, &mut Window, &mut App) + 'static>;
++    Rc<dyn Fn(&MouseDownEvent, DispatchPhase, &Hitbox, &mut Window, &mut App) + 'static>;
+ pub(crate) type MouseUpListener =
+-    Box<dyn Fn(&MouseUpEvent, DispatchPhase, &Hitbox, &mut Window, &mut App) + 'static>;
++    Rc<dyn Fn(&MouseUpEvent, DispatchPhase, &Hitbox, &mut Window, &mut App) + 'static>;
+ pub(crate) type MousePressureListener =
+-    Box<dyn Fn(&MousePressureEvent, DispatchPhase, &Hitbox, &mut Window, &mut App) + 'static>;
++    Rc<dyn Fn(&MousePressureEvent, DispatchPhase, &Hitbox, &mut Window, &mut App) + 'static>;
+ pub(crate) type MouseMoveListener =
+-    Box<dyn Fn(&MouseMoveEvent, DispatchPhase, &Hitbox, &mut Window, &mut App) + 'static>;
++    Rc<dyn Fn(&MouseMoveEvent, DispatchPhase, &Hitbox, &mut Window, &mut App) + 'static>;
+ pub(crate) type MouseExitListener =
+-    Box<dyn Fn(&MouseExitEvent, DispatchPhase, &Hitbox, &mut Window, &mut App) + 'static>;
++    Rc<dyn Fn(&MouseExitEvent, DispatchPhase, &Hitbox, &mut Window, &mut App) + 'static>;
+ 
+ pub(crate) type FileDropExitListener =
+-    Box<dyn Fn(&FileDropEvent, DispatchPhase, &Hitbox, &mut Window, &mut App) + 'static>;
++    Rc<dyn Fn(&FileDropEvent, DispatchPhase, &Hitbox, &mut Window, &mut App) + 'static>;
+ 
+ pub(crate) type ScrollListener =
+-    Box<dyn Fn(&ScrollEvent, DispatchPhase, &Hitbox, &mut Window, &mut App) + 'static>;
++    Rc<dyn Fn(&ScrollEvent, DispatchPhase, &Hitbox, &mut Window, &mut App) + 'static>;
+ 
+ pub(crate) type PinchListener =
+-    Box<dyn Fn(&PinchEvent, DispatchPhase, &Hitbox, &mut Window, &mut App) + 'static>;
++    Rc<dyn Fn(&PinchEvent, DispatchPhase, &Hitbox, &mut Window, &mut App) + 'static>;
+ 
+ pub(crate) type BackGestureListener =
+-    Box<dyn Fn(&BackGestureEvent, DispatchPhase, &Hitbox, &mut Window, &mut App) + 'static>;
++    Rc<dyn Fn(&BackGestureEvent, DispatchPhase, &Hitbox, &mut Window, &mut App) + 'static>;
+ 
+ pub(crate) type ClickListener = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+ 
++#[derive(Clone)]
+ pub(crate) struct DragListener {
+     value: Arc<dyn Any>,
+-    render: Box<dyn Fn(&dyn Any, Point<Pixels>, &mut Window, &mut App) -> AnyView + 'static>,
++    render: Rc<dyn Fn(&dyn Any, Point<Pixels>, &mut Window, &mut App) -> AnyView + 'static>,
+     external_payload: Option<ExternalDragPayloadResolver>,
+ }
+ 
+ type ExternalDragPayloadResolver =
+-    Box<dyn Fn(&dyn Any, &mut Window, &mut App) -> Option<ExternalDragPayload> + 'static>;
++    Rc<dyn Fn(&dyn Any, &mut Window, &mut App) -> Option<ExternalDragPayload> + 'static>;
+ 
+-type DropListener = Box<dyn Fn(&dyn Any, &mut Window, &mut App) + 'static>;
++type DropListener = Rc<dyn Fn(&dyn Any, &mut Window, &mut App) + 'static>;
+ 
+-type CanDropPredicate = Box<dyn Fn(&dyn Any, &mut Window, &mut App) -> bool + 'static>;
++type CanDropPredicate = Rc<dyn Fn(&dyn Any, &mut Window, &mut App) -> bool + 'static>;
+ 
++#[derive(Clone)]
+ pub(crate) struct TooltipBuilder {
+     build: Rc<dyn Fn(&mut Window, &mut App) -> AnyView + 'static>,
+     hoverable: bool,
+ }
+ 
+ pub(crate) type KeyDownListener =
+-    Box<dyn Fn(&KeyDownEvent, DispatchPhase, &mut Window, &mut App) + 'static>;
++    Rc<dyn Fn(&KeyDownEvent, DispatchPhase, &mut Window, &mut App) + 'static>;
+ 
+ pub(crate) type KeyUpListener =
+-    Box<dyn Fn(&KeyUpEvent, DispatchPhase, &mut Window, &mut App) + 'static>;
++    Rc<dyn Fn(&KeyUpEvent, DispatchPhase, &mut Window, &mut App) + 'static>;
+ 
+ pub(crate) type ModifiersChangedListener =
+-    Box<dyn Fn(&ModifiersChangedEvent, &mut Window, &mut App) + 'static>;
++    Rc<dyn Fn(&ModifiersChangedEvent, &mut Window, &mut App) + 'static>;
+ 
+ pub(crate) type ActionListener =
+-    Box<dyn Fn(&dyn Any, DispatchPhase, &mut Window, &mut App) + 'static>;
++    Rc<dyn Fn(&dyn Any, DispatchPhase, &mut Window, &mut App) + 'static>;
+ 
+ /// Construct a new [`Div`] element
+ #[track_caller]
+@@ -2032,6 +2034,7 @@ impl Element for Div {
+         builder: &mut crate::A11ySubtreeBuilder,
+     ) {
+         if let Some(f) = self.interactivity.a11y_synthetic_children.take() {
++            self.interactivity.used_up = true;
+             f(builder);
+         }
+     }
+@@ -2072,6 +2075,10 @@ impl Element for Div {
+         (layout_id, DivFrameState { child_layout_ids })
+     }
+ 
++    fn again(&mut self, _: &mut Self::RequestLayoutState, _: Self::PrepaintState) -> bool {
++        self.interactivity.again() && self.children.iter_mut().all(|child| child.again())
++    }
++
+     #[cfg_attr(feature = "stacker", stacksafe::stacksafe)]
+     fn prepaint(
+         &mut self,
+@@ -2329,7 +2336,7 @@ pub struct Interactivity {
+     pub(crate) click_listeners: Vec<ClickListener>,
+     pub(crate) aux_click_listeners: Vec<ClickListener>,
+     pub(crate) drag_listener: Option<DragListener>,
+-    pub(crate) hover_listener: Option<Box<dyn Fn(&bool, &mut Window, &mut App)>>,
++    pub(crate) hover_listener: Option<Rc<dyn Fn(&bool, &mut Window, &mut App)>>,
+     pub(crate) tooltip_builder: Option<TooltipBuilder>,
+     pub(crate) tooltip_show_delay: Option<Duration>,
+     pub(crate) window_control: Option<WindowControlArea>,
+@@ -2345,6 +2352,8 @@ pub struct Interactivity {
+     pub(crate) a11y_action_listeners:
+         Vec<(accesskit::Action, crate::window::a11y::A11yActionListener)>,
+     pub(crate) a11y_synthetic_children: Option<Box<dyn FnOnce(&mut crate::A11ySubtreeBuilder)>>,
++    /// Whether it gave away what it was built with as it was drawn ([`Element::again`]).
++    pub(crate) used_up: bool,
+     pub(crate) report_active_descendant_focus: bool,
+     pub(crate) override_role: Option<accesskit::Role>,
+     pub(crate) aria: AriaProperties,
+@@ -2357,6 +2366,12 @@ pub struct Interactivity {
+ }
+ 
+ impl Interactivity {
++    /// [`Element::again`]: what it holds, where that slides, is a part of its own from its prepaint on.
++    pub(crate) fn again(&mut self) -> bool {
++        self.scrollbars = None;
++        !self.used_up
++    }
++
+     /// The accessible label given to this element, if one was: for a caller that names an element only where nothing
+     /// else has, as words name a link that has no `aria-label`.
+     pub fn given_label(&self) -> Option<&SharedString> {
+@@ -2946,6 +2961,7 @@ impl Interactivity {
+                                         if window.a11y.is_active() {
+                                             if let Some(global_id) = global_id {
+                                                 if !self.a11y_action_listeners.is_empty() {
++                                                    self.used_up = true;
+                                                     let node_id = global_id.accesskit_node_id();
+                                                     for (action, listener) in
+                                                         self.a11y_action_listeners.drain(..)
+@@ -3174,63 +3190,63 @@ impl Interactivity {
+             });
+         }
+ 
+-        for listener in self.mouse_down_listeners.drain(..) {
++        for listener in self.mouse_down_listeners.iter().cloned() {
+             let hitbox = hitbox.clone();
+             window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                 listener(event, phase, &hitbox, window, cx);
+             })
+         }
+ 
+-        for listener in self.mouse_up_listeners.drain(..) {
++        for listener in self.mouse_up_listeners.iter().cloned() {
+             let hitbox = hitbox.clone();
+             window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                 listener(event, phase, &hitbox, window, cx);
+             })
+         }
+ 
+-        for listener in self.mouse_pressure_listeners.drain(..) {
++        for listener in self.mouse_pressure_listeners.iter().cloned() {
+             let hitbox = hitbox.clone();
+             window.on_mouse_event(move |event: &MousePressureEvent, phase, window, cx| {
+                 listener(event, phase, &hitbox, window, cx);
+             })
+         }
+ 
+-        for listener in self.mouse_move_listeners.drain(..) {
++        for listener in self.mouse_move_listeners.iter().cloned() {
+             let hitbox = hitbox.clone();
+             window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                 listener(event, phase, &hitbox, window, cx);
+             })
+         }
+ 
+-        for listener in self.mouse_exit_listeners.drain(..) {
++        for listener in self.mouse_exit_listeners.iter().cloned() {
+             let hitbox = hitbox.clone();
+             window.on_mouse_event(move |event: &MouseExitEvent, phase, window, cx| {
+                 listener(event, phase, &hitbox, window, cx);
+             })
+         }
+ 
+-        for listener in self.file_drop_exit_listeners.drain(..) {
++        for listener in self.file_drop_exit_listeners.iter().cloned() {
+             let hitbox = hitbox.clone();
+             window.on_mouse_event(move |event: &FileDropEvent, phase, window, cx| {
+                 listener(event, phase, &hitbox, window, cx);
+             })
+         }
+ 
+-        for listener in self.scroll_listeners.drain(..) {
++        for listener in self.scroll_listeners.iter().cloned() {
+             let hitbox = hitbox.clone();
+             window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                 listener(event, phase, &hitbox, window, cx);
+             })
+         }
+ 
+-        for listener in self.pinch_listeners.drain(..) {
++        for listener in self.pinch_listeners.iter().cloned() {
+             let hitbox = hitbox.clone();
+             window.on_mouse_event(move |event: &PinchEvent, phase, window, cx| {
+                 listener(event, phase, &hitbox, window, cx);
+             })
+         }
+ 
+-        for listener in self.back_gesture_listeners.drain(..) {
++        for listener in self.back_gesture_listeners.iter().cloned() {
+             let hitbox = hitbox.clone();
+             window.on_mouse_event(move |event: &BackGestureEvent, phase, window, cx| {
+                 listener(event, phase, &hitbox, window, cx);
+@@ -3289,11 +3305,11 @@ impl Interactivity {
+ 
+         let drag_cursor_style = self.base_style.as_ref().mouse_cursor;
+ 
+-        let mut drag_listener = mem::take(&mut self.drag_listener);
+-        let drop_listeners = mem::take(&mut self.drop_listeners);
+-        let click_listeners = mem::take(&mut self.click_listeners);
+-        let aux_click_listeners = mem::take(&mut self.aux_click_listeners);
+-        let can_drop_predicate = mem::take(&mut self.can_drop_predicate);
++        let mut drag_listener = self.drag_listener.clone();
++        let drop_listeners = self.drop_listeners.clone();
++        let click_listeners = self.click_listeners.clone();
++        let aux_click_listeners = self.aux_click_listeners.clone();
++        let can_drop_predicate = self.can_drop_predicate.clone();
+ 
+         if !drop_listeners.is_empty() {
+             let hitbox = hitbox.clone();
+@@ -3531,7 +3547,7 @@ impl Interactivity {
+                 });
+             }
+ 
+-            if let Some(hover_listener) = self.hover_listener.take() {
++            if let Some(hover_listener) = self.hover_listener.clone() {
+                 let was_hovered = element_state
+                     .hover_listener_states
+                     .next_in(window.frame_serial);
+@@ -3539,7 +3555,6 @@ impl Interactivity {
+                     .pending_mouse_down
+                     .get_or_insert_with(Default::default)
+                     .clone();
+-                let hover_listener = Rc::new(hover_listener);
+                 let hover_listener_state = was_hovered.clone();
+                 let update_hover = move |is_hovered: bool, window: &mut Window, cx: &mut App| {
+                     let mut was_hovered = hover_listener_state.borrow_mut();
+@@ -3582,7 +3597,7 @@ impl Interactivity {
+                 });
+             }
+ 
+-            if let Some(tooltip_builder) = self.tooltip_builder.take() {
++            if let Some(tooltip_builder) = self.tooltip_builder.clone() {
+                 let active_tooltip = element_state
+                     .active_tooltip
+                     .get_or_insert_with(Default::default)
+@@ -3673,10 +3688,10 @@ impl Interactivity {
+     }
+ 
+     fn paint_keyboard_listeners(&mut self, window: &mut Window, _cx: &mut App) {
+-        let key_down_listeners = mem::take(&mut self.key_down_listeners);
+-        let key_up_listeners = mem::take(&mut self.key_up_listeners);
+-        let modifiers_changed_listeners = mem::take(&mut self.modifiers_changed_listeners);
+-        let action_listeners = mem::take(&mut self.action_listeners);
++        let key_down_listeners = self.key_down_listeners.clone();
++        let key_up_listeners = self.key_up_listeners.clone();
++        let modifiers_changed_listeners = self.modifiers_changed_listeners.clone();
++        let action_listeners = self.action_listeners.clone();
+         if let Some(context) = self.key_context.clone() {
+             window.set_key_context(context);
+         }
+@@ -3700,7 +3715,9 @@ impl Interactivity {
+         }
+ 
+         for (action_type, listener) in action_listeners {
+-            window.on_action(action_type, listener)
++            window.on_action(action_type, move |action, phase, window, cx| {
++                listener(action, phase, window, cx)
++            })
+         }
+     }
+ 
+@@ -4602,6 +4619,14 @@ where
+         self.element.request_layout(id, inspector_id, window, cx)
+     }
+ 
++    fn again(
++        &mut self,
++        request_layout: &mut Self::RequestLayoutState,
++        prepaint: Self::PrepaintState,
++    ) -> bool {
++        self.element.again(request_layout, prepaint)
++    }
++
+     fn prepaint(
+         &mut self,
+         id: Option<&GlobalElementId>,
+diff --git a/gpui/src/elements/img.rs b/gpui/src/elements/img.rs
+index 255ad2f..074e4ae 100644
+--- a/gpui/src/elements/img.rs
++++ b/gpui/src/elements/img.rs
+@@ -423,6 +423,15 @@ impl Element for Img {
+         })
+     }
+ 
++    fn again(
++        &mut self,
++        request_layout: &mut Self::RequestLayoutState,
++        _: Self::PrepaintState,
++    ) -> bool {
++        let replacement = request_layout.replacement.as_mut();
++        self.interactivity.again() && replacement.is_none_or(AnyElement::again)
++    }
++
+     fn prepaint(
+         &mut self,
+         global_id: Option<&GlobalElementId>,
+diff --git a/gpui/src/elements/svg.rs b/gpui/src/elements/svg.rs
+index ab2532f..be9b801 100644
+--- a/gpui/src/elements/svg.rs
++++ b/gpui/src/elements/svg.rs
+@@ -115,6 +115,10 @@ impl Element for Svg {
+         (layout_id, ())
+     }
+ 
++    fn again(&mut self, _: &mut Self::RequestLayoutState, _: Self::PrepaintState) -> bool {
++        self.interactivity.again()
++    }
++
+     fn prepaint(
+         &mut self,
+         global_id: Option<&GlobalElementId>,
+diff --git a/gpui/src/elements/text.rs b/gpui/src/elements/text.rs
+index 025c31a..a8cc6d6 100644
+--- a/gpui/src/elements/text.rs
++++ b/gpui/src/elements/text.rs
+@@ -200,6 +200,10 @@ impl Element for Text {
+         <SharedString as Element>::request_layout(&mut self.text, id, inspector_id, window, cx)
+     }
+ 
++    fn again(&mut self, _: &mut Self::RequestLayoutState, _: Self::PrepaintState) -> bool {
++        true
++    }
++
+     fn prepaint(
+         &mut self,
+         id: Option<&GlobalElementId>,
+@@ -267,6 +271,10 @@ impl Element for &'static str {
+         (layout_id, state)
+     }
+ 
++    fn again(&mut self, _: &mut Self::RequestLayoutState, _: Self::PrepaintState) -> bool {
++        true
++    }
++
+     fn prepaint(
+         &mut self,
+         _id: Option<&GlobalElementId>,
+@@ -334,6 +342,10 @@ impl Element for SharedString {
+         (layout_id, state)
+     }
+ 
++    fn again(&mut self, _: &mut Self::RequestLayoutState, _: Self::PrepaintState) -> bool {
++        true
++    }
++
+     fn prepaint(
+         &mut self,
+         _id: Option<&GlobalElementId>,
+@@ -553,6 +565,10 @@ impl Element for StyledText {
+         (layout_id, ())
+     }
+ 
++    fn again(&mut self, _: &mut Self::RequestLayoutState, _: Self::PrepaintState) -> bool {
++        true
++    }
++
+     fn prepaint(
+         &mut self,
+         _id: Option<&GlobalElementId>,
+diff --git a/gpui/src/kept.rs b/gpui/src/kept.rs
+index 9aa403b..48a493f 100644
+--- a/gpui/src/kept.rs
++++ b/gpui/src/kept.rs
+@@ -20,12 +20,15 @@ use crate::{
+     EntityId, FocusId, GlobalElementId, HitboxId, InspectorElementId, InteractiveElementState,
+     IntoElement, LayoutId, PaintScale, Pixels, Point, Render, ScaledPixels, Task, TextStyle,
+     TextStyleRefinement, Window,
++    arena::Arena,
+     elements::scrollbars::DrawnScrollbars,
+     key_dispatch::{DispatchNodeId, ReusedSubtree},
+     looped::Carried,
+     px,
+     scene::Rounding,
+-    window::{ElementStateBox, Frame, InputModality, PaintIndex, PrepaintStateIndex},
++    window::{
++        ElementArenaScope, ElementStateBox, Frame, InputModality, PaintIndex, PrepaintStateIndex,
++    },
+ };
+ use gpui_util::collections::{FxHashMap, FxHashSet};
+ use smallvec::SmallVec;
+@@ -311,11 +314,31 @@ pub(crate) struct Facts {
+     unfit: Cell<bool>,
+     /// Draws it, where it can be drawn with nothing around it drawn.
+     draw: RefCell<Option<Draw>>,
++    /// What it was built of, while it is sized ([`Built`]).
++    built: RefCell<Option<Built>>,
+     /// What of a box that scrolls it is, where it is no part anyone asked for.
+     of_a_box: RefCell<Option<OfABox>>,
+     last: RefCell<Last>,
+ }
+ 
++/// What a part was built of, held from frame to frame while it is sized: each of them lays it out otherwise, and has it
++/// prepainted and painted on that from the same elements ([`crate::Element::again`]), as building them takes longer than all
++/// the rest. It is built again once what sizes it rests ([`Window::holds`]).
++struct Built {
++    /// None while it is drawn, or where it can't be drawn again.
++    element: Option<AnyElement>,
++    layout: LayoutId,
++    /// How much of what it read it read as it was built: what it was hovered by, asked and watched.
++    reads: [usize; 3],
++    /// Whether it was drawn again of these since.
++    again: bool,
++    /// Where they are, and so dropped last.
++    _arena: Rc<RefCell<Arena>>,
++}
++
++/// How much is taken at a time for what a part is built of ([`Built`]).
++const ROOM: usize = 32 * 1024;
++
+ /// What a box that scrolls is made of, as far as it moves ([`crate::StatefulInteractiveElement::slides`]).
+ enum OfABox {
+     Content(Content),
+@@ -467,6 +490,18 @@ struct Reads {
+     still: Vec<Rc<dyn Fn() -> bool>>,
+ }
+ 
++impl Reads {
++    fn len(&self) -> [usize; 3] {
++        [self.hovers.len(), self.asked.len(), self.still.len()]
++    }
++
++    fn truncate(&mut self, [hovers, asked, still]: [usize; 3]) {
++        self.hovers.truncate(hovers);
++        self.asked.truncate(asked);
++        self.still.truncate(still);
++    }
++}
++
+ /// What is asked of a window as something is drawn, whose answer changes with no word to who asked.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub(crate) enum Asked {
+@@ -654,6 +689,8 @@ pub(crate) struct Keeping {
+     lit: SmallVec<[EntityId; 2]>,
+     /// How many parts were drawn anew, and how many from the last frame, since the window opened.
+     counts: (usize, usize),
++    /// How many were drawn again of what they were built of ([`Built`]).
++    drawn_again: usize,
+     /// Which were drawn anew in this frame, and why, where the frame's phases are said ([`Phases`]).
+     why: Vec<String>,
+     /// Why what a box holds didn't go with it, where it didn't.
+@@ -691,6 +728,8 @@ pub(crate) struct Keeping {
+     pub(crate) asked: Cell<usize>,
+     /// When one of them was last laid out as large as it wasn't.
+     sized_at: Option<Instant>,
++    /// Whether what is painted is held, to be drawn again ([`Built`]); and where its phases are said, what couldn't be.
++    holds: bool,
+     /// Whether all of them are being drawn as they are laid out, what is in them too.
+     catches_all: bool,
+     /// How large the window was in the last frame.
+@@ -832,6 +871,7 @@ impl Facts {
+             hidden: Cell::default(),
+             unfit: Cell::default(),
+             draw: RefCell::default(),
++            built: RefCell::default(),
+             of_a_box: RefCell::default(),
+             last: RefCell::default(),
+         })
+@@ -846,6 +886,7 @@ impl Facts {
+     fn begin(&self, window: &Window) {
+         self.owes.set(false);
+         self.stands.set(false);
++        *self.built.borrow_mut() = None;
+         self.sticks.set(false);
+         self.hidden.set(false);
+         self.unfit.set(false);
+@@ -989,6 +1030,12 @@ impl Window {
+         self.keeping.counts
+     }
+ 
++    /// How many parts were drawn again of what they were built of, laid out otherwise, since the window opened.
++    #[cfg(any(test, feature = "test-support"))]
++    pub fn drawn_again(&self) -> usize {
++        self.keeping.drawn_again
++    }
++
+     /// Whether the frame is drawn whole: nothing in it from the last one.
+     fn draws_whole(&self) -> bool {
+         #[cfg(any(test, feature = "test-support"))]
+@@ -1277,6 +1324,16 @@ impl Window {
+ 
+     /// Draws a part anew, and asks for its layout.
+     fn lay_out_part(&mut self, facts: &Rc<Facts>, cx: &mut App) -> (AnyElement, LayoutId) {
++        self.lay_out_part_in(facts, None, cx)
++    }
++
++    /// [`Self::lay_out_part`], with what it is built of in `arena`.
++    fn lay_out_part_in(
++        &mut self,
++        facts: &Rc<Facts>,
++        arena: Option<&Rc<RefCell<Arena>>>,
++        cx: &mut App,
++    ) -> (AnyElement, LayoutId) {
+         self.keeping.counts.0 += 1;
+         if self.keeping.is_alone(facts.record) {
+             // Drawn already, alone, and not as it has to be.
+@@ -1293,9 +1350,11 @@ impl Window {
+         let parts = self.keeping.states.len();
+         let draw = facts.draw.borrow().clone().expect("a part has its drawing");
+         let (element, layout) = self.drawing_inside(facts, cx, |window, cx| {
+-            let mut element = draw(window, cx);
+-            let layout = element.request_layout(window, cx);
+-            (element, layout)
++            within_arena(arena, || {
++                let mut element = draw(window, cx);
++                let layout = element.request_layout(window, cx);
++                (element, layout)
++            })
+         });
+         let mut last = facts.last.borrow_mut();
+         last.layout = Some(layout);
+@@ -1314,6 +1373,100 @@ impl Window {
+         (element, layout)
+     }
+ 
++    /// Builds a part anew that is laid out otherwise than it was drawn, in place of its layout `was`. Where it is being sized,
++    /// what it is built of is held for the next frame to draw it of again ([`Built`]).
++    fn build_in_place(
++        &mut self,
++        facts: &Rc<Facts>,
++        was: LayoutId,
++        sizes: bool,
++        cx: &mut App,
++    ) -> AnyElement {
++        let engine = self.layout_engine.as_ref();
++        let input = engine.and_then(|engine| engine.laid_out_with(was));
++        let stood = engine.and_then(|engine| engine.stood(was));
++        self.let_go_around(facts);
++        let arena = sizes.then(|| Rc::new(RefCell::new(Arena::new(ROOM))));
++        let (element, layout) = self.lay_out_part_in(facts, arena.as_ref(), cx);
++        if let Some(arena) = arena {
++            let reads = facts.last.borrow().reads.len();
++            *facts.built.borrow_mut() = Some(Built {
++                element: None,
++                layout,
++                reads,
++                again: false,
++                _arena: arena,
++            });
++            self.catches_up_with(facts, cx);
++        }
++        self.lay_out_in_place(was, layout, stood, input, cx);
++        if layout != was {
++            // What it is in keeps the nodes it asked for, which aren't what holds this one now.
++            for around in self.keeping.open.get_mut() {
++                around.spoil();
++            }
++        }
++        element
++    }
++
++    /// What the part `facts` was built of in an earlier frame, ready to be drawn where it is laid out now, as `layout`: none
++    /// where it isn't held, or can't be.
++    fn take_built(
++        &mut self,
++        facts: &Rc<Facts>,
++        layout: LayoutId,
++        cx: &mut App,
++    ) -> Option<AnyElement> {
++        let mut built = facts.built.borrow_mut();
++        let held = built.as_mut()?;
++        let element = held.element.take().filter(|_| held.layout == layout);
++        let mut alone = false;
++        facts.each(&|_| false, &mut |part| {
++            alone |= self.keeping.is_alone(part.record)
++        });
++        SAID.set(false);
++        let element = element
++            .filter(|_| !alone)
++            .and_then(|mut element| element.again().then_some(element));
++        let Some(element) = element else {
++            *built = None;
++            return None;
++        };
++        held.again = true;
++        self.keeping.drawn_again += 1;
++        let mut last = facts.last.borrow_mut();
++        let with = last.with;
++        last.frame = self.keeping.frame;
++        last.inside.truncate(with);
++        last.reads.truncate(held.reads);
++        drop(last);
++        facts.hidden.set(false);
++        facts.unfit.set(false);
++        self.catches_up_with(facts, cx);
++        Some(element)
++    }
++
++    /// Whether something is being sized: the window, or a part in it a moment ago, or `facts` now, to `size`.
++    fn is_sizing(&mut self, facts: &Facts, size: crate::Size<Pixels>, cx: &App) -> bool {
++        let now = cx.background_executor().clock_now();
++        let was = facts
++            .last
++            .borrow()
++            .place
++            .as_ref()
++            .map(|was| was.bounds.size);
++        if was.is_some_and(|was| was != size) {
++            self.keeping.sized_at = Some(now);
++        }
++        self.keeping.drawn_in != self.viewport_size
++            || (self.keeping.sized_at).is_some_and(|at| now.saturating_duration_since(at) < RESTS)
++    }
++
++    /// Whether what is painted is held to be drawn again, by the part it is in.
++    pub(crate) fn holds_what_it_paints(&self) -> bool {
++        self.keeping.holds
++    }
++
+     /// Prepaints a part drawn anew, in `bounds`.
+     fn prepaint_part(
+         &mut self,
+@@ -1377,9 +1530,12 @@ impl Window {
+ 
+     /// Paints a part drawn anew.
+     pub(crate) fn paint_part(&mut self, facts: &Rc<Facts>, element: &mut AnyElement, cx: &mut App) {
++        let holds = facts.built.borrow().is_some();
++        let around = mem::replace(&mut self.keeping.holds, holds);
+         self.paint_recorded(facts, Some(REACH), cx, |window, cx| {
+             window.drawing_inside(facts, cx, |window, cx| element.paint(window, cx));
+         });
++        self.keeping.holds = around;
+     }
+ 
+     /// Paints a part anew by `paint`, `reach` past what shows of it where it was drawn past that, with its record in the
+@@ -1802,11 +1958,7 @@ impl Window {
+ 
+     /// Where the scene moves something once, as a dialog that opens, runs `then` as that ends, and says so; else runs nothing.
+     /// For what comes in the midst of it and takes longer to draw than one of its frames: nothing waits where nothing moves.
+-    pub fn once_moved(
+-        &self,
+-        cx: &App,
+-        then: impl FnOnce(&mut Window, &mut App) + 'static,
+-    ) -> bool {
++    pub fn once_moved(&self, cx: &App, then: impl FnOnce(&mut Window, &mut App) + 'static) -> bool {
+         let now = cx.background_executor().now();
+         let Some(mut wait) = self.rendered_frame.scene.moves_for(now) else {
+             return false;
+@@ -2133,10 +2285,25 @@ impl Window {
+     fn hides(&mut self, facts: &Rc<Facts>, cx: &mut App) {
+         // Drawn past what showed of it, it was as it was laid out then.
+         facts.last.borrow_mut().drawn_in = None;
+-        self.keeping.hidden_at = Some(cx.background_executor().clock_now());
+         if !facts.hidden.replace(true) {
+             self.keeping.behind.push(Rc::downgrade(facts));
+         }
++        self.catches_up_later(cx);
++    }
++
++    /// The part `facts` is drawn of what it was built of for another size, or is to be: it is built again, or what it was built of
++    /// let go, once what sizes it rests.
++    fn catches_up_with(&mut self, facts: &Rc<Facts>, cx: &mut App) {
++        let part = Rc::downgrade(facts);
++        if !self.keeping.behind.iter().any(|there| there.ptr_eq(&part)) {
++            self.keeping.behind.push(part);
++        }
++        self.catches_up_later(cx);
++    }
++
++    /// Has the parts behind drawn as they are to be, a few at a time, once what put them there rests.
++    fn catches_up_later(&mut self, cx: &mut App) {
++        self.keeping.hidden_at = Some(cx.background_executor().clock_now());
+         if self.keeping.catching_up.is_some() {
+             return;
+         }
+@@ -2174,14 +2341,17 @@ impl Window {
+         }));
+     }
+ 
+-    /// Has as many as `most` of the parts out of sight that aren't drawn as they are laid out drawn so in the next frame:
+-    /// whether there is any.
++    /// Has as many as `most` of the parts behind drawn as they are to be in the next frame: whether there is any.
+     fn catches_up(&mut self, most: usize) -> bool {
+         let mut drawn = 0;
+         while drawn < most
+             && let Some(part) = self.keeping.behind.pop()
+         {
+-            if let Some(part) = part.upgrade().filter(|part| part.hidden.get()) {
++            let Some(part) = part.upgrade() else {
++                continue;
++            };
++            let built = part.built.borrow_mut().take();
++            if part.hidden.get() || built.is_some_and(|built| built.again) {
+                 part.spoil();
+                 drawn += 1;
+             }
+@@ -2189,6 +2359,24 @@ impl Window {
+         drawn > 0
+     }
+ 
++    /// Has all those out of sight that aren't drawn as they are laid out drawn so in the next frame: whether there is any. One
++    /// drawn of what it was built of before is.
++    fn catches_up_hidden(&mut self) -> bool {
++        let mut any = false;
++        self.keeping.behind.retain(|part| {
++            let Some(part) = part.upgrade() else {
++                return false;
++            };
++            let hidden = part.hidden.get();
++            if hidden {
++                part.spoil();
++                any = true;
++            }
++            !hidden
++        });
++        any
++    }
++
+     /// Prepaints the part `facts` as the last frame has it, at `place`.
+     fn prepaint_moved(&mut self, facts: &Rc<Facts>, place: Place, travel: Travel, cx: &mut App) {
+         let (by, outer) = (travel.by, place.rounded_mask);
+@@ -2321,7 +2509,7 @@ impl Window {
+     /// Draws what was put where it wasn't drawn ([`Kept::travels`]) there now, for what reads where things are. The window
+     /// does before anything but the wheel is heard.
+     pub fn settle(&mut self, cx: &mut App) {
+-        let caught_up = self.catches_up(usize::MAX);
++        let caught_up = self.catches_up_hidden();
+         if self.lands() || caught_up {
+             self.draw_what_changed();
+             self.keeping.catches_all = true;
+@@ -3101,20 +3289,13 @@ impl<K: PartialEq + 'static> Element for Kept<K> {
+                 }
+                 // Moved, or cut otherwise: drawn anew, on the layout it has.
+                 facts.moved_from.set(true);
+-                window.says_why(id, |_| "it moved");
+-                let engine = window.layout_engine.as_ref();
+-                let input = engine.and_then(|engine| engine.laid_out_with(laid.layout));
+-                let stood = engine.and_then(|engine| engine.stood(laid.layout));
+-                window.let_go_around(&facts);
+-                let (drawn, layout) = window.lay_out_part(&facts, cx);
+-                window.lay_out_in_place(laid.layout, layout, stood, input, cx);
+-                if layout != laid.layout {
+-                    // What it is in keeps the nodes it asked for, which aren't what holds this one now.
+-                    for around in window.keeping.open.get_mut() {
+-                        around.spoil();
+-                    }
++                let sizes = window.is_sizing(&facts, bounds.size, cx);
++                element = window.take_built(&facts, laid.layout, cx);
++                let again = element.is_some();
++                window.says_why(id, |_| if again { "again" } else { "it moved" });
++                if !again {
++                    element = Some(window.build_in_place(&facts, laid.layout, sizes, cx));
+                 }
+-                element = Some(drawn);
+             }
+             let mut element = element.expect("it is drawn anew");
+             window.prepaint_part(&facts, &mut element, bounds, cx);
+@@ -3136,12 +3317,46 @@ impl<K: PartialEq + 'static> Element for Kept<K> {
+         window.with_element_state(id, |held: Option<Held<K>>, window| {
+             let held = held.expect("it was prepainted");
+             match element {
+-                Some(element) => window.paint_part(&held.facts, element, cx),
++                Some(drawn) => {
++                    window.paint_part(&held.facts, drawn, cx);
++                    if let Some(built) = held.facts.built.borrow_mut().as_mut() {
++                        built.element = element.take();
++                    }
++                }
+                 None => window.paint_from_record(&held.facts, cx),
+             }
+             ((), held)
+         })
+     }
++
++    fn again(&mut self, laid: &mut Laid, _: Option<AnyElement>) -> bool {
++        // Where it is then, it is drawn as the last frame has it, or as it can be, whoever draws it ([`Self::prepaint`]).
++        laid.element = None;
++        true
++    }
++}
++
++/// Runs `build`, with the elements it makes in `arena`, where there is one.
++fn within_arena<R>(arena: Option<&Rc<RefCell<Arena>>>, build: impl FnOnce() -> R) -> R {
++    let Some(arena) = arena else {
++        return build();
++    };
++    let scope = ElementArenaScope::enter(arena);
++    let built = build();
++    scope.leave();
++    built
++}
++
++thread_local! {
++    /// Whether the element a part is built anew for was said: each around it is asked too.
++    static SAID: Cell<bool> = const { Cell::new(false) };
++}
++
++/// Says which element had a part built anew that could have been drawn again, where a frame's phases are said.
++pub(crate) fn cant_go_again(element: &'static str) {
++    if Phases::said() && !SAID.replace(true) {
++        eprintln!("built anew for {element}");
++    }
+ }
+ 
+ /// How long each phase of a frame took, and how much of it was drawn anew: said as `GPUI_MEASUREMENTS` asks for how long
+@@ -3390,6 +3605,13 @@ mod tests {
+     };
+     use std::cell::Cell;
+ 
++    /// Says each time what it is in is drawn, of what it was built of before or anew.
++    fn says_drawn(says: impl Fn() + 'static) -> impl IntoElement {
++        crate::canvas_again(move |_, _, _| says(), |_, (), _, _| {})
++            .absolute()
++            .size_0()
++    }
++
+     /// A screen whose parts count, each in a state of its element's.
+     struct Counts {
+         /// Those it has.
+@@ -4906,9 +5128,11 @@ mod tests {
+         let since = cx.executor().now();
+         let ms = Duration::from_millis;
+         let (_, cx) = cx.add_window_view(|_, _| {
+-            Opens(crate::LoopMotion::once(ms(200), since, |at| crate::LoopPose {
+-                opacity: at,
+-                ..Default::default()
++            Opens(crate::LoopMotion::once(ms(200), since, |at| {
++                crate::LoopPose {
++                    opacity: at,
++                    ..Default::default()
++                }
+             }))
+         });
+         cx.run_until_parked();
+@@ -4926,7 +5150,10 @@ mod tests {
+         cx.executor().advance_clock(ms(20));
+         cx.run_until_parked();
+         assert!(ran.take(), "it is over");
+-        assert!(crate::executor::waits_to_show(), "what it starts begins as it shows");
++        assert!(
++            crate::executor::waits_to_show(),
++            "what it starts begins as it shows"
++        );
+         assert!(!asks(cx), "nothing moves");
+         cx.executor().advance_clock(ms(500));
+         cx.run_until_parked();
+@@ -4944,12 +5171,14 @@ mod tests {
+                     window.request_animation_frame();
+                 }
+                 let drawn = self.1.clone();
+-                div().size_full().child(kept("list", (), move |_, _: &mut App| {
+-                    drawn.set(drawn.get() + 1);
+-                    let rows = (0..40).map(|_| div().flex_none().h(px(30.)).child("row"));
+-                    let list = div().id("scrolls").size_full().overflow_y_scroll();
+-                    list.slides().flex().flex_col().children(rows)
+-                }))
++                div()
++                    .size_full()
++                    .child(kept("list", (), move |_, _: &mut App| {
++                        drawn.set(drawn.get() + 1);
++                        let rows = (0..40).map(|_| div().flex_none().h(px(30.)).child("row"));
++                        let list = div().id("scrolls").size_full().overflow_y_scroll();
++                        list.slides().flex().flex_col().children(rows)
++                    }))
+             }
+         }
+         for (moves, waits) in [
+@@ -5072,9 +5301,10 @@ mod tests {
+                     let rows = (0..20usize).map(|at| {
+                         let drawn = drawn.clone();
+                         kept(("row", at), (), move |_, _: &mut App| {
+-                            drawn.set(drawn.get() + 1);
++                            let drawn = drawn.clone();
+                             let row = div().id("inside").h(px(30.)).w_full().bg(rgb(0x00ff00));
+-                            row.flex_none().on_click(|_, _, _| {}).child("row")
++                            (row.flex_none().on_click(|_, _, _| {}).child("row"))
++                                .child(says_drawn(move || drawn.set(drawn.get() + 1)))
+                         })
+                     });
+                     let list = div().id("list").w(px(100.)).h(px(200.));
+@@ -5082,7 +5312,11 @@ mod tests {
+                     list.flex().flex_col().children(rows)
+                 });
+                 // In a box with round corners, which aren't near the rows that show in its middle.
+-                let holds = div().overflow_hidden().rounded(px(8.)).py(px(80.)).child(list);
++                let holds = div()
++                    .overflow_hidden()
++                    .rounded(px(8.))
++                    .py(px(80.))
++                    .child(list);
+                 div().size_full().flex().justify_center().child(holds)
+             }
+         }
+@@ -5127,6 +5361,114 @@ mod tests {
+         assert_eq!(row(cx), Some(115. * scale));
+     }
+ 
++    /// Sized a step at a time, a part is built at the first, and drawn of the same elements at the rest: what was laid out for
++    /// one width is for the next, what is pressed hears it, and a part in it that changes is built alone. At rest it is built
++    /// once more, and then no more.
++    #[gpui::test]
++    fn a_part_that_is_sized_is_built_once_for_all_its_steps(cx: &mut TestAppContext) {
++        struct Sized {
++            wide: f32,
++            built: Rc<Cell<usize>>,
++            pressed: Rc<Cell<usize>>,
++            given: bool,
++        }
++        impl Render for Sized {
++            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++                let (built, pressed, given) =
++                    (self.built.clone(), self.pressed.clone(), self.given);
++                let part = kept("part", (), move |_, _: &mut App| {
++                    built.set(built.get() + 1);
++                    let pressed = pressed.clone();
++                    let words = "as many words as take two lines or three, by how wide it is";
++                    // One that gives away what it was made with as it is drawn can't be drawn of it again.
++                    let gives = crate::canvas(|_, _, _| (), |_, (), _, _| {});
++                    div()
++                        .id("inside")
++                        .w_full()
++                        .bg(rgb(0x00ff00))
++                        .on_click(move |_, _, _| pressed.set(pressed.get() + 1))
++                        .tooltip(|_, cx| cx.new(|_| crate::EmptyView).into())
++                        .child(words)
++                        .child(div().w_1_2().h(px(20.)).bg(rgb(0xff0000)))
++                        .child(kept("in it", (), |_, _: &mut App| {
++                            div().w_full().h(px(10.)).bg(rgb(0x0000ff)).child("in it")
++                        }))
++                        .when(given, |part| part.child(gives.size(px(4.))))
++                });
++                div().child(div().w(px(self.wide)).child(part))
++            }
++        }
++        for given in [false, true] {
++            let (built, pressed) = (Rc::<Cell<usize>>::default(), Rc::<Cell<usize>>::default());
++            let (view, cx) = cx.add_window_view(|_, _| Sized {
++                wide: 400.,
++                built: built.clone(),
++                pressed: pressed.clone(),
++                given,
++            });
++            let draws = |wide: f32, cx: &mut VisualTestContext| {
++                view.update(cx, |view, cx| {
++                    view.wide = wide;
++                    cx.notify();
++                });
++                cx.update(|window, cx| window.draw(cx).clear(cx));
++            };
++            cx.update(|window, cx| window.draw(cx).clear(cx));
++            built.set(0);
++            for wide in [390., 380., 300., 160., 150., 320.] {
++                draws(wide, cx);
++                // Nothing of it is as it was at another width.
++                let (drawn, frame) = (built.get(), cx.update(|window, _| window.seen()));
++                let whole = cx.update(|window, cx| {
++                    window.refresh_whole();
++                    window.draw(cx).clear(cx);
++                    window.seen()
++                });
++                for ((what, drawn), (_, whole)) in frame.0.iter().zip(&whole.0) {
++                    let same = drawn.iter().zip(whole);
++                    let differs = same
++                        .clone()
++                        .find(|(one, other)| !alike(Some(one), Some(other)));
++                    assert!(
++                        drawn.len() == whole.len() && differs.is_none(),
++                        "{what} at {wide}: {differs:?}"
++                    );
++                }
++                // The frame drawn whole built it again: the next step is a first one.
++                built.set(drawn);
++                draws(wide - 1., cx);
++            }
++            built.set(0);
++            for step in 0..10 {
++                draws(300. - step as f32, cx);
++            }
++            // The step before was one already, so none of them builds it, but where it can't be drawn again.
++            assert_eq!(built.get(), if given { 10 } else { 0 });
++            cx.simulate_click(point(px(200.), px(5.)), Modifiers::default());
++            assert_eq!(pressed.get(), 1, "what is pressed hears it once");
++            // Pressed, it was built for that.
++            for wide in [280., 270., 260.] {
++                draws(wide, cx);
++            }
++            let rests = |cx: &mut VisualTestContext| {
++                for _ in 0..5 {
++                    cx.executor().advance_clock(RESTS);
++                    cx.run_until_parked();
++                    cx.update(|window, cx| {
++                        window.simulate_next_frame(cx);
++                        window.draw(cx).clear(cx);
++                    });
++                }
++            };
++            built.set(0);
++            rests(cx);
++            assert_eq!(built.get(), usize::from(!given), "built once as it rests");
++            rests(cx);
++            assert_eq!(built.get(), usize::from(!given), "and then no more");
++            assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
++        }
++    }
++
+     /// The same as it is made less wide too: a card that wasn't drawn as wide as it is by then is, before a scroll shows it.
+     #[gpui::test]
+     fn what_a_box_holds_out_of_sight_is_not_drawn_as_the_box_is_sized(cx: &mut TestAppContext) {
+@@ -5927,7 +6269,7 @@ lines"
+             let row = |at: usize| {
+                 let drawn = self.drawn.clone();
+                 kept(("row", at), (), move |window, _| {
+-                    drawn.borrow_mut().push(at);
++                    let drawn = drawn.clone();
+                     let wide = match at {
+                         1 => window.viewport_size().width / 4.,
+                         _ => px(100.),
+@@ -5937,6 +6279,7 @@ lines"
+                         .when(at != 2, |row| row.w(px(200.)))
+                         .h(px(80.))
+                         .child(div().w(wide).h(px(20.)).bg(crate::red()))
++                        .child(says_drawn(move || drawn.borrow_mut().push(at)))
+                 })
+             };
+             // Its round corners are the window's.
+@@ -6036,7 +6379,7 @@ lines"
+             let rows = (0..30).map(|row| {
+                 let drawn = self.drawn.clone();
+                 kept(row, (), move |_, _| {
+-                    drawn.borrow_mut().push(row);
++                    let drawn = drawn.clone();
+                     let words = kept("words", (), |_, _| {
+                         let words = "words that take more lines the less wide it is ".repeat(2);
+                         div().w_full().child(words)
+@@ -6044,6 +6387,7 @@ lines"
+                     (div().id("row").w_full().p_2().border_1())
+                         .hover(|style| style.bg(rgb(0x0000ff)))
+                         .child(words)
++                        .child(says_drawn(move || drawn.borrow_mut().push(row)))
+                 })
+             });
+             div().size_full().relative().overflow_hidden().child(
+diff --git a/gpui/src/view.rs b/gpui/src/view.rs
+index 47a0692..e36c933 100644
+--- a/gpui/src/view.rs
++++ b/gpui/src/view.rs
+@@ -381,6 +381,19 @@ impl<V: View> Element for ViewElement<V> {
+         }
+     }
+ 
++    fn again(
++        &mut self,
++        request_layout: &mut Self::RequestLayoutState,
++        prepaint: Self::PrepaintState,
++    ) -> bool {
++        // What is cached is drawn by itself, by its view.
++        if self.cached_style.is_some() {
++            return false;
++        }
++        *request_layout = prepaint;
++        request_layout.as_mut().is_some_and(AnyElement::again)
++    }
++
+     fn prepaint(
+         &mut self,
+         global_id: Option<&GlobalElementId>,
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index a0c1628..03fac98 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -459,6 +459,11 @@ impl ElementArenaScope {
+         // and when a panic unwinds the draw before `exit` is reached.
+         ArenaClearNeeded::new(arena)
+     }
++
++    /// Ends the scope of an arena that is kept as it is, and dropped whole.
++    pub(crate) fn leave(mut self) {
++        self.exited = true;
++    }
+ }
+ 
+ impl Drop for ElementArenaScope {

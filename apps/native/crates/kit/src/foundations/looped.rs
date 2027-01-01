@@ -241,6 +241,10 @@ impl Element for Flipped {
         (window.request_layout(style, None, cx), ())
     }
 
+    fn again(&mut self, _: &mut Self::RequestLayoutState, _: Self::PrepaintState) -> bool {
+        true
+    }
+
     fn prepaint(
         &mut self,
         _: Option<&GlobalElementId>,
@@ -338,6 +342,10 @@ impl Element for MovedByScene {
         cx: &mut App,
     ) -> (LayoutId, ()) {
         (self.child.request_layout(window, cx), ())
+    }
+
+    fn again(&mut self, _: &mut Self::RequestLayoutState, _: Self::PrepaintState) -> bool {
+        self.child.again()
     }
 
     fn prepaint(

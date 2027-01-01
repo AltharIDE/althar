@@ -17,6 +17,8 @@ mod data;
 mod frame;
 mod motion;
 mod plays;
+#[cfg(all(test, target_os = "linux"))]
+mod sized;
 mod stories;
 mod storybook;
 mod tree;

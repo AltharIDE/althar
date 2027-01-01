@@ -4,8 +4,8 @@ use std::{cell::Cell, rc::Rc};
 
 use gpui_kit::{
     AnyElement, App, ElementId, FontWeight, IntoElement, ParentElement, Refineable, RenderOnce,
-    SharedString, StyleRefinement, Styled, Window, canvas, div, prelude::FluentBuilder as _, px,
-    relative,
+    SharedString, StyleRefinement, Styled, Window, canvas_again, div, prelude::FluentBuilder as _,
+    px, relative,
 };
 
 use crate::{
@@ -112,7 +112,7 @@ impl RenderOnce for FormRow {
         row.style().refine(&self.style);
         row.child(
             // Where the row is now: laid out again on the next frame where it crossed the width it stacks at.
-            canvas(
+            canvas_again(
                 move |bounds, window, _| {
                     let now = f32::from(bounds.size.width);
                     let before = width.replace(Some(now));

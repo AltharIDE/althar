@@ -200,6 +200,10 @@ impl Element for Text {
         <SharedString as Element>::request_layout(&mut self.text, id, inspector_id, window, cx)
     }
 
+    fn again(&mut self, _: &mut Self::RequestLayoutState, _: Self::PrepaintState) -> bool {
+        true
+    }
+
     fn prepaint(
         &mut self,
         id: Option<&GlobalElementId>,
@@ -267,6 +271,10 @@ impl Element for &'static str {
         (layout_id, state)
     }
 
+    fn again(&mut self, _: &mut Self::RequestLayoutState, _: Self::PrepaintState) -> bool {
+        true
+    }
+
     fn prepaint(
         &mut self,
         _id: Option<&GlobalElementId>,
@@ -332,6 +340,10 @@ impl Element for SharedString {
         let state = TextLayout::default();
         let layout_id = state.layout(self.clone(), None, window, cx);
         (layout_id, state)
+    }
+
+    fn again(&mut self, _: &mut Self::RequestLayoutState, _: Self::PrepaintState) -> bool {
+        true
     }
 
     fn prepaint(
@@ -551,6 +563,10 @@ impl Element for StyledText {
 
         let layout_id = self.layout.layout(self.text.clone(), runs, window, cx);
         (layout_id, ())
+    }
+
+    fn again(&mut self, _: &mut Self::RequestLayoutState, _: Self::PrepaintState) -> bool {
+        true
     }
 
     fn prepaint(
