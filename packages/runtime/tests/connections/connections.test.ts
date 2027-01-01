@@ -321,6 +321,41 @@ describe('a connection', () => {
     }).pipe(Effect.provide(withGitHub(fetch)))
   })
 
+  it.live('makes one connection of two sign-ins to an account at once', () => {
+    const { fetch } = stub([user])
+    // A keychain that takes its time, as the computer's does.
+    const slow = Layer.effect(
+      Secrets,
+      Effect.map(Secrets, (secrets) =>
+        Secrets.of({
+          ...secrets,
+          set: (name, value) =>
+            Effect.andThen(
+              Effect.repeat(
+                Effect.promise(() => new Promise((resolve) => setImmediate(resolve))),
+                { times: 200 },
+              ),
+              secrets.set(name, value),
+            ),
+        }),
+      ),
+    ).pipe(Layer.provide(Secrets.memory()))
+    return Effect.gen(function* () {
+      const connections = yield* Connections
+      const actorId = (yield* Instance).personId
+      const pasted = (token: string) => connections.connectToken({ product: 'github', token, actorId })
+      const [one, two] = yield* Effect.all([pasted('made-up-one'), pasted('made-up-two')], { concurrency: 'unbounded' })
+      assert.strictEqual(one.id, two.id)
+      assert.lengthOf(yield* connections.list, 1)
+      const sql = yield* SqlClient.SqlClient
+      const facts = yield* sql<{ type: string }>`SELECT type FROM record_events WHERE aggregate_id = ${one.id} ORDER BY rowid`
+      assert.deepStrictEqual(
+        facts.map((fact) => fact.type),
+        ['connection.added', 'connection.renewed'],
+      )
+    }).pipe(Effect.provide(withGitHub(fetch, { secrets: slow })))
+  })
+
   it.live('takes Trello’s token with the API key it was made for, and sends both in a header on every call', () => {
     const { fetch, sent } = stub([
       [
@@ -462,6 +497,52 @@ describe('a connection', () => {
       assert.lengthOf(
         sent.filter((request) => request.body.grant_type === 'refresh_token'),
         1,
+      )
+      assert.strictEqual((yield* connections.list)[0]?.state, 'ready')
+    }).pipe(Effect.provide(withGitHub(fetch, { more: [products.trello] })))
+  })
+
+  it.live('uses the token its person pasted while a call waited on a renewal, rather than say it can’t be renewed', () => {
+    const { fetch: answering, sent } = stub([
+      trelloTokens({ refresh_1: { access_token: 'trello_2', refresh_token: 'refresh_2', expires_in: 60 } }, 3_600),
+      ...TRELLO_READS,
+    ])
+    let asked = () => {}
+    const askedFor = new Promise<void>((resolve) => (asked = resolve))
+    let answer = () => {}
+    const answered = new Promise<void>((resolve) => (answer = resolve))
+    const fetch: Fetch = async (url, init) => {
+      if (typeof init?.body === 'string' && init.body.includes('grant_type=refresh_token')) {
+        asked()
+        await answered
+      }
+      return answering(url, init)
+    }
+    return Effect.gen(function* () {
+      const connections = yield* Connections
+      const instance = yield* Instance
+      const secrets = yield* Secrets
+      const { id } = yield* signInToTrello
+      const kept = JSON.parse((yield* secrets.get(id)) ?? '{}') as Record<string, unknown>
+      yield* secrets.set(id, JSON.stringify({ ...kept, expiresAt: new Date(0).toISOString() }))
+      const { tracker } = yield* connections.adapters(id)
+      // The store read over and over: what was just forked has come to where it waits well before that ends.
+      const meanwhile = Effect.repeat(connections.list, { times: 50 })
+      const renewing = yield* Effect.forkChild(tracker?.account ?? Effect.void)
+      yield* Effect.promise(() => askedFor)
+      const pasted = { product: 'trello', key: 'app-key', token: 'made-up-for-a-test', actorId: instance.personId } as const
+      const pasting = yield* Effect.forkChild(connections.connectToken(pasted))
+      yield* meanwhile
+      const waiting = yield* Effect.forkChild(tracker?.account ?? Effect.void)
+      yield* meanwhile
+      answer()
+      yield* Fiber.join(renewing)
+      assert.strictEqual((yield* Fiber.join(pasting)).id, id)
+      yield* Fiber.join(waiting)
+      // Asked once to sign in with it, and once by the call that waited: nothing was refused and looked at again.
+      assert.lengthOf(
+        sent.filter((request) => request.authorization?.includes('made-up-for-a-test') === true),
+        2,
       )
       assert.strictEqual((yield* connections.list)[0]?.state, 'ready')
     }).pipe(Effect.provide(withGitHub(fetch, { more: [products.trello] })))
