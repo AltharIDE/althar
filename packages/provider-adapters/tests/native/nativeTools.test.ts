@@ -127,6 +127,27 @@ describe('Althar’s native tools', () => {
     expect(output.terminal?.code).toBe(7)
   })
 
+  it('says how a command ended, and its last errors, however much it printed', async () => {
+    const cwd = await folder()
+    const script = "process.stdout.write('x'.repeat(200000), () => { process.stderr.write('what went wrong'); process.exitCode = 3 })"
+    await writeFile(join(cwd, 'loud.cjs'), script)
+    const output = await nativeCommand(cwd, `"${process.execPath}" loud.cjs`, {}, signal())
+    expect(output.text.startsWith('x'.repeat(64_000))).toBe(true)
+    expect(output.text.slice(64_000)).toBe('\n[Output truncated; request a smaller range.]\nwhat went wrong\n[Exit 3]')
+  })
+
+  it('refuses to edit a file that isn’t UTF-8, which would be written back as something else', async () => {
+    const cwd = await folder()
+    const latin = Buffer.from('caf\u00e9 = old\n', 'latin1')
+    await writeFile(join(cwd, 'note.txt'), latin)
+    const edit = nativeTools(cwd, {}).find((tool) => tool.name === 'edit_file')!
+    await expect(edit.run({ path: 'note.txt', old_text: 'old', new_text: 'new' }, signal())).rejects.toThrow('isn’t UTF-8 text')
+    expect(await readFile(join(cwd, 'note.txt'))).toEqual(latin)
+    await writeFile(join(cwd, 'marked.txt'), '\uFEFFold\n')
+    await edit.run({ path: 'marked.txt', old_text: 'old', new_text: 'new' }, signal())
+    expect(await readFile(join(cwd, 'marked.txt'), 'utf8')).toBe('\uFEFFnew\n')
+  })
+
   it('records command ownership before it starts and finalizes it after the process stops', async () => {
     const cwd = await folder()
     const seen: string[] = []

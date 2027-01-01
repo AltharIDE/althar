@@ -313,6 +313,23 @@ async fn a_command_that_cannot_be_recorded_is_not_left_running() {
     working.close().await;
 }
 
+#[tokio::test]
+async fn how_a_command_ended_is_said_however_much_it_printed() {
+    let loud = "head -c 200000 /dev/zero | tr '\\0' x; printf 'what went wrong' >&2; exit 3";
+    let model = Model::of([calls([("run_command", json!({ "command": loud }))])]);
+    let working = Working::new(&model).await;
+    let session = working.session().await;
+    assert_eq!(turn(&session).await, "end_turn");
+    let told = model.told();
+    let (printed, ended) = told.split_at(64_000);
+    assert!(printed.bytes().all(|byte| byte == b'x'));
+    assert_eq!(
+        ended,
+        "\n[Output truncated; request a smaller range.]\nwhat went wrong\n[Exit 3]"
+    );
+    working.close().await;
+}
+
 /// A server that says its pid and that of a program it starts, and answers what a session's start asks; a call it takes
 /// and never answers.
 const SERVER: &str = r#"

@@ -186,7 +186,8 @@ impl Bench {
         let how = code.as_deref().or(exit.signal.as_deref());
         said.push_str(&format!("\n[Exit {}]", how.unwrap_or("unknown")));
         Ok(Output {
-            text: bounded(said),
+            // What it printed is cut short; how it ended, and the last of its errors, never are.
+            text: said,
             images: Vec::new(),
             terminal: Some(Terminal {
                 code: exit.code,
