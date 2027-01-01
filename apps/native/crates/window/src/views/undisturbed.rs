@@ -211,4 +211,21 @@ mod tests {
             assert_eq!(moved(), was + 2);
         });
     }
+
+    /// What a view asks as it is drawn says nothing: told, it would be drawn again, and ask again.
+    #[gpui_kit::test]
+    #[should_panic(expected = "said to have changed as it was drawn")]
+    fn a_change_said_as_it_is_drawn_fails_its_test(cx: &mut TestAppContext) {
+        struct Says(crate::model::Scope);
+        impl Render for Says {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Says>) -> impl IntoElement {
+                self.0.changed();
+                div()
+            }
+        }
+        let runtime = althar_store::testing::TestRuntime::new();
+        let (scope, _) = crate::model::Scope::counted(runtime.runtime());
+        let (_, cx) = cx.add_window_view(|_, _| Says(scope));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+    }
 }

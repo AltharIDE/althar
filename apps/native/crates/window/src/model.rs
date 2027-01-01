@@ -83,6 +83,37 @@ pub mod landed {
     }
 }
 
+/// What said it changed while a window was being drawn. Every view is drawn again for that, and says it again: a terminal's drawer
+/// asked its store for the terminal so, and had the window drawn without end for as long as it was open. A test that does it
+/// fails; of the specs' build the driver is told (`idle`), which the budget of an idle window fails by.
+#[cfg(all(feature = "views", any(test, feature = "test-hooks")))]
+pub mod as_drawn {
+    use std::panic::Location;
+    use std::sync::Mutex;
+
+    static SAID: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+    #[track_caller]
+    pub(super) fn heard(by: &Location) {
+        if !gpui_kit::is_drawing() {
+            return;
+        }
+        let by = format!("{}:{}", by.file(), by.line());
+        assert!(!cfg!(test), "said to have changed as it was drawn, by {by}");
+        if let Ok(mut said) = SAID.lock()
+            && !said.contains(&by)
+        {
+            said.push(by);
+        }
+    }
+
+    /// Where, since it was last asked.
+    pub fn take() -> Vec<String> {
+        SAID.lock()
+            .map_or_else(|_| Vec::new(), |mut said| std::mem::take(&mut *said))
+    }
+}
+
 /// How long the count is held at the most, should nothing let it go: what was to, went.
 const AT_MOST: Duration = Duration::from_millis(500);
 
@@ -205,10 +236,12 @@ impl Scope {
     }
 
     /// Tells the view a model on it changed.
-    #[cfg_attr(feature = "test-hooks", track_caller)]
+    #[cfg_attr(any(test, feature = "test-hooks"), track_caller)]
     pub fn changed(&self) {
         #[cfg(feature = "test-hooks")]
         landed::changed(std::panic::Location::caller());
+        #[cfg(all(feature = "views", any(test, feature = "test-hooks")))]
+        as_drawn::heard(std::panic::Location::caller());
         if !self.apart {
             self.may_hold();
             MOVED.set(MOVED.get() + 1);
@@ -350,7 +383,7 @@ impl<T: 'static> State<T> {
     }
 
     /// Changes it, and tells the view.
-    #[cfg_attr(feature = "test-hooks", track_caller)]
+    #[cfg_attr(any(test, feature = "test-hooks"), track_caller)]
     pub fn update<R>(&self, change: impl FnOnce(&mut T) -> R) -> R {
         let made = change(&mut self.inner.value.borrow_mut());
         self.inner.scope.changed();
@@ -363,7 +396,7 @@ impl<T: 'static> State<T> {
     }
 
     /// Changes it where `change` says it did, telling the view only then.
-    #[cfg_attr(feature = "test-hooks", track_caller)]
+    #[cfg_attr(any(test, feature = "test-hooks"), track_caller)]
     pub fn update_if(&self, change: impl FnOnce(&mut T) -> bool) -> bool {
         let changed = change(&mut self.inner.value.borrow_mut());
         if changed {
@@ -372,7 +405,7 @@ impl<T: 'static> State<T> {
         changed
     }
 
-    #[cfg_attr(feature = "test-hooks", track_caller)]
+    #[cfg_attr(any(test, feature = "test-hooks"), track_caller)]
     pub fn set(&self, value: T) {
         self.update(|was| *was = value);
     }
@@ -388,7 +421,7 @@ impl<T: 'static> State<T> {
 impl<T: 'static> State<Option<T>> {
     /// What it holds, taken from it, telling the view only where it held something: one that takes as it draws would
     /// otherwise be drawn again for ever.
-    #[cfg_attr(feature = "test-hooks", track_caller)]
+    #[cfg_attr(any(test, feature = "test-hooks"), track_caller)]
     pub fn take(&self) -> Option<T> {
         let taken = self.inner.value.borrow_mut().take();
         if taken.is_some() {

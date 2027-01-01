@@ -5,7 +5,9 @@
  * moved by the scene alone, its views drawn once (crates/kit/src/foundations/looped.rs), 60 frames a second at most. A
  * window no one can see shows none.
  *
- *   bun conformance/budget/frames.ts [--window 1100x800] [--for 10] [--node <path>] [--out <dir>] [-- <command…>]
+ *   bun conformance/budget/frames.ts [--window 1100x800] [--for 10] [--only standing] [--node <path>] [--out <dir>] [-- <command…>]
+ *
+ * `--only standing` counts what stands open over a screen or beside it alone, by the same budget, and passes or fails by it.
  *
  * On `ten-tasks`' seeded profile (seed.ts), with the app's build of its driver's hooks (crates/app/src/hooks.rs). Written to
  * out/budget/frames.json and printed as a table; it exits non-zero where something is past its budget.
@@ -70,11 +72,14 @@ const { values } = parseArgs({
     window: { type: 'string', default: '1100x800' },
     for: { type: 'string', default: '10' },
     node: { type: 'string' },
+    only: { type: 'string' },
     out: { type: 'string' },
   },
 })
 const out = resolve(values.out ?? join(native, 'conformance/out/budget'))
 const idle = Number(values.for)
+/** What stands open alone: the rest is neither counted nor asked of the run. */
+const standingOnly = values.only === 'standing'
 const [width = 0, height = 0] = values.window.split('x').map(Number)
 const program = process.platform === 'win32' ? 'althar-native.exe' : 'althar-native'
 const command =
@@ -107,6 +112,8 @@ const { seeded } = await import('./seed')
 const { NATIVE_RUNTIME, nativeDriver } = await import('./native')
 
 const rows: Row[] = []
+/** How many places said something changed as they were drawn. */
+let changedAsDrawn = 0
 
 // The load meter reads a computer always as busy: what a runner does beside the app would move it, and is no part of what a
 // screen that stands still costs.
@@ -154,6 +161,10 @@ const count = async (app: NativeDriver, name: string, allowed: Allowed, after = 
   rows.push(row)
   const over = (['drawn', 'shown', 'cpu'] as const).filter((what) => !(row[what] <= allowed[what]))
   const stands = row.shown < (allowed.moves ?? 0)
+  // What said it changed as it was drawn has its window drawn again, and says it again: a fault, whatever it cost here.
+  const asDrawn = (said.asDrawn ?? []) as ReadonlyArray<string>
+  for (const by of asDrawn) say(`FAIL ${name}: said to have changed as it was drawn, by ${by}`)
+  changedAsDrawn += asDrawn.length
   const reads = Object.entries((said.reads ?? {}) as Record<string, number>).map(([read, times]) => `${read} ${times}`)
   const figures = (['drawn', 'shown', 'cpu'] as const).map((what) => `${row[what].toFixed(1).padStart(7)} of ${allowed[what]}`)
   say(
@@ -181,11 +192,14 @@ const picture = async (app: NativeDriver) => {
   )
 }
 
+/** A PNG of one point. */
+const POINT = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64')
+
 /** A picture of Althar's saved on this computer, as Download on it saves one: whole, under the name its dialog offers. */
 let saved = false
 const saves = async (app: NativeDriver, home: string) => {
-  // A PNG of one point, where the store keeps a file by its digest (the runtime's `artifactPath`).
-  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64')
+  // Where the store keeps a file by its digest (the runtime's `artifactPath`).
+  const png = POINT
   const digest = createHash('sha256').update(png).digest('hex')
   const folder = join(home, 'profile', 'artifacts', digest.slice(0, 2))
   mkdirSync(folder, { recursive: true })
@@ -235,6 +249,109 @@ const types = async (app: NativeDriver) => {
   await app.ask('key backspace')
 }
 
+interface Shows {
+  readonly label?: string | null
+  readonly visible?: boolean
+  readonly bounds: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
+}
+
+/** What is opened, as a person does, the name it is there by, and how it is put away. */
+type Standing = readonly [what: string, open: () => Promise<unknown>, name: RegExp, close: () => Promise<unknown>]
+
+/** What is on show now that has a name, and each line of words. */
+const onShow = async (app: NativeDriver): Promise<ReadonlyArray<Shows>> => {
+  const { elements, texts } = (await app.ask('tree')) as unknown as {
+    elements: ReadonlyArray<Shows>
+    texts?: ReadonlyArray<Omit<Shows, 'label'> & { readonly text: string }>
+  }
+  return [...elements, ...(texts ?? []).map((one) => ({ ...one, label: one.text }))].filter(
+    ({ label, visible }) => visible !== false && Boolean(label),
+  )
+}
+
+/** The part on show by this name now. */
+const named = async (app: NativeDriver, name: RegExp) => (await onShow(app)).find(({ label }) => name.test(label ?? ''))
+
+/** The part on show by this name, once it shows; nothing where it never does. */
+const shows = async (app: NativeDriver, name: RegExp): Promise<Shows | undefined> => {
+  for (let tries = 0; tries < 20; tries++) {
+    const one = await named(app, name)
+    if (one !== undefined) return one
+    await Bun.sleep(250)
+  }
+  return undefined
+}
+
+const press = async (app: NativeDriver, name: RegExp) => {
+  const one = await shows(app, name)
+  if (one === undefined) throw new Error(`Nothing on show is named ${name}`)
+  await app.ask(`click ${one.bounds.x + one.bounds.width / 2} ${one.bounds.y + one.bounds.height / 2}`)
+}
+
+/** What was to stand open and never did: what is counted then is something else. */
+const unopened: string[] = []
+
+/**
+ * What a person leaves open over a screen or beside it, at rest. Each is opened as a person does, is there by its name before it is
+ * counted, and is put away by what it gives: one that says something changed as it is drawn is drawn without end, which a
+ * screen with nothing open never shows.
+ */
+const standing = async (app: NativeDriver, where: string, back: string, all: ReadonlyArray<Standing>) => {
+  for (const [what, open, name, close] of all) {
+    const row = `${where}, ${what}`
+    await app.ask(back)
+    await Bun.sleep(700)
+    try {
+      // A name that is there with nothing open would pass for it.
+      const before = new Set((await onShow(app)).map(({ label }) => label))
+      if ([...before].some((label) => name.test(label ?? ''))) throw new Error(`${name} is there before it is open`)
+      await open()
+      if ((await shows(app, name)) === undefined) {
+        const came = new Set((await onShow(app)).flatMap(({ label }) => (label && !before.has(label) ? [label.slice(0, 40)] : [])))
+        throw new Error(`nothing came by the name ${name}, but: ${[...came].slice(0, 40).join(' | ') || 'nothing'}`)
+      }
+    } catch (why) {
+      unopened.push(row)
+      say(`FAIL ${row}: never open, ${why instanceof Error ? why.message : String(why)}`)
+      await app.shot(join(out, `frames-${row.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-unopened.png`)).catch(() => undefined)
+      continue
+    }
+    // Past the rest of a field's caret, where it has one.
+    await count(app, row, STILL, 11_000, 4)
+    await close()
+    await Bun.sleep(700)
+  }
+  await app.ask(back)
+}
+
+/** What stands open over any screen. */
+const overAny = (app: NativeDriver): ReadonlyArray<Standing> => [
+  ['a terminal open', () => app.ask('key ctrl-`'), /^Runs and terminals drawer$/, () => app.ask('key ctrl-`')],
+  ['the finder open', () => app.ask('finder'), /^(Search|Find|Go to) (?!message)/, () => app.ask('finder')],
+  ['quick settings open', () => press(app, /^Althar settings/), /^All settings/, () => press(app, /^Althar settings/)],
+]
+
+/** And over a task, or beside it: `page` and `picture` are this run's own. */
+const overATask = (app: NativeDriver, page: string, picture: string): ReadonlyArray<Standing> => [
+  ...overAny(app),
+  ['its menu open', () => press(app, /^More for this task$/), /^(Copy link|Abandon|Delete|Archive)/, () => app.ask('key escape')],
+  ['a file of its beside it', () => press(app, /^Open src\/checkout\.ts/), /^Close the panel$/, () => press(app, /^Close the panel$/)],
+  [
+    'a picture attached',
+    async () => {
+      await app.ask(`pick files ${JSON.stringify([picture])}`)
+      await press(app, /^Add files$/)
+    },
+    /^1 attachment to send$/,
+    // Left there: it is the last.
+    async () => undefined,
+  ],
+  // The built-in browser draws by an engine of its own, which a run is given where it has one.
+  ...(process.env.ALTHAR_NATIVE_WEB === undefined
+    ? []
+    : ([['a page beside it', () => app.ask(`page open ${page}`), /^Address/, () => app.ask('page close')]] as const)),
+]
+
 /** Gives the window the keys, as a window manager does the one in front: the run's own display has none. */
 const inFront = (app: NativeDriver) => {
   const found = execFileSync('xdotool', ['search', '--onlyvisible', '--pid', String(app.root())], { encoding: 'utf8' })
@@ -263,6 +380,21 @@ try {
     await app.ask('motion full')
     // In front, as a person at work has it: a window behind the others is one no one sees.
     await app.ask('activate')
+    // What is left open on a screen: a page of this run's own beside it, and a picture from its disk.
+    const serves = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch: () => new Response('<!doctype html><title>At rest</title><h1>At rest</h1>', { headers: { 'content-type': 'text/html' } }),
+    })
+    const onePoint = join(mkdtempSync(join(tmpdir(), 'althar-attached-')), 'one point.png')
+    writeFileSync(onePoint, POINT)
+    try {
+      await standing(app, 'A project', `open project ${project.id}`, overAny(app))
+      await standing(app, 'A task', `open thread ${task.threadId}`, overATask(app, String(serves.url), onePoint))
+    } finally {
+      await serves.stop(true)
+    }
+    if (standingOnly) return
     for (const [name, open] of [
       ['Home', 'open home'],
       ['A project', `open project ${project.id}`],
@@ -295,36 +427,58 @@ try {
     await away(app)
     await count(app, 'The same, put away', HIDDEN)
   })
+  // A task that changed something, which none of the ten did.
+  const changed = scenarioNamed('readme-pictures')
+  if (changed === undefined) throw new Error('No scenario readme-pictures')
+  const changedFacts = await seeded(changed, out, false)
+  const readme = changedFacts.tasks[0]
+  if (readme === undefined) throw new Error('No task in the seeded profile')
+  await on(changedFacts, 'frames-changes.log', false, async (app) => {
+    await app.ask('motion full')
+    await app.ask('activate')
+    await standing(app, 'A task', `open thread ${readme.threadId}`, [
+      [
+        'its changes open',
+        async () => {
+          await press(app, /^Outputs/)
+          await press(app, /^Open the diff of README\.md/)
+        },
+        /^Changes$/,
+        () => app.ask('key escape'),
+      ],
+    ])
+  })
   // A profile no one has set up yet: what the first run opens on.
   const home = mkdtempSync(join(tmpdir(), 'althar-first-'))
   try {
-    await on({ ...facts, home }, 'frames-first.log', true, async (app) => {
-      await app.ask('motion full')
-      await app.ask('activate')
-      // Each of its steps, as far as its main button goes: its picture arrives, then stands, over Althar's light, which drifts.
-      const step = async () => {
-        const { texts } = (await app.ask('tree')) as { texts?: ReadonlyArray<{ readonly text: string }> }
-        return texts?.map((one) => one.text).find((text) => /^Step \d of \d/.test(text))
-      }
-      for (let last: string | undefined, now = await step(); now !== undefined && now !== last; last = now, now = await step()) {
-        await Bun.sleep(7000)
-        await count(app, now, RUNNING)
-        for (const label of ['Next', 'Set up Althar', 'Continue', 'Continue without one'])
-          if (
-            await app.ask(`click label:${JSON.stringify(label)}`).then(
-              () => true,
-              () => false,
+    if (!standingOnly)
+      await on({ ...facts, home }, 'frames-first.log', true, async (app) => {
+        await app.ask('motion full')
+        await app.ask('activate')
+        // Each of its steps, as far as its main button goes: its picture arrives, then stands, over Althar's light, which drifts.
+        const step = async () => {
+          const { texts } = (await app.ask('tree')) as { texts?: ReadonlyArray<{ readonly text: string }> }
+          return texts?.map((one) => one.text).find((text) => /^Step \d of \d/.test(text))
+        }
+        for (let last: string | undefined, now = await step(); now !== undefined && now !== last; last = now, now = await step()) {
+          await Bun.sleep(7000)
+          await count(app, now, RUNNING)
+          for (const label of ['Next', 'Set up Althar', 'Continue', 'Continue without one'])
+            if (
+              await app.ask(`click label:${JSON.stringify(label)}`).then(
+                () => true,
+                () => false,
+              )
             )
-          )
-            break
-        await app.ask('still 2000').catch(() => undefined)
-        reached = Number(/^Step (\d)/.exec(now)?.[1])
-      }
-      // A press that found nothing ends the walk as its last step does: each step counted, or this has counted too few.
-      say(
-        `${reached === FIRST_PROJECT ? 'ok  ' : 'FAIL'} the first run counted as far as step ${reached}, of the ${FIRST_PROJECT} there are to its project`,
-      )
-    })
+              break
+          await app.ask('still 2000').catch(() => undefined)
+          reached = Number(/^Step (\d)/.exec(now)?.[1])
+        }
+        // A press that found nothing ends the walk as its last step does: each step counted, or this has counted too few.
+        say(
+          `${reached === FIRST_PROJECT ? 'ok  ' : 'FAIL'} the first run counted as far as step ${reached}, of the ${FIRST_PROJECT} there are to its project`,
+        )
+      })
   } finally {
     try {
       rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 })
@@ -338,9 +492,9 @@ try {
   writeFileSync(join(out, 'frames.json'), `${JSON.stringify({ platform: process.platform, seconds: idle, rows }, undefined, 2)}\n`)
 }
 const failed =
-  !pictured ||
-  !saved ||
-  reached !== FIRST_PROJECT ||
+  unopened.length > 0 ||
+  changedAsDrawn > 0 ||
+  (!standingOnly && (!pictured || !saved || reached !== FIRST_PROJECT)) ||
   rows.some((row) => row.shown < (row.allowed.moves ?? 0)) ||
   rows.some((row) => (['drawn', 'shown', 'cpu'] as const).some((what) => !(row[what] <= row.allowed[what])))
 process.exit(failed ? 1 : 0)

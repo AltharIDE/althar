@@ -1139,6 +1139,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     person pressed since it last asked (`presses`), and whether what they pressed is yet to show (`press_is_to_show`), for
     what it holds while something moves never to hold up a press.
 
+264. **Whether a window is being drawn can be asked** (`gpui`, `is_drawing`), by what has no window at hand. What a view asks as it is drawn and
+    that says something changed has it drawn again, and asked again, without end: the tests and the specs' build find it by this.
+
 ### What the patches don't do yet
 
 - **DirectWrite varies a font on `wght` alone**: patch 27 draws the weight asked for; a font's other axes (`opsz`,

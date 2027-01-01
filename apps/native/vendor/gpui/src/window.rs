@@ -5614,6 +5614,7 @@ impl Window {
     }
 
     fn draw_soundly(&mut self, cx: &mut App) -> ArenaClearNeeded {
+        let _drawing = crate::executor::Drawing::begin();
         let mut drawn = self.draw_frame(cx);
         if !self.tabs_waiting.is_empty() {
             self.defer(cx, |window, cx| window.move_waiting_tabs(cx));
