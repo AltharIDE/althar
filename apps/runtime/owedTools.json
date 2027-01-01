@@ -1,14 +1,4 @@
 {
   "about": "The tools agents are listed that the Rust runtime doesn't do yet, by area, each area with what it waits for. A call to one is told so (crates/tools/src/server/calls.rs). It only shrinks: crates/read/tests/owed_tools.rs holds it to the handlers there are.",
-  "owed": [
-    {
-      "area": "Reviews",
-      "needs": "The review drafts’ store and the runs of reviews.",
-      "tools": [
-        "skip_review",
-        "review_after_merge",
-        "answer_review_after_merge"
-      ]
-    }
-  ]
+  "owed": []
 }

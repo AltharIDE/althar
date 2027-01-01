@@ -3,6 +3,7 @@ import { accounts } from './accounts'
 import { agentMerges } from './agentMerges'
 import { answers } from './answers'
 import { approvals } from './approvals'
+import { askedReviews } from './askedReviews'
 import { attention } from './attention'
 import { devices } from './devices'
 import { drafts } from './drafts'
@@ -153,6 +154,7 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...finishing,
   ...reviewing,
   ...reviewsCut,
+  ...askedReviews,
   ...shipReviews,
   ...handing,
   ...outside,
