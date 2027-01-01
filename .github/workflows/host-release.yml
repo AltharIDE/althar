@@ -139,7 +139,7 @@ jobs:
           ALTHAR_RUNTIME: ${{ github.workspace }}/target/dist/althar-runtime
         run: >-
           bunx vp test run --config ../../apps/runtime/compare/vite.config.ts --reporter=verbose
-          compare/worker.test compare/updates.test
+          worker.test updates.test
       # What puts the release together (src/updates/publish.ts), which the tests above built.
       - run: bun run build
       - name: Assemble and sign the workspace's and the worker's native Linux releases

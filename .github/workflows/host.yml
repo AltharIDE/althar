@@ -172,7 +172,7 @@ jobs:
           ALTHAR_RUNTIME: ${{ github.workspace }}/target/dist/althar-runtime
         run: >-
           bunx vp test run --config ../../apps/runtime/compare/vite.config.ts --reporter=verbose
-          compare/host.test compare/worker.test compare/updates.test
+          host.test worker.test updates.test
       - name: Move between them on the runner's own systemd
         working-directory: packages/runtime
         env:
@@ -182,7 +182,7 @@ jobs:
           sudo loginctl enable-linger "$USER"
           export XDG_RUNTIME_DIR="/run/user/$(id -u)"
           for _ in $(seq 30); do [ -S "$XDG_RUNTIME_DIR/systemd/private" ] && break; sleep 1; done
-          bunx vp test run --config ../../apps/runtime/compare/vite.config.ts --reporter=verbose compare/updates.test -t 'moves from'
+          bunx vp test run --config ../../apps/runtime/compare/vite.config.ts --reporter=verbose updates.test -t 'moves from'
       - name: Say what the units did
         if: failure()
         run: XDG_RUNTIME_DIR="/run/user/$(id -u)" journalctl --user --no-pager -n 200 || true
