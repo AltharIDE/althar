@@ -294,6 +294,7 @@ served! {
     command ShelveTask => tasks::shelve_task;
     command ShapeTask => teams::shape_task;
     command ChangeTeam => teams::change_team;
+    command MakeItAFullTask => teams::make_it_a_full_task;
     command SkipReview => teams::skip_review;
     command DeclineReview => teams::decline_review;
     command WorkToward => tasks::work_toward;

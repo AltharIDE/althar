@@ -229,8 +229,8 @@ impl GitHub {
                 ..self.changed(change)
             });
         }
-        let read: PullAnswer = self.http.get(&at).await?;
-        Ok(read.change())
+        let read: Result<PullAnswer, _> = self.http.get(&at).await;
+        Ok(read.map_err(ConnectorFailed::once_done)?.change())
     }
 
     /// Merges, as the model says.

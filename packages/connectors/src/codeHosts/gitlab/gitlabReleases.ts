@@ -1,6 +1,6 @@
 import { Effect, Schema } from 'effect'
 
-import type { ConnectorFailed } from '../../http/errors'
+import { type ConnectorFailed, onceDone } from '../../http/errors'
 import type { Http } from '../../http/http'
 import type { Repository } from '../../model/model'
 import { type Gate, type HostReleases, notApprovable, type Release, type Run, tagTaken } from '../releases'
@@ -229,7 +229,8 @@ export const makeGitLabReleases = (input: {
             () => Effect.fail(notApprovable(product, gate)),
           ),
         )
-        return yield* runOf(repository, yield* http.json(PipelineAnswer, 'GET', `${project(repository)}/pipelines/${run.id}`))
+        const now = http.json(PipelineAnswer, 'GET', `${project(repository)}/pipelines/${run.id}`)
+        return yield* onceDone(Effect.flatMap(now, (pipeline) => runOf(repository, pipeline)))
       }),
     // Every failed or cancelled job of the pipeline, again, as new jobs on the same commit.
     rerunFailed: (repository, run) =>
