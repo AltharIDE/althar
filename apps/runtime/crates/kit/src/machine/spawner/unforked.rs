@@ -1,6 +1,7 @@
-//! A command started on Linux in a session of its own without a fork of the whole runtime. The standard library starts one that
-//! way itself, but for one that is to lead a session, or is looked for on a `PATH` of its own: both are so for every git
-//! command, and each fork copied the runtime's page tables and had its threads fault their memory back in.
+//! A command started on Linux or a Mac without a fork of the whole runtime. The standard library starts one that way itself,
+//! but for one that is to lead a session, or is looked for on a `PATH` of its own: every git command is both, what lists the
+//! ports an agent's servers listen on is the second, and each fork copied the runtime's page tables and had its threads fault
+//! their memory back in.
 
 use std::collections::BTreeMap;
 use std::ffi::{CString, OsStr, OsString};
@@ -32,6 +33,10 @@ pub(super) fn start(command: &Command) -> Option<Running> {
             .map(|(name, value)| [name.as_bytes(), b"=", value.as_bytes()].concat()),
     )?;
     let cwd = command.cwd.as_deref().map(c_path).transpose().ok()?;
+    // Named from the folder it runs in: systems differ on which folder that is.
+    if cwd.is_some() && !program.is_absolute() {
+        return None;
+    }
     let program = c_path(&program).ok()?;
 
     let (stdin, ours) = io::pipe().ok()?;
@@ -42,7 +47,10 @@ pub(super) fn start(command: &Command) -> Option<Running> {
     if given.iter().any(|fd| *fd <= libc::STDERR_FILENO) {
         return None;
     }
-    let (actions, how) = (Actions::new(&given, cwd.as_deref())?, How::new()?);
+    let (actions, how) = (
+        Actions::new(&given, cwd.as_deref())?,
+        How::new(command.detached)?,
+    );
     let mut pid: libc::pid_t = 0;
     // SAFETY: the program, the arguments and the environment are C strings, the two lists of them ended by a null, and they, the
     // actions and the attributes, each set up, live across the call, which writes `pid` alone.
@@ -151,12 +159,25 @@ impl Drop for Actions {
     }
 }
 
-/// How the process is made: in a session of its own, hearing every signal, and ended by a pipe nobody reads, as the standard
-/// library has it.
+/// In a session of its own (macOS 10.15's spawn.h), which the libc crate doesn't name there.
+#[cfg(target_os = "macos")]
+const SETSID: libc::c_int = 0x0400;
+#[cfg(target_os = "linux")]
+const SETSID: libc::c_int = libc::POSIX_SPAWN_SETSID as libc::c_int;
+
+/// Nothing held open but what is given. A Mac has no pipe closed by an exec from its first moment, so one another thread is
+/// just making would else stay open in the command, and never end for who reads it.
+#[cfg(target_os = "macos")]
+const NOTHING_ELSE: libc::c_int = libc::POSIX_SPAWN_CLOEXEC_DEFAULT;
+#[cfg(target_os = "linux")]
+const NOTHING_ELSE: libc::c_int = 0;
+
+/// How the process is made: in a session of its own where it is to lead one, hearing every signal, and ended by a pipe
+/// nobody reads, as the standard library has it.
 struct How(libc::posix_spawnattr_t);
 
 impl How {
-    fn new() -> Option<Self> {
+    fn new(leads_session: bool) -> Option<Self> {
         // SAFETY: an all-zero value is set up by `init` before anything reads it.
         let mut how = unsafe { std::mem::zeroed() };
         // SAFETY: as above; it writes `how` alone.
@@ -166,9 +187,11 @@ impl How {
         let mut how = Self(how);
         // SAFETY: an all-zero set is a valid value of it, emptied below.
         let (mut none, mut pipe): (libc::sigset_t, libc::sigset_t) = unsafe { std::mem::zeroed() };
-        let flags = libc::POSIX_SPAWN_SETSID
-            | libc::c_short::try_from(libc::POSIX_SPAWN_SETSIGMASK | libc::POSIX_SPAWN_SETSIGDEF)
-                .ok()?;
+        let flags = libc::POSIX_SPAWN_SETSIGMASK
+            | libc::POSIX_SPAWN_SETSIGDEF
+            | NOTHING_ELSE
+            | if leads_session { SETSID } else { 0 };
+        let flags = libc::c_short::try_from(flags).ok()?;
         // SAFETY: each writes the set or the attributes it is given alone, all of them set up and alive.
         let done = unsafe {
             [
@@ -193,10 +216,9 @@ impl Drop for How {
 
 #[cfg(test)]
 mod tests {
-    use std::io::Read as _;
     use std::os::unix::fs::PermissionsExt;
 
-    use super::super::unix::run;
+    use super::super::unix::{forked, run, run_as};
     use super::super::{Control, Ended};
     use super::*;
 
@@ -209,51 +231,145 @@ mod tests {
         }
     }
 
-    /// As it ends, and as it would have ended started by a fork.
+    /// As it ends, and as it ends started by a fork.
     fn both(command: &Command) -> (Ended, Ended) {
-        let forked = Command {
-            detached: false,
-            ..command.clone()
-        };
+        let control = Control::default();
         (
             run(command, &Control::default()),
-            run(&forked, &Control::default()),
+            run_as(command, &control, forked),
         )
     }
 
-    #[test]
-    fn one_named_on_its_own_path_leads_a_session_and_hears_and_says_all() {
-        let folder = tempfile::tempdir().unwrap();
-        let script = r#"cat; pwd; echo "$0 $SAID" $(cut -d' ' -f1,5,6 /proc/$$/stat) $$; grep -E 'Sig(Blk|Ign)' /proc/self/status; ls /proc/self/fd | wc -l >&2; exit 4"#;
-        let command = Command {
-            cwd: Some(folder.path().into()),
-            input: Some(b"read\n".to_vec()),
-            ..shell(script, "/nowhere/either:/usr/bin:/bin")
-        };
-        let started = start(&command).expect("started with no fork");
-        let mut said = String::new();
-        drop(started.stdin);
-        started.stdout.unwrap().read_to_string(&mut said).unwrap();
-        // Its process, its group and its session are one.
-        let line = said
-            .lines()
-            .find(|line| line.starts_with("named é"))
-            .unwrap();
-        let ids: Vec<&str> = line.split(' ').skip(2).collect();
-        assert_eq!(ids, [started.pid.to_string().as_str(); 4]);
-        let mut status = 0;
+    /// The group and the session of one that waits for its input, and its own pid.
+    fn led(command: &Command) -> [libc::pid_t; 3] {
+        let started = start(command).expect("started with no fork");
         let pid = libc::pid_t::try_from(started.pid).unwrap();
-        // SAFETY: this thread's own child, reaped once.
-        assert_eq!(unsafe { libc::waitpid(pid, &raw mut status, 0) }, pid);
+        // SAFETY: both read the process table alone, of this thread's own child, which isn't reaped.
+        let led = unsafe { [libc::getpgid(pid), libc::getsid(pid), pid] };
+        drop(started);
+        // SAFETY: this thread's own child, reaped once; it isn't asked how it ended.
+        assert_eq!(unsafe { libc::waitpid(pid, null_mut(), 0) }, pid);
+        led
+    }
 
-        let (ended, forked) = both(&command);
-        assert_eq!((ended.code, &ended.stderr), (Some(4), &forked.stderr));
-        let but_ids = |said: &str| -> Vec<String> {
-            let lines = said.lines().filter(|line| !line.starts_with("named"));
-            lines.map(str::to_owned).collect()
+    #[test]
+    fn one_named_on_its_own_path_leads_a_session_where_it_is_to() {
+        let leads = shell("read line", "/nowhere/either:/usr/bin:/bin");
+        let [group, session, pid] = led(&leads);
+        assert_eq!([group, session], [pid; 2]);
+
+        let [group, session, _] = led(&Command {
+            detached: false,
+            ..leads
+        });
+        // SAFETY: both read this process's own, and take nothing.
+        assert_eq!([group, session], unsafe {
+            [libc::getpgrp(), libc::getsid(0)]
+        });
+    }
+
+    #[test]
+    fn one_hears_and_says_all_as_a_fork_has_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let script = r#"cat; pwd; echo "$0 $SAID"; sh -c "kill -PIPE \$\$"; echo $?; echo wrong >&2; exit 4"#;
+        for detached in [true, false] {
+            let command = Command {
+                cwd: Some(folder.path().into()),
+                input: Some(b"read\n".to_vec()),
+                detached,
+                ..shell(script, "/nowhere/either:/usr/bin:/bin")
+            };
+            let (ended, forked) = both(&command);
+            assert_eq!(ended, forked);
+            assert_eq!(ended.code, Some(4));
+            assert!(ended.stdout.starts_with("read\n"));
+            // The pipe's signal, which a runtime is deaf to, ends what it starts.
+            assert!(ended.stdout.ends_with("named é\n141\n"));
+            assert_eq!(ended.stderr, "wrong\n");
+        }
+    }
+
+    /// What another thread is making meanwhile is none of it.
+    #[test]
+    fn one_holds_nothing_open_but_its_own() {
+        let (read, write) = io::pipe().unwrap();
+        // SAFETY: a descriptor this test holds open; the copy is closed by an exec, as the pipe is.
+        let copy = unsafe { libc::fcntl(write.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 200) };
+        assert!(copy >= 200);
+        if cfg!(target_os = "macos") {
+            // As a pipe is for the moment between its making and its flag.
+            // SAFETY: the copy is this test's own.
+            assert_eq!(unsafe { libc::fcntl(copy, libc::F_SETFD, 0) }, 0);
+        }
+        let script = format!("if [ -e /dev/fd/{copy} ]; then echo held; fi");
+        let ended = run(&shell(&script, "/usr/bin:/bin"), &Control::default());
+        // SAFETY: as above, and closed once.
+        unsafe { libc::close(copy) };
+        drop(read);
+        assert_eq!((ended.code, ended.stdout.as_str()), (Some(0), ""));
+    }
+
+    /// What a start costs a runtime that holds memory, each way, with its threads at work on it: run by hand, for the numbers.
+    #[test]
+    #[ignore = "measures, by hand"]
+    fn what_a_start_costs() {
+        use std::hint::black_box;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::{Duration, Instant};
+
+        const PAGE: usize = 4096;
+        let path = std::env::var("PATH").unwrap();
+        let git = Command {
+            args: vec!["--version".into()],
+            command: "git".into(),
+            ..shell("", &path)
         };
-        assert_eq!(but_ids(&ended.stdout), but_ids(&forked.stdout));
-        assert!(ended.stdout.starts_with("read\n"));
+        for megabytes in [0, 200] {
+            for (way, by) in [
+                ("no fork", super::super::unix::start as fn(&Command) -> _),
+                ("a fork", forked),
+            ] {
+                let over = AtomicBool::new(false);
+                let (mut starts, mut whole) = (Vec::new(), Vec::new());
+                let mut slowest = Duration::ZERO;
+                std::thread::scope(|scope| {
+                    let at_work = scope.spawn(|| {
+                        let mut held = vec![1_u8; megabytes * 1024 * 1024 + PAGE];
+                        let mut slowest = Duration::ZERO;
+                        while !over.load(Ordering::Relaxed) {
+                            let from = Instant::now();
+                            for page in held.chunks_mut(PAGE) {
+                                page[0] = page[0].wrapping_add(1);
+                            }
+                            slowest = slowest.max(from.elapsed());
+                            black_box(&held);
+                            std::thread::sleep(Duration::from_millis(5));
+                        }
+                        slowest
+                    });
+                    std::thread::sleep(Duration::from_millis(300));
+                    for _ in 0..200 {
+                        let from = Instant::now();
+                        let ended = run_as(&git, &Control::default(), |command| {
+                            let started = by(command);
+                            starts.push(from.elapsed());
+                            started
+                        });
+                        whole.push(from.elapsed());
+                        assert_eq!(ended.code, Some(0));
+                    }
+                    over.store(true, Ordering::Relaxed);
+                    slowest = at_work.join().unwrap();
+                });
+                starts.sort();
+                whole.sort();
+                println!(
+                    "{megabytes} MB held, {way}: started in {:?}, over in {:?}, a round of its memory in {slowest:?} at most",
+                    starts[starts.len() / 2],
+                    whole[whole.len() / 2],
+                );
+            }
+        }
     }
 
     #[test]
