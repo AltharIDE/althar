@@ -45,7 +45,7 @@ it.live('keeps each repository’s own baseline and sends commands to the select
       let scratchId: string | undefined
       let scratchOwns = true
       let typed = ''
-      let helperMode: 'ready' | 'without-input' | 'without-checkout' | 'overflow' | 'refuses' = 'ready'
+      let helperMode: 'ready' | 'without-input' | 'without-checkout' | 'overflow' | 'refuses' | 'loses' = 'ready'
       let managedAvailable = true
       let stoppedHelpers = 0
       let emitOutput: ((data: Uint8Array) => void) | undefined
@@ -159,8 +159,9 @@ it.live('keeps each repository’s own baseline and sends commands to the select
               }
               helperIn = directory
               let ended!: (result: AgentManagedExit) => void
-              const exit = new Promise<AgentManagedExit>((resolve) => {
+              const exit = new Promise<AgentManagedExit>((resolve, reject) => {
                 ended = resolve
+                if (helperMode === 'loses') setTimeout(() => reject(new Error('The worker connection was lost.')), 10)
               })
               return {
                 exit,
@@ -287,7 +288,15 @@ it.live('keeps each repository’s own baseline and sends commands to the select
       assert.strictEqual(stoppedHelpers, sent + 1)
       emitOutput?.(Buffer.from('not read'))
       assert.strictEqual(stoppedHelpers, sent + 1)
-      assert.deepStrictEqual(yield* copy.transport.exited, { code: null, signal: 'SIGTERM' })
+      assert.deepStrictEqual(yield* copy.transport.exited, {
+        code: null,
+        signal: 'SIGTERM',
+        reason: 'It said more at once than the workspace could take in, so Althar stopped it.',
+      })
+      helperMode = 'loses'
+      const lost = yield* openHelper({ ...input, worktree: web, directory: '' })
+      assert.deepStrictEqual(yield* lost.transport.exited, { code: null, signal: null, reason: 'The worker connection was lost.' })
+      helperMode = 'ready'
       yield* helper.transport.stop
       assert.deepStrictEqual(yield* helper.transport.exited, { code: null, signal: 'SIGTERM' })
     }),
