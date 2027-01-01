@@ -8,6 +8,7 @@
       "@althar/testing": ["../../../packages/runtime/node_modules/@althar/testing/src/index.ts"],
       "@althar/transport-node": ["../../../packages/transport-node/src/index.ts"],
       "@althar/testing/vectors": ["../../../packages/runtime/node_modules/@althar/testing/src/vectors/vectors.ts"],
+      "@althar/testing/effect": ["../../../packages/runtime/node_modules/@althar/testing/src/budget/effect.ts"],
       "@effect/vitest": ["../../../packages/runtime/node_modules/@effect/vitest/dist/index.d.ts"],
       "effect": ["../../../packages/runtime/node_modules/effect/dist/index.d.ts"],
       "effect/rpc": ["../../../packages/runtime/node_modules/effect/dist/rpc/index.d.ts"],
