@@ -449,14 +449,21 @@ impl Changes {
         self.0.listening.stop(cause, task_id, url).await
     }
 
-    /// Opens the task's pull request, or its next, after its last merged or closed: a draft.
+    /// Opens the task's pull request, or its next, after its last merged or closed: a draft. Where its plan has a reviewer before
+    /// its work ships, it ships instead, its review first (`publishAsked`, packages/runtime/src/workflow/runs/planChanges.ts).
     pub async fn open_change(&self, cause: Cause, task_id: String) -> Result<(), Failed> {
+        if self.is_reviewed_first(&task_id, Asks::Person).await? {
+            return self.ship_a_draft(cause, task_id).await;
+        }
         let opens = |of: Arc<Inner>, task_id| of.opens_change(task_id, Asks::Person);
         self.asked(cause, "Runs.publish", task_id, opens).await
     }
 
     /// The same as a tool nobody asked does, by itself: only as its work ended, and nothing began since.
     pub async fn open_ended(&self, cause: Cause, task_id: String) -> Result<(), Failed> {
+        if self.is_reviewed_first(&task_id, Asks::Itself).await? {
+            return self.ship_a_draft(cause, task_id).await;
+        }
         let opens = |of: Arc<Inner>, task_id| of.opens_change(task_id, Asks::Itself);
         self.asked(cause, "Runs.publish", task_id, opens).await
     }
