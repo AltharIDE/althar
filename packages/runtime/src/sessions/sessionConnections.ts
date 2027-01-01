@@ -681,7 +681,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           providerSessionId: sessionId,
           purpose: 'agent',
           executable: transport.spec.command,
-          argsRedacted: JSON.stringify(transport.spec.args),
+          argsRedacted: JSON.stringify(transport.spec.args.map(redact)),
           controllerGeneration: 1,
           state: 'launching',
           launchedAt: yield* timestamp,

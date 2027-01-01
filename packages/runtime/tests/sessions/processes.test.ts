@@ -10,13 +10,14 @@ import { SqlClient } from 'effect/sql'
 import { thisDevice } from '../../src/store/words/device'
 import { SessionFailed } from '../../src/kit/errors/errors'
 import { type Failure, failureOf, Failures } from '../../src/store/instance/failures'
+import { Agents } from '../../src/store/instance/config'
 import { Instance } from '../../src/store/instance/instance'
 import { Policies } from '../../src/policy/policies'
 import { Projects } from '../../src/workspace/projects/projects'
 import { Queries } from '../../src/read/queries/queries'
 import * as Runtime from '../../src/runtime'
 import { Sessions } from '../../src/sessions/sessions'
-import { notices, runtime, task, turns, until } from '../support/support'
+import { fakeAgents, notices, runtime, task, turns, until } from '../support/support'
 
 const alive = (pid: number) => {
   try {
@@ -44,6 +45,28 @@ const records = (sessionId: string) =>
     return { session: session?.state, processes }
   })
 
+/** The agents, each that is a process started by a shell that says its pid in `file` first, with a flag of its own after. */
+const saysItsPid = (file: string, flag = '') =>
+  Layer.effect(
+    Agents,
+    Effect.map(Agents, (agents) =>
+      Agents.of({
+        list: agents.list,
+        get: (id) =>
+          Effect.map(agents.get(id), (entry) => ({
+            ...entry,
+            transport: (...on: Parameters<typeof entry.transport>) => {
+              const transport = entry.transport(...on)
+              if (transport._tag !== 'Process') return transport
+              const { spec } = transport
+              const args = ['-c', `echo $$ > '${file}'; exec "$0" "$@"`, spec.command, ...spec.args, ...(flag === '' ? [] : [flag])]
+              return { ...transport, spec: { ...spec, command: '/bin/sh', args } }
+            },
+          })),
+      }),
+    ),
+  ).pipe(Layer.provide(fakeAgents()))
+
 describe('a start that fails', () => {
   it.live('is made again at the effort the person picked', () =>
     Effect.gen(function* () {
@@ -65,6 +88,29 @@ describe('a start that fails', () => {
 })
 
 describe('agents as processes', () => {
+  it.live.skipIf(process.platform === 'win32')('keeps no credential of what an agent is run with in its record', () =>
+    Effect.gen(function* () {
+      const sessions = yield* Sessions
+      const sql = yield* SqlClient.SqlClient
+      const { task: created } = yield* task()
+      yield* sessions.start({ threadId: created.threadId, agentId: 'process' })
+      const kept = yield* sql<{ args: string }>`SELECT args_redacted AS args FROM processes`
+      assert.isNotEmpty(kept)
+      for (const { args } of kept) {
+        assert.include(args, '--token=[REDACTED]')
+        assert.notInclude(args, 'made-up-for-a-test')
+      }
+    }).pipe(
+      Effect.provide(
+        runtime(
+          ':memory:',
+          {},
+          { agents: saysItsPid(join(mkdtempSync(join(tmpdir(), 'althar-pid-')), 'pid'), '--token=made-up-for-a-test') },
+        ),
+      ),
+    ),
+  )
+
   it.live('records the process an agent runs as, and how it was stopped', () =>
     Effect.gen(function* () {
       const sessions = yield* Sessions

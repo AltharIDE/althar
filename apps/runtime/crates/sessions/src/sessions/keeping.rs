@@ -13,6 +13,7 @@ use althar_rt_place::policy::permissions::move_session;
 use althar_rt_store::ActError;
 use althar_rt_store::live::TurnStopper;
 use althar_rt_store::reads::{first, rows};
+use althar_rt_store::redact::redact;
 
 use super::loading::in_live_project;
 use super::running::{Running, StopRequest};
@@ -27,9 +28,9 @@ pub struct Starting<'a> {
     pub account: &'a Account,
     /// The model asked for, so it is named by it from the first.
     pub model: Option<&'a str>,
-    /// Who it stands in for, where a usage limit handed it the thread.
     /// The effort asked for, so a start that fails is made again on it: the one it takes is kept as it starts.
     pub effort: Option<&'a str>,
+    /// Who it stands in for, where a usage limit handed it the thread.
     pub stands_in: Option<&'a StandIn>,
 }
 
@@ -87,8 +88,8 @@ impl Keeper {
             "controller_generation" => 1,
             "state" => "starting".to_owned(),
             "model" if starting.model.map(str::to_owned),
-            "started_at" => writing.timestamp()?,
             "effort" if starting.effort.map(str::to_owned),
+            "started_at" => writing.timestamp()?,
         ))?;
         // On the given lead's own agent, a lead given no model of its own has none to go back to: it doesn't stand in.
         let stands_in = (starting.stands_in)
@@ -152,7 +153,8 @@ impl Keeper {
         launching: Launching,
     ) -> Result<String, WriteError> {
         let id = writing.id::<kinds::Process>()?;
-        let args = launching.args.into_iter().map(Json::from).collect();
+        let args = launching.args.iter().map(|one| Json::from(redact(one)));
+        let args = args.collect();
         writing.insert(&set!("processes";
             "id" => id.clone(),
             "project_id" => project_id.to_owned(),
