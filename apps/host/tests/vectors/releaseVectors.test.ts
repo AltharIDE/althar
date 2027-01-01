@@ -1,7 +1,7 @@
 import { createPrivateKey, createPublicKey, sign } from 'node:crypto'
 import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { gzipSync } from 'node:zlib'
+import { gunzipSync, gzipSync } from 'node:zlib'
 
 import { Header } from 'tar'
 import { expect, it } from 'vitest'
@@ -308,5 +308,12 @@ it.skipIf(process.platform !== 'linux')('takes and refuses the releases and arch
     ),
   }
   if (process.env.ALTHAR_WRITE_VECTORS === '1') writeFileSync(VECTORS, `${JSON.stringify(made, null, 1)}\n`)
-  expect(made).toEqual(JSON.parse(readFileSync(VECTORS, 'utf8')))
+  // By what each archive unpacks to: one Node's zlib packs the same bytes otherwise than another's.
+  const unpacked = (bytes: Buffer): string =>
+    bytes[0] === 0x1f && bytes[1] === 0x8b ? unpacked(gunzipSync(bytes)) : bytes.toString('base64')
+  const opened = (kept: typeof made) => ({
+    ...kept,
+    archives: kept.archives.map((one) => ({ ...one, archive: unpacked(Buffer.from(one.archive, 'base64')) })),
+  })
+  expect(opened(made)).toEqual(opened(JSON.parse(readFileSync(VECTORS, 'utf8'))))
 })

@@ -114,6 +114,19 @@ type Told =
   | { readonly type: 'usage'; readonly usage: unknown; readonly usageAt: number }
   | { readonly type: 'settled'; readonly owners: ReadonlyArray<string> }
 
+/**
+ * What it told, in order, but for the agents it found signed in, last and by their names: it looks at them all at once,
+ * beside what it tells, so which it hears of first is a matter of time.
+ */
+const inOrder = (told: ReadonlyArray<Told>): ReadonlyArray<Told> => {
+  const signedIn = (one: Told) => one.type === 'usage' && (one.usage as { readonly name: string }).name === 'agent_signed_in'
+  const agents = told.filter(signedIn).map((one) => ({ one, said: JSON.stringify(one) }))
+  return [
+    ...told.filter((one) => !signedIn(one)),
+    ...agents.sort((a, b) => (a.said < b.said ? -1 : a.said > b.said ? 1 : 0)).map(({ one }) => one),
+  ]
+}
+
 /** The last of what the process wrote, for a failure to say. */
 const tail = () => {
   let kept = ''
@@ -305,7 +318,7 @@ export const processRuntime = ({
       ask,
       app,
       told: Effect.sync(() => {
-        const all = told
+        const all = inOrder(told)
         told = []
         return all
       }),

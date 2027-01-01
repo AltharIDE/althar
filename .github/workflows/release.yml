@@ -241,7 +241,8 @@ jobs:
           path: apps/native/out/runtimes/*.tar.gz
           # None where the package carries the TypeScript's; where it carries the Rust, the package asks for it.
           if-no-files-found: ignore
-          retention-days: 7
+          # As long as the functions' order: the Mac's job waits for a person to approve it.
+          retention-days: 14
 
   # Althar for Apple silicon and for Intel, two builds, each with only its own processor's Electron, Node and agents (a
   # universal app would hold every binary twice): each signed with the Developer ID, notarized, stapled and checked by
@@ -385,10 +386,12 @@ jobs:
         run: |
           node scripts/macSmoke.ts --arch=arm64
           node scripts/macSmoke.ts --arch=x64
-      # What the smoke asks the open app by, as a person at a terminal would.
+      # What the smoke asks the open app by, as a person at a terminal would: of the runtime's own workspace, and in no release.
       - if: ${{ needs.check.outputs.native == 'true' }}
-        run: bun run build
-        working-directory: apps/cli
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+        run: cargo build --locked -p althar-cli
+        working-directory: ${{ github.workspace }}
       - name: Install the native app, open it, update it and move over from Electron
         if: ${{ needs.check.outputs.native == 'true' }}
         env:
@@ -444,7 +447,7 @@ jobs:
   linux:
     needs: check
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ needs.check.outputs.native == 'true' && 90 || 45 }}
+    timeout-minutes: ${{ needs.check.outputs.native == 'true' && 150 || 45 }}
     environment: release
     defaults:
       run:
@@ -492,10 +495,12 @@ jobs:
           done
           if [ "$NATIVE" != true ]; then unset GH_TOKEN; fi
           bun run package
-      # What the smoke asks the open app by, as a person at a terminal would.
+      # What the smoke asks the open app by, as a person at a terminal would: of the runtime's own workspace, and in no release.
       - if: ${{ needs.check.outputs.native == 'true' }}
-        run: bun run build
-        working-directory: apps/cli
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+        run: cargo build --locked -p althar-cli
+        working-directory: ${{ github.workspace }}
       - name: Install the native app, open it, update it and move over from Electron
         if: ${{ needs.check.outputs.native == 'true' }}
         env:
@@ -531,7 +536,8 @@ jobs:
   windows:
     needs: check
     runs-on: windows-2025
-    timeout-minutes: ${{ needs.check.outputs.native == 'true' && 120 || 60 }}
+    # The native app's builds the runtime in Rust too, 75 min of it on GitHub's runner, and with no cache of the app's crates.
+    timeout-minutes: ${{ needs.check.outputs.native == 'true' && 240 || 60 }}
     environment: release
     defaults:
       run:
@@ -590,10 +596,12 @@ jobs:
       - name: Install, check and uninstall
         if: ${{ needs.check.outputs.native != 'true' }}
         run: bash scripts/windows-smoke.sh
-      # What the smoke asks the open app by, as a person at a terminal would.
+      # What the smoke asks the open app by, as a person at a terminal would: of the runtime's own workspace, and in no release.
       - if: ${{ needs.check.outputs.native == 'true' }}
-        run: bun run build
-        working-directory: apps/cli
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+        run: cargo build --locked -p althar-cli
+        working-directory: ${{ github.workspace }}
       - name: Install the native app, open it, update it and move over from Electron
         if: ${{ needs.check.outputs.native == 'true' }}
         env:

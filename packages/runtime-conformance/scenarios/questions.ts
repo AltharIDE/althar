@@ -1,4 +1,5 @@
 import type { Scenario } from '../src/index'
+import { usageTold } from './turns'
 import { goesOn, looked, MADE, reports, tells, under } from './finishing'
 import { finds, fixed, half, passes, settles, under as reviewed, works } from './reviewing'
 import type { Step } from './turns'
@@ -93,6 +94,7 @@ export const questions: ReadonlyArray<Scenario> = [
       ...goesOn(2),
       answers(['postgres'], { refused: true }),
       ...looked,
+      ...usageTold,
     ],
   },
   {

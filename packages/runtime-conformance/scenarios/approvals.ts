@@ -1,7 +1,7 @@
 import type { Scenario } from '../src/scenario/scenario'
 import { folders } from './pushes'
 import { stacked, task, url } from './stacks'
-import { goesBy, opened, said } from './turns'
+import { goesBy, opened, said, usageTold } from './turns'
 
 /*
  * A phone that approves (ADR-119): its approval key, enrolled by an Android phone's own chain and let approve by the person,
@@ -260,6 +260,7 @@ export const approvals: ReadonlyArray<Scenario> = [
       },
       { call: 'Merge', with: { ...task, head: 'head-2', url }, command: 'merge', by: 'Pixel', approval: { of: '$merging' } },
       { do: 'advance', ms: 30_000 },
+      ...usageTold,
     ],
   },
 ]

@@ -355,6 +355,16 @@ fn a_call_is_answered_here_where_it_is_a_permission_and_named_where_it_isnt() {
     out.answering("b", true);
     out.answering("b", false);
     assert_eq!(out.read(&calls(json!([])), None), WITHDRAWN);
+    // Allowed while the thread was being read, it is said before what that read brings of it, and once.
+    out.read(&calls(json!([permission("d")])), None);
+    out.answering("d", true);
+    out.allows();
+    let read = out.read(&calls(json!([permission("e")])), None);
+    assert_eq!(read, format!("  allowed\n{}", asked("e")));
+    assert_eq!(out.answered(true), "");
+    assert_eq!(out.answered(true), "  allowed\n");
+    out.answering("e", true);
+    assert_eq!(out.read(&calls(json!([])), None), "");
 
     let stuck = |id: &str, why: &str, detail: Value| {
         let stuck =

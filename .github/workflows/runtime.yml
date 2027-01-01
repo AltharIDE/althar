@@ -205,7 +205,7 @@ jobs:
     name: Runtime in Rust (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     # Built from nothing on each system, on macOS' few cores the slowest.
-    timeout-minutes: 110
+    timeout-minutes: 70
     strategy:
       fail-fast: false
       matrix:
@@ -245,7 +245,7 @@ jobs:
   together:
     name: Runtime in Rust, with the TypeScript
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
       - run: rustup show
@@ -303,7 +303,7 @@ jobs:
   compared:
     name: Runtimes compared
     runs-on: ubuntu-24.04
-    timeout-minutes: 110
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
       - uses: oven-sh/setup-bun@v2
@@ -327,7 +327,7 @@ jobs:
   again:
     name: Runtimes compared again (${{ matrix.part }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -354,7 +354,7 @@ jobs:
   rust:
     name: Runtime in Rust, compared (${{ matrix.part }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:

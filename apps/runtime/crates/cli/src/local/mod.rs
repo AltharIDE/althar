@@ -320,6 +320,9 @@ impl<S: AsyncFn(&str) -> Result<(), Failure>> Typed<'_, S> {
             return self.says("No permission is waiting.");
         };
         printing(self.out).answering(&attention_id, true);
+        if allow {
+            printing(self.out).allows();
+        }
         let _ = self.tell.send(Step::Answered(allow));
         let answer = AnswerPayload {
             command_id,

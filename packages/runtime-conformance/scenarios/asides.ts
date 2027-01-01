@@ -87,6 +87,8 @@ export const asides: ReadonlyArray<Scenario> = [
       ...counts,
       thread('aside'),
       board,
+      { do: 'advance', ms: 5_000, during: true },
+      { app: 'told', during: true },
     ],
   },
   {

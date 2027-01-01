@@ -43,10 +43,10 @@ import { endSession } from './session.ts'
  */
 
 const dist = join(import.meta.dirname, '..', '..', 'out', 'dist')
-/** `althar` on the command line, built by `bun run build` in apps/cli. */
-const commandLine = join(import.meta.dirname, '..', '..', '..', 'cli', 'dist', 'althar.js')
 const mac = process.platform === 'darwin'
 const windows = process.platform === 'win32'
+/** `althar` on the command line, built by `cargo build -p althar-cli` in the repository. */
+const commandLine = join(import.meta.dirname, '..', '..', '..', '..', 'target', 'debug', windows ? 'althar.exe' : 'althar')
 const updating = !process.argv.includes('--no-update')
 /** A Mac's build for the other processor runs too, Intel's under Rosetta. */
 const arch = process.argv.find((arg) => arg.startsWith('--arch='))?.slice('--arch='.length) ?? process.arch
@@ -375,7 +375,7 @@ if (!windows && !mac) {
 }
 check(`it is a packaged ${version}`, read(first.main).includes(`version=${version} `) && read(first.main).includes('packaged=true'))
 /** What `althar` on the command line says of the workspace open in the app, over the runtime's private socket. */
-const inspected = spawnSync(node, [commandLine, 'inspect', '--profile', join(home, 'profile')], {
+const inspected = spawnSync(commandLine, ['inspect', '--profile', join(home, 'profile')], {
   encoding: 'utf8',
   timeout: 60_000,
 })

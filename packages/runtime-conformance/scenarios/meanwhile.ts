@@ -1,6 +1,6 @@
 import type { Scenario } from '../src/index'
 import { reports } from './finishing'
-import { coordinator, DOT_PICTURE, goesBy, opened, said, type Step, works } from './turns'
+import { coordinator, DOT_PICTURE, goesBy, opened, said, type Step, works, usageTold } from './turns'
 
 const BOOKS = '$listed.projects.1.id'
 
@@ -118,6 +118,7 @@ export const meanwhile: ReadonlyArray<Scenario> = [
       // Answered already, by the rules.
       { call: 'Answer', with: { attentionId: '$last.asking', decision: 'allow' }, refused: true },
       { call: 'GetHome' },
+      ...usageTold,
     ],
   },
   {
