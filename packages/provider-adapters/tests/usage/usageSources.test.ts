@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -849,6 +850,13 @@ describe('taking one string out of a credential file', () => {
     const parse = vi.spyOn(JSON, 'parse')
     expect(await readTokenField(home, { file: 'auth.json', path: PATH })).toBe('right')
     expect(parse.mock.calls.map(([text]) => String(text))).toEqual(['"right"'])
+  })
+
+  // Windows has no pipes among its files.
+  it.skipIf(process.platform === 'win32')('turns away a pipe where the file should be, without waiting for its other end', async () => {
+    const home = fakeHome()
+    execFileSync('mkfifo', [join(home, 'pipe.json')])
+    expect(await readTokenField(home, { file: 'pipe.json', path: PATH })).toBeNull()
   })
 
   it('does not look at the rest of a long file once it has the token', async () => {
