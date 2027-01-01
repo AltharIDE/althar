@@ -287,6 +287,49 @@ export const coordinatorsSettings: ReadonlyArray<Scenario> = [
     ],
   },
   {
+    name: 'a coordinator that reads the workspace’s workers, and has each take fewer agents, there or away',
+    seed: 'opened',
+    turns: {
+      coordinator: [
+        [
+          read('althar/computers'),
+          { ...change('althar/computers', { workersAtOnce: { wrk_none: 2, wrk_neither: 1 } }), ...refused },
+          change('althar/computers', { workersAtOnce: { '$added.workerId': 4 } }),
+          { say: 'Four at once.' },
+        ],
+        [
+          read('althar/computers'),
+          change('althar/computers', { workersAtOnce: { '$added.workerId': 2 } }),
+          change('althar/computers', { workersAtOnce: { '$added.workerId': 2 } }),
+          { say: 'Two at once.' },
+        ],
+      ],
+    },
+    steps: [
+      ...opened,
+      { call: 'AddWorker', with: { publicKey: '$worker.box', name: 'box' }, keep: 'added' },
+      { worker: 'box', does: { granted: '$added' } },
+      { call: 'SetWorkerProjects', with: { workerId: '$added.workerId', projectIds: [project] } },
+      { worker: 'box', does: { connects: {}, works: true } },
+      // Fewer go at once; more would wait for the person.
+      { call: 'SetWorkerAgentsAtOnce', with: { workerId: '$added.workerId', count: 6 } },
+      said('Four agents at once on the box.'),
+      goesBy,
+      ...changed,
+      { call: 'GetWorkers' },
+      { worker: 'box', does: 'leaves' },
+      { call: 'GetWorkers', until: '"connected":false' },
+      said('No, two.'),
+      goesBy,
+      ...changed,
+      // Put back while it is away, it is four again.
+      undoes(),
+      ...changed,
+      { worker: 'box', does: { connects: {}, works: true } },
+      { call: 'GetWorkers' },
+    ],
+  },
+  {
     name: 'an agent’s cards kept from before, answered yes: made where they are still what they said',
     seed: 'opened',
     steps: [
