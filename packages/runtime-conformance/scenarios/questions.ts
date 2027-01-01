@@ -242,7 +242,10 @@ export const questions: ReadonlyArray<Scenario> = [
       ...reads('All of it is in.'),
       ...goesOn(2),
       tells('What does it round to?'),
+      // Out of usage as the store has it, before the clock that has it held for the reset moves.
+      { recorded: { last: 'turn_deliveries', says: { state: 'failed' } }, during: true },
       ...goesOn(4),
+      { call: 'GetThread', with: { threadId: '$task.threadId' }, until: '"waits":{', during: true },
       ...looked,
       { do: 'advance', ms: 65 * 60_000, during: true },
       ...reads('To a whole cent.'),
