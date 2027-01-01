@@ -10,6 +10,8 @@ mod journal;
 #[cfg(unix)]
 mod login;
 #[cfg(unix)]
+mod network;
+#[cfg(unix)]
 mod stops;
 #[cfg(unix)]
 mod workspace;

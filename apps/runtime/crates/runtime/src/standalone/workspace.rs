@@ -14,7 +14,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::commands::{Failed, Io};
 use super::journal::journal;
-use super::version;
+use super::{network, version};
 use crate::environment::{Environment, RunFor};
 use crate::ground::Ground;
 use crate::runtime::{App, Runtime, StartError, UnderWay};
@@ -142,8 +142,11 @@ pub async fn serve(
         RunFor::Service,
         (io, stop),
         async |runtime| {
+            let fingerprint = network::serve(runtime, &options).await?;
             // Its operator and a window over SSH pair devices and add workers through it, as a workspace's service lets them.
-            let listening = runtime.command_line().listen(None).await;
+            let listening = (runtime.command_line())
+                .listen(fingerprint.as_deref())
+                .await;
             listening.map_err(|error| Failed::Other(error.to_string()))?;
             let instance = runtime.instance();
             ready(Ready {

@@ -2,11 +2,17 @@
 //! update or a script of another release reads; and what one that fails ends with.
 
 use std::borrow::Cow;
+use std::io::IsTerminal as _;
 
+use althar_kit::clock::{Clock as _, SystemClock};
 use althar_record::OpenError;
 use althar_rt_host::config::configuration::configured_home;
 use althar_rt_host::config::error::{Code, HostError};
 use althar_rt_host::config::options::{Command, HostOptions};
+use althar_rt_host::network::configuration::{configure_network, disable_network};
+use althar_rt_host::network::owner::claim_owner;
+use althar_rt_host::network::pairing;
+use althar_rt_host::network::stdio::{Bridged, serve_stdio};
 use althar_rt_host::service::status::host_status;
 use althar_rt_host::service::unit::{ServiceCommands, install_service, run_external};
 use althar_rt_workers::WorkersErrorCode;
@@ -173,6 +179,66 @@ async fn finite(options: &HostOptions, io: &Io, out: &Out) -> Result<(), Failed>
                 &json!({ "unit": unit, "name": name, "started": options.start }),
                 &format!("Installed {name}.{start}\nRestart a running service explicitly to apply changes to its configuration."),
             );
+        }
+        Command::ConfigureNetwork => {
+            let configured = configured_home(options, false).await?;
+            let network = configure_network(&configured, SystemClock.now_millis()).await?;
+            let words = format!(
+                "Direct access configured: {}\nRestart the host explicitly to apply this setting.",
+                network.origin
+            );
+            out.say(&network, &words);
+        }
+        Command::DisableNetwork => {
+            let configured = configured_home(options, false).await?;
+            disable_network(&configured.profile).await?;
+            out.say(
+                &json!({ "enabled": false }),
+                "Direct access disabled for the next start. Restart the host to close its listener.",
+            );
+        }
+        Command::Pair => {
+            let configured = configured_home(options, false).await?;
+            let invitation = pairing::issue_pairing(&configured).await?;
+            let words = format!(
+                "Workspace: {}\nPairing code (single use, expires in five minutes):\n{}\nFor a phone, show this link as a QR; its camera opens it:\n{}",
+                invitation.workspace_id, invitation.code, invitation.link
+            );
+            out.say(&invitation, &words);
+        }
+        Command::Devices => {
+            let page = pairing::list_devices(options).await?;
+            out.say(&page, &pairing::devices_said(&page));
+        }
+        Command::RevokeDevice => {
+            pairing::revoke_device(options).await?;
+            out.say(
+                &json!({ "deviceId": options.revoke_device_id, "revoked": true }),
+                "Device access revoked. Its live connections close; work already admitted may finish.",
+            );
+        }
+        Command::ClaimOwner => {
+            let claimed = claim_owner(options, &options.service_name).await?;
+            let is = if claimed.enrolled { "is now" } else { "is" };
+            let already = if claimed.enrolled { "" } else { " already" };
+            let words = format!(
+                "This window {is} the workspace’s owner{already}: {}",
+                claimed.device_id
+            );
+            out.say(&claimed, &words);
+        }
+        Command::ConnectStdio => {
+            if std::io::stdin().is_terminal() || std::io::stdout().is_terminal() {
+                let words = "connect-stdio is a framed client transport. Run it through an Althar SSH client, without a terminal.";
+                return Err(HostError::invalid(words).into());
+            }
+            let to = Bridged {
+                profile: &options.profile,
+                workspace_id: options.expected_home.as_deref().unwrap_or_default(),
+                api_version: options.client_api_version.unwrap_or_default(),
+                device: options.bridge_device.as_deref(),
+            };
+            serve_stdio(to, (tokio::io::stdin(), tokio::io::stdout())).await?;
         }
         _ => {
             let words = format!(

@@ -20,17 +20,20 @@ use althar_rt_reach::approvals::challenges::ApprovalChallenges;
 use althar_rt_reach::door::{ServesApi, SocketIn, SocketOut};
 use althar_rt_reach::identities::ClientIdentities;
 use althar_rt_reach::local::{LocalIn, LocalOut, ServesLocal};
-use althar_rt_reach::network::Listens;
+use althar_rt_reach::network::{Listens, NetworkListener, NetworkOptions, NotListening};
 use althar_rt_reach::phones::{Phones, PhonesGiven, PhonesTls};
 use althar_rt_reach::relay::here::{
     CloudAnswer, CloudRefused, Parts as RelayParts, RelayCloud, RelayHere,
 };
+use althar_rt_reach::relay::link::LinkError;
 use althar_rt_reach::relay::reaches::RelayReaches;
+use althar_rt_reach::relay::{RelayOptions, ServedRelay};
 use althar_rt_workers::execution::Execution;
 use althar_web::Web;
 use althar_wire::generated::{ApiError, ClientIdentity};
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
+use tokio::sync::Mutex;
 
 use crate::environment::Environment;
 
@@ -224,6 +227,47 @@ impl RelayCloud for Signed {
 
     fn changes(&self) -> Listening<()> {
         self.0.changes()
+    }
+}
+
+/// The listener and the relay a workspace's own service serves its devices by, as its operator set them up: closed before
+/// its agents stop, so no device asks anything of it then.
+pub struct OwnNetwork {
+    on: Listens,
+    scope: Scope,
+    open: Mutex<(Option<NetworkListener>, Option<ServedRelay>)>,
+}
+
+impl OwnNetwork {
+    pub fn new(on: Listens, scope: Scope) -> Self {
+        Self {
+            on,
+            scope,
+            open: Mutex::default(),
+        }
+    }
+
+    pub async fn listen(&self, options: NetworkOptions) -> Result<(), NotListening> {
+        let listener = NetworkListener::open(&self.on, &self.scope, options).await?;
+        self.open.lock().await.0 = Some(listener);
+        Ok(())
+    }
+
+    pub async fn relay(&self, options: RelayOptions) -> Result<(), LinkError> {
+        let relay = ServedRelay::open(&self.on, &self.scope, options).await?;
+        self.open.lock().await.1 = Some(relay);
+        Ok(())
+    }
+
+    /// What was opened first closes last.
+    pub async fn close(&self) {
+        let (listener, relay) = std::mem::take(&mut *self.open.lock().await);
+        if let Some(relay) = relay {
+            relay.close().await;
+        }
+        if let Some(listener) = listener {
+            listener.close().await;
+        }
     }
 }
 
