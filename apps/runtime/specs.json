@@ -129,6 +129,7 @@
     "parts",
     "phoneApprovals",
     "phones",
+    "places",
     "planUsage",
     "presetTuning",
     "profileInUse",
@@ -214,10 +215,6 @@
     {
       "specs": ["afterMergeQuiet", "reviewOffer"],
       "why": "A review put on a task whose pull request is open isn't in Rust yet (owedParts.json)."
-    },
-    {
-      "specs": ["places"],
-      "why": "Not run whole since the helpers came in: its second test."
     },
     {
       "specs": ["computers", "pairing", "workspaces", "workspaceSetup", "workspaceTerminal", "workspaceWork"],
