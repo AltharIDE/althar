@@ -28,7 +28,7 @@ use althar_rt_store::live::{Live, LiveEvent};
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, Instance, Lane, ReadError, Reads};
 
-use crate::situations::said_by_althar;
+use crate::situations::{once_of, said_by_althar};
 
 /// What it stands on.
 pub struct Parts {
@@ -350,20 +350,26 @@ impl Overlaps {
             ..
         } = &self.0.parts;
         let body = overlap_words(about, &files);
+        let (to_id, about_id) = (to.id.clone(), about.id.clone());
+        let known = self.0.parts.reads.run(Lane::Background, move |connection| {
+            told(connection, &to_id, &about_id)
+        });
+        if known.await? {
+            return Ok(());
+        }
+        // A heads-up needs nothing done now: it starts no turn after this one, and waits for no agent's place. Told before it is
+        // kept as told, by a command of the pair's, so one that couldn't be is told at a later look, and never twice.
+        let once = once_of("overlap", &[&to.id, &about.id]);
+        let said = said_by_althar(instance, (&to.thread_id, &once), &body);
+        sessions.send(Message { note: true, ..said }).await?;
         let (to_id, project_id) = (to.id.clone(), to.project_id.clone());
         let (about_id, system) = (about.id.clone(), instance.system_id.clone());
         let keeping = ledger.write(None, move |writing| {
             let revision = writing.read(|connection| {
-                if told(connection, &to_id, &about_id)? {
-                    return Ok(None);
-                }
                 let sql = "SELECT revision FROM tasks WHERE id = ?1";
                 let revision = first(connection, sql, [&to_id], |row| row.get::<_, i64>(0));
-                Ok::<_, ActError>(Some(revision?.unwrap_or(1)))
+                Ok::<_, ActError>(revision?.unwrap_or(1))
             })?;
-            let Some(revision) = revision else {
-                return Ok(false);
-            };
             let files = Json::List(files.iter().map(|file| file.as_str().into()).collect());
             writing.record(&Fact {
                 project_id: Some(&project_id),
@@ -375,14 +381,8 @@ impl Overlaps {
                 actor_id: &system,
                 command_id: None,
             })?;
-            Ok::<_, ActError>(true)
+            Ok::<_, ActError>(())
         });
-        if !keeping.await? {
-            return Ok(());
-        }
-        // A heads-up needs nothing done now: it starts no turn after this one, and waits for no agent's place.
-        let told = said_by_althar(ledger, instance, &to.thread_id, &body)?;
-        sessions.send(Message { note: true, ..told }).await?;
-        Ok(())
+        Ok(keeping.await?)
     }
 }

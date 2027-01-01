@@ -21,7 +21,7 @@ export const follows = (n: number): Put => {
 const its = (n: number, press: string) => ({ taskId: '$task.id', url: `https://github.test/kestrel/api/pull/${n}`, press })
 export const merges = (n: number, press: string, head = `head-${n}`) =>
   ({ call: 'MergeWhenGreen', with: { ...its(n, press), head } }) as const
-const leaves = (n: number, press: string) => ({ call: 'LeaveMergeLine', with: its(n, press) }) as const
+export const leaves = (n: number, press: string) => ({ call: 'LeaveMergeLine', with: its(n, press) }) as const
 /** Half the time between two turns: a press begins the line's anew, so its turns and those that listen to the host take turns. */
 export const half = { do: 'advance', ms: 15_000 } as const
 export const sweeps = [half, half] as const
