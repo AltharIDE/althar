@@ -243,7 +243,7 @@ async fn quitting_ends_every_session_and_calls_off_every_start() {
     let starting = tokio::spawn(async move { sessions.start(coordinator).await });
     until("the coordinator's is started", || is_there("98432")).await;
 
-    runtime.sessions().stop_all().await;
+    runtime.sessions().stop_all(Scope::new().over().await).await;
     assert!(starting.await.unwrap().is_err());
     assert!(!runs(pid) && !is_there("98432"));
     assert_eq!(
