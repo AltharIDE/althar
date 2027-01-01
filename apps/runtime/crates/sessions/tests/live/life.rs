@@ -10,7 +10,7 @@ use althar_rt_store::live::TurnStopper;
 use std::sync::Arc;
 
 use crate::common::support::home::{SESSION, THREAD};
-use crate::support::{COORDINATOR, Runtime, asked, is_there, runs, until};
+use crate::support::{COORDINATOR, Runtime, asked, fake_agent, is_there, runs, until};
 
 const SESSIONS: &str =
     "SELECT agent_id, state, model, effort FROM provider_sessions ORDER BY rowid";
@@ -177,6 +177,45 @@ async fn a_start_that_fails_says_why_in_its_thread() {
             r#"["Claude Code couldn't start.","The agent doesn't offer medium.","sess#2"]]"#
         )
     );
+}
+
+/// An agent that crashes as it starts, as often as said, and then is the fake one: and how many times it was started.
+fn crashes(runtime: &Runtime, times: usize) -> impl Fn() -> usize + use<> {
+    let starts = runtime.script.path.with_file_name("starts");
+    let (agent, file) = (fake_agent(), starts.to_string_lossy().into_owned());
+    let script = format!(
+        r#"echo start >> "$0"; if [ "$(grep -c start "$0")" -le {times} ]; then echo "thread 'main' panicked" >&2; exit 101; fi; exec bun "$1""#
+    );
+    let args = vec!["-c".to_owned(), script, file, agent];
+    let instead = Some(("sh".to_owned(), args));
+    runtime.now.agents.says(|says| says.instead = instead);
+    move || std::fs::read_to_string(&starts).map_or(0, |started| started.lines().count())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_start_whose_agent_crashed_is_made_once_more_and_nobody_hears_of_it() {
+    let runtime = Runtime::start().await;
+    let started = crashes(&runtime, 1);
+    runtime.sessions().start(asked("codex")).await.unwrap();
+    assert_eq!(started(), 2);
+    assert_eq!(
+        runtime.rows("SELECT state FROM provider_sessions"),
+        r#"[["active"]]"#
+    );
+    assert_eq!(runtime.rows(NOTICES), "[]");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_start_whose_agent_crashes_twice_is_made_no_more_and_says_what_stopped_it() {
+    let runtime = Runtime::start().await;
+    let started = crashes(&runtime, 9);
+    let failed = runtime.sessions().start(asked("codex")).await.unwrap_err();
+    assert!(failed.said);
+    assert_eq!(started(), 2);
+    runtime.settled().await;
+    let notices = runtime.rows(NOTICES);
+    assert!(notices.contains("Codex couldn't start."), "{notices}");
+    assert!(notices.contains("panicked"), "{notices}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

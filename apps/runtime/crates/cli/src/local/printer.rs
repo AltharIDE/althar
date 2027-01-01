@@ -37,6 +37,13 @@ struct Call {
     declined: bool,
 }
 
+/// Whether a permission allowed here has been said, by a read of the thread that came first.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Allowing {
+    Unsaid,
+    Said,
+}
+
 /// The session said to have started.
 struct On {
     id: String,
@@ -75,6 +82,9 @@ pub struct Printer {
     /// The calls open as the thread was last read, in the order they came, and the person's answers here not yet read back.
     waiting: Vec<AttentionRequest>,
     answers: HashSet<String>,
+    /// A permission allowed here, until it is said: before what a read under way as it was given brings of it, which may be
+    /// printed first, and then once.
+    allowing: Option<Allowing>,
     /// What it left running that has been said: where it answers, and how it ended.
     said: HashSet<String>,
 }
@@ -145,6 +155,7 @@ impl Printer {
             stop_asked: None,
             waiting: Vec::new(),
             answers: HashSet::new(),
+            allowing: None,
             said: HashSet::new(),
         }
     }
@@ -505,6 +516,10 @@ impl Printer {
         }
         let now = thread.session.as_ref();
         let mut out = String::new();
+        if self.allowing == Some(Allowing::Unsaid) {
+            self.allowing = Some(Allowing::Said);
+            out += &self.line("  allowed");
+        }
         if let (None, Some(now)) = (&self.session, now) {
             out += &self.starts_on(now);
         }
@@ -618,9 +633,17 @@ impl Printer {
         }
     }
 
-    /// The text to write once the person answered a permission here: a refusal shows on its tool call, as it is declined.
+    /// The person allows the permission waiting, here: told before it goes, so it is said before what it brings, however long
+    /// a read of the thread has been under way.
+    pub fn allows(&mut self) {
+        self.allowing = Some(Allowing::Unsaid);
+    }
+
+    /// The text to write once the person answered a permission here, where no read has said it already: a refusal shows on its
+    /// tool call, as it is declined.
     pub fn answered(&mut self, allowed: bool) -> String {
-        match allowed {
+        let early = self.allowing.take() == Some(Allowing::Said);
+        match allowed && !early {
             true => self.line("  allowed"),
             false => String::new(),
         }

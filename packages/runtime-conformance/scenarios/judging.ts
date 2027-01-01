@@ -33,6 +33,8 @@ export const judging: ReadonlyArray<Scenario> = [
       },
       ...Array.from({ length: 3 }, () => works),
       ...looked,
+      { do: 'advance', ms: 5_000, during: true },
+      { app: 'told', during: true },
     ],
   },
 ]

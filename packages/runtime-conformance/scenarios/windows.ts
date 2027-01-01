@@ -241,4 +241,16 @@ export const windows: ReadonlyArray<Scenario> = [
       ...boards,
     ],
   },
+  {
+    name: 'a repository given a remote while Althar was closed, which the next launch records unasked',
+    seed: 'opened',
+    folders: plain,
+    steps: [
+      ...open,
+      { byHand: [{ git: ['remote', 'add', 'origin', 'https://git.example.test/kestrel/ledger.git'], at: LEDGER }] },
+      { relaunch: 'quit' },
+      goesBy,
+      { call: 'GetCoordinator', with: { projectId: '$books.id' } },
+    ],
+  },
 ]

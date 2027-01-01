@@ -6,10 +6,14 @@ import {
   type IssueField,
   IssueField as IssueFields,
   Product,
+  products,
   type Tracker,
+  trackerCapabilities,
 } from '@althar/connectors'
+import { vectors } from '@althar/testing/vectors'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
+import { afterAll } from 'vitest'
 
 import {
   anything,
@@ -26,8 +30,12 @@ import {
  * An issue's fields as agents name them, read against its tracker
  * (connections/issues/fields.ts): each field on its own, so a name the tracker hasn't, or
  * a field it can't set, leaves that field off and says why; what is so
- * already is said and left off; the rest goes ahead.
+ * already is said and left off; the rest goes ahead. Each reading is kept for the Rust that reads them
+ * (apps/runtime/crates/place/src/issues/fields.rs) to come to the same.
  */
+
+const { vector, kept } = vectors(new URL('../../../../../apps/runtime/crates/place/tests/vectors/issueFields.json', import.meta.url))
+afterAll(kept)
 
 const ALL: ReadonlyArray<IssueField> = IssueFields.literals
 
@@ -98,15 +106,22 @@ const ISSUES: Readonly<Record<string, Issue>> = {
   'acme/web#12': { ...ISSUE, id: 'g12', ref: 'acme/web#12', key: '#12' },
 }
 
-const trackerOf = (
-  options: {
-    readonly changes?: ReadonlyArray<IssueField>
-    readonly assignees?: 'one' | 'many'
-    readonly login?: string
-  } = {},
-): Tracker =>
+interface Options {
+  readonly changes?: ReadonlyArray<IssueField>
+  readonly assignees?: 'one' | 'many'
+  readonly login?: string
+  readonly product?: Product
+  /** The issue as it is; null for one still to file. */
+  readonly issue?: Issue | null
+  /** People there are beside the others. */
+  readonly people?: ReadonlyArray<Choice>
+  /** A field whose choices the tracker can't say. */
+  readonly fails?: ChosenField
+}
+
+const trackerOf = (options: Options = {}): Tracker =>
   ({
-    product: 'linear',
+    product: options.product ?? 'linear',
     capabilities: { links: true, starts: true, changes: options.changes ?? ALL, creates: [], assignees: options.assignees ?? 'one' },
     account: Effect.succeed({ id: options.login === undefined ? 'u1' : 'u9', login: options.login ?? 'ada', name: 'Ada' }),
     issue: (ref: string) => {
@@ -116,23 +131,47 @@ const trackerOf = (
   }) as unknown as Tracker
 
 /** Choices as the tracker lists them; a label it makes as it is asked for one, as GitHub's. */
-const choices = (field: ChosenField, wanted?: string) =>
-  field === 'labels' && wanted !== undefined && wanted.startsWith('new-')
-    ? Effect.succeed([{ id: wanted, name: wanted }])
-    : Effect.succeed(CHOICES[field])
+const choices = (options: Options) => (field: ChosenField, wanted?: string) =>
+  field === options.fails
+    ? Effect.fail(failed('timed out'))
+    : field === 'labels' && wanted !== undefined && wanted.startsWith('new-')
+      ? Effect.succeed([{ id: wanted, name: wanted }])
+      : Effect.succeed(field === 'assignee' ? [...(options.people ?? []), ...CHOICES.assignee] : CHOICES[field])
 
-const read = (wanted: Wanted, options: Parameters<typeof trackerOf>[0] & { readonly issue?: Issue | null } = {}) =>
-  readFields(
+vector('what there is', null, { choices: CHOICES, issues: ISSUES })
+
+let readings = 0
+
+const read = (wanted: Wanted, options: Options = {}) => {
+  const product = options.product ?? 'linear'
+  const issue = options.issue === null ? undefined : (options.issue ?? ISSUE)
+  const reading = readFields(
     {
       tracker: trackerOf(options),
-      product: 'linear',
-      name: 'Linear',
-      ...(options.issue === null ? {} : { issue: options.issue ?? ISSUE }),
+      product,
+      name: products[product].name,
+      ...(issue === undefined ? {} : { issue }),
       repository: 'acme/web',
-      choices,
+      choices: choices(options),
     },
     wanted,
   )
+  const { labels, ...asked } = wanted
+  const given = {
+    // As a tool is asked them.
+    wanted: { ...asked, add_labels: labels?.add ?? [], remove_labels: labels?.remove ?? [] },
+    issue: issue ?? null,
+    product,
+    changes: options.changes ?? ALL,
+    gaps: trackerCapabilities(product)?.gaps ?? {},
+    assignees: options.assignees ?? 'one',
+    login: options.login ?? null,
+    people: options.people ?? [],
+    fails: options.fails ?? null,
+  }
+  const name = `reading ${(readings += 1)}`
+  return Effect.tap(reading, (result) => Effect.sync(() => vector(name, given, result)))
+}
 
 describe("a tracker's gaps", () => {
   it('says each field a product has not in its own words', () => {
@@ -156,6 +195,35 @@ describe("a tracker's gaps", () => {
     assert.strictEqual(gapOf('github', 'due'), 'GitHub’s issues have no due date')
     assert.include(gapOf('linear', 'title'), 'can’t change that on Linear yet')
   })
+})
+
+describe("a tracker's gaps, each said as a field is left off", () => {
+  const ASKED: Wanted = {
+    status: 'Todo',
+    close: true,
+    priority: 'low',
+    assignee: 'Ada',
+    labels: { add: ['ui'] },
+    project: 'Search',
+    milestone: 'Beta',
+    cycle: null,
+    parent: null,
+    estimate: 1,
+    type: 'Task',
+    components: [],
+    due: null,
+    title: 'Another',
+    description: 'Another',
+  }
+  it.effect('of every product', () =>
+    Effect.gen(function* () {
+      for (const product of Product.literals) {
+        const result = yield* read(ASKED, { product, changes: [] })
+        assert.deepStrictEqual(result.change, {})
+        assert.lengthOf(result.left, ALL.length)
+      }
+    }),
+  )
 })
 
 describe('names read against choices', () => {
@@ -183,6 +251,12 @@ describe('names read against choices', () => {
       assert.strictEqual(priorityOf('No priority'), 'none')
       assert.strictEqual(priorityOf('no'), 'none')
       assert.isUndefined(priorityOf('soon'))
+      const words = ['Low', 'high priority', 'No priority', 'no', ' URGENT ', 'medium  priority', 'none', 'soon', 'priority', '']
+      vector(
+        'a priority said',
+        words,
+        words.map((said) => priorityOf(said) ?? null),
+      )
       assert.deepStrictEqual(yield* wantedFields({}), {})
       assert.deepStrictEqual(
         yield* wantedFields({
@@ -443,15 +517,14 @@ describe("an issue's fields read against its tracker", () => {
   it.effect('reads people with no other word for them, and one on the issue without a name', () =>
     Effect.gen(function* () {
       const LINUS: Choice = { id: 'u7', name: 'Linus' }
-      const result = yield* readFields(
-        {
-          tracker: trackerOf({ assignees: 'many', login: 'grace' }),
-          product: 'linear',
-          name: 'Linear',
-          issue: { ...ISSUE, assignees: [{ id: 'u8', login: 'margaret', name: null, bot: false }] },
-          choices: (field, wanted) => (field === 'assignee' ? Effect.succeed([LINUS, ...CHOICES.assignee]) : choices(field, wanted)),
-        },
+      const result = yield* read(
         { assignee: 'me', unassign: ['Linus'] },
+        {
+          assignees: 'many',
+          login: 'grace',
+          people: [LINUS],
+          issue: { ...ISSUE, assignees: [{ id: 'u8', login: 'margaret', name: null, bot: false }] },
+        },
       )
       // The person by the login they sign in with; Linus isn't on it, so there is no one to take off.
       assert.deepStrictEqual(result.change, { assignee: { add: [GRACE], remove: [] } })
@@ -460,16 +533,7 @@ describe("an issue's fields read against its tracker", () => {
 
   it.effect('says a field’s choices the tracker could not give, and reads the rest', () =>
     Effect.gen(function* () {
-      const result = yield* readFields(
-        {
-          tracker: trackerOf(),
-          product: 'linear',
-          name: 'Linear',
-          issue: ISSUE,
-          choices: (field) => (field === 'status' ? Effect.fail(failed('timed out')) : choices(field)),
-        },
-        { status: 'Done', priority: 'low' },
-      )
+      const result = yield* read({ status: 'Done', priority: 'low' }, { fails: 'status' })
       assert.deepStrictEqual(result.change, { priority: 'low' })
       assert.deepStrictEqual(result.left, ['Linear couldn’t say what its status can be: timed out'])
     }),
