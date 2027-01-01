@@ -302,6 +302,7 @@ dependencies = [
 name = "althar-rt-host"
 version = "0.0.0"
 dependencies = [
+ "althar-agents",
  "althar-git",
  "althar-kit",
  "althar-protocol",
@@ -314,13 +315,19 @@ dependencies = [
  "althar-web",
  "althar-wire",
  "base64 0.22.1",
+ "bytes",
  "flate2",
  "futures-util",
  "getrandom 0.4.3",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "if-addrs",
  "regex",
  "reqwest",
  "ring",
  "rustix",
+ "rustls",
  "serde",
  "serde_json",
  "sha2",
@@ -328,6 +335,7 @@ dependencies = [
  "tempfile",
  "thiserror",
  "tokio",
+ "tokio-rustls",
  "tracing",
  "url",
 ]

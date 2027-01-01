@@ -144,6 +144,16 @@ fn plain(pem: &str) -> String {
     pem.replace("\r\n", "\n")
 }
 
+/// A new P-256 private key: PKCS #8, PEM.
+pub fn new_key() -> Result<String, CertificateError> {
+    Ok(plain(&key_pair(None)?.serialize_pem()))
+}
+
+/// The public key of a private one, as SPKI in DER.
+pub fn public_key_of(key: &str) -> Result<Vec<u8>, CertificateError> {
+    Ok(key_pair(Some(key))?.subject_public_key_info())
+}
+
 /// A new authority of the workspace's own, into 2049: what phones and other clients take as their only root. The workers' is
 /// another.
 pub fn new_authority(name: &str, now: i64) -> Result<Certified, CertificateError> {

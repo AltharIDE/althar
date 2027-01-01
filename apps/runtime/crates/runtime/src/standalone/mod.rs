@@ -12,6 +12,8 @@ mod login;
 #[cfg(unix)]
 mod network;
 #[cfg(unix)]
+mod setting_up;
+#[cfg(unix)]
 mod stops;
 #[cfg(unix)]
 mod workers;
@@ -62,6 +64,13 @@ pub fn main(args: Vec<String>) -> ExitCode {
         login::print();
         return ExitCode::SUCCESS;
     }
+    // A worker's own setup, as the window runs it on a worker: apart from the workspace's commands.
+    #[cfg(unix)]
+    if let [worker, args @ ..] = args.as_slice()
+        && worker == "worker"
+    {
+        return setting_up::run(args);
+    }
     let home = std::env::home_dir().unwrap_or_default();
     let said = |name: &str| std::env::var(name).ok();
     let options = match parse_options(&args, said, &home.to_string_lossy()) {
@@ -81,6 +90,15 @@ pub fn main(args: Vec<String>) -> ExitCode {
         _ => return run(options, said("NOTIFY_SOCKET")),
     }
     ExitCode::SUCCESS
+}
+
+/// The proxies this program's own requests go by, as Node has it: those the environment names only where that says so, as it
+/// starts.
+#[cfg(unix)]
+fn proxies() -> Proxies {
+    let said = |name: &str| std::env::var(name).ok();
+    let proxied = said("NODE_USE_ENV_PROXY").is_some_and(|on| on == "1");
+    Proxies::of(|name| said(name).filter(|_| proxied))
 }
 
 #[cfg(not(unix))]
@@ -117,11 +135,8 @@ fn started(
 ) -> Result<commands::Ended, commands::Failed> {
     use commands::{Ended, Failed, Io};
 
-    // As Node has it: its own requests go by the proxies the environment names only where that says so, as it starts; what the
-    // login shell says of them is for what it starts.
-    let said = |name: &str| std::env::var(name).ok();
-    let proxied = said("NODE_USE_ENV_PROXY").is_some_and(|on| on == "1");
-    let proxies = Proxies::of(|name| said(name).filter(|_| proxied));
+    // What the login shell says of them is for what it starts.
+    let proxies = proxies();
     let other = |error: std::io::Error| Failed::Other(error.to_string());
     // One thread, for what is asked before any other may run; and told to stop from here on, by the same ears throughout.
     let alone = tokio::runtime::Builder::new_current_thread()

@@ -195,7 +195,10 @@ async fn answer(url: &str, fetches: &dyn Fetches) -> Result<(Answer, String), St
             } else {
                 Why::Status(got.status)
             };
-            let raw = format!("HTTP {} from {at}", got.status);
+            let status = reqwest::StatusCode::from_u16(got.status).ok();
+            let named = status.and_then(|status| status.canonical_reason());
+            let named = named.map_or_else(String::new, |named| format!(" {named}"));
+            let raw = format!("HTTP {}{named} from {at}", got.status);
             return Err(Failed::new(why, &host, raw).into());
         }
         return Ok((got, host));

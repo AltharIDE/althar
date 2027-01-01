@@ -100,6 +100,12 @@ impl Manifest {
         }
     }
 
+    /// What is got of it: a worker's release as its base, without the agents' own programs, where it has one; else the whole.
+    pub fn first(&self) -> (Archive, Holds) {
+        let whole = || (self.archive.clone(), self.holds);
+        self.base.clone().unwrap_or_else(whole)
+    }
+
     pub fn product(&self) -> Product {
         self.product.unwrap_or(Product::Host)
     }
