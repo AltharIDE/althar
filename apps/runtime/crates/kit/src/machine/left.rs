@@ -12,6 +12,9 @@ pub fn start(mut command: Command) -> io::Result<()> {
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     apart(&mut command);
+    #[cfg(unix)]
+    let child = super::os::unix::one_by_one(|| command.spawn())?;
+    #[cfg(windows)]
     let child = command.spawn()?;
     reaped(child);
     Ok(())
