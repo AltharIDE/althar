@@ -1,6 +1,7 @@
 //! A session's life: started, stopped, lost, called off as it starts, and what a restart finds.
 
-use althar_kit::background::{Latch, Scope};
+use althar_kit::background::Latch;
+use althar_kit::background::Scope;
 use althar_rt_sessions::sessions::Asked;
 use althar_rt_sessions::sessions::errors::SessionError;
 use althar_rt_sessions::sessions::ports::{Further, Onward, Route};
