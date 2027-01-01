@@ -42,6 +42,8 @@ export interface HostIO extends ServiceCommands {
   readonly workerBinary?: string | undefined
   /** What the worker's sandbox needs beside Codex's package, built for the release (bundle.ts `workerTools`). */
   readonly workerTools?: string | undefined
+  /** The Rust runtime a release runs on (bundle.ts `runtime`). */
+  readonly runtime?: string | undefined
   readonly updates?: ControllerDependencies & SetupDependencies
   /**
    * What the account's login shell sets, read as the workspace starts serving, for its agents and the MCP servers they start
@@ -250,6 +252,7 @@ ${readable}`,
               version: HOST_VERSION,
               ...(io.workerBinary === undefined || io.workerBinary === '' ? {} : { worker: io.workerBinary }),
               ...(io.workerTools === undefined || io.workerTools === '' ? {} : { workerTools: io.workerTools }),
+              ...(io.runtime === undefined || io.runtime === '' ? {} : { runtime: io.runtime }),
               // With a worker to carry, its own release too, from the build beside this one (vite.worker.config.ts).
               ...(io.workerBinary === undefined || io.workerBinary === ''
                 ? {}

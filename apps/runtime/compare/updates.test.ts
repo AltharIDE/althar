@@ -3,7 +3,6 @@ import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import {
   chmodSync,
   chownSync,
-  copyFileSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -16,6 +15,7 @@ import {
 } from 'node:fs'
 import { createServer } from 'node:https'
 import { createRequire } from 'node:module'
+import { homedir } from 'node:os'
 import { join, relative } from 'node:path'
 
 import { isoAfter, ownPort } from '@althar/testing'
@@ -32,9 +32,12 @@ import { folder } from './folders'
  *
  * Systemd is stood in for by commands that start and stop what the units say, and releases come from a server of the
  * test's. Where the tests run as root, the servers' own account is another's, as nobody sets one up as root.
+ *
+ * With ALTHAR_COMPARE_SYSTEMD=1 the moves are made on this computer's own systemd instead, by units of their own in its
+ * user's folder, taken away after: for a computer that is nobody's, as the workflow's is (.github/workflows/host.yml).
  */
+const SYSTEMD = process.env.ALTHAR_COMPARE_SYSTEMD === '1'
 const host = join(import.meta.dirname, '../../host')
-const launcher = join(import.meta.dirname, '../crates/host/release/althar-host.js')
 const VERSION = (JSON.parse(readFileSync(join(host, 'package.json'), 'utf8')) as { version: string }).version
 const ARCH = process.arch === 'arm64' ? 'arm64' : 'x64'
 const ACCOUNT = process.getuid?.() === 0 ? { uid: 65_534, gid: 65_534 } : undefined
@@ -86,14 +89,14 @@ describe.skipIf(process.platform !== 'linux')('a workspace’s updates, in eithe
       { entry: join(host, 'dist/althar-host.js'), node: process.execPath, version: VERSION, license },
       join(made, 'typescript'),
     )
+    // The Rust one, by the same assembly, of a folder as its workflow makes it.
+    const runtime = join(made, 'runtime')
+    execFileSync(process.execPath, [join(host, 'scripts/runtimeRelease.ts'), program(), runtime], { stdio: 'ignore' })
+    execFileSync('strip', [join(runtime, 'althar-runtime')])
+    const entry = join(host, 'dist/althar-host.js')
+    await assembleBundle({ entry, node: process.execPath, version: VERSION, license, runtime }, join(made, 'rust'))
     // The Node a release carries is this computer's.
-    script(join(made, 'typescript/node/bin/node'), `exec '${process.execPath}' "$@"`)
-    cpSync(join(made, 'typescript'), join(made, 'rust'), { recursive: true })
-    rmSync(join(made, 'rust/dist'), { recursive: true })
-    for (const gone of ['node-pty', 'sharp', '@img']) rmSync(join(made, 'rust/node_modules', gone), { recursive: true, force: true })
-    for (const part of ['dist', 'bin']) mkdirSync(join(made, 'rust', part))
-    copyFileSync(launcher, join(made, 'rust/dist/althar-host.js'))
-    execFileSync('strip', ['-o', join(made, 'rust/bin/althar-runtime'), program()])
+    for (const which of ['typescript', 'rust']) script(join(made, which, 'node/bin/node'), `exec '${process.execPath}' "$@"`)
     storage = JSON.parse(execFileSync(join(made, 'rust/bin/althar-runtime'), ['release-info', '--json']).toString()) as typeof storage
     const port = await ownPort()
     feed = `https://localhost:${port}`
@@ -164,15 +167,19 @@ describe.skipIf(process.platform !== 'linux')('a workspace’s updates, in eithe
   }
 
   /** A server of its own, whose systemd starts what the units say and waits until it is ready. */
-  const server = () => {
+  const server = (which?: Which) => {
+    const real = SYSTEMD && which !== undefined
+    const service = real ? `althar-compare-${which}` : 'althar-host'
     const root = folder('server')
     const bin = join(root, 'bin')
     mkdirSync(bin)
-    const [units, state] = [join(root, 'config/systemd/user'), join(root, 'state')]
+    const config = real ? join(homedir(), '.config') : join(root, 'config')
+    const [units, state] = [join(config, 'systemd/user'), join(root, 'state')]
     mkdirSync(state)
-    script(
-      join(bin, 'systemctl'),
-      `echo "systemctl $*" >> ${root}/asked
+    if (!real)
+      script(
+        join(bin, 'systemctl'),
+        `echo "systemctl $*" >> ${root}/asked
 shift
 verb=$1; shift
 runs() { [ -e "${state}/$1" ] && kill -0 "$(cat "${state}/$1")" 2>/dev/null; }
@@ -195,8 +202,8 @@ start) [ "$1" = --no-block ] && shift; go "$1" ;;
 enable) for unit in "$@"; do case "$unit" in *-update.*|--now) ;; *) go "$unit" || exit 1;; esac; done ;;
 stop) runs "$1" && { kill "$(cat "${state}/$1")"; while runs "$1"; do sleep 0.1; done; }; rm -f "${state}/$1" ;;
 esac`,
-    )
-    script(join(bin, 'systemd-notify'), `touch ${state}/ready`)
+      )
+    if (!real) script(join(bin, 'systemd-notify'), `touch ${state}/ready`)
     // A service for the time it takes: what comes before \`--\` is asked of systemd, and its variables of the process.
     script(
       join(bin, 'systemd-run'),
@@ -213,7 +220,8 @@ echo $! > ${state}/althar-host-setup.service`,
       SHELL: join(bin, 'login-shell'),
       LANG: 'C.UTF-8',
       TMPDIR: root,
-      XDG_CONFIG_HOME: join(root, 'config'),
+      XDG_CONFIG_HOME: config,
+      ...(real ? { XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR ?? `/run/user/${process.getuid?.()}` } : {}),
       NODE_EXTRA_CA_CERTS: join(store, 'authority.pem'),
       SSL_CERT_FILE: join(store, 'authority.pem'),
     }
@@ -225,6 +233,7 @@ echo $! > ${state}/althar-host-setup.service`,
     }
     const app = join(root, 'app')
     const at = ['--profile', join(root, 'profile'), '--key-file', join(root, 'keys/master')]
+    const named = real ? ['--service-name', service] : []
     const versions = Array.from({ length: 9 }, (_, patches) => [after(patches), `<version ${patches}>`] as const)
     const plain = (said: string) =>
       versions
@@ -233,6 +242,7 @@ echo $! > ${state}/althar-host-setup.service`,
         .filter((line) => !/^\{"(message|level)"|^\(node:\d+\)|^\(Use `node /.test(line))
         .join('\n')
         .replaceAll(root, '<root>')
+        .replaceAll(service, 'althar-host')
         .replaceAll(/\b(home|dev)_[0-9a-f]{32}\b/g, '<$1>')
         .replaceAll(/\b[0-9a-f]{32}\b/g, '<id>')
         .replaceAll(/"(pid)":\d+/g, '"$1":0')
@@ -261,7 +271,25 @@ echo $! > ${state}/althar-host-setup.service`,
       })
     const read = (path: string) => plain(readFileSync(path, 'utf8'))
     const log = () => (existsSync(join(root, 'log')) ? readFileSync(join(root, 'log'), 'utf8') : '')
+    const systemctl = (...args: ReadonlyArray<string>) =>
+      execFileSync(real ? 'systemctl' : join(bin, 'systemctl'), ['--user', ...args], { env, stdio: 'ignore', ...ACCOUNT })
+    // What the units' own programs trust the test's releases by.
+    if (real) systemctl('set-environment', `NODE_EXTRA_CA_CERTS=${env.NODE_EXTRA_CA_CERTS}`, `SSL_CERT_FILE=${env.SSL_CERT_FILE}`)
+    const unitFiles = () => (existsSync(units) ? readdirSync(units).filter((unit) => unit.startsWith(service) && unit.includes('.')) : [])
     const stop = () => {
+      if (real) {
+        const left = unitFiles()
+        for (const unit of left)
+          try {
+            systemctl('disable', '--now', unit)
+          } catch {
+            // One that never ran.
+          }
+        for (const unit of left) rmSync(join(units, unit), { force: true })
+        systemctl('daemon-reload')
+        systemctl('unset-environment', 'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE')
+        return
+      }
       for (const unit of existsSync(state) ? readdirSync(state).filter((name) => name.endsWith('.service')) : [])
         try {
           process.kill(Number(readFileSync(join(state, unit), 'utf8')), 'SIGKILL')
@@ -275,6 +303,7 @@ echo $! > ${state}/althar-host-setup.service`,
       root,
       app,
       at,
+      named,
       units,
       own,
       run,
@@ -282,7 +311,10 @@ echo $! > ${state}/althar-host-setup.service`,
       read,
       log,
       stop,
-      asked: () => read(join(root, 'asked')),
+      asked: () => (real ? '' : read(join(root, 'asked'))),
+      service,
+      systemctl,
+      unitFiles,
     }
   }
 
@@ -292,14 +324,17 @@ echo $! > ${state}/althar-host-setup.service`,
 
   const moves = async (which: Which) => {
     const other = which === 'rust' ? 'typescript' : 'rust'
-    const on = server()
+    const on = server(which)
     const first = release(which, join(on.root, 'first'), VERSION)
     on.own(first)
     const said: Array<unknown> = []
     const sums: Array<string> = []
     const managed = ['--installation', on.app]
     const ask = async (...args: ReadonlyArray<string>) =>
-      said.push([args.map((arg) => arg.replace(on.root, '<root>').replace(`feed-${which}`, 'feed')), await on.run(first, args)])
+      said.push([
+        args.map((arg) => arg.replace(on.root, '<root>').replace(`feed-${which}`, 'feed').replace(on.service, 'althar-host')),
+        await on.run(first, args),
+      ])
     const status = () => ask('update-status', ...managed, '--json')
     const serving = () => ask('status', '--profile', join(on.root, 'profile'), '--json')
     // Each asks its own feed, as what the other publishes isn't its.
@@ -308,15 +343,24 @@ echo $! > ${state}/althar-host-setup.service`,
     await ask('update', ...managed)
     await ask('release-info', '--json')
     await ask('verify-release', '--json')
-    await ask('configure-updates', ...managed, ...on.at, '--release-key', join(store, 'key.pem'))
+    await ask('configure-updates', ...managed, ...on.at, ...on.named, '--release-key', join(store, 'key.pem'))
     await ask('init', ...on.at)
     await ask('configure-updates', ...managed, ...on.at)
-    await ask('configure-updates', '--installation', join(on.root, 'profile/app'), ...on.at, '--release-key', join(store, 'key.pem'))
-    await ask('configure-updates', ...managed, ...on.at, '--release-key', join(store, 'authority.pem'))
+    await ask(
+      'configure-updates',
+      '--installation',
+      join(on.root, 'profile/app'),
+      ...on.at,
+      ...on.named,
+      '--release-key',
+      join(store, 'key.pem'),
+    )
+    await ask('configure-updates', ...managed, ...on.at, ...on.named, '--release-key', join(store, 'authority.pem'))
     await ask(
       'configure-updates',
       ...managed,
       ...on.at,
+      ...on.named,
       '--release-key',
       join(store, 'key.pem'),
       '--update-feed',
@@ -327,7 +371,7 @@ echo $! > ${state}/althar-host-setup.service`,
     said.push(
       readdirSync(on.units)
         .toSorted()
-        .map((unit) => [unit, on.read(join(on.units, unit))]),
+        .map((unit) => [unit.replace(on.service, 'althar-host'), on.read(join(on.units, unit))]),
       on.read(join(on.app, 'launcher')),
       on.files(),
     )
@@ -336,7 +380,7 @@ echo $! > ${state}/althar-host-setup.service`,
     await ask('serve', ...on.at, ...managed, '--json', '--service-name', 'not at all')
     // None published, then one that is got ready and not applied.
     await ask('update', ...managed, '--wait', '--json')
-    await ask('install-service', ...on.at, ...managed, '--start')
+    await ask('install-service', ...on.at, ...on.named, ...managed, '--start')
     await serving()
     sums.push(publish(name, other, 1))
     await ask('update', ...managed, '--wait', '--json')
@@ -360,15 +404,10 @@ echo $! > ${state}/althar-host-setup.service`,
       await serving()
     }
     // Taken up by itself as the service next starts, where its operator has it so.
-    await ask('configure-updates', ...managed, ...on.at, '--automatic-updates', '--json')
+    await ask('configure-updates', ...managed, ...on.at, ...on.named, '--automatic-updates', '--json')
     sums.push(publish(name, other, 5))
     await ask('update', ...managed, '--wait', '--json')
-    for (const verb of ['stop', 'start'])
-      execFileSync(join(on.root, 'bin/systemctl'), ['--user', verb, 'althar-host.service'], {
-        env: { PATH: `${join(on.root, 'bin')}:/usr/bin:/bin`, HOME: on.root, SHELL: join(on.root, 'bin/login-shell') },
-        stdio: 'ignore',
-        ...ACCOUNT,
-      })
+    for (const verb of ['stop', 'start']) on.systemctl(verb, `${on.service}.service`)
     await serving()
     await status()
     said.push((known(on.files(), sums) as ReadonlyArray<string>).toSorted(), on.asked())
