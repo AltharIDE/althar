@@ -204,16 +204,20 @@ pub struct Runtime {
     before: Vec<Home>,
 }
 
+/// The fake agent's own program, for Bun to run.
+pub fn fake_agent() -> String {
+    let main = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../../packages/provider-adapters/src/testing/fakeAgentMain.ts");
+    main.canonicalize().unwrap().to_string_lossy().into_owned()
+}
+
 /// How the fake agent is started: from its sources, by Bun. Its temporary folder is the test's own, as it names what a
 /// command prints by its session, and each test's first is of the same name.
 fn program(script: &Script) -> Program {
-    let main = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../../packages/provider-adapters/src/testing/fakeAgentMain.ts");
-    let main = main.canonicalize().unwrap();
     let folder = script.path.parent().unwrap();
     Program {
         command: "bun".to_owned(),
-        args: vec![main.to_string_lossy().into_owned()],
+        args: vec![fake_agent()],
         env: [
             ("ALTHAR_FAKE_SCRIPT", script.path.to_string_lossy().as_ref()),
             ("ALTHAR_FAKE_STEERS", "1"),

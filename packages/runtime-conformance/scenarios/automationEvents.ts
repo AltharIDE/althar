@@ -1,7 +1,7 @@
 import type { Scenario } from '../src/index'
 import type { Put } from '../src/scenario/tables'
 import { at, folders } from './pushes'
-import { goesBy, type Step } from './turns'
+import { goesBy, type Step, usageTold } from './turns'
 
 const projectId = '$project.id'
 const path = ['kestrel', 'api']
@@ -372,6 +372,7 @@ const scenarios: ReadonlyArray<Scenario> = [
       host({ act: 'fail', method: 'branchHead', reason: 'forbidden', message: 'Not yours.' }),
       ...looks,
       page,
+      ...usageTold,
     ],
   },
   {

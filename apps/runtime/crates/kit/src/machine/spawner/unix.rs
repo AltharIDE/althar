@@ -72,14 +72,17 @@ impl Running {
     }
 }
 
-/// Starts a command, each of its three a pipe.
-fn start(command: &Command) -> io::Result<Running> {
-    #[cfg(target_os = "linux")]
-    if command.detached
-        && let Some(running) = super::session::start(command)
-    {
+/// Starts a command, each of its three a pipe: with no fork where that can be.
+pub(super) fn start(command: &Command) -> io::Result<Running> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    if let Some(running) = super::unforked::start(command) {
         return Ok(running);
     }
+    forked(command)
+}
+
+/// Starts it as the standard library does, which forks for most that a runtime starts.
+pub(super) fn forked(command: &Command) -> io::Result<Running> {
     let mut process = std::process::Command::new(&command.command);
     process
         .args(&command.args)
@@ -105,6 +108,15 @@ fn start(command: &Command) -> io::Result<Running> {
 
 /// Runs a command to its end on this thread.
 pub(super) fn run(command: &Command, control: &Control) -> Ended {
+    run_as(command, control, start)
+}
+
+/// As above, started the way given.
+pub(super) fn run_as(
+    command: &Command,
+    control: &Control,
+    start: impl FnOnce(&Command) -> io::Result<Running>,
+) -> Ended {
     let (wake_read, wake_write) = match io::pipe() {
         Ok(pipe) => pipe,
         Err(error) => return Ended::failed(&command.command, &error),

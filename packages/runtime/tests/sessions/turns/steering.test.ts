@@ -175,6 +175,26 @@ describe('what is sent now, while an agent works', () => {
     )
   })
 
+  it.live('is said in the next turn though it couldn’t be put back as the agent said it couldn’t take it', () => {
+    const agent = script({
+      lead: [[{ say: 'Reading the code.' }, { steered: 'refuses' }, { say: 'Done reading.' }], [{ say: 'Checked the tests too.' }]],
+    })
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const setup = yield* connected(agent, { steers: true })
+        yield* setup.sql.unsafe(
+          `CREATE TRIGGER kept BEFORE DELETE ON turn_delivery_inputs BEGIN SELECT RAISE(ABORT, 'Refused for a test'); END`,
+        )
+        const threadId = yield* sentNow(setup, 'claude-code', 'Reading the code.')
+        yield* until(setup.client.GetThread({ threadId }), (value) => idle(value) && said(value.items).includes('Checked the tests too.'))
+        assert.lengthOf(
+          agent.given.filter((given) => given.prompt.includes(ALSO)),
+          1,
+        )
+      }),
+    )
+  })
+
   it.live('stops the turn and says it in the next, on an agent that doesn’t steer, though its connection says it could', () => {
     const agent = script({ lead: [[{ say: 'Reading the code.' }, { steered: 'takes' }], [{ say: 'Checked the tests too.' }]] })
     return Effect.scoped(

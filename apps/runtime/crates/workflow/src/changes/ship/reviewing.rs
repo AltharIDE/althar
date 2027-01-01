@@ -411,3 +411,28 @@ impl Inner {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::repository_path;
+
+    #[test]
+    fn a_finding_names_the_same_file_however_it_is_written_and_no_other_of_its_name() {
+        for named in [
+            "src/a.ts",
+            "./src/a.ts",
+            "/src/a.ts",
+            "src\\a.ts",
+            ".\\src\\a.ts",
+        ] {
+            assert_eq!(repository_path(named), "src/a.ts", "{named}");
+        }
+        for (named, changed) in [
+            ("index.ts", "src/index.ts"),
+            ("README.md", "docs/README.md"),
+            ("packages/x/package.json", "package.json"),
+        ] {
+            assert_ne!(repository_path(named), repository_path(changed));
+        }
+    }
+}

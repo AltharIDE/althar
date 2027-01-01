@@ -101,6 +101,11 @@ image = { version = "=0.25.10", default-features = false }
 # An agent's pinned archive, unpacked a file at a time (Antigravity's server), on the zlib written in Rust.
 zip = { version = "=9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
+# A release's archive, and a project's tools', read an entry at a time and never by the computer's own tar: what may come out
+# of one is decided before any of it does. On the same zlib written in Rust.
+flate2 = { version = "=1.2.0", default-features = false, features = ["zlib-rs"] }
+tar = { version = "=0.4.47", default-features = false }
+
 # Text the runtime reads and writes: settings files, patterns.
 regex = "=1.13.1"
 # Codex keeps its older conversations compressed with zstd, which the runtime reads as it brings one in.

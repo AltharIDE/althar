@@ -62,6 +62,7 @@ impl Input {
             noted: self.noted,
             compacts: self.body == COMPACT,
             persons: self.is_persons_word(),
+            untaken: false,
         }
     }
 }

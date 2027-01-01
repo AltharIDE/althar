@@ -21,6 +21,11 @@ use althar_rt_store::{Instance, Reads};
 use althar_web::Web;
 
 #[cfg(feature = "testing")]
+use althar_connectors::products::hosted_of;
+#[cfg(feature = "testing")]
+use althar_rt_place::host_places::STOOD_IN;
+
+#[cfg(feature = "testing")]
 use crate::testing::{connectors::FakeCodeHost, demo::Demo};
 
 /// What the app's environment says of the services.
@@ -159,7 +164,11 @@ impl ConnectionsGiven {
         }
         #[cfg(feature = "testing")]
         if let Some(fake) = &self.fake {
-            return fake.connectors(&outside.web);
+            let stood_in = fake.connectors(&outside.web);
+            // Its host is where it says, wherever a remote is read without asking it.
+            let hosts = hosted_of(stood_in.products.iter().map(|one| &one.info));
+            let _ = STOOD_IN.set(hosts);
+            return stood_in;
         }
         let clock = background.clock().clone();
         let clis = ClisHere::new(outside.spawner.clone(), outside.env.clone(), clock.clone());

@@ -142,7 +142,7 @@ impl Plans {
                 let again = match looked.await {
                     Ok(again) => again,
                     Err(error) => {
-                        tracing::warn!(error = %error, "Could not look at the plans that count down");
+                        tracing::warn!(place = "Plans.countdown", error = %error, "Could not look at the plans that count down");
                         looping.rest(FAILED).await;
                         continue;
                     }
@@ -196,12 +196,13 @@ impl Inner {
                 if let Err(error) = &started {
                     tracing::warn!(error = %error, "Could not start a plan as its time came");
                     self.failures.report(Failure {
-                        place: "Plans.start",
+                        place: "Plans.start".into(),
                         agent: None,
                         name: match error {
                             ActError::Read(_) | ActError::Write(_) => "StoreFailed",
                             _ => "Refused",
-                        },
+                        }
+                        .into(),
                         message: error.to_string(),
                     });
                 }

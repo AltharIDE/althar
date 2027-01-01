@@ -13,6 +13,7 @@
     "fix": "vp check --fix",
     "test": "vp test run",
     "scenarios": "vp test run tests/scenarios.test.ts",
+    "test:agents": "vp test run --config vite.real.config.ts",
     "test:coverage": "vp test run --coverage",
     "verify": "bun run check && bun run test:coverage"
   },

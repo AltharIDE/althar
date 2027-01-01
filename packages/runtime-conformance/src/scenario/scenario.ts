@@ -135,6 +135,8 @@ export interface Scenario {
   readonly turns?: { readonly [R in Role]?: ReadonlyArray<Turn> }
   /** How its computer is pressed, whenever the runtime asks: short of memory, or every core busy with work waiting; not at all unless said. */
   readonly pressure?: 'memory' | 'cpu'
+  /** Its agents are the real ones on this computer's PATH and in the packages, with no sign-in of anyone's: played by hand (tests/real). */
+  readonly realAgents?: true
   /** Its agents are at work as it ends, a turn of theirs waiting for words that never come (`steered`), and those after it. */
   readonly leftAtWork?: true
   /** What of it the Rust runtime doesn't do yet where no call of its says so: a run of what is served leaves it out. */

@@ -55,6 +55,15 @@ pub enum LeftOut {
     SentNow,
 }
 
+/// What a pull request lacks that an agent's merge of it never leaves out, though the person's own Merge is their word for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lacks {
+    /// Althar or its lead is to send it.
+    Unsent,
+    /// The project's rules leave pushing it to the person.
+    Persons,
+}
+
 fn moved() -> Failed {
     ErrorCode::ChangedSinceSeen { what: None }.into()
 }
@@ -283,6 +292,42 @@ impl Listening {
             true => LeftOut::Nothing,
             false => LeftOut::Unsent,
         })
+    }
+
+    /// What the pull request lacks of its task's branch, where merging it as it stands isn't the person's own word: each time,
+    /// whoever is to push it and whatever its card said already. What waits for Ship is `left_out`'s, and one the task stepped
+    /// back from stays as it is.
+    pub(super) async fn lacks(&self, on: &Reached) -> Result<Option<Lacks>, Failed> {
+        let (task_id, url) = (on.link.task_id.as_str(), on.seen.url());
+        let Some(folder) = self.worktree_of(task_id, url).await? else {
+            return Ok(None);
+        };
+        if !on.link.listening || !folder.path.exists() {
+            return Ok(None);
+        }
+        let (project, at, task) = (
+            on.link.project_id.clone(),
+            url.to_owned(),
+            task_id.to_owned(),
+        );
+        let read = self.read(move |connection| {
+            let sent = sent_to(connection, &project, &at)?;
+            Ok((sent, kept_open(connection, &task)?))
+        });
+        let (sent, stays) = read.await?;
+        let known = [sent.as_deref(), on.seen.head_sha()];
+        let ahead = self.ahead_of(&folder.path, None, &known).await?;
+        if stays
+            || !matches!(ahead.standing, Standing::Ahead { count, .. } if count > 0)
+            || self.branch_in(&folder.path).await?.as_deref() != Some(folder.branch.as_str())
+        {
+            return Ok(None);
+        }
+        let rules = self.policies.current(&on.link.project_id).await?.rules;
+        Ok(Some(match rules.pushes_commits() {
+            true => Lacks::Unsent,
+            false => Lacks::Persons,
+        }))
     }
 
     /// Whether Althar would send what the task's lead left on its branch: its project's rules say so, and neither its lead, at a

@@ -123,7 +123,7 @@ impl Changes {
         match self.0.listening.redescribe(task_id, anew).await {
             Ok(lines) => lines,
             Err(error) => {
-                tracing::warn!(%error, "A lead’s description did not reach its pull request");
+                tracing::warn!(place = "Changes.redescribe", %error, "A lead’s description did not reach its pull request");
                 Vec::new()
             }
         }

@@ -62,4 +62,20 @@ export const app: ReadonlyArray<Scenario> = [
       { app: { type: 'work' }, during: true },
     ],
   },
+  {
+    name: 'the app is told of a task with no plan as the person starts it by writing to its lead, once, and not of one only opened',
+    seed: 'opened',
+    folders: MADE,
+    turns: { lead: [[{ say: 'Reading the ledger.' }], [{ say: 'Each is a cent.' }], [{ say: 'It holds.' }]] },
+    steps: [
+      ...project,
+      { call: 'CreateTask', with: { projectId: '$books.id', title: 'Round the amounts', repositories: ['ledger'] }, keep: 'task' },
+      { call: 'StartSession', with: { threadId: '$task.threadId', agentId: 'claude-code' } },
+      ...told,
+      { call: 'Send', with: { threadId: '$task.threadId', body: 'Round each to a cent.', disposition: 'after_current' } },
+      ...told,
+      { call: 'Send', with: { threadId: '$task.threadId', body: 'Does it hold?', disposition: 'after_current' } },
+      ...told,
+    ],
+  },
 ]

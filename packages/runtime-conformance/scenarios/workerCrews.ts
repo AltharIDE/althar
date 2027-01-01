@@ -36,6 +36,23 @@ export const workerCrews: ReadonlyArray<Scenario> = [
     steps: [...both, starts([leads('claude-code'), reviewer]), ...Array.from({ length: 12 }, () => goesBy), ...lookedAt],
   },
   {
+    name: 'a task on a worker that hasn’t its reviewer’s agent: its work is read on the workspace, which says why, and its lead fixes it there',
+    seed: 'opened',
+    compared,
+    folders: books,
+    recordInAnyOrder: true,
+    turns: {
+      lead: [works, settles('two.ts', [fixed])],
+      reviewer: [finds(half), [{ deletes: 'two.ts' }, ...passes('The fix holds.')]],
+    },
+    steps: [
+      ...withWorker({ 'claude-code': [] }),
+      starts([leads('claude-code'), reviewer]),
+      ...Array.from({ length: 12 }, () => goesBy),
+      ...lookedAt,
+    ],
+  },
+  {
     name: 'a helper of a lead on a worker, there beside it, whose result is a new turn of its lead’s',
     seed: 'opened',
     compared,

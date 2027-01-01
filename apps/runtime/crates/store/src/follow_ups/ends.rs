@@ -30,8 +30,8 @@ pub struct TurnEnd {
     /// Who stopped it, where it was interrupted and something said.
     #[serde(default, deserialize_with = "stopper")]
     pub stopped_by: Option<String>,
-    /// The refusal that ended it, where one did. It is kept and never read again, as the TypeScript reads none.
-    #[serde(skip)]
+    /// The refusal that ended it, where one did.
+    #[serde(default, deserialize_with = "said")]
     pub refused: Option<String>,
 }
 

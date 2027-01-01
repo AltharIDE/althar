@@ -238,6 +238,8 @@ const unavailable = (error: unknown): string => {
 }
 
 /** A send that couldn't be made, in the words it gives where it gives any (what is too large, and what to do), not git's. */
+/** Why Althar stopped an agent on a worker whose words came faster than the workspace took them in. */
+const SAID_TOO_MUCH = 'It said more at once than the workspace could take in, so Althar stopped it.'
 const saidPlainly = (error: GitFailed): Error | GitFailed => (error.reason === undefined ? error : new Error(error.reason))
 
 const setupOutcome = (report: { exitCode: number; timedOut: boolean; outputTail: Uint8Array }): WorkerSetupOutcome => ({
@@ -1674,16 +1676,21 @@ export const workerExecution = (
             stdout: Readable.toWeb(output) as ReadableStream<Uint8Array>,
             exited: Effect.promise(() =>
               child.exit.then(
-                (result) => ({ code: result.exitCode ?? null, signal: result.outcome === AgentRunOutcome.STOPPED ? 'SIGTERM' : null }),
-                // Lost with the folder its worker kept through a dropped connection: said so, rather than gone on its own.
-                (error: unknown) =>
-                  error instanceof Error && (error.message === KEPT_RUN_GONE || error.message === HELPER_GONE)
-                    ? {
-                        code: null,
-                        signal: null,
-                        reason: `${nameOf(hold.workerId, true)} came back without it after the connection dropped, as after a restart.`,
-                      }
-                    : { code: null, signal: null },
+                (result) => ({
+                  code: result.exitCode ?? null,
+                  signal: result.outcome === AgentRunOutcome.STOPPED ? 'SIGTERM' : null,
+                  ...(overflowed ? { reason: SAID_TOO_MUCH } : {}),
+                }),
+                // Lost with the folder its worker kept through a dropped connection, or with the connection: said so, rather
+                // than gone on its own.
+                (error: unknown) => ({
+                  code: null,
+                  signal: null,
+                  reason:
+                    error instanceof Error && (error.message === KEPT_RUN_GONE || error.message === HELPER_GONE)
+                      ? `${nameOf(hold.workerId, true)} came back without it after the connection dropped, as after a restart.`
+                      : unavailable(error),
+                }),
               ),
             ),
             stop: stop(child),

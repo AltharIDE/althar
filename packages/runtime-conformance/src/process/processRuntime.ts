@@ -73,6 +73,8 @@ export interface Starting {
   readonly cloud?: string
   /** How the computer it is on is pressed; not at all unless said. */
   readonly pressure?: 'memory' | 'cpu'
+  /** Its agents are the real ones it finds, against the fake code host; else the fake one. */
+  readonly realAgents?: true
 }
 
 /** How long a runtime has to stop, of the computer's time. */
@@ -113,6 +115,29 @@ const ANSWERED = { screenshot: 'screenshot-taken', page: 'page-done', computer: 
 type Told =
   | { readonly type: 'usage'; readonly usage: unknown; readonly usageAt: number }
   | { readonly type: 'settled'; readonly owners: ReadonlyArray<string> }
+  /** What failed and was kept to the part that did, or ended it: where, and whose agent's. */
+  | { readonly type: 'crash'; readonly crash: { readonly how: string; readonly where?: string; readonly agent?: string } }
+
+/**
+ * What it told, in order, but for the agents it found signed in, last and by their names: it looks at them all at once,
+ * beside what it tells, so which it hears of first is a matter of time. What failed is after those, each place once, as a loop
+ * meets it again as often as it goes round, and without what it says, which is each runtime's own error.
+ */
+const inOrder = (told: ReadonlyArray<Told>): ReadonlyArray<Told> => {
+  const signedIn = (one: Told) => one.type === 'usage' && (one.usage as { readonly name: string }).name === 'agent_signed_in'
+  const agents = told.filter(signedIn).map((one) => ({ one, said: JSON.stringify(one) }))
+  const failed = told.flatMap((one): ReadonlyArray<Told> => {
+    if (one.type !== 'crash') return []
+    const { how, where, agent } = one.crash
+    return [{ type: 'crash', crash: { how, ...(where === undefined ? {} : { where }), ...(agent === undefined ? {} : { agent }) } }]
+  })
+  const places = [...new Map(failed.map((one) => [JSON.stringify(one), one])).entries()]
+  return [
+    ...told.filter((one) => !signedIn(one) && one.type !== 'crash'),
+    ...agents.sort((a, b) => (a.said < b.said ? -1 : a.said > b.said ? 1 : 0)).map(({ one }) => one),
+    ...places.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, one]) => one),
+  ]
+}
 
 /** The last of what the process wrote, for a failure to say. */
 const tail = () => {
@@ -148,6 +173,7 @@ export const processRuntime = ({
   attestationRoot,
   cloud = 'http://127.0.0.1:9',
   pressure,
+  realAgents,
 }: Starting): Effect.Effect<ProcessRuntime, Error, Scope.Scope> =>
   Effect.gen(function* () {
     const output = tail()
@@ -168,8 +194,7 @@ export const processRuntime = ({
             ALTHAR_CLOUD_ORIGIN: cloud,
             ALTHAR_DEVELOPMENT: '1',
             ALTHAR_REFUSE_FORBIDDEN_MOVES: '1',
-            ALTHAR_FAKE_AGENTS: '1',
-            ALTHAR_FAKE_AGENT: FAKE_AGENT,
+            ...(realAgents === true ? { ALTHAR_FAKE_CONNECTORS: 'github' } : { ALTHAR_FAKE_AGENTS: '1', ALTHAR_FAKE_AGENT: FAKE_AGENT }),
             ...(script === undefined ? {} : { [FAKE_SCRIPT]: script }),
             ...(pressure === undefined ? {} : { ALTHAR_FAKE_PRESSURE: pressure }),
             ...(phones === undefined ? {} : { ALTHAR_PHONE_HOST: phones.host, ALTHAR_PHONE_PORT: String(phones.port) }),
@@ -229,7 +254,7 @@ export const processRuntime = ({
         const asked = asks.get(said.requestId)
         asks.delete(said.requestId)
         if (asked !== undefined) Deferred.doneUnsafe(asked, 'error' in said ? Exit.fail(new Error(said.error)) : Exit.succeed(said.value))
-      } else if (said.type === 'usage' || said.type === 'settled') told = [...told, said]
+      } else if (said.type === 'usage' || said.type === 'settled' || said.type === 'crash') told = [...told, said]
       else if (
         said.type === 'screenshot' ||
         said.type === 'page' ||
@@ -305,7 +330,7 @@ export const processRuntime = ({
       ask,
       app,
       told: Effect.sync(() => {
-        const all = told
+        const all = inOrder(told)
         told = []
         return all
       }),

@@ -410,7 +410,8 @@ impl Core {
             || outcome.is_refused()
             || outcome.is_lost()
             || outcome.held.is_some();
-        if !back {
+        let untaken = |id: &str| (ending.given.iter()).any(|input| input.untaken && input.id == id);
+        if !back && !ending.given.iter().any(|input| input.untaken) {
             return Ok(Vec::new());
         }
         // Read of its record, with what was said in it as it went.
@@ -429,6 +430,7 @@ impl Core {
                         noted,
                         compacts: body == COMPACT,
                         persons: is_persons_word(&author, &sender),
+                        untaken: untaken(&id),
                         id,
                     };
                     Ok((given, row.get(4)?))
@@ -438,6 +440,10 @@ impl Core {
         })?;
         let mut held_theirs = Vec::new();
         for (input, sequence) in given {
+            // Of a turn that had its own, only what its agent said it couldn't take.
+            if !back && !input.untaken {
+                continue;
+            }
             // A compaction isn't wanted of a fresh session.
             if outcome.is_lost() && input.compacts {
                 continue;

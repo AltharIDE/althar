@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use althar_kit::js::{self, length, patterns, slice, trim};
+use althar_kit::js::{self, length, patterns, slice, to_tenth, trim};
 use althar_record::fields;
 use althar_record::json::Json;
 use rusqlite::Connection;
@@ -417,7 +417,7 @@ fn named_type(name: &str) -> &'static str {
 }
 
 fn megabytes(bytes: usize) -> String {
-    format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    format!("{} MB", to_tenth(bytes as f64 / (1024.0 * 1024.0)))
 }
 
 /// Reads the pictures shown, in order, refusing the whole show with why where one can't be: too large, or not what its name

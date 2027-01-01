@@ -36,6 +36,18 @@ const worded = (error: unknown, failed: string): string => {
     : `${failed}: ${sentence(own)} Try again, or tell the person.`
 }
 
+/**
+ * Why it failed, for the person, who reads what a press of theirs came to on its card: Althar's words for it where it has any,
+ * else that the log has it, never the error's own, as a database's.
+ */
+export const personsWords = (error: unknown): string => {
+  if (error instanceof ToolRefused) return error.message
+  const said = words(error, (agentId) => agentId)
+  return said.reason !== 'Unknown' && !said.message.startsWith(NO_WORDS)
+    ? said.message
+    : 'Althar could not do that, and what it did is in its log. Try again.'
+}
+
 /** A tool's failure as the refusal its agent reads. */
 export const toolRefusalOf = (error: unknown, failed?: string): ToolRefused =>
   error instanceof ToolRefused ? error : new ToolRefused({ message: refusalWords(error, failed) })

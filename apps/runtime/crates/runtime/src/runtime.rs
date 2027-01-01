@@ -127,7 +127,7 @@ use crate::ground::Ground;
 use crate::hearing::Threads;
 use crate::leads::Leads;
 use crate::left_behind::marked::Beside;
-use crate::reach::{Serving, Signed, attestations, switched};
+use crate::reach::{OwnNetwork, Serving, Signed, attestations, switched};
 use crate::sessions;
 use crate::tools::{self, NoTools};
 
@@ -187,11 +187,14 @@ impl UnderWay {
     }
 }
 
-/// Records that a launch ended, once nothing of it runs any more.
+/// Records that a launch ended, once nothing of it runs any more, and lets go of the profile: what the runtime was made of
+/// holds on to itself, so its store would stay open for as long as this process.
 async fn ends(launch: &Launch, ledger: &Ledger) {
     if let Err(error) = launch.ended(ledger).await {
         tracing::warn!(error = %error, "The end of the launch couldn't be recorded");
     }
+    let store = ledger.store().clone();
+    let _ = tokio::task::spawn_blocking(move || store.close()).await;
 }
 
 /// What only the runtime's host can do, which the runtime asks of it: Althar's app, or a workspace's own service.
@@ -215,6 +218,8 @@ pub struct Runtime {
     /// Where the app's person is, what they switch from a window of its: the listener phones come in by, and its link to
     /// Althar's relay.
     switched: Option<(Arc<Phones>, RelayHere)>,
+    /// What a service reaches its devices by, as its operator set it up.
+    own_network: OwnNetwork,
     launch: Launch,
     ledger: Ledger,
     follow_ups: FollowUps,
@@ -1260,7 +1265,7 @@ impl Runtime {
         let switched = if has_app {
             let cloud = Arc::new(Signed(cloud));
             let relays = (workers, reaches);
-            Some(switched(environment, listens, cloud, relays, scope).await)
+            Some(switched(environment, listens.clone(), cloud, relays, scope).await)
         } else {
             None
         };
@@ -1268,6 +1273,7 @@ impl Runtime {
             serving,
             command_line,
             switched,
+            own_network: OwnNetwork::new(listens.clone(), scope.child()),
             launch,
             ledger,
             follow_ups,
@@ -1382,6 +1388,11 @@ impl Runtime {
         &self.failures
     }
 
+    /// What a service reaches its devices by.
+    pub fn own_network(&self) -> &OwnNetwork {
+        &self.own_network
+    }
+
     /// The port its workers connect to, while it takes any.
     pub fn worker_port(&self) -> Option<u16> {
         self.services().workers.port()
@@ -1399,6 +1410,7 @@ impl Runtime {
         // No device comes in any more, nor asks anything.
         tokio::join!(
             self.command_line.close(),
+            self.own_network.close(),
             OptionFuture::from(
                 (self.switched.as_ref())
                     .map(|(phones, relay)| future::join(phones.end(), relay.end()))
@@ -1417,7 +1429,7 @@ impl Runtime {
         self.above.over().await
     }
 
-    /// Records that it ended, once nothing of it runs any more.
+    /// Records that it ended, once nothing of it runs any more, and closes its store.
     pub async fn stop(&self) {
         ends(&self.launch, &self.ledger).await;
     }

@@ -25,7 +25,7 @@ const fixture = (
   options: {
     failure?: 'copilot' | 'keyring' | 'storage' | 'defect' | 'remove'
     openBrowser?: boolean
-    sharedIdentity?: boolean
+    noApp?: boolean
     enterpriseApps?: Readonly<Record<string, string>>
   } = {},
 ) => {
@@ -41,7 +41,7 @@ const fixture = (
     deviceName: 'Test computer',
     worktreeRoot: join(root, 'worktrees'),
     accountsRoot: join(root, 'accounts'),
-    ...(options.sharedIdentity ? { clientIds: { github: 'althar-shared-app' } } : { copilotClientId: 'althar-test-app' }),
+    ...(options.noApp ? { clientIds: { github: 'althar-github-app' } } : { copilotClientId: 'althar-test-app' }),
     ...(options.enterpriseApps === undefined ? {} : { copilotEnterpriseClientIds: options.enterpriseApps }),
     ...(options.openBrowser === false
       ? {}
@@ -214,15 +214,15 @@ describe('native Copilot sign-in in the runtime', () => {
     }).pipe(Effect.provide(layer))
   })
 
-  it.effect('can use Althar’s shared GitHub application identity when no separate Copilot identity is supplied', () => {
-    const { layer, bodies } = fixture(false, { sharedIdentity: true })
+  it.effect('never signs in with Althar’s GitHub App, whose tokens Copilot doesn’t take, where it has no app of its own', () => {
+    const { layer, calls } = fixture(false, { noApp: true })
     return Effect.gen(function* () {
       const account = yield* (yield* Accounts).add({ agentId: 'copilot-direct', name: 'Work' })
       const signing = yield* AccountSignIns
       const { flowId } = yield* signing.start({ accountId: account.id, way: 'browser' })
-      yield* until(signing.get(flowId), (state) => state.state === 'device')
-      expect(bodies[0]).toContain('client_id=althar-shared-app')
-      yield* signing.cancel(flowId)
+      const state = yield* until(signing.get(flowId), (now) => now.state === 'failed' || now.state === 'device')
+      expect(JSON.stringify(state)).toContain('Copilot sign-in is not available in this build.')
+      expect(calls).toEqual([])
     }).pipe(Effect.provide(layer), onTestClock)
   })
 

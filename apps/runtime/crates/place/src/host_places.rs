@@ -3,7 +3,9 @@
 //! person connected, the repository's page, and the connection to it.
 
 use althar_connectors::model::{Product, plain_page};
-use althar_connectors::products::{ProductInfo, hosted_of, info_of, parse_remote, product_info};
+use althar_connectors::products::{
+    KnownHosts, ProductInfo, hosted_of, info_of, parse_remote, product_info,
+};
 use althar_git::Git;
 use althar_rt_store::ReadError;
 use althar_rt_store::reads::rows;
@@ -106,9 +108,23 @@ fn page_of(info: &ProductInfo, web: &str, path: &[String]) -> (Vec<String>, Stri
     (page.path, page.url)
 }
 
+/// The hosted services' hosts where the harness stands others in for them: what its connectors say they are, as what there
+/// is to connect to is read from those in the TypeScript.
+#[cfg(feature = "testing")]
+pub static STOOD_IN: std::sync::OnceLock<KnownHosts> = std::sync::OnceLock::new();
+
+/// The hosted services' hosts.
+fn hosted() -> KnownHosts {
+    #[cfg(feature = "testing")]
+    if let Some(hosts) = STOOD_IN.get() {
+        return hosts.clone();
+    }
+    hosted_of(althar_connectors::products::available())
+}
+
 /// Where a remote is, given the connections here; none for one with no host.
 pub async fn place_of(git: &Git, here: &[Connected], remote: &str) -> Option<RemotePlace> {
-    let hosted = hosted_of(althar_connectors::products::available());
+    let hosted = hosted();
     let own: Vec<String> = here.iter().flat_map(Connected::hosts).collect();
     let knows = |host: &str| hosted.contains_key(host) || own.iter().any(|one| one == host);
     let named = parse_remote(&git.reached_remote(remote, knows).await)?;

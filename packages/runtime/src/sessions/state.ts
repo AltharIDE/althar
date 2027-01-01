@@ -386,6 +386,8 @@ export interface Running {
   blockedInputs: ReadonlySet<string> | undefined
   /** The failed turn whose input waits, so a later person message can resume even when it arrived as that turn ended. */
   heldTurn?: string | undefined
+  /** How many times in a row what waits couldn't be recorded as delivered, though there was room. */
+  unrecorded?: number
   /** What follows from the end of the turn ending now, owed and not given yet (store/records/followUps.ts). */
   owed?: Owed | undefined
   /**
@@ -830,7 +832,14 @@ export interface CalledOff {
 export interface SteeredTurn {
   readonly turnId: string
   /** What was said in it, in the order said, as the turn's own input is read where it goes back. */
-  readonly inputs: Array<{ readonly id: string; readonly state: string; readonly author: string; readonly senderKind: string }>
+  readonly inputs: Array<{
+    readonly id: string
+    readonly state: string
+    readonly author: string
+    readonly senderKind: string
+    /** The agent didn't take it, and it couldn't be recorded as put back: the turn's end puts it back, however it ends. */
+    untaken?: true
+  }>
   /** It carries what the person said in the thread: where it began is kept for Ship (`personsTurn`). */
   persons: boolean
   /** Something was said in it since the agent last spoke: what it says next goes after it, as the thread shows it. */

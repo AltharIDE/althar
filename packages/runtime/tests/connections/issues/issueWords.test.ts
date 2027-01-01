@@ -1,14 +1,28 @@
 import { ConnectorFailed, type Issue } from '@althar/connectors'
+import { vectors } from '@althar/testing/vectors'
 import { assert, describe, it } from '@effect/vitest'
+import { afterAll } from 'vitest'
 
 import { NotConnected } from '../../../src/connections/connections'
 import { NotAnIssue, NotFound } from '../../../src/kit/errors/errors'
-import { type IssueRead, issueWords, keyRange, readRefusal } from '../../../src/connections/issues/issues'
+import { type IssueRead, issueWords as wordsOf, keyRange, readRefusal } from '../../../src/connections/issues/issues'
 
 /*
  * An issue as an agent reads it, a run of keys as typed, and why an issue
- * couldn't be read (connections/issues/issues.ts): in words, whatever the tracker has or lacks.
+ * couldn't be read (connections/issues/issues.ts): in words, whatever the tracker has or lacks. Each issue said is kept for the
+ * Rust that says it the same (apps/runtime/crates/place/src/issues/words.rs).
  */
+
+const { vector, kept } = vectors(new URL('../../../../../apps/runtime/crates/place/tests/vectors/issueWords.json', import.meta.url))
+afterAll(kept)
+
+let said = 0
+const issueWords = (...given: Parameters<typeof wordsOf>) => {
+  const words = wordsOf(...given)
+  const [read, comments, length] = given
+  vector(`issue ${(said += 1)}`, { issue: read.issue, comments, length: length ?? null }, words)
+  return words
+}
 
 const ISSUE: Issue = {
   id: 'i1',

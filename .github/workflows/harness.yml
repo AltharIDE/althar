@@ -111,7 +111,7 @@ jobs:
 
   # Each job's packages one after another, every one run even when one before it fails, so a run says all that broke:
   # the packages besides the runtime in one (each takes under a minute, and a job of its own mostly waits for a machine
-  # and installs), and the runtime's tests split by file (vitest's --shard) into as many as they take, up to four.
+  # and installs), and the runtime's tests split by file (vitest's --shard) into as many as they take, up to six.
   verify:
     name: verify (${{ matrix.name }})
     needs: plan

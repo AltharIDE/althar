@@ -51,6 +51,12 @@ impl VaultOptions {
     }
 }
 
+/// Whether a profile has a vault this host can read, of whichever key.
+pub fn has_vault(profile: &Path) -> bool {
+    let kept = read(&profile.join("host-vault.json"), 4096);
+    kept.is_ok_and(|kept| kept.is_some_and(|kept| VaultMetadata::read(&kept).is_some()))
+}
+
 /// What the profile keeps of its vault: its id, and which key it is sealed by.
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

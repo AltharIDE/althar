@@ -84,14 +84,14 @@ impl Line {
         let projects = match projects.await {
             Ok(projects) => projects,
             Err(error) => {
-                tracing::warn!(%error, "Could not read the merge lines");
+                tracing::warn!(place = "MergeLine.tick", %error, "Could not read the merge lines");
                 return;
             }
         };
         for project_id in projects {
             let sweeping = contained(Box::pin(self.sweep(&project_id)));
             if let Some(Err(error)) = self.locks.with_lock(&project_id, sweeping).await {
-                tracing::warn!(%error, "Could not go through a project’s merge lines");
+                tracing::warn!(place = "MergeLine.tick", %error, "Could not go through a project’s merge lines");
             }
         }
     }

@@ -277,6 +277,7 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
             attestationRoot: approvals.root,
             ...(cloud === undefined ? {} : { cloud: cloud.origin }),
             ...(scenario.pressure === undefined ? {} : { pressure: scenario.pressure }),
+            ...(scenario.realAgents === undefined ? {} : { realAgents: scenario.realAgents }),
           }
           return { running, runtime: yield* Scope.provide(processRuntime(start), running) }
         })

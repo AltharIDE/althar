@@ -71,6 +71,8 @@ const KNOWN: &[(&str, &str, Why)] = &[
     ("kit/src/motion/ended.rs", "WAITING", Observed),
     ("kit/src/motion/mod.rs", "SHUT", Observed),
     ("kit/src/motion/mod.rs", "SHUT_HEARD", Observed),
+    // Said once, as what moves starts.
+    ("kit/src/motion/mod.rs", "UNDISTURBED", Stays),
     ("kit/src/observe.rs", "ABOVE", Observed),
     ("kit/src/observe.rs", "AMONG", Observed),
     ("kit/src/observe.rs", "AWAITED", Observed),
@@ -204,6 +206,8 @@ const KNOWN: &[(&str, &str, Why)] = &[
     ("window/src/views/mod.rs", "KeptHost", Event),
     ("window/src/views/mod.rs", "SharedPreferences", Event),
     ("window/src/views/opens.rs", "Shows", Stays),
+    ("window/src/views/undisturbed.rs", "ANSWERED", Event),
+    ("window/src/views/undisturbed.rs", "WAITING", Event),
 ];
 
 /// The statics in `thread_local!` in `text`, by name, and the types that are the app's globals.

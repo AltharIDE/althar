@@ -3,7 +3,7 @@
 
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Once};
+use std::sync::{Arc, Mutex, Once, PoisonError};
 use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
@@ -140,23 +140,31 @@ struct Inner {
     filename: PathBuf,
     migrated: Vec<i64>,
     backup: Option<PathBuf>,
-    _owner: Option<Arc<Owner>>,
+    owner: Mutex<Option<Arc<Owner>>>,
 }
 
-impl Drop for Inner {
+impl Inner {
     /// The writer closes first, then the readers, then the lock goes, so no other runtime takes the profile while a
     /// connection of this one is still open. The writer's thread holds the lock too, until its connection has closed,
     /// for a store whose last handle a transaction dropped, whose thread this can't wait for.
-    fn drop(&mut self) {
+    fn close(&self) {
         self.writer.close();
         if let Reads::Lanes {
             interactive,
             background,
-        } = &mut self.reads
+        } = &self.reads
         {
             interactive.close();
             background.close();
         }
+        let owner = self.owner.lock();
+        drop(owner.unwrap_or_else(PoisonError::into_inner).take());
+    }
+}
+
+impl Drop for Inner {
+    fn drop(&mut self) {
+        self.close();
     }
 }
 
@@ -208,6 +216,12 @@ impl Store {
             }
             other => other,
         })
+    }
+
+    /// Closes it once what was asked of it before is done, and lets go of the profile, whoever still has a handle to it:
+    /// what they ask from here on is refused ([`StoreError::Closed`]). It blocks until then.
+    pub fn close(&self) {
+        self.inner.close();
     }
 
     /// The database's path, as it was asked for.
@@ -462,7 +476,7 @@ fn open_file(asked: &Path, options: &Options) -> Result<Store, OpenError> {
             filename: asked.to_owned(),
             migrated,
             backup,
-            _owner: Some(owner),
+            owner: Mutex::new(Some(owner)),
         }),
     })
 }
@@ -490,7 +504,7 @@ fn open_memory(options: &Options) -> Result<Store, OpenError> {
             filename: asked,
             migrated,
             backup,
-            _owner: None,
+            owner: Mutex::new(None),
         }),
     })
 }

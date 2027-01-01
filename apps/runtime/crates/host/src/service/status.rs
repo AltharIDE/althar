@@ -5,14 +5,15 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use althar_kit::files::existing_directory;
-use althar_protocol::frames::{AUTH_FRAME_LIMIT, MAX_FRAME, read_frame, write_frame};
-use althar_wire::{API_VERSION, wire};
+use althar_wire::API_VERSION;
 use serde::Serialize;
+#[cfg(unix)]
 use serde_json::{Value, json};
-use tokio::io::{AsyncRead, AsyncWrite};
 
+#[cfg(unix)]
+use crate::client::Asking;
+use crate::client::Endpoint;
 use crate::config::error::{Code, HostError, Hosted};
-use crate::config::options::{is_hex, is_id};
 use crate::config::private::{on_disk, read};
 
 /// How long a workspace has to answer, and how long to come up where it is waited for, looked at this often.
@@ -41,98 +42,13 @@ fn unavailable() -> HostError {
     )
 }
 
-/// How the workspace is reached, as the profile says while it is up.
-#[cfg_attr(not(unix), allow(dead_code))]
-struct Endpoint {
-    workspace_id: String,
-    address: String,
-    secret: String,
-}
-
-impl Endpoint {
-    fn of(profile: &Path) -> Hosted<Option<Self>> {
-        let folder = existing_directory(profile)?.join("api");
-        existing_directory(&folder)?;
-        let kept = read(&folder.join("endpoint.json"), 16_384)?;
-        Ok(kept.and_then(|kept| Self::read(&kept)))
-    }
-
-    fn read(kept: &[u8]) -> Option<Self> {
-        let kept: Value = serde_json::from_slice(kept).ok()?;
-        let text = |name: &str| kept[name].as_str().map(str::to_owned);
-        let read = Self {
-            workspace_id: text("homeId").filter(|id| is_id(id, "home"))?,
-            address: text("address").filter(|at| Path::new(at).is_absolute())?,
-            secret: text("secret").filter(|secret| is_hex(secret, 64))?,
-        };
-        let fingerprint = &kept["networkFingerprint"];
-        let whole = kept["protocol"] == 1
-            && kept["apiVersion"] == API_VERSION
-            && (fingerprint.is_null() || fingerprint.as_str().is_some_and(|said| is_hex(said, 64)));
-        whole.then_some(read)
-    }
-}
-
-/// What is asked over the private API, one thing after another.
-#[cfg_attr(not(unix), allow(dead_code))]
-struct Asking<S> {
-    stream: S,
-    asked: u64,
-}
-
-#[cfg_attr(not(unix), allow(dead_code))]
-impl<S: AsyncRead + AsyncWrite + Unpin> Asking<S> {
-    /// Says who it is, by the socket's secret: none where it isn't taken for the workspace's own operator.
-    async fn begin(stream: S, endpoint: &Endpoint) -> Option<Self> {
-        let mut asking = Self { stream, asked: 0 };
-        let auth = json!({ "kind": "secret", "secret": endpoint.secret });
-        asking
-            .say(&json!({
-                "type": "Hello",
-                "protocol": 1,
-                "workspaceId": endpoint.workspace_id,
-                "apiVersion": API_VERSION,
-                "auth": auth,
-            }))
-            .await?;
-        let taken = asking.hear(AUTH_FRAME_LIMIT).await?;
-        let taken = taken["type"] == "Authenticated"
-            && taken["apiVersion"] == API_VERSION
-            && taken["identity"]["workspaceId"] == endpoint.workspace_id.as_str()
-            && taken["identity"]["role"] == "socket";
-        taken.then_some(asking)
-    }
-
-    async fn say(&mut self, message: &Value) -> Option<()> {
-        let body = wire::encode_json(message).ok()?;
-        write_frame(&mut self.stream, &body).await.ok()
-    }
-
-    async fn hear(&mut self, most: usize) -> Option<Value> {
-        let body = read_frame(&mut self.stream, most).await.ok()??;
-        wire::decode_json(&body).ok()
-    }
-
-    /// What a call with nothing to say answers; none where it fails.
-    async fn ask(&mut self, tag: &str) -> Option<Value> {
-        self.asked += 1;
-        let headers = [["x-althar-api-version", &API_VERSION.to_string()]];
-        let request = json!({
-            "_tag": "Request",
-            "id": self.asked,
-            "tag": tag,
-            "payload": {},
-            "headers": headers,
-        });
-        self.say(&json!([0, request])).await?;
-        loop {
-            // What else the workspace says meanwhile, as that it is there, is no answer.
-            let mut said = self.hear(MAX_FRAME).await?;
-            if let Some(exit) = said.get_mut(1).and_then(|said| said.get_mut("exit")) {
-                return (exit["_tag"] == "Success").then(|| exit["value"].take());
-            }
-        }
-    }
+/// How the workspace is reached, where its folders and its endpoint are as it leaves them.
+fn endpoint_of(profile: &Path) -> Hosted<Option<Endpoint>> {
+    let folder = existing_directory(profile)?.join("api");
+    existing_directory(&folder)?;
+    let kept = read(&folder.join("endpoint.json"), 16_384)?;
+    let kept = kept.and_then(|kept| Endpoint::parse(&kept));
+    Ok(kept.filter(|endpoint| endpoint.api_version == API_VERSION))
 }
 
 #[cfg(unix)]
@@ -140,15 +56,16 @@ async fn asked(endpoint: Endpoint, project_id: Option<&str>) -> Hosted<HostStatu
     let stream = tokio::net::UnixStream::connect(&endpoint.address).await;
     let stream = stream.map_err(|_| unavailable())?;
     let asking = Asking::begin(stream, &endpoint).await;
-    let mut asking = asking.ok_or_else(unavailable)?;
-    let info = asking.ask("GetConnectionInfo").await;
-    let info = info.ok_or_else(unavailable)?;
+    let mut asking = asking.map_err(|_| unavailable())?;
+    let info = asking.ask("GetConnectionInfo", json!({})).await;
+    let info = info.map_err(|_| unavailable())?;
     let identity = &info["identity"];
     if identity["workspaceId"] != endpoint.workspace_id.as_str() || identity["role"] != "socket" {
         return Err(unavailable());
     }
     if let Some(project_id) = project_id {
-        let listed = asking.ask("ListProjects").await.ok_or_else(unavailable)?;
+        let listed = asking.ask("ListProjects", Value::Null).await;
+        let listed = listed.map_err(|_| unavailable())?;
         let projects = listed["projects"].as_array().ok_or_else(unavailable)?;
         if !projects.iter().any(|project| project["id"] == project_id) {
             return Err(HostError::invalid(
@@ -172,7 +89,7 @@ async fn asked(_: Endpoint, _: Option<&str>) -> Hosted<HostStatus> {
 }
 
 async fn attempt(profile: PathBuf, project_id: Option<&str>) -> Hosted<HostStatus> {
-    let endpoint = on_disk(move || Endpoint::of(&profile)).await;
+    let endpoint = on_disk(move || endpoint_of(&profile)).await;
     let endpoint = endpoint.map_err(|error| match error.code {
         Code::UnsafePermissions => error,
         _ => unavailable(),

@@ -104,7 +104,14 @@ fn held(connection: &Connection) -> Result<Vec<Held>, ReadError> {
             hold,
         })
     };
-    Ok(kept.into_iter().filter_map(read).collect())
+    let each = kept.into_iter().filter_map(|row| {
+        let held = read(row);
+        if held.is_none() {
+            tracing::warn!(place = "Runs.held", "Could not read why a step is held");
+        }
+        held
+    });
+    Ok(each.collect())
 }
 
 /// A card about a cause on this computer whose path the disk can show.
@@ -205,7 +212,7 @@ impl Runs {
                     }
                     Ok(next) => next.map(|(at, _)| at),
                     Err(error) => {
-                        tracing::warn!(%error, "Could not read what is held");
+                        tracing::warn!(place = "Runs.holds", %error, "Could not read what is held");
                         Some(now + NOT_READ)
                     }
                 };
@@ -305,7 +312,7 @@ impl Runs {
             }
             Err(error) if error.is_quit() => {}
             Err(error) => {
-                tracing::warn!(%error, "What was held couldn't go on");
+                tracing::warn!(place = "Runs.resume", %error, "What was held couldn't go on");
                 known.tried.failed(due.key(), self.0.now_millis());
             }
         }

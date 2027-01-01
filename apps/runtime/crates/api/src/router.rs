@@ -564,9 +564,9 @@ async fn watched(
         && let Some(reason) = unexpected(failure)
     {
         watching.failures.report(Unexpected {
-            place: call,
+            place: call.into(),
             agent: None,
-            name: "CallFailed",
+            name: "CallFailed".into(),
             message: format!("{call} failed: {reason}"),
         });
     }
@@ -661,10 +661,10 @@ mod tests {
         let failed = Err(ApiError::new("StorageFailed", UNSAID).into());
         let kept = watched(watching(), "ListTasks", async move { failed });
         assert!(kept.await.is_err());
-        let told = |place, kind: &str| Unexpected {
-            place,
+        let told = |place: &'static str, kind: &str| Unexpected {
+            place: place.into(),
             agent: None,
-            name: "CallFailed",
+            name: "CallFailed".into(),
             message: format!("{place} failed: {kind}"),
         };
         assert_eq!(failures.told().len(), 2);

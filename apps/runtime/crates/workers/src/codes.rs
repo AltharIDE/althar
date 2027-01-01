@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use althar_kit::clock::SharedClock;
 use althar_kit::js;
-use althar_rt_reach::encoded::{base64url, hex, unguessable};
+use althar_rt_reach::encoded::{base64url, bytes, hex, unguessable};
 use ring::digest::{SHA256, digest};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -78,6 +78,31 @@ pub struct Code {
 }
 
 impl Code {
+    /// What a code says, as a worker reads it; none where it isn't one.
+    pub fn read(text: &str) -> Option<Self> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Said {
+            workspace_id: Option<String>,
+            home_id: Option<String>,
+            addresses: Vec<String>,
+            port: f64,
+            authority: String,
+            token: String,
+            expires_at: f64,
+        }
+        let encoded = js::trim(text).strip_prefix(PREFIX)?;
+        let said: Said = serde_json::from_slice(&bytes(encoded)?).ok()?;
+        Some(Self {
+            workspace_id: said.workspace_id.or(said.home_id)?,
+            addresses: said.addresses,
+            port: said.port as u16,
+            authority: said.authority,
+            token: said.token,
+            expires_at: said.expires_at as i64,
+        })
+    }
+
     /// As the workspace hands it out.
     pub fn text(&self) -> String {
         // Texts and numbers: it always writes.

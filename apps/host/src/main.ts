@@ -29,6 +29,7 @@ if (process.argv[2] === 'worker') {
     const releaseSigningKey = options.command === 'package-release' ? process.env.ALTHAR_HOST_RELEASE_SIGNING_KEY : undefined
     const workerBinary = options.command === 'package-release' ? process.env.ALTHAR_WORKER_BINARY : undefined
     const workerTools = options.command === 'package-release' ? process.env.ALTHAR_WORKER_TOOLS : undefined
+    const runtime = options.command === 'package-release' ? process.env.ALTHAR_HOST_RUNTIME : undefined
     const controls = clearServiceEnvironment(process.env)
     const stop = new AbortController()
     const interrupted = () => stop.abort()
@@ -50,6 +51,7 @@ if (process.argv[2] === 'worker') {
             releaseSigningKey,
             workerBinary,
             workerTools,
+            runtime,
             // Only serving reads it, once, with what the service's environment is by then.
             login: loginEnvironment({ node: process.execPath, env: process.env }),
           },

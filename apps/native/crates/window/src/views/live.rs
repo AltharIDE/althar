@@ -10,6 +10,7 @@ use gpui_kit::{App, AppContext, Context, Entity, Task, WeakEntity};
 
 use althar_kit::foundations::loops;
 
+use super::undisturbed;
 use crate::model::Scope;
 
 use althar_client::Workspace;
@@ -35,6 +36,7 @@ impl Live {
             }));
             let hearing = cx.spawn(async move |this, cx| {
                 while heard.recv().await.is_ok() {
+                    undisturbed::until(cx).await;
                     while heard.try_recv().is_ok() {}
                     if this.update(cx, |_, cx| cx.notify()).is_err() {
                         break;
@@ -97,6 +99,8 @@ pub fn hears<V: 'static>(runtime: Runtime, cx: &mut Context<V>) -> (Scope, Task<
     let scope = Scope::new(runtime, telling);
     let hearing = cx.spawn(async move |this, cx| {
         while told.next().await {
+            undisturbed::until(cx).await;
+            told.same();
             if this.update(cx, |_, cx| cx.notify()).is_err() {
                 break;
             }
@@ -195,10 +199,15 @@ pub(crate) fn once_drawn() -> (impl Fn() + 'static, Told) {
 pub(crate) struct Told(async_channel::Receiver<()>);
 
 impl Told {
+    /// What was told since is told with what is about to be.
+    fn same(&self) {
+        while self.0.try_recv().is_ok() {}
+    }
+
     /// Once something changed; false as nothing is left to tell it.
     pub(crate) async fn next(&self) -> bool {
         let heard = self.0.recv().await.is_ok();
-        while self.0.try_recv().is_ok() {}
+        self.same();
         heard
     }
 }
