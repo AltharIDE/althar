@@ -5605,6 +5605,7 @@ impl Window {
     /// drawn anew in a frame drawn at once in its place; one that turns out to be under the pointer now, or not to be any more,
     /// in the next, as Chromium has `:hover` (`kept.rs`).
     pub fn draw(&mut self, cx: &mut App) -> ArenaClearNeeded {
+        crate::executor::shows_what_was_pressed();
         let drawn = self.draw_soundly(cx);
         for view in self.take_lit() {
             self.on_next_frame(move |_, cx| cx.notify(view));
@@ -9415,6 +9416,9 @@ impl Window {
                 | PlatformInput::KeyUp(_)
         ) {
             crate::executor::pressed();
+            if !matches!(event, PlatformInput::KeyUp(_)) {
+                crate::executor::counts_a_press();
+            }
         }
         self.press_came(&event, cx);
         if self.middle_scroll_hears(&event, cx) {

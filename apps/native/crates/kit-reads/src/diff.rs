@@ -880,7 +880,10 @@ impl Drawing {
             ),
             false => ink.to_owned(),
         };
-        let mut words = El::new().tag("span");
+        // Named, so that they are the same words to what is selected as their ink comes in, drawn apart for that, and once it has.
+        let named = std::sync::Arc::new(self.id.clone());
+        let mut words =
+            (El::new().tag("span")).id(ElementId::NamedChild(named, format!("words-{at}").into()));
         // No line has as many words as this leaves it.
         let mut next = (at as u64) << 32;
         for run in paint(line.text(), self.runs(at), line.changed()) {
@@ -1499,6 +1502,71 @@ mod tests {
         // The colours themselves come in that time, once for each strip.
         let anew = drawn(cx) - before;
         assert!(anew <= 6, "{anew} parts drawn anew");
+    }
+
+    /// A line's words are drawn apart while their ink comes in, and as the line's once it has: they are the same to what is selected
+    /// in the view, which else has all it holds drawn again to know where they go.
+    #[test]
+    fn a_lines_words_are_the_same_once_their_ink_has_come_in() {
+        use crate::harness::app;
+        use althar_kit::text::selection::{Selection, selectable};
+        use gpui_kit::{AppContext as _, VisualTestContext};
+        use std::{cell::Cell, rc::Rc};
+        struct Picks(gpui_kit::Entity<Selection>, Vec<DiffLine>);
+        impl gpui_kit::Render for Picks {
+            fn render(
+                &mut self,
+                _: &mut Window,
+                _: &mut gpui_kit::Context<Picks>,
+            ) -> impl IntoElement {
+                selectable(&self.0, Diff::new("diff", self.1.clone()).path("limits.ts"))
+            }
+        }
+        let mut app = app();
+        let lines: Vec<DiffLine> = (1..120)
+            .map(|new| DiffLine::Added {
+                new,
+                text: format!("export const limit{new} = 20"),
+                changed: Vec::new(),
+            })
+            .collect();
+        // Kept, as a screen is: what comes in is drawn alone.
+        struct Screen(gpui_kit::Entity<Picks>);
+        impl gpui_kit::Render for Screen {
+            fn render(
+                &mut self,
+                _: &mut Window,
+                _: &mut gpui_kit::Context<Screen>,
+            ) -> impl IntoElement {
+                self.0.clone().kept()
+            }
+        }
+        let (screen, cx) = app.add_window_view(|_, cx| {
+            Screen(cx.new(|cx| Picks(cx.new(|_| Selection::new()), lines)))
+        });
+        let view = screen.read_with(cx, |screen, _| screen.0.clone());
+        let told = Rc::new(Cell::new(0));
+        let counts = told.clone();
+        let selection = view.read_with(cx, |view, _| view.0.clone());
+        cx.update(|_, cx| {
+            cx.observe(&selection, move |_, _| counts.set(counts.get() + 1))
+                .detach();
+        });
+        let strips = |cx: &mut VisualTestContext| cx.update(|window, _| window.kept_counts().0);
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let before = strips(cx);
+        for _ in 0..30 {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(16));
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.simulate_next_frame(cx);
+                window.draw(cx).clear(cx);
+            });
+        }
+        assert!(strips(cx) > before, "drawn again as their ink has come in");
+        assert_eq!(told.get(), 0);
     }
 
     #[test]

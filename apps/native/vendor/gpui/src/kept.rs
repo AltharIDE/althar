@@ -1980,6 +1980,8 @@ impl Window {
                     }
                     // What comes in as it is shown starts as that is: nothing else moves for the time to hold up.
                     crate::executor::pressed();
+                    // It may move as it comes in: what waits for all to be still looks again once it is drawn.
+                    window.keeping.asked.set(window.keeping.asked.get() + 1);
                     if let Some(then) = then.take() {
                         then(window, cx);
                     }
@@ -5129,7 +5131,9 @@ mod tests {
     }
 
     #[gpui::test]
-    fn what_comes_as_something_moves_once_runs_as_that_ends(cx: &mut TestAppContext) {
+    fn what_comes_as_something_moves_once_runs_as_that_ends_and_the_rest_after_it(
+        cx: &mut TestAppContext,
+    ) {
         struct Opens(crate::LoopMotion);
         impl Render for Opens {
             fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -5163,7 +5167,12 @@ mod tests {
             cx.update(|window, cx| window.once_moved(cx, move |_, _| ran.set(true)))
         };
         assert!(asks(cx));
-        cx.executor().advance_clock(ms(90));
+        cx.executor().advance_clock(ms(70));
+        cx.run_until_parked();
+        let still = Rc::<Cell<bool>>::default();
+        let told = still.clone();
+        cx.update(|window, cx| window.once_still(cx, move |_, _| told.set(true)));
+        cx.executor().advance_clock(ms(20));
         cx.run_until_parked();
         assert!(!ran.get(), "it moves yet");
         assert!(!crate::executor::waits_to_show());
@@ -5175,6 +5184,12 @@ mod tests {
             "what it starts begins as it shows"
         );
         assert!(!asks(cx), "nothing moves");
+        cx.executor().advance_clock(RESTS);
+        cx.run_until_parked();
+        assert!(!still.get(), "what came may move yet");
+        cx.executor().advance_clock(RESTS);
+        cx.run_until_parked();
+        assert!(still.get());
         cx.executor().advance_clock(ms(500));
         cx.run_until_parked();
         assert!(!ran.get());
