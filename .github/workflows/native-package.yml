@@ -17,7 +17,7 @@ on:
   #   gh api -X POST repos/{owner}/{repo}/actions/workflows/native-package.yml/dispatches -f ref=<branch> \
   #     -f 'inputs[move]=["windows-2025"]' -f 'inputs[built]=<a run of native.yml that built the specs' app>'
   # and -f 'inputs[packages]=<an earlier run's id>' for packages made already; the specs' app is
-  # from a run of native.yml with `rust`, or, with -f 'inputs[runtime]=node', from one without. Or, given -f 'inputs[installer]=true', Windows'
+  # from a run of native.yml on the same runtime, the one in Rust or, with -f 'inputs[runtime]=node' of both, the TypeScript's. Or, given -f 'inputs[installer]=true', Windows'
   # installer cut short alone.
   # Or -f 'inputs[runtime]=node' or both, for packages that carry the TypeScript's runtime in place of the one in Rust or beside it
   # (apps/native/scripts/package/runtimes.ts), and -f 'inputs[systems]=["ubuntu-24.04"]' for some of the systems alone: neither
@@ -669,11 +669,11 @@ jobs:
           run-id: ${{ inputs.built }}
           github-token: ${{ github.token }}
       - run: tar -xzf native-specs.tgz && rm native-specs.tgz
-      # The app as the specs drive it runs what its package does: the runtime in Rust, built with the specs' hooks by native.yml's `rust`.
+      # The app as the specs drive it runs what its package does: the runtime in Rust, built with the specs' hooks by native.yml.
       - if: ${{ (inputs.runtime || 'rust') == 'rust' }}
         run: |
           program="${GITHUB_WORKSPACE//\\//}/target/debug/althar-runtime$EXE"
-          test -f "$program" || { echo '::error::That run of native.yml built no runtime in Rust: it takes one made with its `rust`.'; exit 1; }
+          test -f "$program" || { echo '::error::That run of native.yml built no runtime in Rust: it was of `node`.'; exit 1; }
           {
             echo "ALTHAR_RUNTIME_PROGRAM=$program"
             echo "ALTHAR_FAKE_AGENT=${GITHUB_WORKSPACE//\\//}/packages/runtime-conformance/dist/fakeAgent.js"

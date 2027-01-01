@@ -691,8 +691,8 @@ nothing of the app, the runtime or the store changes: only what a package carrie
 | `.github/workflows/release.yml` | Nothing by the switch: it asks for no runtime, so it takes the default, and gives the ids already. With the Rust a check's whole job took 46 min on Linux, which has 90, 90 on Windows, which has 120, and 147 on a Mac, which has 300, before its runtimes were built in jobs of their own (`runtimeApart.ts`) |
 | `apps/native/scripts/package/smoke.ts` | Its `OWED` check went, as the Rust listens on the profile's private socket: `althar` on the command line is asked as the bundle was |
 
-**What goes with it, and is still to come:** `native.yml`'s specs and the memory budget run on the TypeScript unless told (`inputs.rust`, `native-budget.yml`'s
-`runtime`), so they check what no longer ships; the merge queue doesn't wait for `runtime.yml`, which now guards what does. `apps/host`, `apps/cli` and the
+**What goes with it,** in a commit beside it: `native.yml`'s specs and the weekly memory budget run on the Rust, and on the TypeScript where asked (`inputs.runtime`, `node`). On a pull
+request `runtime.yml` alone runs the specs, on Linux. Still to come: the merge queue doesn't wait for `runtime.yml`, which now guards what does. `apps/host`, `apps/cli` and the
 workers keep the TypeScript, in packages of their own (`host-release.yml`), and so do Electron's releases: the TypeScript runtime can't be removed with this.
 
 **Before a release** with it: two of the repository's ids, in [what the owner decides](handoff.md#the-owners-to-decide). What was owed is served (`owed.json`, `owedParts.json` and

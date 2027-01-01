@@ -16,7 +16,7 @@ name: runtime
 #   protocol's cases, and every scenario run on two of the TypeScript's, which must differ in nothing; then the Rust
 #   one held to the TypeScript's on the scenarios whose calls it serves.
 # - `specs`: the app's own end-to-end specs on the native app with this runtime in the TypeScript's place, on Linux: those
-#   held to pass there (apps/runtime/specs.json). macOS and Windows by hand, with native.yml's `rust`.
+#   held to pass there (apps/runtime/specs.json). On macOS and Windows native.yml runs them, by hand.
 #
 # Until the Rust runtime ships it holds up nobody else's change: the merge queue doesn't wait for this workflow.
 on:

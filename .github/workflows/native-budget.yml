@@ -44,10 +44,10 @@ on:
         type: string
         default: ''
       runtime:
-        description: For the memory and the launch, the runtime the native app is on, the TypeScript's (node) or the one in Rust (rust), built as it ships.
+        description: For the memory and the launch, the runtime the native app is on, the one in Rust (rust), built as it ships, or the TypeScript's (node).
         type: choice
-        options: [node, rust]
-        default: node
+        options: [rust, node]
+        default: rust
   push:
     branches: [claude/native-ci]
   schedule:
@@ -321,7 +321,7 @@ jobs:
           - { os: windows-2025, scenario: ten-tasks }
     runs-on: ${{ matrix.os }}
     # The runtime in Rust is a build more, 50 minutes on Windows.
-    timeout-minutes: ${{ inputs.runtime == 'rust' && 130 || 60 }}
+    timeout-minutes: ${{ inputs.runtime == 'node' && 60 || 130 }}
     defaults:
       run:
         working-directory: apps/native
@@ -367,7 +367,7 @@ jobs:
       - if: runner.os == 'Windows'
         run: echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
       # As it ships, with what the specs start its agents by, which the TypeScript's has in any build that isn't a package's.
-      - if: inputs.runtime == 'rust'
+      - if: inputs.runtime != 'node'
         run: |
           bun scripts/package/program.ts runtime --features althar-runtime/testing
           (cd ../../packages/runtime-conformance && bunx vp build --config vite.agent.config.ts)
