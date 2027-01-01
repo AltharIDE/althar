@@ -21,6 +21,31 @@ export const books = {
   },
 } as const
 
+/** What answers there, on a port the worker's computer gives it: a page, two that send elsewhere, and, asked for no page, what it heard said back. */
+const SERVES = `const server = require('node:net').createServer((socket) => {
+  const at = 'http://127.0.0.1:' + server.address().port
+  const sends = (head, body = '') => socket.end(['HTTP/1.1 ' + head, 'content-length: ' + body.length, '', body].join('\\r\\n'))
+  socket.on('error', () => {})
+  socket.on('data', (data) => {
+    const said = String(data)
+    if (said.startsWith('GET /moved ')) sends('302 Found\\r\\nlocation: ' + at + '/there?page=2#end')
+    else if (said.startsWith('GET /away ')) sends('302 Found\\r\\nlocation: https://away.invalid/')
+    else if (said.startsWith('GET ')) sends('200 OK\\r\\ncontent-type: text/html', '<p>Books</p>')
+    else if (said.startsWith('HEAD ')) sends('204 No Content')
+    else socket.write('heard ' + said)
+  })
+})
+server.listen(0, '127.0.0.1', () => console.log('ready on http://127.0.0.1:' + server.address().port + '/'))
+`
+const serving = {
+  books: {},
+  'books/ledger': { git: 'committed', files: { Procfile: 'web: node serve.cjs\n', 'serve.cjs': SERVES } },
+} as const
+const page = (path: string, method: 'GET' | 'HEAD' = 'GET') =>
+  ({ call: 'ReadLaunchPreview', with: { projectId: '$books.id', id: '$run.id', path, method } }) as const
+const sent = (words: string) => Buffer.from(words).toString('base64')
+const writes = (data: string) => ({ call: 'WriteLaunchPreviewSocket', with: { socket: '$socket', data } }) as const
+
 /** A task placed on the worker, as an accepted plan places it. */
 const placed = (
   digit: string,
@@ -152,6 +177,41 @@ export const workerRuns: ReadonlyArray<Scenario> = [
       { call: 'GetWorkers', until: '"connected":false' },
       { call: 'RunProject', with: { ...RUN, threadId: null }, refused: true },
       THREAD,
+    ],
+  },
+  {
+    name: 'what a run on a worker serves there: its pages read, and a connection to it written to, closed, and let go of where nobody reads it',
+    seed: 'opened',
+    folders: serving,
+    steps: [
+      ...onWorker,
+      { call: 'RunProject', with: RUN, keep: 'run' },
+      { ...LAUNCHES, until: 'althar-preview' },
+      page('/'),
+      page('/', 'HEAD'),
+      page('/moved'),
+      // Never followed off the run's own address, nor asked for anything but a path of it.
+      { ...page('/away'), refused: true },
+      { ...page('//away.invalid/'), refused: true },
+      { call: 'OpenLaunchPreviewSocket', with: { projectId: BOOKS, id: '$run.id' }, keep: 'socket' },
+      writes(sent('hello')),
+      // Its client's alone: neither another connection of the person's reads it (a stream has one of its own here), nor another client.
+      { call: 'ReadLaunchPreviewSocket', with: { socket: '$socket' }, refused: true },
+      { ...writes(sent('hello')), as: 'device', refused: true },
+      // Only what is whole goes.
+      { ...writes('aGVsbG8'), refused: true },
+      writes(sent('hello')),
+      { call: 'CloseLaunchPreviewSocket', with: { socket: '$socket' } },
+      { ...writes(sent('hello')), refused: true },
+      // One nobody reads is let go of a few seconds on.
+      { call: 'OpenLaunchPreviewSocket', with: { projectId: BOOKS, id: '$run.id' }, keep: 'unread' },
+      { do: 'advance', ms: 4_000 },
+      { ...writes(sent('hello')), with: { socket: '$unread', data: sent('hello') } },
+      { do: 'advance', ms: 1_000 },
+      { ...writes(sent('hello')), with: { socket: '$unread', data: sent('hello') }, refused: true },
+      { call: 'StopLaunch', with: { id: '$run.id' } },
+      { ...page('/'), refused: true },
+      { call: 'OpenLaunchPreviewSocket', with: { projectId: BOOKS, id: '$run.id' }, refused: true },
     ],
   },
   {
