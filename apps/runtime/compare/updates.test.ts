@@ -330,11 +330,14 @@ echo $! > ${state}/althar-host-setup.service`,
     const said: Array<unknown> = []
     const sums: Array<string> = []
     const managed = ['--installation', on.app]
-    const ask = async (...args: ReadonlyArray<string>) =>
+    const ask = async (...args: ReadonlyArray<string>) => {
+      // More is asked of the updater in a minute than systemd starts a unit in one.
+      if (SYSTEMD) on.systemctl('reset-failed')
       said.push([
         args.map((arg) => arg.replace(on.root, '<root>').replace(`feed-${which}`, 'feed').replace(on.service, 'althar-host')),
         await on.run(first, args),
       ])
+    }
     const status = () => ask('update-status', ...managed, '--json')
     const serving = () => ask('status', '--profile', join(on.root, 'profile'), '--json')
     // Each asks its own feed, as what the other publishes isn't its.
@@ -369,7 +372,8 @@ echo $! > ${state}/althar-host-setup.service`,
     )
     sums.push(readlinkSync(join(on.app, 'current')).slice('releases/'.length))
     said.push(
-      readdirSync(on.units)
+      on
+        .unitFiles()
         .toSorted()
         .map((unit) => [unit.replace(on.service, 'althar-host'), on.read(join(on.units, unit))]),
       on.read(join(on.app, 'launcher')),
