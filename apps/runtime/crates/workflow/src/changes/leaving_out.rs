@@ -20,6 +20,7 @@ use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, ReadError};
 
 use super::heard::line;
+use super::publishing::After;
 use super::settling::counted;
 use super::turns::Listening;
 use super::{Changes, Inner};
@@ -41,6 +42,9 @@ impl HeldSessions for AtTurn {
         None
     }
 }
+
+/// What is marked in git as left out: where, by which ref, and what that was before.
+type Marked = (PathBuf, String, Option<String>);
 
 /// The task they are left out of.
 struct Of {
@@ -115,9 +119,33 @@ impl Listening {
                 return Ok(());
             }
         }
+        let mut marked = Vec::new();
+        let kept = self.keeps_left_out((task_id, &of), cause, (&after, &mut marked));
+        if let Err(error) = kept.await {
+            self.unmarks(marked).await;
+            return Err(error);
+        }
+        if of.is_open {
+            return self.settle_as(task_id, None, &cause.actor_id).await;
+        }
+        // Done already, it settles again without them: what its lead did since stops.
+        let going = self.going.clone();
+        going
+            .task_settled(of.project_id, task_id.to_owned(), false)
+            .await;
+        Ok(())
+    }
+
+    /// Keeps where each worktree is now, in git and then in the record, what was marked in git said in `marked` as it is.
+    async fn keeps_left_out(
+        &self,
+        (task_id, of): (&str, &Of),
+        cause: &Cause,
+        (after, marked): (&[After], &mut Vec<Marked>),
+    ) -> Result<(), Failed> {
         let commits = after.iter().map(|one| one.commits.len()).sum();
         let mut left = Vec::new();
-        for one in &after {
+        for one in after {
             let folder = one.folder_id.clone();
             let named = "SELECT b.display_name, w.branch, w.path FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
                 WHERE w.id = ?1";
@@ -133,6 +161,8 @@ impl Listening {
             let kept = format!("{LEFT_OUT}{}", one.folder_id);
             let path = PathBuf::from(path);
             let at = self.git.commit_of(&path, "HEAD").await?;
+            let before = self.git.commit_of(&path, &kept).await.ok();
+            marked.push((path.clone(), kept.clone(), before));
             self.git.git(&path, ["update-ref", &kept, &at]).await?;
             left.push(fields! {
                 "repository" => repository,
@@ -165,15 +195,20 @@ impl Listening {
             add_item(writing, &at, &line(said))?;
             touch_card(writing, &task)
         };
-        self.ledger.write(None, leaving).await?;
-        if of.is_open {
-            return self.settle_as(task_id, None, &cause.actor_id).await;
+        Ok(self.ledger.write(None, leaving).await?)
+    }
+
+    /// Marked in git, what the record doesn't say is left out would read as left out all the same, and pressing it again would
+    /// find nothing to leave out: the marks go back as they were.
+    async fn unmarks(&self, marked: Vec<Marked>) {
+        for (path, kept, before) in marked {
+            let back = match &before {
+                Some(before) => vec!["update-ref", &kept, before],
+                None => vec!["update-ref", "-d", &kept],
+            };
+            if let Err(error) = self.git.git(&path, back).await {
+                tracing::warn!(%error, "Could not take back what was marked as left out");
+            }
         }
-        // Done already, it settles again without them: what its lead did since stops.
-        let going = self.going.clone();
-        going
-            .task_settled(of.project_id, task_id.to_owned(), false)
-            .await;
-        Ok(())
     }
 }
