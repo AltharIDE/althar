@@ -153,6 +153,48 @@ async fn a_tag_that_isn_t_pushed_says_why() {
     assert_eq!(calls().await.unwrap_err(), said);
 }
 
+/// Taken out of its host's queue as it asked, a merge is no one else's doing, nor still in flight: put back, it goes in again.
+#[tokio::test]
+async fn a_merge_taken_out_of_its_queue_goes_in_again_once_it_is_put_back() {
+    let stage = hosted(FakeServiceOptions::of(Product::GitHub)).await;
+    stage.host.merge_queue();
+    stage.word();
+    let asked = json!({ "pull_request": "#1", "head": "a".repeat(40), "message": WORD });
+    let said = stage.calls("merge_pull_request", asked).await.unwrap();
+    assert!(said.contains("is in main’s merge queue"), "{said}");
+    let left = stage
+        .calls("leave_queue", json!({ "pull_request": 1 }))
+        .await;
+    let left = left.unwrap();
+    assert!(
+        left.contains("Took PR #1 out of main’s merge queue."),
+        "{left}"
+    );
+    let errand = stage.one::<String>("SELECT id FROM errands");
+    stage.run("UPDATE errands SET state = 'open', reason = NULL");
+    let again = json!({ "errand": errand, "step": "merge" });
+    let said = stage.calls("merge_pull_request", again).await.unwrap();
+    assert!(said.contains("is in main’s merge queue"), "{said}");
+}
+
+/// A remote that takes a tag and then can't be heard has it all the same; one that goes away before it answers may have.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_tag_whose_answer_was_lost_is_looked_for_where_it_went() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let on = tagged().await;
+    let receives = on.remote.with_extension("receives");
+    std::fs::write(&receives, "#!/bin/sh\ngit-receive-pack \"$@\"\nexit 1\n").unwrap();
+    std::fs::set_permissions(&receives, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let by = receives.to_string_lossy();
+    git(&on.work, &["config", "remote.origin.receivepack", &by]);
+    on.stage.lead.answers.send(Leave::Given).unwrap();
+    let said = on.stage.calls(PUSH, json!({ "tag": "v1.0.0" })).await;
+    let pushed = format!("Pushed v1.0.0, on {}, to origin.", &on.first[..8]);
+    assert_eq!(said.unwrap(), pushed);
+    assert_eq!(head(&on.remote, "v1.0.0^{commit}"), on.first);
+}
+
 /// Asked for again, a merge that waits goes on; but one asked for beside all of its task's is its own.
 #[tokio::test]
 async fn a_merge_asked_for_again_is_the_one_that_waits_unless_that_one_merges_more() {

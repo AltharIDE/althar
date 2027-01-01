@@ -407,6 +407,29 @@ describe('removing a part', () => {
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 
+  it.live('takes up again a review whose copy couldn’t be made', () => {
+    const { working, bare, github } = onGitHub()
+    return Effect.gen(function* () {
+      const task = yield* aTask(working)
+      const reviewed = colleagues(working, bare, github, 'back-off')
+      const add = callTool(task.lead, 'add_part', { part: 'reviewing', pull_request: reviewed.number, why: 'It touches the retry.' })
+      yield* add
+      const sql = yield* SqlClient.SqlClient
+      const copies = sql<{ id: string; path: string; state: string }>`
+        SELECT id, path, state FROM folders WHERE task_id = ${task.taskId} AND reviewing IS NOT NULL`
+      const [first] = yield* copies
+      yield* callTool(task.lead, 'remove_part', { part: 'reviewing', why: 'Done.' })
+      yield* sql`UPDATE folders SET state = 'failed', cleaned_at = NULL WHERE id = ${first?.id ?? ''}`
+      assert.include(yield* add, `${task.slug} reviews PR #${reviewed.number} now, beside its own work`)
+      const again = yield* copies
+      assert.deepStrictEqual(
+        again.map(({ id, state }) => ({ id, state })),
+        [{ id: first?.id ?? '', state: 'ready' }],
+      )
+      assert.strictEqual(git(again[0]?.path ?? '', 'rev-parse', 'HEAD'), reviewed.headSha)
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
   it.live('leaves no copy of a pull request it couldn’t keep', () => {
     const { working, bare, github } = onGitHub()
     return Effect.gen(function* () {

@@ -433,7 +433,7 @@ it.live('prepares a real task checkout and keeps the worker process scoped to th
         assert.include((yield* Effect.flip(openHelper({ ...input, directory: '' }))).reason, 'Update this worker')
         yield* Effect.promise(() => running.transport.stdin.getWriter().write(Buffer.from('prompt')))
         assert.strictEqual(Buffer.from(written[0] ?? []).toString(), 'prompt')
-        // What a lead's tool reads first of the folder is its canvases, of which a task of one repository has none apart.
+        // What a lead's tool reads first of the folder is its canvases, which a worker that lists no files keeps.
         yield* running.checkpoint
         const command = service.startCommand
         if (command === undefined) return assert.fail('The worker should support commands')

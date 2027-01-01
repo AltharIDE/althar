@@ -5,7 +5,9 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use super::leading::Pick;
+use althar_rt_store::ActError;
+
+use super::leading::{Pick, Starting};
 use super::running::Running;
 use super::{Core, locked};
 use crate::lead_choice::LeadChoice;
@@ -65,6 +67,9 @@ impl Drop for UnderWay {
     }
 }
 
+/// A lead picked for the session taking a thread, and the session going out while it holds it.
+type Picked = (LeadChoice, Option<Arc<Running>>);
+
 impl Handings {
     /// A fresh session begins to take a thread. The one on its way out takes no more turns from here; what was picked for its
     /// next one as it was being handed over already is the fresh one's.
@@ -96,21 +101,28 @@ impl Handings {
     /// A lead picked while a fresh session takes the thread is that one's, of its own agent unless the pick names another: the
     /// agent going out, picked back, takes the thread again after. With the session going out, which shows it while it holds
     /// the thread. None where none takes it.
-    pub(super) fn pick(&self, picked: &Pick) -> Option<(LeadChoice, Option<Arc<Running>>)> {
+    pub(super) fn pick(
+        &self,
+        picked: &Pick,
+        starts: &Starting,
+    ) -> Result<Option<Picked>, ActError> {
         let all = locked(&self.0);
-        let handing = all.get(&picked.thread_id)?;
+        let Some(handing) = all.get(&picked.thread_id) else {
+            return Ok(None);
+        };
         let mut kept = locked(&handing.pick);
         let on = kept.as_ref().unwrap_or(&handing.to).agent_id.clone();
         let agent_id = picked.agent_id.clone().unwrap_or(on);
-        let before = kept.take().filter(|before| before.agent_id == agent_id);
+        let before = kept.clone().filter(|before| before.agent_id == agent_id);
         let (model, effort) = before.map_or((None, None), |before| (before.model, before.effort));
         let pick = LeadChoice {
             agent_id,
             model: picked.model.clone().or(model),
             effort: picked.effort.clone().or(effort),
         };
+        starts.check(&pick)?;
         *kept = Some(pick.clone());
-        Some((pick, handing.from.clone()))
+        Ok(Some((pick, handing.from.clone())))
     }
 
     /// A lead picked on the session holding the thread, just as a fresh one began to take it: that one's too.

@@ -1869,6 +1869,8 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
   const onItsOwn = (row: Pick<ChangeRow, 'path' | 'name' | 'branch' | 'branched' | 'baseCommit'>) =>
     Effect.gen(function* () {
       const on = yield* currentBranch(row.path)
+      // One that isn't there any more is on no branch too: git says so, as nothing in it can be put back.
+      if (on === undefined) yield* commitOf(row.path, 'HEAD')
       if (row.branched === 0) {
         const isEmpty = (yield* uncommittedFiles(row.path)).length === 0 && (yield* commitOf(row.path, 'HEAD')) === row.baseCommit
         if (on === undefined && isEmpty) return

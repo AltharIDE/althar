@@ -376,6 +376,12 @@ describe('A step a restart stopped', () => {
         assert.strictEqual(again?.agentId, 'codex')
         assert.deepStrictEqual(yield* callsOf(task.taskId), [])
         assert.strictEqual((yield* notices(task.threadId)).filter((notice) => notice.title === CARRIED).length, 1)
+        // The round the restart cut short is ended by Althar, which carried it on, not by the person.
+        const sql = yield* SqlClient.SqlClient
+        assert.deepStrictEqual(
+          yield* sql`SELECT a.kind FROM record_events e JOIN actors a ON a.id = e.actor_id WHERE e.type = 'node_attempt.failed'`,
+          [{ kind: 'system' }],
+        )
       }).pipe(Effect.provide(runtime(file)))
     }),
   )

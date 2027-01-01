@@ -42,6 +42,7 @@ pub(crate) mod steps;
 mod stranded;
 mod stuck;
 pub mod stuck_info;
+pub mod task_places;
 pub mod team;
 pub mod tools;
 pub mod toward;

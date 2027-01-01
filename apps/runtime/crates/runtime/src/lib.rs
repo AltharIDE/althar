@@ -17,6 +17,7 @@ pub mod hearing;
 pub mod host;
 mod host_answers;
 pub mod leads;
+pub mod left_behind;
 pub mod log;
 mod on_device;
 pub mod outfit;

@@ -39,6 +39,8 @@ export interface ProcessRuntime {
   readonly online: (online: boolean) => Effect.Effect<void>
   /** Tells it whether the person's Althar account is on, as the app does. */
   readonly accounts: (on: boolean) => Effect.Effect<void>
+  /** Tells it whether the person lets the command line in, as the app does. */
+  readonly commandLine: (on: boolean) => Effect.Effect<void>
   /** What it answers the app's main process itself, which no window asks (`AppAsk`). */
   readonly app: (asked: AppAsk) => Effect.Effect<unknown, Error>
   /** What it told the app of itself since this was last asked: usage data, and what came to be over. */
@@ -69,6 +71,8 @@ export interface Starting {
   readonly attestationRoot?: Uint8Array
   /** Where Althar Cloud is, faked (cloud.ts); nowhere unless said. */
   readonly cloud?: string
+  /** How the computer it is on is pressed; not at all unless said. */
+  readonly pressure?: 'memory' | 'cpu'
 }
 
 /** How long a runtime has to stop, of the computer's time. */
@@ -143,6 +147,7 @@ export const processRuntime = ({
   phones,
   attestationRoot,
   cloud = 'http://127.0.0.1:9',
+  pressure,
 }: Starting): Effect.Effect<ProcessRuntime, Error, Scope.Scope> =>
   Effect.gen(function* () {
     const output = tail()
@@ -166,6 +171,7 @@ export const processRuntime = ({
             ALTHAR_FAKE_AGENTS: '1',
             ALTHAR_FAKE_AGENT: FAKE_AGENT,
             ...(script === undefined ? {} : { [FAKE_SCRIPT]: script }),
+            ...(pressure === undefined ? {} : { ALTHAR_FAKE_PRESSURE: pressure }),
             ...(phones === undefined ? {} : { ALTHAR_PHONE_HOST: phones.host, ALTHAR_PHONE_PORT: String(phones.port) }),
             ...(attestationRoot === undefined ? {} : { ALTHAR_FAKE_ATTESTATION_ROOT: Buffer.from(attestationRoot).toString('base64') }),
             [TEST_CONTROL]: JSON.stringify(start),
@@ -312,6 +318,7 @@ export const processRuntime = ({
       under,
       online: (online) => Effect.sync(() => channels.control.post({ type: 'online', online })),
       accounts: (on) => Effect.sync(() => channels.control.post({ type: 'accounts', on })),
+      commandLine: (on) => Effect.sync(() => channels.control.post({ type: 'command-line', on })),
       now: () => new Date(now).toISOString(),
       crash: Effect.suspend(() => {
         child.kill('SIGKILL')

@@ -157,6 +157,14 @@ impl Helpers {
         let making = self.parts().ledger.making();
         let (id, thread_id) = (making.id_as("hlp")?, making.id::<kinds::Thread>()?);
         let copy = if asked.copied() {
+            // On a worker, the change is its branch as the worker pushes it now, which the workspace's copy then has.
+            let back = &self.parts().work_back;
+            if let Some(unpushed) = back.from_worker(&asked.task_id, None).await? {
+                return Ok(format!(
+                    "Althar couldn't copy {words} for the helper: {}",
+                    unpushed.words
+                ));
+            }
             match Box::pin(self.copy_for(Path::new(&handed.path), &id)).await {
                 Ok(copy) => Some(copy),
                 Err(error) => {

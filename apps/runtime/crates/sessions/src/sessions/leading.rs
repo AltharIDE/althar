@@ -7,13 +7,15 @@ use std::sync::{Arc, Mutex};
 
 use althar_kit::errors::ErrorCode;
 use althar_record::{Cause, Writing, fields, set};
+use althar_rt_place::agents::accounts::limits::Choice;
+use althar_rt_place::workers::choice::WorkerChoice;
 use althar_rt_store::cards::touch_task;
 use althar_rt_store::items::add_item;
 use althar_rt_store::reads::first;
-use althar_rt_store::{ActError, Lane, content};
+use althar_rt_store::{ActError, Lane, ReadError, content};
 
 use super::keeping::state_of;
-use super::ports::{Route, Routing};
+use super::ports::{AgentsHere, Route, Routing};
 use super::running::Running;
 use super::service::Sessions;
 use super::{Core, locked};
@@ -38,6 +40,32 @@ pub enum Leads {
     Now,
     /// From the thread's next turn.
     Next,
+}
+
+/// What the worker a thread's lead runs on can start, for a lead picked there; any, where it runs on this computer.
+pub(super) struct Starting {
+    worker: Option<WorkerChoice>,
+    agents: Arc<dyn AgentsHere>,
+}
+
+impl Starting {
+    /// Refuses a lead its worker can't start (`checkLeadPick`, packages/runtime/src/sessions/threadPlace.ts).
+    pub fn check(&self, picked: &LeadChoice) -> Result<(), ActError> {
+        let choice = Choice {
+            agent_id: &picked.agent_id,
+            model: picked.model.as_deref(),
+        };
+        let Some(why) = self.worker.as_ref().and_then(|one| one.refuses(choice)) else {
+            return Ok(());
+        };
+        let agent = self.agents.agent(&picked.agent_id);
+        let name = agent.map_or_else(|_| picked.agent_id.clone(), |agent| agent.name.clone());
+        Err(ReadError::Refused {
+            by: "ModelUnchanged",
+            words: format!("{name}’s model didn't change. {why}"),
+        }
+        .into())
+    }
 }
 
 /// How who leads next is changed.
@@ -68,7 +96,7 @@ impl Sessions {
     /// another, between turns. By work of its own, so a caller that gives up never leaves a pick half taken.
     pub async fn choose_lead(&self, pick: Pick) -> Result<Leads, ActError> {
         let core = self.0.clone();
-        let choosing = async move { core.choose_lead(pick).await };
+        let choosing = Cause::carried(async move { core.choose_lead(pick).await });
         let choosing = (self.0.background).fork("Sessions.chooseLead", &self.0.closing, choosing);
         let closed = || Err(ErrorCode::NoSession.into());
         choosing.join().await.done().unwrap_or_else(closed)
@@ -247,8 +275,12 @@ impl Core {
     /// until it holds it.
     pub(super) async fn choose_lead(self: &Arc<Self>, pick: Pick) -> Result<Leads, ActError> {
         let thread_id = pick.thread_id.as_str();
+        let starts = Arc::new(Starting {
+            worker: self.lead_worker(thread_id).await?,
+            agents: self.agents.clone(),
+        });
         loop {
-            if let Some((picked, from)) = self.handings.pick(&pick) {
+            if let Some((picked, from)) = self.handings.pick(&pick, &starts)? {
                 if let Some(from) = from {
                     self.show_picked(&from, picked).await;
                 }
@@ -257,9 +289,9 @@ impl Core {
             let Some(running) = self.on(thread_id) else {
                 return Err(ErrorCode::NoSession.into());
             };
-            let asked = pick.clone();
+            let (asked, starts) = (pick.clone(), starts.clone());
             let chosen = self.changing_lead(&running, move |core, writing, running| {
-                core.chosen(writing, running, asked)
+                core.chosen(writing, running, (asked, &starts))
             });
             if let Some(leads) = chosen.await? {
                 self.applies_lead(&running);
@@ -315,7 +347,7 @@ impl Core {
         &self,
         writing: &Writing<'_>,
         running: &Arc<Running>,
-        pick: Pick,
+        (pick, starts): (Pick, &Starting),
     ) -> Result<Option<Leads>, ActError> {
         let (on_model, on_effort) = runs_on_now(writing, &running.session_id)?;
         // Of the agent it is on, unless the pick named another: that one takes over as what is said next is delivered.
@@ -337,6 +369,9 @@ impl Core {
             model: pick.model.or(model),
             effort: pick.effort.or(effort),
         };
+        if !own || picked.model.is_some() {
+            starts.check(&picked)?;
+        }
         let as_it_is =
             |picked: &Option<String>, on: &Option<String>| picked.is_none() || picked == on;
         let same =
@@ -508,6 +543,7 @@ impl Core {
                 model: asked.model.clone(),
                 project_id: running.project_id().to_owned(),
                 reviewing: None,
+                worker: None,
             };
             match self.agents.route(routing).await? {
                 Route::Here => {}

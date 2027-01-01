@@ -79,6 +79,8 @@ interface RunToolsDependencies {
     SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict | InvalidTransition,
     SqlClient.SqlClient | Ledger
   >
+  /** Brings a task's work on its worker into the workspace's copy: why it didn't come, in words, or null. */
+  readonly broughtBack: (taskId: string) => Effect.Effect<string | null, unknown>
   readonly changes: Changes['Service']
   readonly conclude: (run: RunRow) => Effect.Effect<void, unknown, SqlClient.SqlClient | Instance | SecureRandom.SecureRandom | Ledger>
   readonly currentRun: (taskId: string) => Effect.Effect<RunRow | undefined, SqlError.SqlError, SqlClient.SqlClient>
@@ -198,6 +200,7 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
     const {
       acceptShipWork,
       backWhereItWas,
+      broughtBack,
       changes,
       conclude,
       currentRun,
@@ -484,6 +487,11 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
           return yield* new ToolRefused({
             message: 'Your step is waiting on an external condition. End your turn; do not finish it before the wait resolves.',
           })
+        // On a worker, what the lead did is there: it comes here first, as whether there is anything to review, what changed
+        // and what it built are read from the workspace's copy. Where it can't, the step goes on, and the lead hears why.
+        const notBack = access.taskId === null ? null : yield* broughtBack(access.taskId)
+        if (notBack !== null)
+          return yield* new ToolRefused({ message: `Your step isn't finished: ${notBack} Call finish_step again once that's fixed.` })
         // The model this step's turn ran on, kept with its report so its round keeps its name after a switch (DEV-154).
         const model = yield* modelOf(access.sessionId)
         // A review's lead has no step to finish: it ends with its draft, and is refused every tool but a review's (workflow/reviews/reviews.ts).

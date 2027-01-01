@@ -69,6 +69,8 @@ pub struct Waiter {
     pub since: String,
     /// The session that waits to give a turn, which only what runs here knows: none for one a restart left on its thread.
     pub session_id: Option<String>,
+    /// The worker it is given its place on; none on this computer, or while it has none.
+    pub worker: Option<String>,
 }
 
 /// Where something waiting stands: by its rank, within it work under way before new work, then a time.
@@ -176,6 +178,7 @@ fn kept(connection: &Connection, project: Option<&str>) -> Result<Vec<Waiter>, R
             how: starts,
             since: since.unwrap_or_default(),
             session_id: None,
+            worker: None,
         })
     })
 }

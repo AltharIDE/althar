@@ -52,6 +52,24 @@ const looked: ReadonlyArray<Step> = [
 ]
 const turn: Step = { do: 'advance', ms: 30_000 }
 
+/**
+ * The tables what was sent is kept in: not the feed's own, as what is sent beside an answer names the command it is of or not by
+ * which ends first.
+ */
+const sent = [
+  'artifact_links',
+  'artifacts',
+  'external_links',
+  'mutation_receipts',
+  'observations',
+  'policies',
+  'projects',
+  'record_events',
+  'tasks',
+  'thread_items',
+  'threads',
+].map((table) => `database › ${table} `)
+
 /** Its pull request open, both pictures kept in the store as the person sends them. */
 const opened: ReadonlyArray<Step> = [
   ...atWork,
@@ -133,7 +151,7 @@ export const screenshots: ReadonlyArray<Scenario> = [
     name: 'a project whose rules post its tasks’ screenshots: at once, and again a while after a try that failed',
     seed: 'fresh',
     folders,
-    compared: ['answers', 'disk', 'database'],
+    compared: ['answers', 'disk', ...sent],
     steps: [
       ...opened,
       { beside: [reported(1, [shot('A1 · The ledger', PNG_SHOWN), shot('B1 · The tax', GIF_SHOWN)])] },

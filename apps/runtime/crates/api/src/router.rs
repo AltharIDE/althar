@@ -306,6 +306,7 @@ served! {
     command MoveTask gives(
         "kind", "why", "ask", "seen", "repository", "holdup", "files", "branch", "base", "head"
     ) => tasks::move_task;
+    command MoveTaskTo gives("kind", "said", "why") => tasks::move_task_to;
     command DropMove => tasks::drop_move;
     command SetFolderWait => task_folders::set_folder_wait;
     command CleanUpFolders gives("freed", "failed") => task_folders::clean_up_folders;

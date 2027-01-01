@@ -517,6 +517,8 @@ export class Reviews extends Context.Service<
      * the person's window showed: `DraftChanged` where it changed since, and nothing is posted.
      */
     post(draftId: string, actorId: ActorId, seen?: number): Effect.Effect<ReviewDraftCard, unknown>
+    /** A draft's card once it is posted; null while it isn't. */
+    posted(draftId: string): Effect.Effect<ReviewDraftCard | null, unknown>
     /** Discards a draft: nothing is posted. */
     discard(draftId: string, actorId: ActorId): Effect.Effect<void, unknown>
     /**
@@ -1442,6 +1444,9 @@ export class Reviews extends Context.Service<
           }),
         )
 
+      const posted: Reviews['Service']['posted'] = (draftId) =>
+        provide(Effect.flatMap(load(draftId), (row) => (row.state === 'posted' ? cardFor(row) : Effect.succeed(null))))
+
       const discard: Reviews['Service']['discard'] = (draftId, actorId) =>
         provide(
           Effect.gen(function* () {
@@ -1472,6 +1477,9 @@ export class Reviews extends Context.Service<
               'review_draft.uncertain',
               instance.systemId,
               (row) => ({ error: row.error }),
+            ).pipe(
+              // One that can't be is left, and keeps none of the others back.
+              Effect.catchCause((cause) => refusedOr(cause, Effect.logWarning('Could not settle a review draft left being posted', cause))),
             )
         }).pipe(
           Effect.catchCause((cause) => refusedOr(cause, Effect.logWarning('Could not settle the review drafts left being posted', cause))),
@@ -1488,11 +1496,16 @@ export class Reviews extends Context.Service<
             WHERE k.state = 'open' AND d.state = 'posted'
               AND NOT EXISTS (SELECT 1 FROM record_events e WHERE e.aggregate_type = 'task' AND e.aggregate_id = k.id
                 AND e.type IN ('task.done', 'task.reopened') AND e.sequence > p.sequence)`
-          for (const one of left) {
-            const row = yield* load(one.draftId)
-            yield* sql.withTransaction(settle(row, instance.systemId))
-            yield* touchCard(row.taskId)
-          }
+          for (const one of left)
+            yield* Effect.gen(function* () {
+              const row = yield* load(one.draftId)
+              yield* sql.withTransaction(settle(row, instance.systemId))
+              yield* touchCard(row.taskId)
+            }).pipe(
+              Effect.catchCause((cause) =>
+                refusedOr(cause, Effect.logWarning('Could not settle a review left posted on an open task', cause)),
+              ),
+            )
         }).pipe(
           Effect.catchCause((cause) =>
             refusedOr(cause, Effect.logWarning('Could not settle the reviews left posted on an open task', cause)),
@@ -1843,11 +1856,12 @@ export class Reviews extends Context.Service<
                     branch: pull.fork === null ? pull.source : [...pull.fork.slice(0, 1), pull.source].join(':'),
                     state: 'ready',
                   }
-                  // One it reviewed before and let go is taken up again, at the head it has now: how far its code ran, and what was
-                  // set up in the copy that went, were said of that one.
+                  // One it reviewed before and let go, or whose copy couldn't be made, is taken up again, at the head it has now:
+                  // how far its code ran, and what was set up in the copy that went, were said of that one.
                   const [before] = yield* sql<{ id: string }>`
                   SELECT id FROM folders WHERE task_id = ${input.taskId} AND binding_id = ${place.binding.id}
-                    AND device_id = ${instance.deviceId} AND reviewing = ${pull.url} AND state = 'cleaned'`
+                    AND device_id = ${instance.deviceId} AND reviewing = ${pull.url}
+                    AND state IN ('cleaned', 'failed')`
                   const folderId = before?.id ?? (yield* newId(Ids.folder))
                   const revision =
                     before === undefined ? 1 : yield* change('folders', before.id, { ...copy, cleanedAt: null, trust: null, setup: null })
@@ -2108,6 +2122,7 @@ export class Reviews extends Context.Service<
         canLead: (agentId) => canLead(agentId),
         change: changeDraft,
         post,
+        posted,
         discard,
         runIt,
         stopRunning,

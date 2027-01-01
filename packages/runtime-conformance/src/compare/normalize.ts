@@ -28,6 +28,8 @@ const WORKERS = /(?<=\/)(althar-worker-of-the-harness-)[A-Za-z0-9]{6}\b/g
 /** A certificate, whose key was made as the run began. */
 const CERTIFICATE = /-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----/gs
 const PORT = /\b(127\.0\.0\.1|localhost|althar\.local):\d+/g
+/** The port a worker's computer gave what a run serves there, as a run on the harness's worker says it, and its refusal: five digits, which none a scenario chooses has. */
+const WORKERS_PORT = /(\bbox:|\bon port )\d{5}\b/g
 
 /**
  * Whether a field says where something is in the workspace's order of changes: a cursor, the places its logs stand at, an
@@ -114,6 +116,7 @@ export const naming = ({ root, known }: Pick<Ran, 'root' | 'known'>): Naming => 
       .replace(WORKERS, '$1*')
       .replace(CERTIFICATE, '<certificate>')
       .replace(PORT, '$1:*')
+      .replace(WORKERS_PORT, '$1*')
   }
   return { named: (text) => through(text, made), ordered: (text) => through(text, (_, kind) => `${kind}#`) }
 }
@@ -123,7 +126,7 @@ const LOAD = new Set(['cpu', 'memory', 'memoryUsed', 'swap', 'althar', 'history'
 
 /**
  * Whether a field of an answer isn't compared but for being there: its place in that order, how the computer's disk
- * stands, how much Althar's files take of it or how hard it works, or when a repository a call itself made or worked in was last worked on, which is the
+ * stands, how much Althar's files take of it how hard it works, the port it gave what a run serves, or when a repository a call itself made or worked in was last worked on, which is the
  * disk's own time. One the scenario made is dated on the minute (`workedOn`, process/home.ts), and compared.
  */
 export const isApart = (field: string, value: unknown, of: object) =>
@@ -134,6 +137,7 @@ export const isApart = (field: string, value: unknown, of: object) =>
   field === 'disk' ||
   // What a place takes differs by what each writes of its own: that it takes something, or nothing, is compared.
   (field === 'bytes' && 'approximate' in of && value !== 0) ||
+  (field === 'port' && 'why' in of && of.why === 'preview_unreached') ||
   (LOAD.has(field) && ('memoryUsed' in of || 'processes' in of)) ||
   (field === 'worked' && Number(value) % 60_000 !== 0) ||
   isWorkers(field, of)

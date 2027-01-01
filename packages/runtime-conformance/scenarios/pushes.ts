@@ -155,11 +155,11 @@ export const started: ReadonlyArray<ByHand> = [
   { git: ['push', '-q', '$made.kestrel', 'main'], at: '$made.api' },
 ]
 /** A worktree beside the task's first, on a branch of its own from main, and its row, as its lead's tool starts a change. */
-const beside = (folder: string) => `$worktrees/api/retry-checkout/${folder}`
-const change = (folder: string): ReadonlyArray<ByHand> => [
+export const beside = (folder: string) => `$worktrees/api/retry-checkout/${folder}`
+export const change = (folder: string): ReadonlyArray<ByHand> => [
   { git: ['worktree', 'add', '-q', '-b', `althar/${folder}`, beside(folder), 'main'], at: '$made.api' },
 ]
-const changeRow = (id: string, name: string): Put => ({
+export const changeRow = (id: string, name: string): Put => ({
   into: 'folders',
   row: {
     id: `ws_${id.repeat(32)}`,

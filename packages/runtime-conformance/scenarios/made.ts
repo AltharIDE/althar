@@ -1,13 +1,13 @@
 import type { Scenario } from '../src/index'
 
 /** The books' project, of two repositories, made for the scenario: the seed's own are every run's. */
-const BOOKS = '$books.id'
-const pair = {
+export const BOOKS = '$books.id'
+export const pair = {
   books: {},
   'books/ledger': { git: 'committed', files: { 'src/one.ts': 'export {}\n' } },
   'books/reports': { git: 'committed', files: { 'src/two.ts': 'export {}\n' }, branches: ['next'] },
 } as const
-const opened: Scenario['steps'] = [
+export const opened: Scenario['steps'] = [
   { call: 'GrantWorkspaceFolder', with: { path: '$made.books' }, keep: 'folder' },
   { call: 'OpenProject', with: { grant: '$folder.grant' }, keep: 'books' },
 ]

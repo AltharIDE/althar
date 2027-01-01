@@ -23,9 +23,13 @@ export type WorkerAct =
   /**
    * Comes in, saying this in its hello, and is heard: what the workspace said first. Asked whether it can fetch a repository, it can,
    * unless this is why not. One that works does what it is asked: it keeps tasks' folders, and runs what it is told to in them
-   * (workerFolders.ts).
+   * (workerFolders.ts), its agents codex alone unless it says which, with the models each has there.
    */
-  | { readonly connects: Told<WorkerHello>; readonly cantFetch?: string; readonly works?: true }
+  | {
+      readonly connects: Told<WorkerHello>
+      readonly cantFetch?: string
+      readonly works?: true | Readonly<Record<string, ReadonlyArray<string>>>
+    }
   /** What the workspace has said to it since it was last asked, but for its answers to its heartbeats. */
   | 'heard'
   /** Goes, its connection cut: what it runs goes on. */
@@ -36,6 +40,8 @@ export type WorkerAct =
   | 'holds'
   /** Commits files in the one task folder open there, as the task's lead does: by their paths, and in what words. */
   | { readonly commits: Readonly<Record<string, string>>; readonly words: string }
+  /** What git keeps of the one task folder open there can't be read (false), or can again. */
+  | { readonly reads: boolean }
 
 /** What its hello says of the harness's worker unless a scenario has it otherwise: one of now, set up by its workspace. */
 const HELLO = {
@@ -48,12 +54,17 @@ const HELLO = {
   release: '0.0.1',
 } satisfies WorkerHello
 
-/** What the hello of one that works says besides: a worker of now, which runs codex, a command and a terminal in a task's folder. */
-const WORKS = {
-  capabilities: [
-    {
+/** The agents a worker runs, each with the models it offers there: none said, it takes any. */
+type Runs = Readonly<Record<string, ReadonlyArray<string>>>
+
+/** What the hello of one that works says besides: a worker of now, which runs its agents, a command and a terminal in a task's folder. */
+const worksWith = (runs: Runs) => {
+  const agents = Object.keys(runs)
+  const offered = Object.entries(runs).filter(([, models]) => models.length > 0)
+  return {
+    capabilities: agents.map((providerId) => ({
       projectId: '*',
-      providerId: 'codex',
+      providerId,
       workspaceSetup: true,
       managedCommands: true,
       managedPreview: true,
@@ -72,15 +83,20 @@ const WORKS = {
       refPuts: true,
       keptHelpers: true,
       fileParts: true,
+    })),
+    signedIn: agents,
+    readiness: {
+      sandboxStarts: true,
+      tools: [{ name: 'git', version: '2.43.0' }],
+      agents: agents.map((providerId) => ({ providerId, starts: true })),
+      models: offered.map(([providerId, models]) => ({ providerId, models: models.map((id) => ({ id, name: id })) })),
     },
-  ],
-  signedIn: ['codex'],
-  readiness: { sandboxStarts: true, tools: [{ name: 'git', version: '2.43.0' }], agents: [{ providerId: 'codex', starts: true }] },
-  // It keeps no history its workspace knows of: each send carries it whole.
-  keepsTaskFolders: true,
-  bringsHome: true,
-  updatesOnRequest: false,
-} satisfies WorkerHello
+    // It keeps no history its workspace knows of: each send carries it whole.
+    keepsTaskFolders: true,
+    bringsHome: true,
+    updatesOnRequest: false,
+  } satisfies WorkerHello
+}
 
 /** What a scenario may have a hello say, as data. */
 type Told<T> = T extends object ? { readonly [K in keyof T]: Told<T[K]> } : T
@@ -169,7 +185,8 @@ export const workersHere = (script: string) => {
     open.get(name)?.leave()
     open.delete(name)
   }
-  const comes = async (name: string, asked: WorkerHello, cantFetch: string | undefined, works: boolean) => {
+  const comes = async (name: string, asked: WorkerHello, cantFetch: string | undefined, runs: Runs | undefined) => {
+    const works = runs !== undefined
     const grant = grants.get(name)
     if (grant === undefined) throw new Error(`No worker is enrolled as ${name}`)
     leaves(name)
@@ -184,7 +201,7 @@ export const workersHere = (script: string) => {
       journalId: `wjn_${digits(name)}`,
       connectionId: `wcn_${digits(works ? `${name}, connected ${connections} times` : `${name}, connected`)}`,
     }
-    const hello = { ...HELLO, ...(works ? WORKS : {}), ...ids, ...asked }
+    const hello = { ...HELLO, ...(runs === undefined ? {} : worksWith(runs)), ...ids, ...asked }
     const { reportsSignIn } = hello
     const { signedIn, capacity }: WorkerHello = hello
     const streams: Array<{ readonly leave: () => void }> = []
@@ -258,12 +275,14 @@ export const workersHere = (script: string) => {
       }
       if (act === 'holds') return folders.get(name)?.holds() ?? []
       if (typeof act === 'object' && 'commits' in act) return folders.get(name)?.commits(act.commits, act.words)
+      if (typeof act === 'object' && 'reads' in act) return folders.get(name)?.reads(act.reads)
       if (act === 'heard') {
         const one = open.get(name)
         const said = (one?.heard.splice(0) ?? []).map(saidOf)
         return { said, ...(one?.why() === undefined ? {} : { ended: one.why() }) }
       }
-      if ('connects' in act) return await comes(name, act.connects as WorkerHello, act.cantFetch, act.works === true)
+      if ('connects' in act)
+        return await comes(name, act.connects as WorkerHello, act.cantFetch, act.works === true ? { codex: [] } : act.works)
       if ('granted' in act) {
         const { port, authority, certificate, serverName, workerId } = act.granted as WorkerGrant
         return void grants.set(name, { port, authority, certificate, serverName, workerId })

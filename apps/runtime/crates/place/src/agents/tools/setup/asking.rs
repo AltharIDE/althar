@@ -126,9 +126,7 @@ impl Converses for Talks {
             let under = self.under.clone();
             let made = off_thread(move || {
                 std::fs::create_dir_all(&under)?;
-                tempfile::Builder::new()
-                    .prefix("setup-check-")
-                    .tempdir_in(&under)
+                althar_kit::files::private_temp_in(&under, "setup-check-")
             });
             let folder = made.await.ok()?;
             let at = folder.path().to_string_lossy().into_owned();

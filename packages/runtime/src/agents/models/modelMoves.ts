@@ -79,6 +79,8 @@ export class AutoModels extends Context.Service<
       readonly agentId: string
       /** The model the step planned, as the agent's id for it; null for the agent's own. */
       readonly model: string | null
+      /** What its worker can start, where it runs on one: it moves to nothing else, and says nothing of it. */
+      readonly accepts?: (choice: { readonly agentId: string; readonly model: string | null }) => boolean
     }): Effect.Effect<{ readonly agentId: string; readonly model: string; readonly accountId?: string } | undefined, unknown>
   }
 >()('@althar/runtime/AutoModels') {
@@ -99,6 +101,7 @@ export class AutoModels extends Context.Service<
         readonly threadId: string
         readonly agentId: string
         readonly model: string | null
+        readonly accepts?: (choice: { readonly agentId: string; readonly model: string | null }) => boolean
       }) =>
         Effect.gen(function* () {
           // The model the person kept for this task is the one it stays on.
@@ -134,7 +137,7 @@ export class AutoModels extends Context.Service<
               id: model.id,
               name: modelName(entry.definition.name, model).name,
               intelligence: facts.of(entry.definition, model)?.intelligence ?? null,
-              blocked: !takesWork(offered, model.id),
+              blocked: !takesWork(offered, model.id) || input.accepts?.({ agentId: input.agentId, model: model.id }) === false,
             })),
           )
           if (lighter === undefined) return switched
@@ -146,6 +149,7 @@ export class AutoModels extends Context.Service<
               projectId: input.projectId,
               withRoom: true,
               planned: { agentId: input.agentId, model: input.model },
+              ...(input.accepts === undefined ? {} : { accepts: input.accepts }),
             })
             .pipe(Effect.catchCause(() => Effect.succeed(undefined)))
           if (elsewhere !== undefined && elsewhere.otherModel !== true) return switched

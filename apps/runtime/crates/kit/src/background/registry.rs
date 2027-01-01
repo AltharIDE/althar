@@ -35,7 +35,7 @@ use super::latch::Latch;
 use super::queue::{Closed, Queue, Taken, Waiting};
 use super::scope::Scope;
 use super::startup::AfterOpen;
-use crate::clock::{SharedClock, SystemClock};
+use crate::clock::{Clock, SharedClock, Sleep, SystemClock};
 
 /// Whether what a round or a piece of work gave back is a failure, and what it said: a round that fails ends a timer
 /// loop with its failure, and the tick that asked for it fails as it did.
@@ -798,12 +798,21 @@ impl Loop {
 
     /// Sleeps `duration` on the clock, unless a tick is waiting for a round: then it is over at once.
     pub async fn sleep(&self, duration: Duration) {
+        self.asleep(|clock| clock.sleep_ending(duration)).await;
+    }
+
+    /// Sleeps until it is `at` on the clock, as `sleep` does.
+    pub async fn sleep_until(&self, at: i64) {
+        self.asleep(|clock| clock.sleep_until(at)).await;
+    }
+
+    async fn asleep(&self, begin: impl FnOnce(&dyn Clock) -> (i64, Sleep)) {
         // The tick is read as the sleep begins, never before: the round that spends one makes the next.
         let (tick, sleep, key) = {
             let mut state = self.shared.lock();
             state.sleeps_made += 1;
             let key = state.sleeps_made;
-            let (end, sleep) = self.shared.clock.sleep_ending(duration);
+            let (end, sleep) = begin(&*self.shared.clock);
             let State {
                 entries, changed, ..
             } = &mut *state;

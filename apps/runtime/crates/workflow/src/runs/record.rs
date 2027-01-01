@@ -75,6 +75,12 @@ impl Run {
         plan.is_some_and(|plan| plan.text_of("worksIn") == Some("checkout"))
     }
 
+    /// The worker its plan placed it on, as it said when it was read; none on this computer.
+    pub fn runs_on(&self) -> Option<String> {
+        let plan = Json::parse(&self.parameters).ok()?;
+        plan.text_of("workerId").map(str::to_owned)
+    }
+
     /// Its plan's steps and its ending, as it was read.
     pub fn steps(&self) -> Result<Steps, ReadError> {
         Steps::of(&self.parameters)

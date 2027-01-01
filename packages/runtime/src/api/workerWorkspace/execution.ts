@@ -51,6 +51,7 @@ import {
   KNOWN_MOST,
   setAsideRef,
   WORKER_UPDATE_UNSUPPORTED,
+  WorkerGone,
 } from '@althar/worker-protocol/agent-runs'
 import { CANVASES_FOLDER, cantFetchWords, relayWorkerNamesOf } from '@althar/contracts'
 import { Cause, Duration, Effect, Exit, Option, Result, Scope, Semaphore } from 'effect'
@@ -134,6 +135,9 @@ const gitSaid = (said: string) => {
 }
 /** As many refs as the workspace keeps bringing to a task's folder, the latest: as many as one bring sets. */
 const CARRIED_REFS = 16
+/** How often a worker is told again which task folders to keep, where its connection went before it said which it let go, and how soon. */
+const TOLD_AGAIN = 5
+const TOLD_AGAIN_AFTER = Duration.seconds(1)
 
 const OBJECT = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/
 /** What the workspace keeps of a task's folder open on a worker, to take it up again after a restart (`WorkerLedger.folders`). */
@@ -352,6 +356,8 @@ export const workerExecution = (
     settled?: boolean
     /** Its canvases above a repository set's repositories as the workspace and the worker last agreed on them (`FolderRecord`). */
     canvases?: CanvasDigests
+    /** Some of the workspace's canvases didn't get there as it opened: one the worker hasn't isn't one it removed. */
+    canvasesUnsent?: boolean
     scope?: Scope.Closeable
   }
   /** A repository of an open folder: its worktree here, its folder there, and what the workspace last took of it. */
@@ -474,16 +480,19 @@ export const workerExecution = (
       // Each torn down first, where it kept a teardown: one that didn't go through is said in its task's thread.
       if (torn.length > 0) await tornBy?.(workerId, torn)
     }
+    const told = (lost = 0): Promise<void> =>
+      tell().catch((error: unknown) =>
+        // The stream it was told on may end first, as a run's does once it stopped there, another beside it.
+        error instanceof WorkerGone && lost < TOLD_AGAIN
+          ? Effect.runPromise(Effect.sleep(TOLD_AGAIN_AFTER)).then(() => told(lost + 1))
+          : Effect.runPromise(Effect.logWarning('Could not tell a worker which task folders to keep', unavailable(error))),
+      )
     const round = (): Promise<void> =>
-      tell()
-        .catch((error: unknown) =>
-          Effect.runPromise(Effect.logWarning('Could not tell a worker which task folders to keep', unavailable(error))),
-        )
-        .then(() => {
-          if (!state.again) return
-          state.again = false
-          return round()
-        })
+      told().then(() => {
+        if (!state.again) return
+        state.again = false
+        return round()
+      })
     void round().finally(() => telling.delete(workerId))
   }
   /** Tells each connected worker that keeps task folders which to keep: once a task settles or moves, any of them may hold it. */
@@ -800,34 +809,46 @@ export const workerExecution = (
   }
   /**
    * The folder above a repository set's repositories, where its lead works and its canvases are, on the workspace: none for a
-   * task of one repository, whose canvases come and go in its checkout.
+   * task of one repository, whose canvases are in its checkout.
    */
   const rootOf = (hold: Hold) => {
     const [first] = hold.entries
     return hold.entries.length > 1 && first !== undefined ? dirname(first.worktree) : undefined
   }
-  /** The canvases above a repository set's repositories come back: the workspace's made what the worker's are. */
+  /**
+   * Where a folder's canvases are, here and there: above a repository set's repositories, where the worker lists its files, else in the
+   * checkout, which carries none to the workspace by itself, as git ignores them.
+   */
+  const canvasPlaces = (hold: Hold) => {
+    const root = rootOf(hold)
+    if (root === undefined) return hold.entries.map((entry) => ({ folder: entry.worktree, folderId: entry.folderId ?? '' }))
+    return hold.agent.listFiles === undefined ? [] : [{ folder: root, folderId: '' }]
+  }
+  /** A folder's canvases come back: the workspace's made what the worker's are. */
   const canvasesHome = (hold: Hold) =>
     Effect.gen(function* () {
-      const root = rootOf(hold)
       const { listFiles, readFile } = hold.agent
-      if (root === undefined || listFiles === undefined || readFile === undefined) return
-      const listed = yield* Effect.tryPromise(() => listFiles(CANVASES_FOLDER, '')).pipe(Effect.option)
-      // None there, or more than it lists: the workspace's stay as they are.
-      if (Option.isNone(listed)) return
-      const files = new Map<string, Uint8Array>()
-      // A file it lists but couldn't send keeps the workspace's bytes, and nothing goes that it didn't list whole.
-      let whole = true
-      for (const { path } of listed.value) {
-        const file = yield* Effect.tryPromise(() => readFile(`${CANVASES_FOLDER}/${path}`, '')).pipe(Effect.option)
-        if (Option.isSome(file)) files.set(`${CANVASES_FOLDER}/${path}`, file.value.bytes)
-        else whole = false
+      if (listFiles === undefined || readFile === undefined) return
+      for (const { folder, folderId } of canvasPlaces(hold)) {
+        const listed = yield* Effect.tryPromise(() => listFiles(CANVASES_FOLDER, folderId)).pipe(Effect.option)
+        // None there, or more than it lists: the workspace's stay as they are.
+        if (Option.isNone(listed)) continue
+        const files = new Map<string, Uint8Array>()
+        // A file it lists but couldn't send keeps the workspace's bytes, and nothing goes that it didn't list whole, nor where the
+        // workspace's never all got there.
+        let whole = hold.canvasesUnsent !== true
+        for (const { path } of listed.value) {
+          const file = yield* Effect.tryPromise(() => readFile(`${CANVASES_FOLDER}/${path}`, folderId)).pipe(Effect.option)
+          if (Option.isSome(file)) files.set(`${CANVASES_FOLDER}/${path}`, file.value.bytes)
+          else whole = false
+        }
+        yield* Effect.tryPromise({
+          try: () => mirrorCanvases(folder, files, whole),
+          catch: (error) => new AgentRequestFailed({ method: 'workspace/checkpoint', failure: 'transient', message: unavailable(error) }),
+        })
       }
-      yield* Effect.tryPromise({
-        try: () => mirrorCanvases(root, files, whole),
-        catch: (error) => new AgentRequestFailed({ method: 'workspace/checkpoint', failure: 'transient', message: unavailable(error) }),
-      })
-      yield* agreeOnCanvases(hold, root)
+      const root = rootOf(hold)
+      if (root !== undefined) yield* agreeOnCanvases(hold, root)
     })
   /** The workspace and the worker have the same canvases now, as the workspace has them: kept, to tell later which changed one since. */
   const agreeOnCanvases = (hold: Hold, root: string) =>
@@ -846,18 +867,14 @@ export const workerExecution = (
       const write = hold.agent.writeFile
       if (write === undefined) return
       const root = rootOf(hold)
-      const places =
-        root === undefined
-          ? hold.entries.map((entry) => ({ folder: entry.worktree, folderId: entry.folderId ?? '' }))
-          : hold.agent.listFiles === undefined
-            ? []
-            : [{ folder: root, folderId: '' }]
+      const places = canvasPlaces(hold)
       let sent = true
       for (const { folder, folderId } of places) {
         const files = yield* Effect.promise(() => readHomeCanvases(folder).catch(() => []))
         for (const file of files)
           sent = (yield* Effect.tryPromise(() => write(file.path, file.bytes, folderId)).pipe(Effect.isSuccess)) && sent
       }
+      if (!sent) hold.canvasesUnsent = true
       // Above a repository set's repositories, all of them there: the two agree on them.
       if (root !== undefined && places.length > 0 && sent) yield* agreeOnCanvases(hold, root)
     })

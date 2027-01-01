@@ -2,6 +2,7 @@
 //! from its host itself ([`fetching`]). Each is read behind the lists that show it, never on their way ([`KeptBehind`]).
 
 pub mod back;
+pub mod choice;
 pub mod fetching;
 pub mod needs;
 pub mod opening;

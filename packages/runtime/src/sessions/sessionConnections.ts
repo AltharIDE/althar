@@ -1255,6 +1255,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
         account,
         thread,
         connection,
+        onWorker: selectedWorker !== null,
         agent,
         scope,
         revokeTools: tools.revoke,
@@ -1548,7 +1549,8 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
     const stoppedFirst = stoppedStart(connected.entry.definition.id)
     return Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
-      const { sessionId, entry, account, thread, connection, agent, scope, revokeTools, requestContext, skills, upFront } = connected
+      const { sessionId, entry, account, thread, connection, onWorker, agent, scope, revokeTools, requestContext, skills, upFront } =
+        connected
       // How long it took to start, from its row to now: what its first turn counts as starting or handing over.
       const [made] = yield* sql<{ startedAt: string }>`SELECT started_at FROM provider_sessions WHERE id = ${sessionId}`
       const opened = made === undefined ? 0 : Math.max(0, (yield* Clock.currentTimeMillis) - Date.parse(made.startedAt))
@@ -1588,6 +1590,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
         thread,
         agent,
         connection,
+        onWorker,
         scope,
         wake: yield* Queue.sliding<void>(1),
         delivering: yield* Semaphore.make(1),

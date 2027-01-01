@@ -52,6 +52,7 @@ import { settleHeldErrands } from '../workflow/pullRequests/errandSettle'
 import { watchReleaseErrands } from '../workflow/pullRequests/errandWatch'
 import { makeKeyedLock } from '../kit/background/keyedLock'
 import { checksOf, nameOf } from '../connections/codeHosts/pullRequestWords'
+import { answerLost } from '../store/records/outward'
 import { timestamp } from '../store/records/records'
 import { Sessions } from '../sessions/sessions'
 import { addItem, updateItem } from '../store/threads/threads'
@@ -99,6 +100,8 @@ export const LINE_EVERY = Duration.seconds(30)
 export const UPDATE_TRIES = 3
 /** How long what a server supports is taken to hold, unless a call is refused for it first. */
 const WAYS_KEPT = Duration.hours(1)
+/** Why an errand of a merge taken out waits. */
+const TAKEN_OUT = 'It was taken out of the merge line. It goes back in on the person’s word (resume_errand).'
 /** How long a merge whose answer was lost, or that lands later, is taken to be in flight. */
 const IN_FLIGHT = Duration.minutes(10)
 /** How long after a stop cut a press short it is still seen through at a launch. */
@@ -1877,22 +1880,32 @@ export class MergeLine extends Context.Service<
                   entry.target.toLowerCase() === change.url.toLowerCase() && entry.threadId === access.threadId && entry.state === 'open',
               )
               for (const entry of mine) {
-                yield* errands.pause(
-                  access,
-                  entry.errandId,
-                  'It was taken out of the merge line. It goes back in on the person’s word (resume_errand).',
-                )
+                yield* errands.pause(access, entry.errandId, TAKEN_OUT)
                 said.push(`Took ${name} out of Althar’s line for ${entry.branch}: resume_errand puts it back on the person’s word.`)
               }
               if (change.state === 'open' && (change.queued === true || change.autoMerge === true)) {
                 const way = yield* waysOf(host, repository, change.target).pipe(
                   Effect.orElseSucceed((): MergeWays => ({ queue: 'merge_queue', autoMerge: false, server: null })),
                 )
-                const out = yield* host.leaveQueue(repository, change).pipe(Effect.option)
+                const out = yield* Effect.result(host.leaveQueue(repository, change))
+                const held = out._tag === 'Success' && (out.success.queued === true || out.success.autoMerge === true)
+                // A merge it had only taken isn't waited for, nor taken for one someone else called off: asked for again, it is asked anew.
+                if (out._tag === 'Success' && !held) {
+                  yield* errands.letGo(access.projectId, MERGE_TOOL, change.url)
+                  for (const entry of mine)
+                    yield* provide(
+                      note(access.projectId, stepOf(entry), 'flight_settled', `left:${change.headSha}:${yield* timestamp}`, {
+                        reason: TAKEN_OUT,
+                        merged: false,
+                      }),
+                    )
+                }
                 said.push(
-                  Option.isNone(out)
-                    ? `${hostName(host)} didn’t take ${name} out: the person takes it out on ${change.url}`
-                    : out.value.queued === true || out.value.autoMerge === true
+                  out._tag === 'Failure'
+                    ? answerLost(out.failure)
+                      ? `${hostName(host)} didn’t say whether it took ${name} out: the person looks on ${change.url}`
+                      : `${hostName(host)} didn’t take ${name} out: the person takes it out on ${change.url}`
+                    : held
                       ? `${hostName(host)} still has ${name} set to merge. The person takes it out on ${change.url}`
                       : change.queued === true
                         ? `Took ${name} out of ${change.target}’s ${queueWords(way)}.`

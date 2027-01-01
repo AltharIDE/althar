@@ -71,7 +71,7 @@ pub fn used_percent(left_percent: f64) -> f64 {
 }
 
 /// A task's step, about to start.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Default)]
 pub struct Step<'a> {
     /// The task.
     pub task_id: &'a str,
@@ -83,6 +83,8 @@ pub struct Step<'a> {
     pub agent_id: &'a str,
     /// The model it planned, as the agent's id for it; none for the agent's own.
     pub model: Option<&'a str>,
+    /// What its worker can start, where it runs on one: it moves to nothing else, and says nothing of it.
+    pub accepts: Option<&'a (dyn Fn(Choice<'_>) -> bool + Send + Sync)>,
 }
 
 /// What a step moves to.
@@ -166,12 +168,19 @@ pub async fn lighter(limits: &Limits, step: Step<'_>) -> Result<Option<Moved>, A
         return Ok(switched);
     };
     let facts = parts.facts.all();
+    let lacks = |model: &str| {
+        let choice = Choice {
+            agent_id: step.agent_id,
+            model: Some(model),
+        };
+        step.accepts.is_some_and(|accepts| !accepts(choice))
+    };
     let models: Vec<_> = (offered.models.iter())
         .map(|one| Lighter {
             id: &one.id,
             intelligence: fact_for(&facts, named(&agent), one.named())
                 .and_then(|fact| fact.intelligence),
-            blocked: !takes_work(Some(offered), Some(&one.id)),
+            blocked: !takes_work(Some(offered), Some(&one.id)) || lacks(&one.id),
         })
         .collect();
     let scores = models.iter().find(|one| one.id == current.id);
@@ -189,6 +198,7 @@ pub async fn lighter(limits: &Limits, step: Step<'_>) -> Result<Option<Moved>, A
             agent_id: step.agent_id,
             model: step.model,
         }),
+        accepts: step.accepts,
         ..Ranking::default()
     });
     if matches!(elsewhere.await, Ok(Some(to)) if !to.other_model) {

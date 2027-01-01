@@ -516,7 +516,7 @@ impl Pool {
         let (id, answered) = self.with(|state, _| {
             let latest = state.streams_of(worker_id).next_back().map(|(id, _)| id);
             let idle = state.free_of(worker_id).or(latest);
-            let id = idle.ok_or_else(|| Refused::new("The worker isn’t connected."))?;
+            let id = idle.ok_or_else(|| Refused::gone("The worker isn’t connected."))?;
             Ok::<_, Refused>((id, ask(state, id)?))
         })?;
         let Some(answered) = answered else {
@@ -820,7 +820,7 @@ impl State {
         stream.over.cancel();
         let worker_id = stream.worker_id;
         let ended =
-            |what: &str| Refused::new(format!("The worker’s connection ended before {what}"));
+            |what: &str| Refused::gone(format!("The worker’s connection ended before {what}"));
         // Whoever asked may have gone, here and below.
         for (_, check) in stream.checks {
             let _ = check.send(Err(ended("its check answered.")));
