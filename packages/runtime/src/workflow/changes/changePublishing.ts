@@ -1788,7 +1788,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       if (held === null || !existsSync(above.path)) return null
       const [open] = yield* sql<{ url: string; head: string | null }>`
             SELECT l.url, json_extract(l.snapshot, '$.headSha') AS head FROM repository_changes c
-            JOIN external_links l ON l.url = c.pull_request_url AND l.kind = 'change'
+            JOIN external_links l ON l.url = c.pull_request_url AND l.kind = 'change' AND l.task_id = (SELECT task_id FROM folders WHERE id = c.folder_id)
             WHERE c.folder_id = ${below.id} ORDER BY l.created_at DESC LIMIT 1`
       // Never sent, all the branch below has waits with it.
       if (open === undefined) return held
@@ -1925,7 +1925,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       const sql = yield* SqlClient.SqlClient
       return yield* sql<{ url: string; state: string | null }>`
             SELECT c.pull_request_url AS url, l.state AS state FROM repository_changes c
-            LEFT JOIN external_links l ON l.url = c.pull_request_url AND l.kind = 'change'
+            LEFT JOIN external_links l ON l.url = c.pull_request_url AND l.kind = 'change' AND l.task_id = (SELECT task_id FROM folders WHERE id = c.folder_id)
             WHERE c.folder_id = ${folderId} AND c.pull_request_url IS NOT NULL`
     })
 

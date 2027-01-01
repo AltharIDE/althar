@@ -877,6 +877,16 @@ impl Scene {
             || self.fading_strips.iter().any(|(_, motion)| moves(motion))
     }
 
+    /// How long until all that moves once in it is over, where something does.
+    pub(crate) fn moves_for(&self, now: Instant) -> Option<Duration> {
+        let loops = self.loops.iter().map(|one| &one.motion);
+        let strips = self.fading_strips.iter().map(|(_, motion)| motion);
+        loops
+            .chain(strips)
+            .filter_map(|motion| motion.goes_for(now))
+            .max()
+    }
+
     /// Moves all that loops to where it has it at `now`, without the scene being rebuilt.
     pub(crate) fn advance_loops(&mut self, now: Instant) {
         fn put<T>(all: &mut [T], at: usize, mut one: T, order: fn(&mut T) -> &mut DrawOrder) {

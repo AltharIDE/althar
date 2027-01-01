@@ -621,6 +621,27 @@ echo 'configured git' >> auth-attempts
   })
 })
 
+describe('a task drafted again under its title, for a pull request', () => {
+  it.live('leaves the branch of one at work since where it is: it starts from that head only as the person says', () => {
+    const { github, working } = forked()
+    return Effect.gen(function* () {
+      const { projectId, coordinator } = yield* project(working)
+      const title = 'Answer its review'
+      yield* callTool(coordinator, 'draft_task', { title })
+      const sql = yield* SqlClient.SqlClient
+      const [folder] = yield* sql<{ path: string; taskId: string }>`
+        SELECT w.path, w.task_id FROM folders w JOIN tasks k ON k.id = w.task_id WHERE k.project_id = ${projectId} AND k.title = ${title}`
+      const [path, taskId] = [folder?.path ?? '', folder?.taskId ?? '']
+      yield* sql`UPDATE tasks SET state = 'open' WHERE id = ${taskId}`
+      const before = git(path, 'rev-parse', 'HEAD')
+      const again = yield* callTool(coordinator, 'draft_task', { title, pull_request: '#1' })
+      assert.include(again, "but it doesn't follow that pull request")
+      assert.strictEqual(git(path, 'rev-parse', 'HEAD'), before)
+      assert.lengthOf(yield* (yield* Changes).ofTask(taskId), 0)
+    }).pipe(Effect.provide(withQueries(github)))
+  })
+})
+
 describe('attaching a task to a pull request, refused', () => {
   /** What attaching the task to the pull request named says, where it is refused. */
   const refusalOf = (taskId: string, pullRequest: string, personId: Parameters<Changes['Service']['attach']>[0]['actorId']) =>

@@ -1247,7 +1247,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
           }),
         )
         const [open] = yield* sql<{ url: string }>`
-              SELECT l.url FROM repository_changes c JOIN external_links l ON l.url = c.pull_request_url AND l.kind = 'change'
+              SELECT l.url FROM repository_changes c JOIN external_links l ON l.url = c.pull_request_url AND l.kind = 'change' AND l.task_id = (SELECT task_id FROM folders WHERE id = c.folder_id)
               WHERE c.folder_id = ${one.id} AND l.state = 'open' AND l.listening = 1
                 AND json_extract(l.snapshot, '$.target') = ${below.branch}
               ORDER BY l.created_at DESC LIMIT 1`

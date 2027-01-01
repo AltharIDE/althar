@@ -25,6 +25,8 @@ describe('a computer call', () => {
   })
 
   it('names each field that is wrong, what it needs, and gives an example', () => {
+    // A field named as every object has one is no place, and is said as any other it doesn't take.
+    expect(computerCallProblem({ op: 'status', constructor: 1 })).toMatch(/^status: status takes no constructor\. /)
     expect(computerCallProblem({ op: 'launch' })).toBe('launch: app is missing. For example {"op":"launch","app":"Akiflow"}.')
     expect(computerCallProblem({ op: 'launch', app: 'Akiflow', target: 'desktop' })).toBe(
       'launch: launch takes no target. For example {"op":"launch","app":"Akiflow"}.',

@@ -2,7 +2,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { AgentExited, AgentRequestFailed, AgentStartFailed, classify } from '@althar/provider-adapters'
 import { Cause, Duration } from 'effect'
 
-import { CliSignedOut } from '../../../src/connections/connections'
+import { CliSignedOut, NotConnected } from '../../../src/connections/connections'
 import { CoordinatorUnavailable } from '../../../src/coordinator/coordinator'
 import {
   AlreadyDelivered,
@@ -49,6 +49,12 @@ describe('the words for what went wrong', () => {
   it('says what went wrong in its first line, where no agent said it', () => {
     assert.strictEqual(summarize(Cause.fail(new Error('Disk full'))), 'Disk full.')
     assert.strictEqual(summarize(Cause.die('The store went away!')), 'The store went away!')
+  })
+
+  it('says a service Althar isn’t connected to as a client does, without the name its log gives the error', () => {
+    const lost = new NotConnected({ product: 'github', what: 'the pull request' })
+    assert.strictEqual(summarize(Cause.fail(lost)), "Althar isn't connected to GitHub. Connect it, then try again.")
+    assert.strictEqual(said(lost), summarize(Cause.fail(lost)))
   })
 
   it('asks which repositories a task changes, where the project lists none', () => {
