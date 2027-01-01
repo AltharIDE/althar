@@ -157,13 +157,15 @@ pub enum StartError {
 #[derive(Default)]
 pub struct UnderWay {
     launch: OnceLock<(Launch, Ledger)>,
-    sessions: OnceLock<Sessions>,
+    /// And what stands on them, as far as it was begun.
+    sessions: OnceLock<(Sessions, Arc<Scope>)>,
 }
 
 impl UnderWay {
     /// Stops what agents it had started. Before its scope closes, as [`Runtime::quit`].
     pub async fn quit(&self) {
-        if let Some(sessions) = self.sessions.get() {
+        if let Some((sessions, above)) = self.sessions.get() {
+            above.close().await;
             sessions.stop_all().await;
         }
     }
@@ -203,6 +205,8 @@ pub struct Runtime {
     launch: Launch,
     ledger: Ledger,
     follow_ups: FollowUps,
+    /// Where what stands on the sessions runs.
+    above: Arc<Scope>,
     sessions: Sessions,
     failures: Failures,
     /// The network its own requests go over.
@@ -550,14 +554,17 @@ impl Runtime {
         };
         let sessions = sessions::open(environment, shared, background, scope).await;
         let sessions = sessions.map_err(StartError::Sessions)?;
-        let _ = under_way.sessions.set(sessions.clone());
+        // What stands on the sessions, and follows what becomes of them: over before they stop, as the app quits, so nothing of
+        // it takes their stop for an end of theirs.
+        let above = Arc::new(scope.child());
+        let _ = under_way.sessions.set((sessions.clone(), above.clone()));
         let coordinator = Coordinator::new(saying::Parts {
             sessions: sessions.clone(),
             limits: agents.services.limits.clone(),
             reads: reads.clone(),
             instance: launch.instance.clone(),
         });
-        coordinator.follow(&follow_ups, scope);
+        coordinator.follow(&follow_ups, &above);
         let out_of_usage = OutOfUsage::new(out_of_usage::Parts {
             sessions: sessions.clone(),
             agents: agents.services.clone(),
@@ -565,7 +572,7 @@ impl Runtime {
             ledger: ledger.clone(),
             reads: reads.clone(),
         });
-        out_of_usage.follow(&follow_ups, scope);
+        out_of_usage.follow(&follow_ups, &above);
         let fetches = Fetches::new(
             connections.clone(),
             queries.git.clone(),
@@ -615,21 +622,21 @@ impl Runtime {
             app: app(),
             clock: background.clock().clone(),
             background: background.clone(),
-            scope: scope.child(),
+            scope: above.child(),
         });
         let terminals = Terminals::begin(terminals::Parts {
             places: Arc::new(launches.clone()),
             opens: Arc::new(Computers),
             env: Variables::of_this_process(),
             background: background.clone(),
-            scope: scope.child(),
+            scope: above.child(),
         });
         let going: Arc<dyn Going> = Arc::new(AllGo {
             launches: LaunchesGo {
                 launches: launches.clone(),
                 terminals: terminals.clone(),
             },
-            sessions: SessionsGo::new(later, reads.clone(), background.clone(), scope.child()),
+            sessions: SessionsGo::new(later, reads.clone(), background.clone(), above.child()),
         });
         let local = Arc::new(Local::new(local::Parts {
             git: queries.git.clone(),
@@ -662,7 +669,7 @@ impl Runtime {
             course: course.clone(),
             work_back: work_back.clone(),
         });
-        checkouts.begin(background, scope);
+        checkouts.begin(background, &above);
         let cleanup = Cleanup::new(folders::Parts {
             git: queries.git.clone(),
             ledger: ledger.clone(),
@@ -674,7 +681,7 @@ impl Runtime {
             setups: setups.clone(),
             disks: Disks::default(),
             background: background.clone(),
-            scope: scope.child(),
+            scope: above.child(),
             work_back: work_back.clone(),
         });
         cleanup.begin();
@@ -689,7 +696,7 @@ impl Runtime {
             computer: Some(agents.computer_name),
         })
         .await;
-        chats.put_away_quiet(background, scope);
+        chats.put_away_quiet(background, &above);
         // From where the feed stands once the place is made, as nobody has read a card before.
         let stands = queries
             .read(Lane::Interactive, |connection, _| feed::cursor(connection))
@@ -697,13 +704,13 @@ impl Runtime {
             .map_err(StartError::Feed)?;
         watch_cards(
             background,
-            scope,
+            &above,
             queries.clone(),
             ledger.clone(),
             cards,
             stands,
         );
-        busy.begin(background, scope, &live, &follow_ups);
+        busy.begin(background, &above, &live, &follow_ups);
         let models = agents.services.models.clone();
         let catalog: Catalog = Arc::new(move || -> BoxFuture<'static, _> {
             let models = models.clone();
@@ -725,7 +732,7 @@ impl Runtime {
             follow_ups: follow_ups.clone(),
             launch_id: launch.id.clone(),
         });
-        drafts.follow(scope);
+        drafts.follow(&above);
         let changes = Changes::new(changes::Parts {
             ledger: ledger.clone(),
             instance: launch.instance.clone(),
@@ -742,7 +749,7 @@ impl Runtime {
             models: catalog.clone(),
             local: local.clone(),
             background: background.clone(),
-            scope: scope.child(),
+            scope: above.child(),
             after_open: after_open.clone(),
             says: Arc::new(change_said),
             busy: busy.clone(),
@@ -758,9 +765,9 @@ impl Runtime {
             models: catalog,
             says: Arc::new(change_said),
             background: background.clone(),
-            scope: scope.child(),
+            scope: above.child(),
         });
-        merge_reviews.follow(&follow_ups, scope);
+        merge_reviews.follow(&follow_ups, &above);
         changes.reviewed_after(merge_reviews.clone());
         changes.reconcile().await;
         changes.begin();
@@ -788,20 +795,20 @@ impl Runtime {
             says: Arc::new(change_said),
             follow_ups: follow_ups.clone(),
             background: background.clone(),
-            scope: scope.child(),
+            scope: above.child(),
         });
         let watched = StallParts {
             live: live.clone(),
             reads: reads.clone(),
             ledger: ledger.clone(),
             background: background.clone(),
-            scope: Arc::new(scope.child()),
+            scope: Arc::new(above.child()),
             sessions: Arc::new(sessions.clone()),
             steps: runs.steps(),
         };
         runs.watched_by(Stalls::watch(watched, StallOptions::default()));
         begins.is(&runs);
-        runs.follow(&follow_ups, scope);
+        runs.follow(&follow_ups, &above);
         // Ships under way on a task that is done are put right before any step is carried on.
         mend_stranded_ships(&ledger, &launch.instance, true).await;
         // What the last launch was at waits for its place again before any is given.
@@ -852,7 +859,7 @@ impl Runtime {
             grown: grows,
         });
         plans.settle_left().await;
-        plans.begin(background, scope);
+        plans.begin(background, &above);
         let computer = &agents.services.base.computer;
         let elsewhere = Elsewhere::new(elsewhere::Parts {
             ledger: ledger.clone(),
@@ -896,7 +903,7 @@ impl Runtime {
             picks: picks.clone(),
             grown: discards,
             background: background.clone(),
-            scope: scope.child(),
+            scope: above.child(),
         });
         drafting.begin();
         let moves = Moves {
@@ -942,7 +949,7 @@ impl Runtime {
             worktree_root: environment.worktrees.clone(),
             host_moved: Arc::new(move |project_id| moving.host_moved(project_id)),
             background: background.clone(),
-            scope: scope.child(),
+            scope: above.child(),
         });
         let helpers = Helpers::new(helpers::Parts {
             ledger: ledger.clone(),
@@ -954,10 +961,10 @@ impl Runtime {
             plan_usage: agents.services.plan_usage.clone(),
             follow_ups: follow_ups.clone(),
             background: background.clone(),
-            scope: Arc::new(scope.child()),
+            scope: Arc::new(above.child()),
         });
         let helpers = helpers.await.map_err(StartError::Agents)?;
-        helpers.follow(scope);
+        helpers.follow(&above);
         planner.is(Planner {
             parts: doing,
             queries: queries.clone(),
@@ -983,13 +990,13 @@ impl Runtime {
             fetches: fetches.clone(),
             work_back: work_back.clone(),
             workers: workers.clone(),
-            computer: Holding::begin(asks.agents.clone(), reads.clone(), background, scope),
+            computer: Holding::begin(asks.agents.clone(), reads.clone(), background, &above),
             app: asks.agents,
             saves: canvas_saves.clone(),
             draws: asks.draws,
             says_change: tools::change_worded,
             background: background.clone(),
-            scope: Arc::new(scope.child()),
+            scope: Arc::new(above.child()),
         });
         let merge_line = MergeLine::new(line::Parts {
             ledger: ledger.clone(),
@@ -1007,7 +1014,7 @@ impl Runtime {
                 reads: reads.clone(),
             }),
             background: background.clone(),
-            scope: scope.child(),
+            scope: above.child(),
             after_open: after_open.clone(),
         });
         pull_tools.stand_on(pull_requests::tools::Parts {
@@ -1033,19 +1040,19 @@ impl Runtime {
         follow_ups.resume().await;
         runs.catches_up_asides();
         sessions.recover_queued();
-        coordinator.carry_on(background, scope);
-        automations.begin(scope);
-        helpers.begin(scope);
+        coordinator.carry_on(background, &above);
+        automations.begin(&above);
+        helpers.begin(&above);
         canvas_saves.begin();
         sessions.recover_goals();
-        out_of_usage.begin(background, scope);
+        out_of_usage.begin(background, &above);
         fill_index(
             (ledger.clone(), reads.clone()),
             after_open.clone(),
             background,
-            scope,
+            &above,
         );
-        let verifier = attestations(environment, &web, background, scope);
+        let verifier = attestations(environment, &web, background, &above);
         let approvers = Approvers::new(
             ledger.clone(),
             reads.clone(),
@@ -1060,7 +1067,7 @@ impl Runtime {
             reads.clone(),
             device_id,
             background,
-            scope,
+            &above,
         );
         let snapshots = Snapshots::new(snapshots::Parts {
             git: git.clone(),
@@ -1069,9 +1076,9 @@ impl Runtime {
             workers: workers.clone(),
             work_back: work_back.clone(),
             background: background.clone(),
-            scope: scope.child(),
+            scope: above.child(),
         });
-        let worker_lists = WorkerLists::new(queries.clone(), worker_fetches, background, scope);
+        let worker_lists = WorkerLists::new(queries.clone(), worker_fetches, background, &above);
         workers.listen().await;
         let (named, installs) = (
             agents.services.base.agents.clone(),
@@ -1138,7 +1145,7 @@ impl Runtime {
             launches,
             load,
             terminals,
-            previews: PreviewSockets::new(background.clone(), scope.child()),
+            previews: PreviewSockets::new(background.clone(), above.child()),
             fetches,
             after_open,
             ledger: ledger.clone(),
@@ -1158,14 +1165,14 @@ impl Runtime {
             presence,
             saying_presence: Default::default(),
             background: background.clone(),
-            watches: scope.child(),
+            watches: above.child(),
             grown: growing,
         };
         let pairings = services.pairings.clone();
         let reaches = services.relay.clone();
         let nudges = services.nudges.clone();
         let serving = Arc::new(Serving::new(services, launch.id.clone()));
-        nudges.begin(serving.api.0.clone(), nudged, scope);
+        nudges.begin(serving.api.0.clone(), nudged, &above);
         let listens = Listens {
             identities,
             pairings,
@@ -1199,6 +1206,7 @@ impl Runtime {
             launch,
             ledger,
             follow_ups,
+            above,
             sessions,
             failures,
             web,
@@ -1292,6 +1300,7 @@ impl Runtime {
         // First, so what they free starts nothing, and nothing takes their end for one of its own: it is the next launch's.
         self.serving.api.0.busy.closes();
         self.follow_ups.close().await;
+        self.above.close().await;
         self.sessions.stop_all().await;
         self.services().workers.close().await;
     }
