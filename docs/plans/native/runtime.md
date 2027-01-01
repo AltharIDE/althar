@@ -450,7 +450,7 @@ before it says it is ready (`Chats::begin`, `computerChats.ts`), and `/usr/bin/g
 a fresh runner, that `git init` took 2.0 s with the Rust opened first (ready after 4.1 s), and 3.6 s with the TypeScript opened first (6.4 s). Whichever is opened
 second pays none of it. It is the first launch of a new person, not of a new version, and the same in both runtimes. It isn't the system's check of a new program:
 signed anew, the Rust's of 107 MB starts alone in 12 ms against 6 the next time, one of 144 MB in 12 to 14, and Node in 32 against 17. In the app, a copy signed
-anew was ready in some 570 ms on the Rust and 1,060 to 1,240 on the TypeScript (medians of four, in three runs). So neither a smaller program nor an earlier start of it gains
+anew was ready in 510 to 580 ms on the Rust and 1,060 to 1,240 on the TypeScript (medians of four, in three runs). So neither a smaller program nor an earlier start of it gains
 anything to speak of. What would is to say ready first and make the place after: not done, as the window would then have to show Home before the place is there.
 
 **A Mac's is built with thin LTO** (`apps/native/scripts/package/program.ts`). Fat took 85 and 75 min there, once for each processor, 74 of the 85 putting the program together on
