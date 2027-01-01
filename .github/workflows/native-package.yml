@@ -16,7 +16,8 @@ on:
   # itself into the packaged native one (docs/plans/native/shell.md, "The move, tried whole"), on a runner, which has nobody's:
   #   gh api -X POST repos/{owner}/{repo}/actions/workflows/native-package.yml/dispatches -f ref=<branch> \
   #     -f 'inputs[move]=["windows-2025"]' -f 'inputs[built]=<a run of native.yml that built the specs' app>'
-  # and -f 'inputs[packages]=<an earlier run's id>' for packages made already. Or, given -f 'inputs[installer]=true', Windows'
+  # and -f 'inputs[packages]=<an earlier run's id>' for packages made already, and -f 'inputs[runtime]=rust' for a native app on the
+  # runtime in Rust, its specs' app from a run of native.yml with `rust`. Or, given -f 'inputs[installer]=true', Windows'
   # installer cut short alone.
   # Or -f 'inputs[runtime]=both' or rust, for packages that carry the runtime in Rust beside the TypeScript's or in its place
   # (apps/native/scripts/package/runtimes.ts), and -f 'inputs[systems]=["ubuntu-24.04"]' for some of the systems alone: neither
@@ -515,12 +516,14 @@ jobs:
       matrix:
         os: ${{ fromJSON(inputs.move || '[]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 150
+    timeout-minutes: ${{ (inputs.runtime || 'node') == 'node' && 150 || 240 }}
     defaults:
       run:
         shell: bash
     env:
       CARGO_INCREMENTAL: '0'
+      # Which runtime the native app goes on with there.
+      ALTHAR_PACKAGE_RUNTIME: ${{ inputs.runtime || 'node' }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -666,6 +669,17 @@ jobs:
           run-id: ${{ inputs.built }}
           github-token: ${{ github.token }}
       - run: tar -xzf native-specs.tgz && rm native-specs.tgz
+      # The app as the specs drive it runs what its package does: the runtime in Rust, built with the specs' hooks by native.yml's `rust`.
+      - if: inputs.runtime == 'rust'
+        run: |
+          program="${GITHUB_WORKSPACE//\\//}/target/debug/althar-runtime$EXE"
+          test -f "$program" || { echo '::error::That run of native.yml built no runtime in Rust: it takes one made with its `rust`.'; exit 1; }
+          {
+            echo "ALTHAR_RUNTIME_PROGRAM=$program"
+            echo "ALTHAR_FAKE_AGENT=${GITHUB_WORKSPACE//\\//}/packages/runtime-conformance/dist/fakeAgent.js"
+          } >> "$GITHUB_ENV"
+        env:
+          EXE: ${{ runner.os == 'Windows' && '.exe' || '' }}
       - uses: actions/download-artifact@v6
         with:
           name: native-moving-${{ matrix.os }}
