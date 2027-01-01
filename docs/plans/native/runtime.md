@@ -91,7 +91,9 @@ says whether the computer is online; the harness sets it, and what the computer 
 1. Done: the rest of `busy/` (`busy.ts`), who is at work, a turn's and a step's place, what the line starts and what moves in it. Which of what
    waits has a place is decided on a reader, or in the transaction a step is taken in, one at a time under one lock, and a place is held until what it
    is for is under way. What a look places in Local is placed in the order of the line, so the first of two tasks has the checkout.
-   How hard the computer works is read as the system says it (`kit/machine/reading`), and the number lowered by it (`kit/machine/pressure.rs`).
+   How hard the computer works is read as the system says it (`kit/machine/reading`), and the number lowered by it (`kit/machine/pressure.rs`),
+   held by vectors of the TypeScript's (`pressure.json`) and by a scenario on a computer short of memory (a scenario's `pressure`). The line is first
+   looked at once the launch is up (`Busy::launched`), when what a restart stopped waits again.
 2. `runs/{starting,leading,steps,capacity,checkouts}.rs`: the lead on its step, its checkout taken first (`runCheckouts.ts`), and what a
    usage limit does as it starts. Done: a run's first step is given its place and its lead started, on another agent where its own is off or
    out of usage, held for the checkout or a reset, or left to the person. `LEADS_RUN` is on, and `MayRun` lets a task's lead run. The issues a task comes from move to
