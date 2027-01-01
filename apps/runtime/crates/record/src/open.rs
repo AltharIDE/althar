@@ -128,8 +128,8 @@ pub struct Store {
 /// The readers: two lanes beside a file's writer, or none for a store in memory.
 enum Reads {
     Lanes {
-        interactive: ReadLane,
-        background: ReadLane,
+        interactive: Box<ReadLane>,
+        background: Box<ReadLane>,
     },
     OnWriter,
 }
@@ -465,8 +465,12 @@ fn open_file(asked: &Path, options: &Options) -> Result<Store, OpenError> {
     };
     let started = |error: std::io::Error| could_not(error.to_string());
     let reads = Reads::Lanes {
-        interactive: ReadLane::start(Lane::Interactive, readers.clone()).map_err(started)?,
-        background: ReadLane::start(Lane::Background, readers).map_err(started)?,
+        interactive: ReadLane::start(Lane::Interactive, readers.clone())
+            .map_err(started)?
+            .into(),
+        background: ReadLane::start(Lane::Background, readers)
+            .map_err(started)?
+            .into(),
     };
     let writer = Writer::start(writer, Some(Arc::clone(&owner))).map_err(started)?;
     Ok(Store {
