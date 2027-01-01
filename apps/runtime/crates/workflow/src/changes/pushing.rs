@@ -209,13 +209,13 @@ impl Listening {
             .into());
         }
         self.takes(task_id).await?;
-        if !is_commit(seen) {
-            return Err(changed(Some(ChangedSinceSeenWhat::Branch)));
-        }
         self.bases_found(task_id).await?;
         let mut unheld = self.hold_before_push(task_id).await?;
         let of = self.pushing_to(task_id, url).await?;
         unheld.of(&of.folder.id)?;
+        if !is_commit(seen) {
+            return Err(changed(Some(ChangedSinceSeenWhat::Branch)));
+        }
         if of.folder.held_at.is_some() {
             return Err(ErrorCode::ShipRefused {
                 why: ShipRefusal::Held,
@@ -357,10 +357,10 @@ impl Listening {
         if !WHOLE_ID.test(replaces) {
             return Err(changed(None));
         }
+        let of = self.pushing_to(task_id, url).await?;
         if !is_commit(seen) {
             return Err(changed(Some(ChangedSinceSeenWhat::Branch)));
         }
-        let of = self.pushing_to(task_id, url).await?;
         let to = of.on.seen.name();
         let refused = |why| Err(PushRefused::unsent(why, &to).into());
         if of.is_contributors() {

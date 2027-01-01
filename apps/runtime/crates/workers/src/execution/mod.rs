@@ -39,6 +39,7 @@ use althar_rt_reach::relay::RelayStream;
 use althar_rt_reach::relay::door::TakesWorkers;
 use futures_util::future::BoxFuture;
 
+use crate::WorkersError;
 use crate::codes::{Grant, Made};
 use crate::enrolled::{Enrolled, Listed, Resume, WorkersHere};
 use crate::ledger::Ledger;
@@ -169,16 +170,15 @@ impl Execution {
     }
 
     /// Listens for them, where the profile says the workspace takes any.
-    pub async fn listen(&self) {
+    pub async fn listen(&self) -> Result<(), WorkersError> {
         let _opening = self.0.opening.lock().await;
         if self.open().is_some() || !is_configured(&self.0.opens.profile).await {
-            return;
+            return Ok(());
         }
-        match Workers::kept(&self.0.opens, &self.0.scope).await {
-            Ok(Some(workers)) => self.are(workers),
-            Ok(None) => {}
-            Err(error) => tracing::warn!(%error, "The worker listener could not start"),
+        if let Some(workers) = Workers::kept(&self.0.opens, &self.0.scope).await? {
+            self.are(workers);
         }
+        Ok(())
     }
 
     /// Stops listening, every worker's connection cut.

@@ -17,6 +17,7 @@ use althar_agents::sign_in::SignInStatus;
 use althar_kit::background::contained;
 use althar_kit::js;
 use althar_record::{Lane, WriteError};
+use althar_rt_store::redact::redact;
 use althar_rt_store::{ActError, ReadError};
 use futures_util::future::BoxFuture;
 use tempfile::TempDir;
@@ -288,7 +289,8 @@ impl Shared {
         let start = Start::of(cwd.clone(), agents.accounts.env(&account));
         let transport = agents.reaches.reach(agent.clone(), start).await?;
         if let Transport::Process { spec, .. } = &transport {
-            let args = serde_json::to_string(&spec.args).unwrap_or_default();
+            let args = spec.args.iter().map(|one| redact(one)).collect::<Vec<_>>();
+            let args = serde_json::to_string(&args).unwrap_or_default();
             let purpose = ("agent", Some(input.project_id.clone()));
             let recording = recorded_as(base, purpose, (spec.command.clone(), args));
             open.process = Some(recording.await?);

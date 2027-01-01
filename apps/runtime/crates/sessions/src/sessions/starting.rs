@@ -415,7 +415,8 @@ impl Core {
     ) -> Result<String, ActError> {
         let (keeper, thread) = (self.keeper.clone(), loaded.thread.clone());
         let (agent, account) = (agent_id.to_owned(), account.clone());
-        let (model, stands_in) = (starts.asked.model.clone(), starts.stands_in.clone());
+        let (model, effort) = (starts.asked.model.clone(), starts.asked.effort.clone());
+        let stands_in = starts.stands_in.clone();
         let kept = self.ledger.write(None, move |writing| {
             keeper.create(
                 writing,
@@ -424,6 +425,7 @@ impl Core {
                     agent_id: &agent,
                     account: &account,
                     model: model.as_deref(),
+                    effort: effort.as_deref(),
                     stands_in: stands_in.as_ref(),
                 },
             )

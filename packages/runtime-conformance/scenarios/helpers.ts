@@ -19,6 +19,9 @@ const under: ReadonlyArray<Step> = [
 
 const during = (step: Step): Step => ({ ...step, during: true }) as Step
 
+/** What its thread says, waited for: what its agents do goes on in its own time. */
+const said = (words: string): Step => ({ call: 'GetThread', with: { threadId: '$task.threadId' }, until: words, during: true })
+
 const looked: ReadonlyArray<Step> = [
   { call: 'GetThread', with: { threadId: '$task.threadId' }, keep: 'shown', during: true },
   { call: 'GetBoard', with: { projectId: '$books.id' }, during: true },
@@ -160,6 +163,39 @@ export const helpers: ReadonlyArray<Scenario> = [
     },
     leftAtWork: true,
     recordInAnyOrder: true,
-    steps: [...under, during(goesBy), { relaunch: 'quit' }, during(goesBy), during(goesBy), ...looked],
+    // Its lead and its helper are both carried on as it starts, and the feed says whichever comes first.
+    compared: ['answers', 'record', ...['helpers', 'thread_items', 'turns', 'provider_sessions'].map((table) => `database › ${table} `)],
+    steps: [
+      ...under,
+      said('A helper is on it.'),
+      during(goesBy),
+      { relaunch: 'quit' },
+      said('Carried on after Althar restarted.'),
+      during(goesBy),
+      during(goesBy),
+      ...looked,
+    ],
+  },
+  {
+    name: 'a helper’s result its lead couldn’t be told of: it is told once it can be, and only once',
+    seed: 'opened',
+    folders: MADE,
+    turns: {
+      lead: [[starts('Rounding'), { say: 'A helper is on it.' }], [{ say: 'To the cent, then.' }]],
+      helper: [[{ say: 'They are rounded to the cent.' }]],
+    },
+    leftAtWork: true,
+    recordInAnyOrder: true,
+    steps: [
+      { beside: [{ refuses: 'INSERT', of: 'user_inputs', when: "NEW.body LIKE '%What it said%'" }] },
+      ...under,
+      during(goesBy),
+      during(goesBy),
+      ...looked,
+      { beside: [{ takes: 'user_inputs' }], during: true },
+      during(goesBy),
+      during(goesBy),
+      { call: 'GetThread', with: { threadId: '$task.threadId' }, until: 'To the cent, then.', during: true },
+    ],
   },
 ]

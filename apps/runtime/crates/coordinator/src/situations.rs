@@ -14,7 +14,7 @@ use std::time::Duration;
 use althar_domain::AggregateType;
 use althar_kit::background::{Background, First, Scope};
 use althar_kit::js::{self, date_parse};
-use althar_record::json::Json;
+use althar_record::json::sha256_hex;
 use althar_record::rusqlite::Connection;
 use althar_record::{Envelope, Fact, Ledger, fields};
 use althar_rt_place::policy::permissions::Permissions;
@@ -212,7 +212,10 @@ impl Situations {
             ended(connection, &person)
         });
         for child in children.await? {
-            self.tell_parent(child).await?;
+            // Each on its own: one whose lead can't be told, or started, keeps none of the others waiting.
+            if let Err(error) = self.tell_parent(child).await {
+                tracing::warn!(%error, "Could not tell a lead how a task it started ended");
+            }
         }
         let waiting = (self.0.reads).run(Lane::Background, move |connection| {
             left_waiting(connection, now - AWAY_AFTER)
@@ -239,7 +242,15 @@ impl Situations {
         let body = ended_news(&child, why.await?.as_deref());
         let system = instance.system_id.clone();
         let (thread_id, open) = (child.parent_thread_id.clone(), child.parent_open);
-        let telling = ledger.write(None, move |writing| {
+        let led = sessions.on(&thread_id).is_some();
+        // Told before it is kept as told, by a command of the child's, so one that couldn't be is told at the next look, and
+        // never twice.
+        if open {
+            let once = once_of("parent_told", &[&child.id, &child.parent_id]);
+            let told = said_by_althar(instance, (&thread_id, &once), &body);
+            sessions.send(told).await?;
+        }
+        let keeping = ledger.write(None, move |writing| {
             writing.record(&Fact {
                 project_id: Some(&child.project_id),
                 aggregate_type: AggregateType::Task,
@@ -255,41 +266,39 @@ impl Situations {
             })?;
             Ok::<_, ActError>(())
         });
-        telling.await?;
-        if !open {
-            return Ok(());
-        }
-        let led = sessions.on(&thread_id).is_some();
-        let told = said_by_althar(ledger, instance, &thread_id, &body)?;
-        sessions.send(told).await?;
-        if !led {
+        keeping.await?;
+        if open && !led {
             sessions.start_last(&thread_id).await?;
         }
         Ok(())
     }
 }
 
-/// Something Althar tells a thread's agent after its turn, which its thread doesn't show.
+/// The command of something Althar tells a lead once, by what it is and whom it is of: told again, it is the same message.
+pub(crate) fn once_of(what: &str, of: &[&str]) -> String {
+    let of: Vec<&str> = std::iter::once(what).chain(of.iter().copied()).collect();
+    format!("cmd_{}", &sha256_hex(&of.join("\0"))[..32])
+}
+
+/// Something Althar tells a thread's agent after its turn, by its command, which its thread doesn't show.
 pub(crate) fn said_by_althar(
-    ledger: &Ledger,
     instance: &Instance,
-    thread_id: &str,
+    (thread_id, once): (&str, &str),
     body: &str,
-) -> Result<Message, ActError> {
-    let payload: Json = fields! { "threadId" => thread_id, "body" => body };
+) -> Message {
     let envelope = Envelope {
-        command_id: ledger.making().id_as("cmd")?,
+        command_id: once.to_owned(),
         command_type: "thread.send",
         actor_id: instance.system_id.clone(),
         on_behalf_of: None,
         device_id: instance.device_id.clone(),
         aggregate_id: None,
-        payload,
+        payload: fields! { "threadId" => thread_id },
     };
-    Ok(Message {
+    Message {
         quiet: true,
         ..Message::of(envelope, thread_id, body)
-    })
+    }
 }
 
 #[cfg(test)]

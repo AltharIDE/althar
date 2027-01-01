@@ -53,6 +53,7 @@ impl<P> Commanded<P> {
     pub fn answers_from(&self) -> DecisionSender {
         match self.caller.approval.get() {
             Some(_) => DecisionSender::PairedDevice,
+            None if self.caller.command_line => DecisionSender::CommandLine,
             None => sessions::sender(&self.caller.identity.role),
         }
     }

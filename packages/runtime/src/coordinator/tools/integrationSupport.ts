@@ -7,7 +7,7 @@ import { forHost, forHostAnew } from '../../connections/codeHosts/credit'
 import { Connections } from '../../connections/connections'
 import { Errands, type FreshAction } from '../../connections/errands/errands'
 import type { Instance } from '../../store/instance/instance'
-import { Issues } from '../../connections/issues/issues'
+import { Issues, readRefusal } from '../../connections/issues/issues'
 import type { Reviews } from '../../workflow/reviews/reviews'
 import { redactInProse } from '../../store/artifacts/diagnostics'
 import { POOL } from '../../store/tools/toolDefinition'
@@ -78,7 +78,11 @@ export const connected = (named: string | undefined, kind?: 'host' | 'tracker' |
 
 export const issueAt = (projectId: string, issue: string) =>
   Effect.gen(function* () {
-    const read = yield* (yield* Issues).read(issue, projectId)
+    // That no tracker has it is said, as read_issue says it: these errors have no words of their own.
+    const unread = (error: unknown) => refused(readRefusal(error, issue))
+    const read = yield* (yield* Issues)
+      .read(issue, projectId)
+      .pipe(Effect.catchTags({ NotFound: unread, NotConnected: unread, NotAnIssue: unread }))
     const found = yield* connected(read.connectionId, 'tracker')
     return { ...found, issue: read.issue }
   })

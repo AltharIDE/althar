@@ -202,6 +202,27 @@ describe('the coordinator marking ready, closing and reopening', () => {
 })
 
 describe('the coordinator replying', () => {
+  it.live('says it isn’t known whether a reply went, or a close, where its host’s answer was lost, so it isn’t done twice', () => {
+    const github = makeFakeService()
+    const working = seeded(github)
+    const mine = github.addPullRequest({ path: ['meridian', 'api'], title: 'Retry checkout', author: 'althar' })
+    return Effect.gen(function* () {
+      const { projectId, taskId, coordinator } = yield* project(working)
+      yield* openedFor(projectId, taskId, mine.url, mine.number)
+      for (const [call, tool, whether] of [
+        ['reply', 'reply_on_pull_request', 'the reply went on PR #1'],
+        ['closeChange', 'close_pull_request', 'PR #1 is closed'],
+      ] as const) {
+        github.failNext(call, 'unreachable')
+        const said = yield* callTool(coordinator, tool, { pull_request: '#1', body: 'Fixed.' })
+        assert.match(
+          said,
+          new RegExp(`^Althar couldn't tell whether ${whether}: .+ Read it with read_pull_request before you do it again\\.$`),
+        )
+      }
+    }).pipe(Effect.provide(withQueries(github)))
+  })
+
   it.live('replies, signed, on Althar’s own and on a member’s, and on an outside author’s on the person’s word', () => {
     const github = makeFakeService()
     const working = seeded(github)
