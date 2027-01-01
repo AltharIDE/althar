@@ -384,6 +384,11 @@
       "scenario": "a window reads a profile of 1,200 tasks",
       "one": "(nothing)",
       "reason": "A settled card a board just showed: the TypeScript works it out for the board and keeps it in memory alone, and the Rust shows it from the record, looks at it after, and keeps it as written."
+    },
+    {
+      "at": "database › board_card_views › * › view (the same value, written otherwise)",
+      "scenario": "three tasks where memory is short and one agent works at once: what it holds back of the others says why, and one is started anyway",
+      "reason": "The order the fields of who holds a place are written in, on the card of one that waits; the values are compared."
     }
   ]
 }

@@ -124,6 +124,8 @@ export interface Scenario {
   readonly folders?: Readonly<Record<string, Folder>>
   /** What each role's agents do, turn by turn. A `$` in a call's input is of what Althar last answered a call of that tool, `$read_turn.messages.0`, or of what a step kept, or a finding its turn's prompt names, `$found.0`. */
   readonly turns?: { readonly [R in Role]?: ReadonlyArray<Turn> }
+  /** How its computer is pressed, whenever the runtime asks: short of memory, or every core busy with work waiting; not at all unless said. */
+  readonly pressure?: 'memory' | 'cpu'
   /** Its agents are at work as it ends, a turn of theirs waiting for words that never come (`steered`), and those after it. */
   readonly leftAtWork?: true
   /** What of it the Rust runtime doesn't do yet where no call of its says so: a run of what is served leaves it out. */
