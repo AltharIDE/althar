@@ -129,7 +129,8 @@ export const isApart = (field: string, value: unknown, of: object) =>
   // A challenge's digest of its payload, which is beside it and compared: it may hold an id made in another order.
   (field === 'payloadDigest' && 'facts' in of) ||
   field === 'disk' ||
-  (field === 'bytes' && 'approximate' in of) ||
+  // What a place takes differs by what each writes of its own: that it takes something, or nothing, is compared.
+  (field === 'bytes' && 'approximate' in of && value !== 0) ||
   (LOAD.has(field) && ('memoryUsed' in of || 'processes' in of)) ||
   (field === 'worked' && Number(value) % 60_000 !== 0) ||
   isWorkers(field, of)

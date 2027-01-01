@@ -5,6 +5,7 @@ import { Effect } from 'effect'
 import { afterEach, vi } from 'vite-plus/test'
 
 import { compare, type Ran, reference, report, run, type Scenario, typescript, underTest } from '../src/index'
+import { alike, isApart } from '../src/compare/normalize'
 import { idsIn, placesIn, readTables } from '../src/scenario/tables'
 
 /* What two runs may differ in and still be alike, each rule on runs made by hand; and what a scenario says of itself. */
@@ -89,6 +90,12 @@ describe('what two runs may differ in', () => {
     const found = (id: number, title: string) => rows('finder_rows', ['id'], { id, source: 'said', source_id: 'a', title })
     assert.deepStrictEqual(differing(found(3, 'Kept'), found(5, 'Kept')), [])
     assert.deepStrictEqual(differing(found(3, 'Kept'), found(5, 'Lost')), ['database › finder_rows › said, a › title'])
+  })
+
+  it('is how much a place takes on the disk, not that it takes nothing', () => {
+    const size = (bytes: number) => alike({ state: 'done', bytes, approximate: false }, (text) => text, isApart)
+    assert.deepStrictEqual(size(4096), size(8192))
+    assert.notDeepEqual(size(0), size(4096))
   })
 
   it('isn’t a table, a row more of one with no key, nor text that only looks like JSON', () => {
