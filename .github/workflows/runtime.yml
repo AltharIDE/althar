@@ -12,6 +12,8 @@ name: runtime
 #   one the other holds; the contract's clients, the TypeScript one and the native app's, call the Rust protocol; the two
 #   clients of coding agents say and hear the same of one agent; and the clients of the tool server, the protocol's own
 #   in each language, hear one thing of either server.
+# - `hosts`: the Linux host and the worker's program of either language, each on a server of its own: what they say and leave,
+#   and what they make of a release, one cut short or damaged too (apps/runtime/compare).
 # - `compared`: the harness that holds one runtime to the other (packages/runtime-conformance), each a process: the
 #   protocol's cases, and every scenario run on two of the TypeScript's, which must differ in nothing; then the Rust
 #   one held to the TypeScript's on the scenarios whose calls it serves.
@@ -294,9 +296,33 @@ jobs:
           ALTHAR_RUST_TOOL_SERVER: ${{ github.workspace }}/target/debug/examples/tool_server
           ALTHAR_RUST_TOOL_CLIENT: ${{ github.workspace }}/target/debug/examples/tool_client
         run: bunx vitest run tests/agents/tools/toolClients.test.ts --maxWorkers=1
+      # The host's are held in `hosts`.
       - name: The Rust runtime's answers are the TypeScript's
         working-directory: packages/runtime
-        run: bunx vp test run --config ../../apps/runtime/compare/vite.config.ts
+        run: >-
+          bunx vp test run --config ../../apps/runtime/compare/vite.config.ts
+          --exclude '**/{host,updates,updatesCutShort,worker}.test.ts'
+
+  # The Linux host and a worker's own program, of either language: what each says, leaves and does of a release, one cut short too.
+  hosts:
+    name: Hosts compared
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup show
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/electron
+        with:
+          binary: 'false'
+      - name: The Rust host and worker do as the TypeScript's
+        working-directory: packages/runtime
+        run: bunx vp test run --config ../../apps/runtime/compare/vite.config.ts host.test worker.test updates.test updatesCutShort.test
 
   # The harness, and the TypeScript runtime held to itself on a seventh of the scenarios, and those that reach all of the harness:
   # what it gives twice alike is what the Rust one is held to. All of them are held in `again`, twice.
