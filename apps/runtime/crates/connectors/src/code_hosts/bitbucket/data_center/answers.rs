@@ -2,9 +2,9 @@
 
 use serde_json::Value;
 
-use super::{failed, key_of, slug_of};
+use super::{key_of, slug_of};
 use crate::dates::iso;
-use crate::errors::{ConnectorFailed, Reason};
+use crate::errors::ConnectorFailed;
 use crate::json::{Fields, Num};
 use crate::model::{ChangeRequest, ChangeState, ListedChange, Person, Repository, ReviewDecision};
 use crate::shape::{Misread, Shape, left_out, needed, shape};
@@ -114,15 +114,34 @@ shape! {
         reviewers?: Vec<Reviewer>,
         links?: OwnLinks,
         properties?: Properties,
-        updated("updatedDate"): Num,
+        updated("updatedDate"): Moment,
         // As it merged, too.
-        closed("closedDate")?: Option<Num>,
+        closed("closedDate")?: Option<Moment>,
     }
 }
 
-/// A time as the model keeps it: Data Center's are milliseconds.
-pub(super) fn time_of(Num(at): Num) -> Result<String, ConnectorFailed> {
-    iso(at as i64).ok_or_else(|| failed(Reason::InvalidResponse, "Invalid time value"))
+/// A time of an answer: Data Center's are milliseconds. One past what a time can be makes it an answer that can't be read.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Moment {
+    pub(super) millis: Num,
+    /// As the model keeps it.
+    pub(super) at: String,
+}
+
+impl Shape for Moment {
+    fn named() -> String {
+        Num::named()
+    }
+
+    fn is(value: &Value) -> bool {
+        Num::is(value)
+    }
+
+    fn inside(value: &Value) -> Result<Self, Misread> {
+        let millis = Num::inside(value)?;
+        let at = iso(millis.0 as i64).ok_or_else(|| Misread::of("Invalid time value"))?;
+        Ok(Self { millis, at })
+    }
 }
 
 impl UserAnswer {
@@ -217,7 +236,7 @@ impl PullAnswer {
             additions: None,
             deletions: None,
             changed_files: None,
-            updated_at: time_of(self.updated)?,
+            updated_at: self.updated.at.clone(),
             conflicts: self.conflicts(),
             head_repository: Some((!own).then(|| self.source_path())),
             maintainer_edits: None,
@@ -253,7 +272,12 @@ impl PullAnswer {
             fork_owner: (!own).then(|| self.from.repository.project.key.clone()),
             review_decision: decision,
             checks: None,
-            ended_at: self.closed.flatten().map(time_of).transpose()?,
+            ended_at: self
+                .closed
+                .iter()
+                .flatten()
+                .next()
+                .map(|ended| ended.at.clone()),
         })
     }
 }

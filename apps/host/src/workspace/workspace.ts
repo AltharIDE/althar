@@ -94,7 +94,9 @@ export const serveWorkspace = (
       const vault = yield* openVault(options)
       let worker: Effect.Success<ReturnType<typeof listenWorkers>>
       let workspaceId: string | undefined
-      const scope = yield* Effect.scope
+      // Made before the runtime, so its worker port closes after it: a session that stops as the runtime does stops its agent on a
+      // worker, and hears that it has, over the workers' own connections.
+      const scope = yield* Scope.fork(yield* Effect.scope, 'sequential')
       /**
        * The runs its workers kept going while it was away go to what takes them up, once each worker port is the workspace's, with
        * its ledger: what takes them up reads that ledger as it does.
@@ -129,7 +131,7 @@ export const serveWorkspace = (
       // The workspace's own worker port falls back to a free one where it is taken; an operator's configured listener that
       // can't start stops the workspace, as it always has, rather than leave it serving without the workers it was set up for.
       // Open before the relay's door, as the desktop's is: the names the door gives its workers reach their pool.
-      worker = yield* listenWorkers(options, host.workspaceId)
+      worker = yield* listenWorkers(options, host.workspaceId).pipe(Scope.provide(scope))
       keepRuns()
       const network = yield* readNetworkConfiguration(options.profile)
       let networkFingerprint: string | undefined

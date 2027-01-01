@@ -257,6 +257,22 @@ export const teams: ReadonlyArray<Scenario> = [
     ],
   },
   {
+    name: 'a task’s lead its session was never told of, kept by a client on the socket that would take its review off: refused, and told',
+    seed: 'opened',
+    compared: APART,
+    folders: MADE,
+    turns: { lead: [[{ say: 'I am on it.' }, { steered: 'takes' }]] },
+    steps: [
+      ...under(['ledger'], { steps: [implement, review] }),
+      ...until('I am on it.'),
+      planned({ steps: [step('implement', 'claude-code', 'large'), review], leadChanged: '2026-12-01T09:30:00.000Z' }, { during: true }),
+      team([step('implement', 'claude-code', 'large'), off], { as: 'actor', refused: true }),
+      ...looked,
+      { call: 'StopTask', with: its },
+      ...looked,
+    ],
+  },
+  {
     name: 'a task’s lead changed as it works takes over from its next turn, and its reviewer once its work is done',
     seed: 'opened',
     compared: APART,

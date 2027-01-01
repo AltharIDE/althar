@@ -16,6 +16,7 @@ mod moving;
 mod quick_lane;
 mod room;
 mod sampling;
+mod starting;
 mod turns;
 
 use std::collections::HashSet;
@@ -40,6 +41,7 @@ pub use entering::{Entering, Follows};
 pub use mind::Hold;
 use mind::Mind;
 pub use sampling::ReadsPressure;
+pub use starting::Claim;
 pub(crate) use turns::person_said;
 
 /// What the places are kept with.

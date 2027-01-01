@@ -1,8 +1,6 @@
 //! Where a task's latest conflict stands for its card (`conflictStanding`, packages/runtime/src/workflow/conflicts/
 //! changeConflicts.ts): its lead at it, its merge's checks awaited, handed back to the person, about to go to its lead, or
 //! not sent and why.
-//!
-//! That a lead's work hasn't come back from its worker, which the TypeScript says too, comes with the round it is of.
 
 use std::path::PathBuf;
 
@@ -35,6 +33,7 @@ pub enum Conflict {
 }
 
 struct Round {
+    id: String,
     state: String,
     url: Option<String>,
     conflicts: Vec<Value>,
@@ -60,7 +59,7 @@ fn round_standing(facts: &Facts<'_>, task_id: &str) -> Result<Option<Conflict>, 
     let list = |kept: &str| parse(kept).as_array().cloned();
     let round = first(
         facts.connection,
-        "SELECT state, pull_request_url, conflicts, ended, failure, pushed_head IS NOT NULL FROM conflict_resolutions
+        "SELECT state, pull_request_url, conflicts, ended, failure, pushed_head IS NOT NULL, id FROM conflict_resolutions
             WHERE task_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1",
         [task_id],
         |row| {
@@ -71,12 +70,18 @@ fn round_standing(facts: &Facts<'_>, task_id: &str) -> Result<Option<Conflict>, 
                 ended: row.get::<_, Option<String>>(3)?.and_then(|ended| list(&ended)),
                 failure: row.get(4)?,
                 pushed: row.get(5)?,
+                id: row.get(6)?,
             })
         },
     )?;
     if let Some(round) = round.as_ref().filter(|round| round.state == "resolving") {
-        return Ok(Some(Conflict::Resolving {
-            checks: round.pushed,
+        // Its lead's work on its worker not come in yet, nobody is resolving it: why, beside Look again.
+        let waits = facts.looked_for.waits_back(task_id);
+        return Ok(Some(match waits.filter(|(of, _)| *of == round.id) {
+            Some((_, why)) => Conflict::Unchecked(why),
+            None => Conflict::Resolving {
+                checks: round.pushed,
+            },
         }));
     }
     if let Some(Unsent { why, checked, .. }) = facts.looked_for.unsent(task_id) {

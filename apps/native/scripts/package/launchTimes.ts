@@ -121,6 +121,11 @@ if (mac) execFileSync('ditto', [apps.Rust, apps.TypeScript])
 else cpSync(apps.Rust, apps.TypeScript, { recursive: true })
 onNode(apps.TypeScript)
 
+if (mac) {
+  // The system's SQLite, which Bun opens on a Mac, can't make the store.
+  const { Database } = await import('bun:sqlite')
+  Database.setCustomSQLite(join(execFileSync('brew', ['--prefix', 'sqlite'], { encoding: 'utf8' }).trim(), 'lib', 'libsqlite3.dylib'))
+}
 const seeded = await startupProfile(join(home, 'seeded'))
 // Closing it quits it, and work is nobody's here to be asked about.
 writeFileSync(join(seeded, 'desktop.json'), JSON.stringify({ keepWorkingOnClose: false, openAtLogin: false }))

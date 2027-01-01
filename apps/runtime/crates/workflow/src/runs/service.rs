@@ -44,6 +44,8 @@ pub struct Parts {
     pub instance: Instance,
     /// This launch of the runtime, which moves a run on until another does.
     pub launch_id: String,
+    /// Althar crashed, or was killed, before this launch.
+    pub after_crash: bool,
     pub busy: Busy,
     pub sessions: Sessions,
     pub agents: AgentServices,
@@ -79,6 +81,7 @@ pub(super) struct Inner {
     pub reads: Reads,
     pub instance: Instance,
     pub launch_id: String,
+    pub after_crash: bool,
     pub busy: Busy,
     pub sessions: Sessions,
     pub agents: AgentServices,
@@ -136,6 +139,7 @@ impl Runs {
             ledger: parts.ledger,
             instance: parts.instance,
             launch_id: parts.launch_id,
+            after_crash: parts.after_crash,
             busy: parts.busy,
             sessions: parts.sessions,
             agents: parts.agents,

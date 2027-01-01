@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { createServer, type AddressInfo, type Server, type Socket } from 'node:net'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
@@ -7,10 +8,14 @@ import type { Writable } from 'node:stream'
 
 import { AgentRunOutcome } from '@althar/worker-protocol'
 import type { HomeSaid, WorkerSays } from '@althar/worker-protocol/testing'
+import { FAKE_SCRIPT } from '@althar/provider-adapters/testing'
+
+import { FAKE_AGENT } from './programs'
 
 /*
  * What a worker does with the work it is given, for a scenario that has one do it: each task's folder kept, with git and a shell for
- * real and none of a worker's sandbox (apps/worker), its commands and terminals run there, and both kept while its workspace is away.
+ * real and none of a worker's sandbox (apps/worker), its agents, commands and terminals run there, and both kept while its workspace
+ * is away. Its agents are the fake one, each a process of its own playing the scenario's turns.
  */
 
 const SNAPSHOT = 'refs/althar/worker-snapshot'
@@ -24,6 +29,8 @@ const { EXITED, STOPPED, UNCONFIRMED } = AgentRunOutcome
 type Frame<K extends NonNullable<HomeSaid['case']>> = Extract<HomeSaid, { case: K }>['value']
 type Said<K extends NonNullable<WorkerSays>['case']> = Extract<NonNullable<WorkerSays>, { case: K }>['value']
 type Say = (payload: WorkerSays) => void
+/** Carries what an agent of a run asks of the workspace's tools. */
+export type Asks = (runId: string, socket: Socket) => void
 type Source = NonNullable<Frame<'start'>['source']>
 
 const git = (at: string, ...args: ReadonlyArray<string>) => {
@@ -55,6 +62,9 @@ interface Run {
   readonly running: Map<string, Running>
   /** The stream that has it now. */
   on: Say | undefined
+  /** Where its agents reach the workspace's tools, and the way there while its workspace is. */
+  readonly tools: Server
+  asks: Asks | undefined
 }
 
 /** What arrives of something large, until it all has. */
@@ -74,8 +84,8 @@ const arrived = (one: Arriving | undefined, bytes: Uint8Array) => {
 const chunks = (bytes: Uint8Array) =>
   Array.from({ length: Math.ceil(bytes.length / CHUNK) }, (_, at) => bytes.subarray(at * CHUNK, (at + 1) * CHUNK))
 
-/** A worker's folders, and what runs in them. */
-export const workerFolders = () => {
+/** A worker's folders, and what runs in them, its agents by the script at a socket. */
+export const workerFolders = (script: string) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'althar-worker-of-the-harness-')))
   const history = join(root, 'history.git')
   const runs = new Map<string, Run>()
@@ -121,11 +131,17 @@ export const workerFolders = () => {
     }
   }
 
-  const starts = (managed: Frame<'managedStop'>, at: string, command: ReadonlyArray<string>, copy?: string) => {
+  const starts = (
+    managed: Frame<'managedStop'>,
+    at: string,
+    command: ReadonlyArray<string>,
+    copy?: string,
+    more: Readonly<Record<string, string>> = {},
+  ) => {
     const run = runs.get(managed.runId)
     if (run === undefined) throw new Error('The workspace started something in no run of its')
     const [file = '', ...args] = command
-    const env = { ...process.env, PS1: '$ ', ENV: '', ALTHAR_WORKER: '1' }
+    const env = { ...process.env, PS1: '$ ', ENV: '', ALTHAR_WORKER: '1', ...more }
     const child = spawn(file, args, { cwd: at, env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] })
     const running: Running = {
       pid: child.pid ?? 0,
@@ -142,13 +158,24 @@ export const workerFolders = () => {
       prints(run.on, managed, bytes)
     }
     child.stdout.on('data', hears)
-    child.stderr.on('data', hears)
+    // An agent's own words go to its worker's log, never among what it says.
+    if (more[FAKE_SCRIPT] === undefined) child.stderr.on('data', hears)
+    else child.stderr.resume()
     child.stdin.on('error', () => undefined)
     child.once('close', (code) => {
       running.ended = running.stopping ? { outcome: STOPPED } : { outcome: EXITED, exitCode: code ?? 137 }
       exits(run.on, managed, running.ended)
     })
   }
+
+  /** Starts the fake agent, which plays the scenario's next session of its role. */
+  const agent = (managed: Frame<'managedStop'>, at: string, copy?: string) =>
+    starts(managed, at, [process.execPath, FAKE_AGENT], copy, {
+      [FAKE_SCRIPT]: script,
+      // What it commits is of a date of its own, so the same work makes the same commit.
+      GIT_AUTHOR_DATE: DATED,
+      GIT_COMMITTER_DATE: DATED,
+    })
 
   /** A repository's checkout of a run's, or a helper's own copy. */
   const checkoutOf = (runId: string, folderId: string) => {
@@ -204,7 +231,7 @@ export const workerFolders = () => {
   }
 
   /** Does what one stream is told, `next` called as it takes work, for another to wait beside it. */
-  const serves = (say: Say, next: () => void) => {
+  const serves = (say: Say, asks: Asks, next: () => void) => {
     let coming: Arriving | undefined
     let others: Arriving | undefined
     let copying: Arriving | undefined
@@ -215,6 +242,7 @@ export const workerFolders = () => {
       const run = runs.get(runId)
       runs.delete(runId)
       for (const one of run?.running.values() ?? []) kills(one.pid)
+      run?.tools.close()
       return run
     }
     const opens = (start: Frame<'start'>, bytes: Buffer) => {
@@ -234,10 +262,18 @@ export const workerFolders = () => {
       if (start.source !== undefined) takes('', '', start.source)
       for (const { workspaceId, directory, source } of start.repositories) if (source !== undefined) takes(workspaceId, directory, source)
       const repositories = new Map(start.repositories.map((one) => [one.workspaceId, one.directory]))
-      runs.set(start.runId, { folder, repositories, isTaskFolder: start.taskFolder, running: new Map(), on: say })
+      const tools = createServer((socket) => {
+        const run = runs.get(start.runId)
+        if (run?.asks === undefined) socket.destroy()
+        else run.asks(start.runId, socket)
+      })
+      const run: Run = { folder, repositories, isTaskFolder: start.taskFolder, running: new Map(), on: say, tools, asks }
+      runs.set(start.runId, run)
       const setup = start.setup === undefined ? {} : { setup: { outputTail: Buffer.from('set up there\n') } }
-      const ready = { runId: start.runId, workspacePath: folder, toolsPort: start.tools ? 4200 : 0, setAside, ...setup }
-      say({ case: 'ready', value: ready })
+      tools.listen(0, '127.0.0.1', () => {
+        const toolsPort = start.tools ? (tools.address() as AddressInfo).port : 0
+        say({ case: 'ready', value: { runId: start.runId, workspacePath: folder, toolsPort, setAside, ...setup } })
+      })
     }
     return (said: HomeSaid) => {
       switch (said.case) {
@@ -272,6 +308,7 @@ export const workerFolders = () => {
           // It started again since: it can't say how that ended.
           if (run === undefined) return say({ case: 'exit', value: { runId, outcome: UNCONFIRMED } })
           run.on = say
+          run.asks = asks
           for (const [id, one] of run.running)
             if (!wanted.some((helper) => helper.commandId === id)) {
               one.stopping = true
@@ -279,7 +316,10 @@ export const workerFolders = () => {
               run.running.delete(id)
             }
           const helpers = wanted.filter((one) => run.running.has(one.commandId)).map(({ commandId }) => ({ commandId }))
-          say({ case: 'resumed', value: { runId, workspacePath: run.folder, toolsPort: 4200, helpers } })
+          say({
+            case: 'resumed',
+            value: { runId, workspacePath: run.folder, toolsPort: (run.tools.address() as AddressInfo).port, helpers },
+          })
           for (const { commandId, outputReceived } of wanted) {
             const one = run.running.get(commandId)
             const managed = { runId, commandId } as Frame<'managedStop'>
@@ -326,12 +366,12 @@ export const workerFolders = () => {
         case 'helperStart': {
           const { managed, directory, checkout } = said.value
           if (managed === undefined) return
-          // An agent that only says back what it is told.
-          if (checkout === undefined) return starts(managed, join(checkoutOf(managed.runId, ''), directory), ['cat'])
-          const copy = join(root, `${managed.runId}-${managed.commandId}`)
+          const folder = runs.get(managed.runId)?.folder ?? ''
+          if (checkout === undefined) return agent(managed, join(folder, directory))
+          const copy = join(folder, `${managed.runId}-${managed.commandId}`)
           const whole = (bytes: Buffer) => {
             made(copy, checkout, bytes, managed.runId)
-            starts(managed, copy, ['cat'], copy)
+            agent(managed, join(copy, directory), copy)
           }
           copying = { size: checkout.size, bytes: [], whole }
           return
@@ -410,11 +450,15 @@ export const workerFolders = () => {
     detached: () => [...runs.keys()],
     /** Its connection is cut: what runs there goes on. */
     away: () => {
-      for (const run of runs.values()) run.on = undefined
+      for (const run of runs.values()) {
+        run.on = undefined
+        run.asks = undefined
+      }
     },
     /** It starts again: what ran there is gone, and its folders stay. */
     restarts: () => {
       for (const one of [...runs.values()].flatMap((run) => [...run.running.values()])) kills(one.pid)
+      for (const run of runs.values()) run.tools.close()
       runs.clear()
     },
     /** What its task folders hold, by their paths there, but for what git keeps of itself. */
@@ -435,6 +479,7 @@ export const workerFolders = () => {
     },
     close: () => {
       for (const one of [...runs.values()].flatMap((run) => [...run.running.values()])) kills(one.pid)
+      for (const run of runs.values()) run.tools.close()
       rmSync(root, { recursive: true, force: true })
     },
   }

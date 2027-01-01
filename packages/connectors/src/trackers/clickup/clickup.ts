@@ -160,14 +160,14 @@ const personOf = (user: User): Person => ({
   bot: false,
 })
 
-/** A moment ClickUp says in milliseconds, as ISO 8601. */
+/** A moment ClickUp says in milliseconds, as ISO 8601; null where it says none, or what no moment is. */
 const momentOf = (ms: string | null | undefined): string | null => {
-  const n = ms == null ? Number.NaN : Number(ms)
-  return Number.isFinite(n) ? new Date(n).toISOString() : null
+  const at = new Date(ms == null || ms.trim() === '' ? Number.NaN : Number(ms))
+  return Number.isNaN(at.getTime()) ? null : at.toISOString()
 }
 
-/** The day a task is due, in UTC; null where it has none. */
-const dayOf = (due: string | null | undefined): string | null => momentOf(due)?.slice(0, 10) ?? null
+/** The day a task is due, in UTC; null where it has none, or one past the year 9999, which no day is written as. */
+const dayOf = (due: string | null | undefined): string | null => /^\d{4}-\d{2}-\d{2}/.exec(momentOf(due) ?? '')?.[0] ?? null
 
 /** What else is known of a task as it is read: its workspace's types by id, and other tasks by id, for its parent's key and title. */
 export interface Known {

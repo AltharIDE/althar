@@ -2,7 +2,20 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
 import { scenarios } from '../scenarios/index'
-import { type Scenario, compare, owed, reference, report, run, servedOnly, underTest, within, withoutLooks } from '../src/index'
+import {
+  accepted,
+  type Scenario,
+  compare,
+  comparesFeed,
+  owed,
+  reference,
+  report,
+  run,
+  servedOnly,
+  underTest,
+  within,
+  withoutLooks,
+} from '../src/index'
 
 /*
  * Every scenario against a pair of runtimes, two at once, and nothing they gave differs. Without a program named
@@ -10,7 +23,7 @@ import { type Scenario, compare, owed, reference, report, run, servedOnly, under
  * to. ALTHAR_SCENARIO_TIMES runs each so many times, and ALTHAR_SCENARIOS_SERVED=1 only those whose calls the Rust
  * runtime serves (apps/runtime/owed.json): the others, and one that says what it owes, say it doesn't yet, and nothing of the two.
  * ALTHAR_SCENARIOS_PART=2/3 runs the second of three parts of them, so several machines share them, and with
- * ALTHAR_SCENARIOS_EACH_STEP=1 the first to take each kind of step as well, so a part reaches the whole harness.
+ * ALTHAR_SCENARIOS_EACH_STEP=1 those that between them reach the whole harness as well (`firstOfEach`).
  */
 
 const pair = [reference(), underTest()] as const
@@ -40,14 +53,18 @@ const kindsOf = (step: Scenario['steps'][number]): ReadonlyArray<string> =>
   'call' in step
     ? ['call']
     : Object.entries(step).flatMap(([name, given]) =>
-        typeof given === 'object' && given !== null && !Array.isArray(given) ? Object.keys(given).map((key) => `${name}.${key}`) : [name],
+        typeof given === 'object' && given !== null && !Array.isArray(given)
+          ? Object.keys(given).map((key) => `${name}.${key}`)
+          : [name, ...(name === 'does' ? [`does ${String(given)}`] : [])],
       )
 
-/** The first scenario to take each kind of step. */
+/** The first scenario to take each kind of step, and to start from each profile; and each a worker does its work in, as what it does is the harness's. */
 const firstOfEach = (ours: ReadonlyArray<Scenario>): ReadonlySet<unknown> => {
   const firsts = new Map<string, Scenario>()
-  for (const scenario of ours) for (const kind of scenario.steps.flatMap(kindsOf)) if (!firsts.has(kind)) firsts.set(kind, scenario)
-  return new Set(firsts.values())
+  for (const scenario of ours)
+    for (const kind of [`seed ${scenario.seed ?? ''}`, ...scenario.steps.flatMap(kindsOf)])
+      if (!firsts.has(kind)) firsts.set(kind, scenario)
+  return new Set([...firsts.values(), ...ours.filter(({ steps }) => steps.some((step) => 'worker' in step))])
 }
 
 describe(`${pair[0].name} and ${pair[1].name}`, () => {
@@ -57,7 +74,7 @@ describe(`${pair[0].name} and ${pair[1].name}`, () => {
         Effect.gen(function* () {
           const ran = yield* Effect.all([run(scenario, pair[0]), run(scenario, pair[1])], { concurrency: 2 })
           const [one, other] = scenario.looksInOwnTime === true ? [withoutLooks(ran[0]), withoutLooks(ran[1])] : ran
-          const differences = within(scenario, compare(scenario.name, one, other))
+          const differences = within(scenario, compare(scenario.name, one, other, accepted(), comparesFeed(scenario)))
           assert.strictEqual(report(scenario.name, one, other, differences), '')
         }),
       )

@@ -101,6 +101,7 @@ shape! {
 
 /// Where Atlassian's gateway answers for a site, by its id.
 fn gateway_of(cloud_id: &str) -> String {
+    let cloud_id = encode_component(cloud_id);
     format!("https://api.atlassian.com/ex/jira/{cloud_id}/rest/api/3")
 }
 

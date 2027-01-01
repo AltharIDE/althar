@@ -131,4 +131,26 @@ export const leads: ReadonlyArray<Scenario> = [
       goesBy,
     ],
   },
+  {
+    name: 'a coordinator out of usage where the project waits, Althar quit meanwhile: what was said goes to it at the reset',
+    seed: 'opened',
+    compared: ['answers ›', 'database ›', 'disk ›'],
+    turns: { coordinator: [[{ say: 'Here.' }], [{ fail: 'usage-limit' }], [{ say: 'In cents.' }]] },
+    steps: [
+      ...opened,
+      { call: 'SetUsageLimit', with: { projectId: '$listed.projects.1.id', policy: 'wait' } },
+      { call: 'StartSession', with: { threadId: coordinator, agentId: 'codex' } },
+      { call: 'SetEffort', with: { threadId: coordinator, effort: 'high' } },
+      said('Are you there?'),
+      goesBy,
+      said('What are amounts in?'),
+      goesBy,
+      { relaunch: 'quit' },
+      minutes(20),
+      minutes(45),
+      // One started for it, which takes a while on the computer's own clock.
+      { recorded: { last: 'provider_sessions', says: { state: 'active' } } },
+      goesBy,
+    ],
+  },
 ]

@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
 
 use serde_json::{Value, json};
 
-use super::answers::{Listed, PerhapsPage, User, person_of, time_of};
+use super::answers::{Listed, Moment, PerhapsPage, User, person_of};
 use super::{BitbucketCloud, PAGES, PRODUCT};
 use crate::code_hosts::host_reviews::{Review as Posting, post_host_review};
 use crate::errors::{ConnectorFailed, Reason};
@@ -31,7 +31,7 @@ shape! {
         id: Num,
         content: Content,
         user?: Option<User>,
-        updated_on: String,
+        updated_on: Moment,
         deleted?: bool,
         // A comment of a review not yet published, which only its author sees.
         pending?: bool,
@@ -41,12 +41,12 @@ shape! {
     }
 
     struct Said {
-        date: String,
+        date: Moment,
         user?: Option<User>,
     }
 
-    struct Updated { date: String }
-    struct Commented { created_on: String }
+    struct Updated { date: Moment }
+    struct Commented { created_on: Moment }
 
     /// An entry of a pull request's activity: an update, a comment, an approval or changes requested, newest first.
     struct ActivityAnswer {
@@ -59,11 +59,12 @@ shape! {
 
 impl ActivityAnswer {
     /// When it was.
-    fn at(&self) -> Option<&String> {
+    fn at(&self) -> Option<&str> {
         let verdict = self.approval.as_ref().or(self.changes_requested.as_ref());
         let at = verdict.map(|said| &said.date);
         let at = at.or_else(|| self.update.as_ref().map(|update| &update.date));
-        at.or_else(|| self.comment.as_ref().map(|comment| &comment.created_on))
+        let at = at.or_else(|| self.comment.as_ref().map(|comment| &comment.created_on));
+        at.map(|moment| moment.at.as_str())
     }
 }
 
@@ -80,7 +81,7 @@ impl CommentAnswer {
             author: person_of(user_of(&self.user)),
             member,
             body: self.content.raw.clone().flatten().unwrap_or_default(),
-            at: time_of(&self.updated_on)?,
+            at: self.updated_on.at.clone(),
             url: page.map(|page| page.href.clone()),
             thread_id: Some(thread),
             path: inline.map(|at| at.path.clone()),
@@ -154,7 +155,7 @@ impl BitbucketCloud {
         repository: &Repository,
         number: Num,
         cursor: Option<&str>,
-    ) -> Result<Vec<(Verdict, Said, String)>, ConnectorFailed> {
+    ) -> Result<Vec<(Verdict, Said)>, ConnectorFailed> {
         let mut found = Vec::new();
         let mut at = Some(format!(
             "{}/activity?pagelen=50",
@@ -165,7 +166,7 @@ impl BitbucketCloud {
             let answer: Listed<ActivityAnswer> = self.http.cached(&from).await?;
             let oldest = answer.values.last().and_then(ActivityAnswer::at);
             let older = match (cursor, oldest) {
-                (Some(cursor), Some(oldest)) => time_of(oldest)?.as_str() < cursor,
+                (Some(cursor), Some(oldest)) => oldest < cursor,
                 _ => false,
             };
             for entry in answer.values {
@@ -178,9 +179,8 @@ impl BitbucketCloud {
         }
         let mut since = Vec::new();
         for (verdict, said) in found {
-            let when = time_of(&said.date)?;
-            if cursor.is_none_or(|cursor| when.as_str() >= cursor) {
-                since.push((verdict, said, when));
+            if cursor.is_none_or(|cursor| said.date.at.as_str() >= cursor) {
+                since.push((verdict, said));
             }
         }
         Ok(since)
@@ -199,8 +199,7 @@ impl BitbucketCloud {
         let threads = Threads::of(&every);
         let mut fresh = Vec::new();
         for comment in &every {
-            let when = time_of(&comment.updated_on)?;
-            if cursor.is_none_or(|cursor| when.as_str() >= cursor) {
+            if cursor.is_none_or(|cursor| comment.updated_on.at.as_str() >= cursor) {
                 fresh.push(comment);
             }
         }
@@ -208,7 +207,7 @@ impl BitbucketCloud {
         // Asked once per author: whether they can write to the repository.
         let mut members: HashMap<&str, bool> = HashMap::new();
         let commented = fresh.iter().map(|comment| &comment.user);
-        let spoke = commented.chain(said.iter().map(|(_, said, _)| &said.user));
+        let spoke = commented.chain(said.iter().map(|(_, said)| &said.user));
         for user in spoke {
             let uuid = user_of(user).and_then(|user| user.uuid.as_deref());
             if let Some(uuid) = uuid
@@ -227,16 +226,16 @@ impl BitbucketCloud {
         };
         let comments = fresh.into_iter().map(comment);
         let mut comments = comments.collect::<Result<Vec<Comment>, _>>()?;
-        let review = |(verdict, said, when): &(Verdict, Said, String)| {
+        let review = |(verdict, said): &(Verdict, Said)| {
             let uuid = user_of(&said.user).and_then(|user| user.uuid.as_deref());
             let who = uuid.unwrap_or("ghost");
             Review {
-                id: format!("{}:{who}:{}", verdict.as_str(), said.date),
+                id: format!("{}:{who}:{}", verdict.as_str(), said.date.said),
                 author: person_of(user_of(&said.user)),
                 member: member(&said.user),
                 verdict: *verdict,
                 body: String::new(),
-                at: when.clone(),
+                at: said.date.at.clone(),
                 url: Some(format!("{}/pull-requests/{number}", repository.web_url)),
             }
         };

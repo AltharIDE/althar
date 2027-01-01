@@ -8,7 +8,8 @@
 //! A round is one row, moved on under its task's lock. What Althar pushes for one goes by its commit's id: a stop between the push
 //! and its record leaves the next launch to find it there already.
 //!
-//! A lead on a worker isn't asked, nor its round moved on: its work comes back from there first, which nothing here does yet.
+//! On a worker, what the lead is to merge is brought to its checkout there first, and what it did comes back from there before its
+//! round is looked at: until it does, the round waits for it.
 
 mod checking;
 mod sending;
@@ -24,15 +25,15 @@ use althar_record::{Writing, fields};
 use althar_rt_read::standing::line::queue::{Order, Waiter, Waits};
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, ReadError};
+use althar_rt_workers::runs::files::Ref;
 use futures_util::future::BoxFuture;
 
 pub(super) use self::settling::{STOPPED_MIDWAY, Settling};
 use super::lead::Told;
-use super::reaching::on_worker;
 use super::turns::Listening;
 use super::{Changes, Inner};
 use crate::busy::{Entering, Hold, Starts};
-use crate::conflicts::keeping::{self, Beginning, Task};
+use crate::conflicts::keeping::{self, Beginning, Notice, Task};
 use crate::conflicts::rounds::{Round, left_resolving, place_of, round_of, unheard};
 use crate::conflicts::words::{Conflict, FailedChecks, note_for};
 use crate::failed::Failed;
@@ -82,28 +83,15 @@ pub(super) fn task_on(connection: &Connection, task_id: &str) -> Result<Option<T
 
 impl Listening {
     /// Why a conflict that is its lead's to resolve isn't asked of it by this runtime; none where it is.
-    pub(super) async fn asks_nobody(&self, task_id: &str) -> Result<Option<&'static str>, Failed> {
-        if !self.lead.hears() {
-            return Ok(Some(
-                "It is its lead’s to resolve, whom nothing here asks yet.",
-            ));
-        }
-        let task = task_id.to_owned();
-        let away = self.read(move |connection| on_worker(connection, &task));
-        let says = "It is its lead’s to resolve, on a worker nothing here reaches yet.";
-        Ok(away.await?.then_some(says))
+    pub(super) fn asks_nobody(&self) -> Option<&'static str> {
+        let hears = self.lead.hears();
+        (!hears).then_some("It is its lead’s to resolve, whom nothing here asks yet.")
     }
 
-    /// A round as it stands now, for whoever has its task to itself; none where it isn't one, or its lead works on a worker.
+    /// A round as it stands now, for whoever has its task to itself; none where it isn't one.
     async fn round_now(&self, id: &str) -> Result<Option<Round>, Failed> {
         let id = id.to_owned();
-        let read = self.read(move |connection| {
-            let round = round_of(connection, &id)?;
-            Ok(match &round {
-                Some(of) if on_worker(connection, &of.task_id)? => None,
-                _ => round,
-            })
-        });
+        let read = self.read(move |connection| round_of(connection, &id));
         Ok(read.await?)
     }
 
@@ -162,6 +150,44 @@ impl Listening {
         self.ask_lead(&id, ask).await
     }
 
+    /// On a worker, what the lead is asked to merge is brought to its checkout there first, as its start was: the workspace fetched
+    /// it, and the checkout there shares none of the workspace's refs. Each at the commit the workspace has it at now. One that
+    /// can't go is said in the thread, with why.
+    async fn bring_conflicts(&self, round: &Round) -> Result<(), Failed> {
+        if self.work_back.worker_of(&round.task_id).await?.is_none() {
+            return Ok(());
+        }
+        let conflicts = round.on()?;
+        let slugs = conflicts.iter().map(|one| one.repository.clone()).collect();
+        let folders = self.folders_of(&round.task_id, slugs).await?;
+        for (conflict, folder) in conflicts.iter().zip(folders) {
+            let Some(folder) = folder else { continue };
+            let reference = conflict.reference.as_str();
+            let named = ["rev-parse", "--symbolic-full-name", reference];
+            let name = self.git.git(&folder, named).await.unwrap_or_default();
+            let name = name.trim();
+            let brought = if name.starts_with("refs/") {
+                let commit = self.git.commit_of(&folder, reference).await;
+                let refs = [Ref {
+                    name: name.to_owned(),
+                    commit: commit.unwrap_or_else(|_| conflict.target.clone()),
+                }];
+                let bringing = self.work_back.bring(&round.task_id, &folder, &refs);
+                bringing.await.map(drop)
+            } else {
+                Err(format!("{reference} isn't a branch here."))
+            };
+            if let Err(why) = brought {
+                let title = format!(
+                    "Althar couldn’t bring {reference} to the lead’s checkout on its worker."
+                );
+                let said = Notice::warning(title).saying(why);
+                self.say_of(round, said).await?;
+            }
+        }
+        Ok(())
+    }
+
     /// Asks the lead: quietly, as Althar does, since the thread says it in a notice; one that isn't running is started for it, on
     /// the agent last on the thread, apart, so what holds the task isn't held while an agent starts. The round keeps which of the
     /// thread's messages asked it. Asked again by a launch that found it still to be asked, it is the same message.
@@ -169,6 +195,9 @@ impl Listening {
         let Some(round) = self.round_now(id).await? else {
             return Ok(());
         };
+        if let Err(error) = self.bring_conflicts(&round).await {
+            tracing::warn!(%error, "Could not bring what conflicts to a lead’s worker");
+        }
         // By what it was asked last: told and not kept so as a stop came, it is asked by the same again.
         let last = round.asked_sequence.unwrap_or_default();
         let by = sha256_hex(&format!("round\0{}\0{}\0{last}", round.id, ask.attempt));
@@ -246,8 +275,8 @@ impl Listening {
 
     /// A round that waited for a place, asked of its lead now it has one; nothing where it no longer waits, as one the person
     /// stopped.
-    async fn ask_waiting(&self, id: &str, task_id: &str) -> Result<(), Failed> {
-        if self.asks_nobody(task_id).await?.is_some() {
+    async fn ask_waiting(&self, id: &str) -> Result<(), Failed> {
+        if self.asks_nobody().is_some() {
             locked(&self.rounds.left).insert(id.to_owned());
             return Ok(());
         }
@@ -327,7 +356,7 @@ impl Starts for Waiting {
                 return Ok(());
             };
             let task_id = &waiter.agent.task_id;
-            let asking = Box::pin(inner.listening.ask_waiting(&waiter.id, task_id));
+            let asking = Box::pin(inner.listening.ask_waiting(&waiter.id));
             match inner.listening.locks.with_lock(task_id, asking).await {
                 Err(Failed::Act(error)) => Err(error),
                 Err(error) => {
