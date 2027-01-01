@@ -1472,6 +1472,9 @@ export class Reviews extends Context.Service<
               'review_draft.uncertain',
               instance.systemId,
               (row) => ({ error: row.error }),
+            ).pipe(
+              // One that can't be is left, and keeps none of the others back.
+              Effect.catchCause((cause) => refusedOr(cause, Effect.logWarning('Could not settle a review draft left being posted', cause))),
             )
         }).pipe(
           Effect.catchCause((cause) => refusedOr(cause, Effect.logWarning('Could not settle the review drafts left being posted', cause))),
@@ -1488,11 +1491,16 @@ export class Reviews extends Context.Service<
             WHERE k.state = 'open' AND d.state = 'posted'
               AND NOT EXISTS (SELECT 1 FROM record_events e WHERE e.aggregate_type = 'task' AND e.aggregate_id = k.id
                 AND e.type IN ('task.done', 'task.reopened') AND e.sequence > p.sequence)`
-          for (const one of left) {
-            const row = yield* load(one.draftId)
-            yield* sql.withTransaction(settle(row, instance.systemId))
-            yield* touchCard(row.taskId)
-          }
+          for (const one of left)
+            yield* Effect.gen(function* () {
+              const row = yield* load(one.draftId)
+              yield* sql.withTransaction(settle(row, instance.systemId))
+              yield* touchCard(row.taskId)
+            }).pipe(
+              Effect.catchCause((cause) =>
+                refusedOr(cause, Effect.logWarning('Could not settle a review left posted on an open task', cause)),
+              ),
+            )
         }).pipe(
           Effect.catchCause((cause) =>
             refusedOr(cause, Effect.logWarning('Could not settle the reviews left posted on an open task', cause)),
