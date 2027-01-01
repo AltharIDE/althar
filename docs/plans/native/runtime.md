@@ -191,9 +191,6 @@ Where the Rust differs from the TypeScript on purpose:
   forgets the turn before if the next asks within a second of its end, and never tells the app it is over.
 - **The person's editors are found outside a Flatpak's sandbox** (`crates/runtime/src/on_device.rs`): the TypeScript asks the device for the
   agents' commands alone (`apps/desktop/src/runtime/onDevice.ts`, `HOST_COMMANDS`), so there it finds no editor.
-- **Copilot is signed in to by its own app alone:** built with no `ALTHAR_COPILOT_CLIENT_ID`, the Rust has no sign-in for it, where the
-  TypeScript takes GitHub's app (`packages/runtime/src/runtime.ts`), whose tokens Copilot doesn't take. And no id is in the repository: a
-  build says which it lacks, and so does the runtime's log.
 - **A card a read showed just so is no news** (`read/src/card_watcher.rs`): the TypeScript says once more, as it was, a card first looked at in this run.
 - **A person's pattern has steps, not milliseconds** (`kit/src/js/given.rs`): what an automation's filter matches by regular expression is given
   up after so many steps back, the same on every computer, where the TypeScript gives it 50 ms on a thread of its own. Two rare forms read otherwise,
