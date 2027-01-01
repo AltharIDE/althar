@@ -152,7 +152,6 @@ export const helpers: ReadonlyArray<Scenario> = [
   },
   {
     name: 'a helper at work as Althar quits, carried on by the next launch',
-    owes: 'A lead’s step carried on after a restart, which its helper’s is beside.',
     seed: 'opened',
     folders: MADE,
     turns: {

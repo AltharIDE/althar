@@ -2,6 +2,7 @@
 //! an operator's relay (packages/runtime/tests/api/workerWorkspace/{workerWorkspaceAdd,workerWorkspaceNetwork}.test.ts).
 #![allow(clippy::disallowed_methods, reason = "a test's own relay")]
 
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -22,6 +23,7 @@ use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
 use rustls::{ClientConfig, RootCertStore, ServerConfig};
 use serde_json::{Value, json};
+use socket2::{Domain, Socket, Type};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -188,27 +190,57 @@ async fn it_opens_when_asked_signs_a_workers_own_key_and_takes_it_and_is_open_ag
     assert!(is_greeted(workers.port(), &again, &pair).await);
 }
 
-/// Something else listening on a port, on every address this computer has.
-async fn held(port: u16) -> std::io::Result<TcpListener> {
-    match TcpListener::bind(("::", port)).await {
-        Ok(listener) => Ok(listener),
-        // A computer without IPv6.
-        Err(_) => TcpListener::bind(("0.0.0.0", port)).await,
+/// Holds a port as another program does that takes it on IPv6 and IPv4 both, on IPv4 alone where there is no IPv6.
+fn held(port: u16) -> std::io::Result<Socket> {
+    let on = |domain, address: SocketAddr| {
+        let socket = Socket::new(domain, Type::STREAM, None)?;
+        if domain == Domain::IPV6 {
+            socket.set_only_v6(false)?;
+        }
+        // One just let go of, as `TcpListener` takes it.
+        #[cfg(unix)]
+        socket.set_reuse_address(true)?;
+        socket.bind(&address.into())?;
+        socket.listen(1)?;
+        Ok(socket)
+    };
+    match on(
+        Domain::IPV6,
+        SocketAddr::from((Ipv6Addr::UNSPECIFIED, port)),
+    ) {
+        // Held already: taken for IPv4 alone, which Windows lets, it would be free again for both once that one lets go.
+        Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => Err(error),
+        Err(_) => on(
+            Domain::IPV4,
+            SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)),
+        ),
+        held => held,
     }
+}
+
+/// As `held`, once the tests beside this one that open their workers there have let it go; none where a program of this
+/// computer's keeps it, which holds it as well.
+async fn held_at_last(port: u16) -> Option<Socket> {
+    for _ in 0..300 {
+        if let Ok(listener) = held(port) {
+            return Some(listener);
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    None
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_port_something_else_holds_is_another_kept_for_next_time_and_a_kept_one_taken_is_for_this_run()
  {
     let here = Here::new();
-    // Held, where nothing holds it already.
-    let _holder = held(WORKER_PORT).await;
+    let _holder = held_at_last(WORKER_PORT).await;
     let workers = here.open().await;
     let port = workers.port();
     assert_ne!(port, WORKER_PORT);
     assert_eq!(here.configuration(), json!({ "version": 2, "port": port }));
     workers.close().await;
-    let _holder = held(port).await.unwrap();
+    let _holder = held(port).unwrap();
     let workers = here.kept().await.unwrap().unwrap();
     assert_ne!(workers.port(), port);
     assert_eq!(here.configuration(), json!({ "version": 2, "port": port }));

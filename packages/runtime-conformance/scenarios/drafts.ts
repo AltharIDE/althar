@@ -109,7 +109,7 @@ export const reading: ReadonlyArray<Put> = [
 ]
 
 /** An issue drafted for the harness's GitHub, in the coordinator's thread or a lead's. */
-const issue = (digit: string, threadId: string, more: Readonly<Record<string, unknown>> = {}): ReadonlyArray<Put> => {
+export const issue = (digit: string, threadId: string, more: Readonly<Record<string, unknown>> = {}): ReadonlyArray<Put> => {
   const id = named('idr', digit)
   const words = { title: `A cent goes missing (${CREDENTIAL})`, body: `In every third sum.\n\n${CREDIT}`, labels: ['bug'] }
   return [
@@ -149,12 +149,12 @@ const issue = (digit: string, threadId: string, more: Readonly<Record<string, un
     }),
   ]
 }
-const ISSUE = named('idr', '3')
+export const ISSUE = named('idr', '3')
 const LEADS = named('idr', '4')
 const coordinator = '$listed.projects.0.coordinatorThreadId'
 
 /** Changes to the issue the harness's GitHub has, proposed in a thread. */
-const changes = (digit: string, threadId: string, by: 'coordinator' | 'lead', its: ReadonlyArray<object>): ReadonlyArray<Put> => {
+export const changes = (digit: string, threadId: string, by: 'coordinator' | 'lead', its: ReadonlyArray<object>): ReadonlyArray<Put> => {
   const id = named('ich', digit)
   const shown = {
     product: 'github',
@@ -197,7 +197,7 @@ const changes = (digit: string, threadId: string, by: 'coordinator' | 'lead', it
     }),
   ]
 }
-const CHANGES = named('ich', '5')
+export const CHANGES = named('ich', '5')
 const MORE = named('ich', '6')
 const PART = named('ich', '7')
 

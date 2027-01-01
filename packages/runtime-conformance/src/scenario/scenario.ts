@@ -72,8 +72,8 @@ export type Step =
    * as what starts it is still under way; then let go, those after too.
    */
   | { readonly starts: 'held' | 'reached' | 'let' }
-  /** Waited for until the store says so: how far a call that is still to be answered has got. */
-  | { readonly recorded: Recorded }
+  /** Waited for until the store says so: how far a call that is still to be answered has got, or an agent at work as it goes on (`during`). */
+  | { readonly recorded: Recorded; readonly during?: true }
   /** Waited for until there is such a path, as a hook of a repository's says that git has come to it. */
   | { readonly there: string }
   /**

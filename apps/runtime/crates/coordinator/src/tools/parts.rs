@@ -4,7 +4,6 @@
 
 use std::sync::atomic::AtomicBool;
 
-use althar_kit::errors::{ErrorCode, PlacementRefusedWhy};
 use althar_kit::js;
 use althar_record::json::Json as Kept;
 use althar_record::{fields, set};
@@ -12,6 +11,7 @@ use althar_rt_place::projects::new_change::{NewChange, StartedChange};
 use althar_rt_place::worktrees::local::{Moved, To};
 use althar_rt_read::standing::before_start;
 use althar_rt_sessions::sessions::sending::Message;
+use althar_rt_sessions::turns::thread_moves::MovedLead;
 use althar_rt_store::cards::touch_task;
 use althar_rt_store::items::{At, add_item};
 use althar_rt_store::reads::{first, rows};
@@ -19,6 +19,7 @@ use althar_rt_store::{ActError, content};
 use althar_rt_workflow::changes::ship::rerouting::Rerouting;
 use althar_rt_workflow::plans::Choice;
 use althar_rt_workflow::runs::checkouts::Asked as Move;
+use althar_rt_workflow::runs::task_places::{Place, TaskPlaced, WORKSPACE};
 use althar_rules::json::Json;
 use althar_tools::access::Access;
 use althar_tools::catalog::Role;
@@ -29,7 +30,6 @@ use althar_tools::registry::{Answer, Call};
 use super::acting::threads_saying;
 use super::planner::{Named, Planner, Planning, parent_of, text};
 use super::pull_requests::its_own;
-use super::whereabouts::Placing;
 use crate::moving::{Part, Reads, Shaping};
 use crate::picks::Pick;
 
@@ -61,24 +61,11 @@ fn starting(words: &str) -> String {
     first.into_iter().chain(letters).collect()
 }
 
-/// A move refused as nothing of the task is under way.
-fn not_under_way() -> ActError {
-    ActError::Called {
-        reason: "Invalid",
-        code: Box::new(ErrorCode::PlacementRefused {
-            why: PlacementRefusedWhy::NotUnderWay,
-            name: None,
-            count: None,
-            most: None,
-            free_mib: None,
-            model: None,
-            problem: None,
-            workspace: None,
-            repository: None,
-            host: None,
-            sign_in: None,
-        }),
-    }
+/// A sentence as it goes on from a task's name.
+fn lowered(words: &str) -> String {
+    let mut letters = words.chars();
+    let first = letters.next().map(|letter| letter.to_ascii_lowercase());
+    first.into_iter().chain(letters).collect()
 }
 
 /// A plan as where it runs is asked of it.
@@ -86,11 +73,7 @@ struct Placed {
     id: String,
     is_proposed: bool,
     is_held: bool,
-    /// It runs on a worker, or waits to move to one.
-    on_worker: bool,
-    /// Its task is open.
-    is_open: bool,
-    /// Its first step still waits for room or its checkout here.
+    /// Its first step still waits for room or its checkout here, not on a worker.
     waits: bool,
 }
 
@@ -379,8 +362,8 @@ impl Planner {
         let id = task.id.clone();
         let read = self.read(move |connection| {
             let plan = "SELECT p.id, p.state = 'proposed', p.starts_at IS NULL,
-              p.parameters ->> '$.workerId' IS NOT NULL OR p.parameters ->> '$.movingTo' IS NOT NULL, k.state = 'open'
-              FROM task_plans p JOIN tasks k ON k.id = p.task_id WHERE p.task_id = ?1 AND p.state IN ('proposed', 'accepted')
+              p.parameters ->> '$.workerId' IS NULL
+              FROM task_plans p WHERE p.task_id = ?1 AND p.state IN ('proposed', 'accepted')
               ORDER BY p.proposed_at DESC, p.rowid DESC LIMIT 1";
             let waits = before_start(connection, &id)?.holdable;
             first(connection, plan, [&id], |row| {
@@ -388,9 +371,7 @@ impl Planner {
                     id: row.get(0)?,
                     is_proposed: row.get(1)?,
                     is_held: row.get(2)?,
-                    on_worker: row.get(3)?,
-                    is_open: row.get(4)?,
-                    waits,
+                    waits: waits && row.get(3)?,
                 })
             })
         });
@@ -406,7 +387,7 @@ impl Planner {
         (task, said): (&Named, &str),
     ) -> Result<String, Failure> {
         let slug = &task.slug;
-        let placing = Placing::of(said)?;
+        let placing = self.placing_in(&access.project_id, said).await?;
         let place = &placing.name;
         let plan = self.plan_placed(task).await?.ok_or_else(|| {
             refused(format!(
@@ -417,6 +398,7 @@ impl Planner {
         let choice = Choice {
             runs_on: placing.runs_on.as_deref(),
             chosen_at: None,
+            model: text(given, "model"),
         };
         let lines = (
             format!("Placed “{}” on {place}", task.title),
@@ -452,16 +434,7 @@ impl Planner {
                 false => format!("{slug} runs on {place} when its countdown ends.{lead}"),
             });
         }
-        if plan.on_worker {
-            let owed = ActError::owed("moving a task that works on a worker");
-            return Err(self.failed(owed));
-        }
-        if placing.runs_on.is_some() {
-            if !plan.waits {
-                return Err(refused(format!(
-                    "{slug} has started: it moves to a worker by its name, or to the workspace, not to any free one."
-                )));
-            }
+        if placing.runs_on.is_some() && plan.waits {
             // Its first step still waits here: it starts on the worker now, checked as a start is.
             let placed = self.plans.place(&plan.id, &by, choice).await;
             placed.map_err(|error| self.unchanged(slug, error))?;
@@ -471,10 +444,29 @@ impl Planner {
                 "{slug} hadn’t begun here: it goes to {place} now, and starts there once it has room."
             ));
         }
-        match plan.is_open {
-            true => Ok(format!("{slug} runs there already.")),
-            false => Err(self.unchanged(slug, not_under_way())),
-        }
+        let to = match placing.runs_on.as_deref() {
+            Some("auto") => {
+                return Err(refused(format!(
+                    "{slug} has started: it moves to a worker by its name, or to the workspace, not to any free one."
+                )));
+            }
+            to => to.unwrap_or(WORKSPACE),
+        };
+        let asked = Place {
+            task_id: task.id.clone(),
+            to: to.to_owned(),
+            lead: text(given, "model").map(|model| MovedLead {
+                model: Some(model.to_owned()),
+                effort: None,
+            }),
+            from_last_turn: given.field("from_last_turn") == Some(&Json::Bool(true)),
+        };
+        let placed = Box::pin(self.runs.place(asked, &by)).await;
+        Ok(match placed.map_err(|error| self.unchanged(slug, error))? {
+            TaskPlaced::Placed(said) => format!("{slug}: {said}"),
+            TaskPlaced::Waits(why) => format!("{slug} {}", lowered(&why)),
+            TaskPlaced::Same => format!("{slug} runs there already."),
+        })
     }
 
     /// Where it works: a worktree of its own, or the person's checkout.

@@ -60,14 +60,9 @@ describe('the preset a plan is', () => {
     expect(presetOf([gone], parts())).toBe('Change')
   })
 
-  it('names a task made a Chat as its work stays in its copy, and one whose work goes up by what it is then', () => {
-    const steps = [{ key: 'implement', agentId: 'codex', model: null, skipped: false }]
-    const named = (end: string | null) =>
-      presetOfPlan(BUILT_IN, {
-        recorded: 'Chat',
-        small: false,
-        parts: partsOfPlan({ steps, end, here: true, endChosen: true }, 'scratch', ''),
-      })
-    expect([named(null), named('none'), named('draft')]).toEqual(['Chat', 'Chat', 'Change'])
+  it('takes one that stays in its copy as ending with nothing, as a chat does', () => {
+    const plan = { recorded: 'Chat', small: false, parts: parts({ folder: 'copy', checked: 'none', end: 'here', shelf: 'scratch' }) }
+    expect(presetOfPlan(BUILT_IN, plan)).toBe('Chat')
+    expect(presetOfPlan(BUILT_IN, { ...plan, recorded: undefined })).toBe('Chat')
   })
 })

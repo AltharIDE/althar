@@ -41,6 +41,19 @@ use crate::{
 /// What is said of a failure there are no other words for.
 const UNSAID: &str = "Althar's runtime couldn't do that. Its log has the details.";
 
+/// A call whose handler panicked, as the window gets it: what it said is for the log and the app's report, never for the person.
+pub(crate) fn panicked() -> Failure {
+    ApiError::new("Unknown", UNSAID).into()
+}
+
+/// What of a failure Althar didn't expect, which has no words of its own: what kind it is.
+pub(crate) fn unexpected(failure: &Failure) -> Option<&str> {
+    match failure {
+        Failure::Fail(error) if error.message == UNSAID => Some(&error.reason),
+        _ => None,
+    }
+}
+
 /// The reason a call not served yet is refused with.
 pub const NOT_YET_SERVED: &str = "NotYetServed";
 

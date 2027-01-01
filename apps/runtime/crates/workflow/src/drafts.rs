@@ -13,6 +13,7 @@
 mod changes;
 mod drafting;
 mod filing;
+mod following;
 mod issue;
 mod left;
 pub mod pace;
@@ -41,6 +42,7 @@ use althar_rt_store::items::{Content, update_item};
 use althar_rt_store::reads::rows;
 use althar_rt_store::{ActError, Instance, ReadError, Reads};
 
+pub(crate) use self::following::{Came, Pulled};
 pub use self::left::settle_left;
 use self::pace::IssuePace;
 pub(crate) use self::review::Unposted;

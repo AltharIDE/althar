@@ -43,6 +43,7 @@ pub async fn place_plan(asked: Commanded<PlacePlanPayload>) -> Answered<bool> {
     let choice = Choice {
         runs_on: given.worker_id.as_ref().map(worker_of),
         chosen_at: given.chosen_at.map(f64::from),
+        model: None,
     };
     let placed = asked.services.plans.place(&given.plan_id, by, choice);
     placed.await.map_err(asked.failed())

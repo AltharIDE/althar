@@ -4,6 +4,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use althar_kit::background::lag_logged;
 use althar_kit::files::TaskRoot;
 use althar_rt_reach::phones::PhonesGiven;
 use althar_web::Proxies;
@@ -40,6 +41,8 @@ pub struct Environment {
     pub cloud_origin: Option<String>,
     /// Whether this Althar is one being developed, which takes a phone app that is too.
     pub development: bool,
+    /// Whether the app asks the log to say what ran late, as the desktop app does, packaged or not.
+    pub says_late: bool,
     /// What an end-to-end spec sets of it.
     #[cfg(feature = "testing")]
     pub specs: Specs,
@@ -73,6 +76,11 @@ impl Environment {
             accounts: set("ALTHAR_ACCOUNTS").is_some_and(|on| on == "1"),
             cloud_origin: set("ALTHAR_CLOUD_ORIGIN").and_then(|origin| origin.into_string().ok()),
             development: set("ALTHAR_DEVELOPMENT").is_some_and(|on| on == "1"),
+            says_late: lag_logged(
+                set("ALTHAR_LAG_LOG")
+                    .and_then(|on| on.into_string().ok())
+                    .as_deref(),
+            ),
             #[cfg(feature = "testing")]
             specs: Specs::read(&|name| set(name)?.into_string().ok()),
         })

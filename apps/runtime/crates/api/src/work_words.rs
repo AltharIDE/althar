@@ -4,8 +4,14 @@
 use althar_kit::errors::{
     ChangeRefusedWhy, ErrorCode as Code, PlacementRefusedWhy, ReviewRefusedWhy,
 };
-use althar_words::args::{Change, Review};
+use althar_kit::js;
+use althar_words::args::{Change, ErrorsWorkCantFetchArg1, Review};
 use althar_words::words;
+
+/// What git said, without the stops and spaces it ends in.
+fn without_trailing_stops(said: &str) -> &str {
+    js::trim(said.trim_end_matches(|one: char| one == '.' || js::is_space(one)))
+}
 
 /// The words of such a code; none for any other, or a why whose refusal comes with what makes it.
 pub fn code_words(code: &Code) -> Option<String> {
@@ -17,7 +23,8 @@ pub fn code_words(code: &Code) -> Option<String> {
             repository,
             repositories,
             branch,
-            ..
+            count,
+            most,
         } => {
             let table = work.change_refused;
             let has: Vec<&str> = repositories.iter().flatten().map(String::as_str).collect();
@@ -40,6 +47,9 @@ pub fn code_words(code: &Code) -> Option<String> {
                 ChangeRefusedWhy::NothingWaited => table.nothing_waited(of),
                 ChangeRefusedWhy::StacksAndWaits => table.stacks_and_waits(),
                 ChangeRefusedWhy::BranchTaken => table.branch_taken(of),
+                ChangeRefusedWhy::WorkerRepositories => {
+                    work.repositories(None, (*count)? as f64, (*most)? as f64)
+                }
                 _ => return None,
             }
         }
@@ -89,7 +99,12 @@ pub fn code_words(code: &Code) -> Option<String> {
             count,
             most,
             workspace,
-            ..
+            free_mib,
+            model,
+            problem,
+            repository,
+            host,
+            sign_in,
         } => {
             let table = work.placement_refused;
             let worker = name.as_deref().unwrap_or(work.that_worker);
@@ -108,7 +123,41 @@ pub fn code_words(code: &Code) -> Option<String> {
                 }
                 PlacementRefusedWhy::Lead => work.worker_unfit.lead.to_owned(),
                 PlacementRefusedWhy::Gone => work.worker_unfit.gone(worker),
-                _ => return None,
+                PlacementRefusedWhy::Busy => work.worker_unfit.busy(worker),
+                PlacementRefusedWhy::Full => work.worker_unfit.full(worker),
+                PlacementRefusedWhy::Unchecked => work.worker_unfit.unchecked(worker),
+                PlacementRefusedWhy::Git => work.worker_unfit.git(worker),
+                PlacementRefusedWhy::Agent => work.worker_unfit.agent(worker),
+                PlacementRefusedWhy::SignedOut => work.worker_unfit.signed_out(worker),
+                PlacementRefusedWhy::AgentStarts => {
+                    work.worker_unfit.agent_starts(worker, problem.as_deref())
+                }
+                PlacementRefusedWhy::Sandbox => {
+                    let problem = problem.as_deref().unwrap_or_default();
+                    work.worker_unfit.sandbox(worker, problem)
+                }
+                PlacementRefusedWhy::Disk => work.worker_unfit.disk(worker, (*free_mib)? / 1024.0),
+                PlacementRefusedWhy::Model => {
+                    work.worker_model(worker, model.as_deref().unwrap_or_default())
+                }
+                PlacementRefusedWhy::Fetch => {
+                    let said = problem.as_deref().unwrap_or_default();
+                    let sign_in = sign_in.as_ref();
+                    let sign_in: Option<Vec<&str>> =
+                        sign_in.map(|all| all.iter().map(String::as_str).collect());
+                    let of = ErrorsWorkCantFetchArg1 {
+                        repository: repository.as_deref().unwrap_or(work.project_repository),
+                        host: host.as_deref(),
+                        said: without_trailing_stops(said),
+                        sign_in: sign_in.as_deref(),
+                    };
+                    work.cant_fetch(worker, &of)
+                }
+                PlacementRefusedWhy::NotUnderWay => table.not_under_way.to_owned(),
+                PlacementRefusedWhy::NotBroughtBack => table.not_brought_back(worker),
+                PlacementRefusedWhy::KeptThere => table.kept_there(worker, problem.as_deref()),
+                PlacementRefusedWhy::UpdateWorkspace => work.plan_unfit.unknown.to_owned(),
+                PlacementRefusedWhy::CloseFailed | PlacementRefusedWhy::Unknown => return None,
             }
         }
         _ => return None,

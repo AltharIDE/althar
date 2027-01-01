@@ -23,9 +23,11 @@ use althar_rt_coordinator::canvases::saves::{self, CanvasSaves};
 use althar_rt_coordinator::drafting::{self, Drafting};
 use althar_rt_coordinator::helpers::{self, Helpers};
 use althar_rt_coordinator::moving::Moves;
+use althar_rt_coordinator::overlaps::{self, Overlaps};
 use althar_rt_coordinator::picks::Picks;
 use althar_rt_coordinator::saying::{self, Coordinator};
 use althar_rt_coordinator::settings::{self, Settings};
+use althar_rt_coordinator::situations::{self, Situations};
 use althar_rt_coordinator::tools::app::App as AgentsApp;
 use althar_rt_coordinator::tools::computer::Holding;
 use althar_rt_coordinator::tools::planner::{Planner, Planning};
@@ -45,6 +47,7 @@ use althar_rt_place::projects::tasks::{self, Tasks};
 use althar_rt_place::secrets::Sealer;
 use althar_rt_place::setups::{self, Setups};
 use althar_rt_place::workers::back::{self, WorkBack};
+use althar_rt_place::workers::choice::Choices;
 use althar_rt_place::workers::fetching::{Sources, WorkerFetches};
 use althar_rt_place::workers::opening::Openings;
 use althar_rt_place::workers::snapshots::{self, Snapshots};
@@ -79,6 +82,7 @@ use althar_rt_store::artifacts::handed::Keeper;
 use althar_rt_store::follow_ups::FollowUps;
 use althar_rt_store::launch::LaunchError;
 use althar_rt_store::presence::Presence;
+use althar_rt_store::search_rows::fill_index;
 use althar_rt_store::{
     ActError, Artifacts, Config, Cpu, Failures, Instance, Lane, Launch, Live, ReadError, Reads,
 };
@@ -114,10 +118,11 @@ use crate::agents::{self, Standing};
 use crate::connections;
 use crate::environment::worker_release;
 use crate::environment::{Environment, opened_by};
-use crate::going::{AllGo, SessionsGo};
+use crate::going::{self, AllGo, SessionsGo};
 use crate::ground::Ground;
 use crate::hearing::Threads;
 use crate::leads::Leads;
+use crate::left_behind::marked::Beside;
 use crate::reach::{Serving, Signed, attestations};
 use crate::running::LEADS_RUN;
 use crate::sessions;
@@ -557,12 +562,17 @@ impl Runtime {
             instance: launch.instance.clone(),
         });
         coordinator.follow(&follow_ups, scope);
+        let choices = Choices {
+            reads: reads.clone(),
+            workers: Arc::new(workers.clone()),
+        };
         let out_of_usage = OutOfUsage::new(out_of_usage::Parts {
             sessions: sessions.clone(),
             agents: agents.services.clone(),
             policies: policies.clone(),
             ledger: ledger.clone(),
             reads: reads.clone(),
+            workers: Some(choices.clone()),
         });
         out_of_usage.follow(&follow_ups, scope);
         let fetches = Fetches::new(
@@ -623,12 +633,21 @@ impl Runtime {
             background: background.clone(),
             scope: scope.child(),
         });
+        let sessions_go = SessionsGo::new(going::Parts {
+            sessions: later,
+            reads: reads.clone(),
+            ledger: ledger.clone(),
+            beside: Beside::here(),
+            background: background.clone(),
+            scope: scope.child(),
+        });
+        sessions_go.sweeps();
         let going: Arc<dyn Going> = Arc::new(AllGo {
             launches: LaunchesGo {
                 launches: launches.clone(),
                 terminals: terminals.clone(),
             },
-            sessions: SessionsGo::new(later, reads.clone(), background.clone(), scope.child()),
+            sessions: sessions_go,
         });
         let local = Arc::new(Local::new(local::Parts {
             git: queries.git.clone(),
@@ -761,6 +780,7 @@ impl Runtime {
         });
         merge_reviews.follow(&follow_ups, scope);
         changes.reviewed_after(merge_reviews.clone());
+        changes.moves_issues_with(drafts.clone());
         changes.reconcile().await;
         changes.begin();
         changes.follow_ends();
@@ -784,6 +804,9 @@ impl Runtime {
             checkouts: checkouts.clone(),
             changes: changes.clone(),
             merge_reviews: merge_reviews.clone(),
+            workers: Some(choices),
+            work_back: work_back.clone(),
+            execution: workers.clone(),
             says: Arc::new(change_said),
             follow_ups: follow_ups.clone(),
             background: background.clone(),
@@ -846,6 +869,8 @@ impl Runtime {
             plan_usage: agents.services.plan_usage.clone(),
             busy: busy.clone(),
             runs: runs.clone(),
+            queries: queries.clone(),
+            execution: workers.clone(),
             reviews: reviews.clone(),
             failures: failures.clone(),
             grown: grows,
@@ -951,12 +976,23 @@ impl Runtime {
             sessions: sessions.clone(),
             limits: agents.services.limits.clone(),
             plan_usage: agents.services.plan_usage.clone(),
+            work_back: work_back.clone(),
             follow_ups: follow_ups.clone(),
             background: background.clone(),
             scope: Arc::new(scope.child()),
         });
         let helpers = helpers.await.map_err(StartError::Agents)?;
         helpers.follow(scope);
+        let overlaps = Overlaps::new(overlaps::Parts {
+            ledger: ledger.clone(),
+            reads: reads.clone(),
+            instance: launch.instance.clone(),
+            git: queries.git.clone(),
+            sessions: sessions.clone(),
+            live: live.clone(),
+            background: background.clone(),
+            scope: scope.child(),
+        });
         planner.is(Planner {
             parts: doing,
             queries: queries.clone(),
@@ -1036,8 +1072,23 @@ impl Runtime {
         automations.begin(scope);
         helpers.begin(scope);
         canvas_saves.begin();
+        let situations = Situations::new(situations::Parts {
+            ledger: ledger.clone(),
+            reads: reads.clone(),
+            instance: launch.instance.clone(),
+            sessions: sessions.clone(),
+            permissions: permissions.clone(),
+        });
+        situations.begin(background, scope);
+        overlaps.begin();
         sessions.recover_goals();
         out_of_usage.begin(background, scope);
+        fill_index(
+            (ledger.clone(), reads.clone()),
+            after_open.clone(),
+            background,
+            scope,
+        );
         let verifier = attestations(environment, &web, background, scope);
         let approvers = Approvers::new(
             ledger.clone(),
@@ -1076,6 +1127,8 @@ impl Runtime {
             installed.iter().map(|agent| agent.id.clone()).collect()
         });
         let services = Services {
+            failures: failures.clone(),
+            says_late: environment.says_late,
             queries,
             workers: workers.clone(),
             worker_lists,

@@ -31,8 +31,10 @@ use tonic::transport::{Certificate, Channel, ClientTlsConfig, Endpoint, Identity
 const SNAPSHOT: &str = "refs/althar/worker-snapshot";
 const HEAD: &str = "refs/althar/worker-head";
 
+/// A look at a folder takes no lock in it: the task may be committing there as it is looked at, and would be refused.
 pub fn git(at: &Path, args: &[&str]) -> String {
     let ran = Command::new("git")
+        .env("GIT_OPTIONAL_LOCKS", "0")
         .current_dir(at)
         .args(args)
         .output()

@@ -183,7 +183,7 @@ impl Runs {
         }
         // Only a task that had a pull request, in any of its repositories: one whose project leaves its work on its branch, or on
         // no host, stays so, and so does one whose plan ends with its branch now (it dropped its pull request).
-        let had = inner.changes.has_any(&run.task).await.unwrap_or(false);
+        let had = inner.changes.has_any(&run.task).await?;
         let end = match had && steps.end.as_deref() != Some("none") {
             false => None,
             true => {

@@ -186,6 +186,7 @@ async fn a_model_gone_from_its_agents_list_carries_on_through_another_that_has_i
         model: "small".to_owned(),
         project_id: PROJECT.to_owned(),
         reviewing: None,
+        worker: None,
         besides: besides.iter().map(ToString::to_string).collect(),
     };
     let services = runtime.now.services.as_ref().unwrap();

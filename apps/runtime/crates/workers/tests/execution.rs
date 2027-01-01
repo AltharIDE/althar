@@ -630,6 +630,26 @@ async fn a_folder_nothing_uses_is_opened_again_and_one_reserved_is_held() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_canvas_in_a_tasks_one_checkout_goes_there_and_comes_back_though_git_ignores_it() {
+    let home = Home::new().await;
+    let canvas = |under: &Path, name: &str| under.join(".althar/canvases").join(name);
+    let here = Path::new(&home.path);
+    fs::create_dir_all(canvas(here, "flow")).unwrap();
+    for name in ["flow/flow.md", "flow/chart.md"] {
+        fs::write(canvas(here, name), "drawn here").unwrap();
+    }
+    let lead = home.execution.starts_lead(&home.opening(), None).await;
+    let lead = lead.unwrap_or_else(|error| panic!("{error}"));
+    let there = home.there();
+    fs::write(canvas(&there, "flow/flow.md"), "drawn there").unwrap();
+    fs::remove_file(canvas(&there, "flow/chart.md")).unwrap();
+    (lead.checkpoint)().await.unwrap();
+    let flow = fs::read_to_string(canvas(here, "flow/flow.md")).unwrap();
+    assert_eq!(flow, "drawn there");
+    assert!(!canvas(here, "flow/chart.md").exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_repository_sets_canvases_go_there_and_come_back_with_its_lead_and_a_restart() {
     let home = Home::new().await;
     let set = tempfile::tempdir().unwrap();

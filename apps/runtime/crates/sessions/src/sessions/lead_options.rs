@@ -6,6 +6,7 @@ use std::sync::Arc;
 use althar_agents::failures::AgentError;
 use althar_agents::registry::Source;
 use althar_record::{fields, set};
+use althar_rt_place::agents::accounts::limits::Choice;
 use althar_rt_store::items::add_item;
 use althar_rt_store::{ActError, content};
 
@@ -116,6 +117,14 @@ impl Core {
     async fn set_model(&self, running: &Arc<Running>, asked: &str) -> Result<(), Unset> {
         let (agent, session) = (&running.agent, &running.session);
         let effort_id = agent.options.effort.as_deref();
+        let worker = self.lead_worker(running.thread_id()).await?;
+        let choice = Choice {
+            agent_id: &agent.id,
+            model: Some(asked),
+        };
+        if let Some(why) = worker.and_then(|worker| worker.refuses(choice)) {
+            return Err(Unset::Refused(why));
+        }
         let was = option_value(&session.options(), effort_id).map(str::to_owned);
         let set = session.set_option(&agent.options.model, asked).await;
         set.map_err(|error| refused(running, &error))?;
