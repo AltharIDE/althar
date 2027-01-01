@@ -22,8 +22,8 @@ use althar_record::{Fact, Ledger, fields};
 use althar_rt_place::worktrees::other_tasks::{TaskChange, change_of, places_of, shared_paths};
 use althar_rt_sessions::sessions::Sessions;
 use althar_rt_sessions::sessions::errors::SessionError;
-use althar_rt_sessions::state::thread::ThreadContext;
 use althar_rt_sessions::sessions::sending::Message;
+use althar_rt_sessions::state::thread::ThreadContext;
 use althar_rt_store::live::{Live, LiveEvent};
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, Instance, Lane, ReadError, Reads};
@@ -141,6 +141,11 @@ impl Overlaps {
             Box::pin(looping.stream(&events, each)).await.unwrap_or(())
         });
         this
+    }
+
+    /// Listens no more, as Althar quits: a turn its stop ends is no time to look.
+    pub async fn close(&self) {
+        self.0.parts.scope.close().await;
     }
 
     fn heard(&self) -> MutexGuard<'_, Heard> {

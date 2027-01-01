@@ -205,6 +205,8 @@ pub struct Runtime {
     ledger: Ledger,
     follow_ups: FollowUps,
     sessions: Sessions,
+    /// What looks at whether leads' work meets, which goes before its leads do.
+    overlaps: Overlaps,
     failures: Failures,
     /// The network its own requests go over.
     web: Web,
@@ -1027,7 +1029,7 @@ impl Runtime {
         });
         merge_line.begin();
         // It listens before any turn of this launch's.
-        Overlaps::begin(
+        let overlaps = Overlaps::begin(
             overlaps::Parts {
                 ledger: ledger.clone(),
                 reads: reads.clone(),
@@ -1100,6 +1102,8 @@ impl Runtime {
             installed.iter().map(|agent| agent.id.clone()).collect()
         });
         let services = Services {
+            failures: failures.clone(),
+            says_late: environment.says_late,
             queries,
             workers: workers.clone(),
             worker_lists,
@@ -1215,6 +1219,7 @@ impl Runtime {
             ledger,
             follow_ups,
             sessions,
+            overlaps,
             failures,
             web,
             tools_port,
@@ -1306,7 +1311,7 @@ impl Runtime {
         tokio::join!(self.phones.end(), self.relay.end());
         // First, so what they free starts nothing, and nothing takes their end for one of its own: it is the next launch's.
         self.serving.api.0.busy.closes();
-        self.follow_ups.close().await;
+        tokio::join!(self.follow_ups.close(), self.overlaps.close());
         self.sessions.stop_all().await;
         self.services().workers.close().await;
     }

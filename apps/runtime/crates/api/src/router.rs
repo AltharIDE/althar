@@ -2,16 +2,20 @@
 //! out is refused as not served yet, its payload read and checked first as any call's is. `apps/runtime/owed.json`
 //! keeps those left out, held to this list by a test, and may only shrink.
 
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 
+use althar_kit::background::slow_call;
 use althar_protocol::Caller;
 use althar_record::ledger::pressed;
+use althar_rt_store::failures::Failure as Unexpected;
 use althar_wire::generated::ApiError;
 use althar_wire::generated::areas;
 use althar_wire::generated::calls::{self, CALLS};
 use althar_wire::rpc::{Call, CallKind, rules};
 use althar_wire::server::{Answered, Failure, Routed, Router, answer, decode, encode, stream};
 use althar_wire::validate::Validate;
+use futures_util::FutureExt as _;
 use futures_util::stream::once;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -19,7 +23,7 @@ use serde_json::Value;
 
 use crate::commanded::Commanded;
 use crate::commands::{Gives, Request, cause};
-use crate::errors::{client_refused, not_yet_served};
+use crate::errors::{client_refused, not_yet_served, panicked, unexpected};
 use crate::{
     Services, accounts, approvals, attention, automations, changes, cloud, connections, devices,
     drafts, elsewhere, folders, goals, home, keeps, launches, live_lane, marks, models, places,
@@ -518,12 +522,54 @@ served! {
     stream WatchLive => workspace::watch_live;
 }
 
+/// What a handler answers, or, where it panics, what any failure nobody expected does: the app has heard of the panic itself, and
+/// where it was.
+async fn plainly(answering: impl Future<Output = Answered<Value>>) -> Answered<Value> {
+    let answered = AssertUnwindSafe(answering).catch_unwind().await;
+    answered.unwrap_or_else(|_| Err(panicked()))
+}
+
+/// A call as the window hears of it (`api`, packages/runtime/src/api/kit.ts): one whose handler panics is answered in the same
+/// plain words as any failure nobody expected, and one of those is told the app by the call's name, beside its line in the log.
+/// Where the app asks for the log of what is late, one that took long says so.
+async fn watched(
+    services: Arc<Services>,
+    call: &'static str,
+    answering: impl Future<Output = Answered<Value>>,
+) -> Answered<Value> {
+    let answering = plainly(answering);
+    let answered = match services.says_late {
+        true => slow_call(services.background.clock(), call, answering).await,
+        false => answering.await,
+    };
+    if let Err(failure) = &answered
+        && let Some(reason) = unexpected(failure)
+    {
+        services.failures.report(Unexpected {
+            place: call,
+            agent: None,
+            name: "CallFailed",
+            message: format!("{call} failed: {reason}"),
+        });
+    }
+    answered
+}
+
 impl Router<Caller> for Api {
     fn route(&self, caller: &Arc<Caller>, tag: &str, payload: Value) -> Option<Routed> {
-        if SERVED.contains(&tag) {
-            return handled(&self.0, caller, tag, payload);
-        }
         let rules = rules(tag)?;
+        if SERVED.contains(&tag) {
+            let (services, call) = (self.0.clone(), rules.tag);
+            return Some(match handled(&self.0, caller, tag, payload)? {
+                Routed::Answer(answering) => {
+                    Routed::Answer(Box::pin(watched(services, call, answering)))
+                }
+                Routed::Command(command) => Routed::Command(Box::new(move |refused| {
+                    Box::pin(watched(services, call, command(refused)))
+                })),
+                routed => routed,
+            });
+        }
         if let Some(Err(why)) = areas::check(tag, payload) {
             return Some(Routed::Refused(why));
         }
@@ -542,4 +588,32 @@ pub fn owed() -> Vec<&'static str> {
         .map(|rules| rules.tag)
         .filter(|tag| !SERVED.contains(tag))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_handler_that_panics_answers_in_plain_words() {
+        let broken = plainly(async { panic!("what only the log should have") }).await;
+        let Err(failure) = broken else {
+            panic!("it answered");
+        };
+        assert_eq!(unexpected(&failure), Some("Unknown"));
+        let Failure::Fail(error) = failure else {
+            panic!("the call died");
+        };
+        assert_eq!(
+            error.message,
+            "Althar's runtime couldn't do that. Its log has the details."
+        );
+    }
+
+    #[tokio::test]
+    async fn what_a_handler_answers_is_answered_as_it_is() {
+        assert_eq!(plainly(async { Ok(Value::from(1)) }).await, Ok(1.into()));
+        let refused = plainly(async { Err(not_yet_served("MoveTaskTo")) }).await;
+        assert_eq!(unexpected(&refused.unwrap_err()), None);
+    }
 }

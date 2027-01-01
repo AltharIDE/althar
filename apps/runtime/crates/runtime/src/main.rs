@@ -1,6 +1,7 @@
 //! The runtime as the app starts it: `althar-runtime`, with its end of a socket pair on fd 3 and the profile in its
 //! environment (docs/plans/native/runtime.md, 1.3). It stops when the app says so, or is gone.
 
+use std::panic::AssertUnwindSafe;
 use std::process::ExitCode;
 use std::time::Instant;
 
@@ -10,8 +11,9 @@ use althar_runtime::environment::{Environment, given_back};
 use althar_runtime::ground::Ground;
 use althar_runtime::host::{Ending, STOPS_WITHIN, run};
 use althar_runtime::threads::threads;
-use althar_runtime::{log, parent};
+use althar_runtime::{crashes, log, parent};
 use althar_web::Proxies;
+use futures_util::FutureExt as _;
 
 fn main() -> ExitCode {
     let began = Instant::now();
@@ -74,9 +76,12 @@ fn started(began: Instant) -> Result<Ending, Box<dyn std::error::Error>> {
             std::process::exit(1);
         });
         let control = pipe.control.clone();
-        let ending = run(environment, ground, pipe, began).await;
+        crashes::watch(control.clone());
+        let running = AssertUnwindSafe(run(environment, ground, pipe, began));
+        let ending = running.catch_unwind().await;
+        let ending = ending.map_err(|_| "The runtime panicked")?;
         control.flushed().await;
-        Ok::<_, parent::NoParent>(ending)
+        Ok::<_, Box<dyn std::error::Error>>(ending)
     })?;
     // What still runs is nobody's: it isn't waited for.
     runtime.shutdown_background();
