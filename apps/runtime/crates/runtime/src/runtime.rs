@@ -53,7 +53,6 @@ use althar_rt_place::worktrees::bring_back::{self, Folders};
 use althar_rt_place::worktrees::copies::Copies;
 use althar_rt_place::worktrees::cut_short::settle_cut_short;
 use althar_rt_place::worktrees::local::{self, Local};
-use althar_rt_place::worktrees::on_disk;
 use althar_rt_place::worktrees::repair::{self, Mends, WorktreeRepair};
 use althar_rt_place::worktrees::room::Room;
 use althar_rt_reach::approvals::approvers::Approvers;
@@ -1184,17 +1183,6 @@ impl Runtime {
         let relay = RelayHere::begin(relayed).await;
         phones.beside(relay.clone());
         phones.keeps_its_certificate();
-        let size = reads.run(Lane::Interactive, store_size).await;
-        let size = size.map_err(StartError::Feed)?;
-        let database = environment.database();
-        let bytes = on_disk(move || std::fs::metadata(database)).await;
-        tracing::info!(
-            projects = size.projects,
-            tasks = size.tasks,
-            threads = size.threads,
-            database_bytes = bytes.and_then(Result::ok).map(|file| file.len()),
-            "Startup profile"
-        );
         Ok(Self {
             serving,
             phones,
@@ -1334,17 +1322,16 @@ impl Runtime {
 async fn says_size(reads: &Reads, database: PathBuf) {
     let size = move |connection: &althar_rt_read::Connection| {
         let bytes = std::fs::metadata(&database).map_or(0, |file| file.len());
-        Ok(althar_rt_read::host::size(connection)?.map(|size| (size, bytes)))
+        Ok((store_size(connection)?, bytes))
     };
     match reads.run(Lane::Interactive, size).await {
-        Ok(Some((size, bytes))) => tracing::info!(
+        Ok((size, bytes)) => tracing::info!(
             projects = size.projects,
             tasks = size.tasks,
             threads = size.threads,
             database_bytes = bytes,
             "Startup profile"
         ),
-        Ok(None) => {}
         Err(error) => tracing::warn!(%error, "What the store holds couldn't be counted"),
     }
 }
