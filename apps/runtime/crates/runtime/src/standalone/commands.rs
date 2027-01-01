@@ -15,14 +15,14 @@ use althar_rt_host::network::pairing;
 use althar_rt_host::network::stdio::{Bridged, serve_stdio};
 use althar_rt_host::service::status::host_status;
 use althar_rt_host::service::unit::{ServiceCommands, install_service, run_external};
-use althar_rt_workers::WorkersErrorCode;
+use althar_rt_host::worker_port::configure_workers;
 use althar_web::Proxies;
 use serde::Serialize;
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 use super::workspace::{initialize, serve};
-use super::{say, version};
+use super::{say, version, workers};
 use crate::runtime::StartError;
 
 /// What a command has of the system it runs on.
@@ -61,13 +61,7 @@ impl Failed {
         let (words, code) = match self {
             Self::Host(error) => return (error.message.clone(), error.exit_code()),
             Self::Start(StartError::Workers(error)) => {
-                let code = match error.code {
-                    WorkersErrorCode::UnsafePermissions => Code::UnsafePermissions,
-                    WorkersErrorCode::InvalidConfig => Code::InvalidConfig,
-                    WorkersErrorCode::HostUnavailable => Code::HostUnavailable,
-                    WorkersErrorCode::StorageUnavailable => Code::StorageUnavailable,
-                };
-                let error = HostError::new(code, error.message.clone());
+                let error = HostError::from(error.clone());
                 return (error.message.clone(), error.exit_code());
             }
             Self::Start(StartError::Store(OpenError::DatabaseInUse { .. })) => (
@@ -140,10 +134,10 @@ pub async fn run(
 }
 
 /// How a command says what it did.
-struct Out(bool);
+pub struct Out(bool);
 
 impl Out {
-    fn say(&self, value: &impl Serialize, words: &str) {
+    pub fn say(&self, value: &impl Serialize, words: &str) {
         match serde_json::to_string(value) {
             Ok(value) if self.0 => say(&value),
             _ => say(words),
@@ -226,6 +220,25 @@ async fn finite(options: &HostOptions, io: &Io, out: &Out) -> Result<(), Failed>
                 claimed.device_id
             );
             out.say(&claimed, &words);
+        }
+        Command::ConfigureWorkers | Command::DisableWorkers => {
+            let configured = configured_home(options, false).await?;
+            let enabled = configure_workers(&configured).await?;
+            let stands = if enabled { "configured" } else { "disabled" };
+            out.say(
+                &json!({ "enabled": enabled }),
+                &format!("Worker listener {stands}. Restart the workspace to apply this setting."),
+            );
+        }
+        Command::EnrollWorker
+        | Command::RevokeWorker
+        | Command::WorkerRun
+        | Command::WorkerProjectRun
+        | Command::WorkerCancel
+        | Command::WorkerResult
+        | Command::WorkerLog => {
+            let configured = configured_home(options, false).await?;
+            workers::run(&configured, out).await?;
         }
         Command::ConnectStdio => {
             if std::io::stdin().is_terminal() || std::io::stdout().is_terminal() {

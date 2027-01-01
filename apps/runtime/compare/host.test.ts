@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto'
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join, relative } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 
 import { API_VERSION } from '@althar/contracts'
 import { ownPort } from '@althar/testing'
@@ -10,9 +11,11 @@ import { afterAll, beforeAll, describe, expect, it } from '@effect/vitest'
 
 import {
   apiClient,
+  authoritySignedCertificate,
   completeDevicePairing,
   createDeviceKey,
   decodePairingCode,
+  newAuthority,
   openHttpsConnection,
   receiveBridgeIdentity,
   receiveOwnerIdentity,
@@ -535,6 +538,77 @@ describe.skipIf(process.platform !== 'linux')('the workspace on a server', () =>
       owned.port.close()
       said.push(await owned.ended)
       said.push((await on.run(which, ['status'])).code, await serving.stop())
+      return said
+    })
+  })
+
+  it('takes its operator’s own workers, and runs on them what is asked from a terminal, as the other does', async () => {
+    const authority = newAuthority('Workers', Date.now())
+    const serves = authoritySignedCertificate('The workspace', ['home.test'], Date.now(), authority)
+    const worker = selfSignedCertificate('A worker', ['worker.test'], Date.now()).certificate
+    await both(async (which, on) => {
+      const said: Array<unknown> = []
+      const plain = (from: string) => on.plain(from).replaceAll(/\b(wrk|watt|wpr)_[0-9a-f]{32}\b/g, '<$1>')
+      const asks = async (...args: ReadonlyArray<string>) => {
+        const came = await on.run(which, args)
+        said.push([plain(args.join(' ')), { ...came, out: plain(came.out), err: plain(came.err) }])
+        return came.out
+      }
+      const files = [
+        '--worker-ca',
+        on.kept('workers-ca.pem', authority.certificate),
+        '--tls-certificate',
+        on.kept('workers.pem', serves.certificate),
+        '--tls-key',
+        on.kept('workers-key.pem', serves.key),
+      ]
+      await asks('enroll-worker', '--worker-certificate', on.kept('worker.pem', worker))
+      await asks('init')
+      await asks('configure-workers', '--json', ...files.slice(0, 4), '--tls-key', on.kept('other.pem', authority.key))
+      await asks('configure-workers', ...files, '--worker-relay', on.kept('link.json', '{}'))
+      await asks('configure-workers', ...files, '--listen-address', '127.0.0.1', '--listen-port', '0')
+      said.push(on.plain(readFileSync(join(on.profile, 'workers.json'), 'utf8')))
+      await asks('enroll-worker', '--worker-certificate', on.kept('authority.pem', authority.certificate))
+      await asks('enroll-worker', '--worker-certificate', join(on.root, 'none.pem'))
+      const { workerId } = JSON.parse(await asks('enroll-worker', '--json', '--worker-certificate', join(on.root, 'worker.pem'))) as {
+        workerId: string
+      }
+      await asks('enroll-worker', '--worker-certificate', join(on.root, 'worker.pem'))
+      await asks('worker-run', '--worker-id', `wrk_${'0'.repeat(32)}`)
+      const { attemptId } = JSON.parse(await asks('worker-run', '--json', '--worker-id', workerId)) as { attemptId: string }
+      await asks('worker-run', '--worker-id', workerId)
+      await asks('worker-result', '--attempt-id', attemptId)
+      await asks('worker-result', '--json', '--attempt-id', attemptId)
+      const ledger = new DatabaseSync(join(on.profile, 'workers/ledger.sqlite'))
+      const printed = Buffer.from('one\u001b[31m\u202e “two”\n\u0085')
+      ledger.prepare("UPDATE diagnostic SET state = 'succeeded', output = ?").run(printed)
+      ledger.exec('INSERT INTO diagnostic_log SELECT id, output FROM diagnostic')
+      ledger.close()
+      await asks('worker-result', '--attempt-id', attemptId)
+      await asks('worker-log', '--attempt-id', attemptId)
+      await asks('worker-log', '--json', '--attempt-id', attemptId, '--offset', '2')
+      await asks('worker-log', '--attempt-id', attemptId, '--offset', '500')
+      await asks('worker-cancel', '--attempt-id', `wpr_${'0'.repeat(32)}`)
+      const project = `proj_${'1'.repeat(32)}`
+      const command = ['worker-project-run', '--worker-id', workerId, '--command-name', 'check', '--project-id']
+      await asks(...command, project)
+      const serving = on.serve(which)
+      const ready = JSON.parse(await serving.ready) as { workerPort: number }
+      said.push(ready.workerPort > 0)
+      // Up, it says itself which projects it has.
+      await asks(...command, project)
+      await asks('enroll-worker', '--worker-certificate', join(on.root, 'worker.pem'), '--project-id', project)
+      await asks('revoke-worker', '--worker-id', workerId, '--project-id', project)
+      await asks('revoke-worker', '--worker-id', workerId)
+      await asks('enroll-worker', '--worker-certificate', join(on.root, 'worker.pem'))
+      said.push(await serving.stop())
+      // What its operator set up stops the workspace where it can't be.
+      chmodSync(join(on.root, 'workers-key.pem'), 0o644)
+      await asks('serve')
+      await asks('disable-workers', '--json')
+      said.push(readFileSync(join(on.profile, 'workers.json'), 'utf8'))
+      const without = on.serve(which)
+      said.push(Object.keys(JSON.parse(await without.ready) as object), await without.stop())
       return said
     })
   })

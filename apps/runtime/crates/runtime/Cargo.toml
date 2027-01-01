@@ -24,7 +24,6 @@ testing = [
   "althar-protocol/testing",
   "althar-record/heard",
   "althar-rt-sessions/testing",
-  "dep:base64",
   "dep:jiff",
   "dep:ring",
 ]
@@ -52,7 +51,7 @@ althar-skills = { path = "../skills" }
 althar-tools = { path = "../tools" }
 althar-web = { path = "../web" }
 althar-wire = { path = "../../../../packages/contracts/rust" }
-base64 = { workspace = true, optional = true }
+base64.workspace = true
 futures-util.workspace = true
 jiff = { workspace = true, optional = true }
 ring = { workspace = true, optional = true }

@@ -7,7 +7,9 @@ use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use althar_kit::files::read_alone;
+use althar_kit::files::{read_alone, write_private};
+use althar_rt_reach::encoded::hex;
+use ring::digest::{SHA256, digest};
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::sign::CertifiedKey;
@@ -16,6 +18,7 @@ use serde::Deserialize;
 use x509_parser::prelude::{FromDer, X509Certificate};
 
 use crate::WorkersError;
+use crate::network::private;
 use crate::relay::HomeRelay;
 
 /// The longest a certificate or a key's file is.
@@ -64,7 +67,7 @@ fn canonical(folder: &Path) -> Result<PathBuf, Error> {
 }
 
 fn pem(path: &Path, most: usize) -> Result<Vec<u8>, WorkersError> {
-    let read = read_alone(path, most).map_err(|_| invalid())?;
+    let read = read_alone(path, most).map_err(private)?;
     read.filter(|read| !read.is_empty()).ok_or_else(invalid)
 }
 
@@ -105,6 +108,37 @@ impl Named {
             WorkersError::invalid(why)
         })
     }
+}
+
+/// Keeps what an operator set up (`given`, as `workers.json` has it), once everything it names is read and right; or, with
+/// none, that the workspace takes no workers. Whether it takes any. It blocks on the disk.
+pub fn configure(
+    profile: &Path,
+    worktrees: &Path,
+    given: Option<&str>,
+) -> Result<bool, WorkersError> {
+    if let Some(given) = given {
+        let named: Named = serde_json::from_str(given).map_err(|_| invalid())?;
+        let kept = Kept { profile, worktrees };
+        named.files(&kept)?;
+        named.relay(&kept)?;
+    }
+    let path = profile.join("workers.json");
+    write_private(&path, given.unwrap_or("null").as_bytes()).map_err(|_| invalid())?;
+    Ok(given.is_some())
+}
+
+/// What tells a worker's certificate, its operator's own and no authority's, from others.
+pub fn certificate_fingerprint(kept: &[u8]) -> Result<String, WorkersError> {
+    let fingerprint = || {
+        let der = CertificateDer::from_pem_slice(kept);
+        let der = der.unwrap_or_else(|_| CertificateDer::from(kept.to_vec()));
+        let (rest, read) = X509Certificate::from_der(&der).ok()?;
+        let is_worker = rest.is_empty() && !read.is_ca();
+        is_worker.then(|| hex(digest(&SHA256, &der).as_ref()))
+    };
+    fingerprint()
+        .ok_or_else(|| WorkersError::invalid("Choose the worker client certificate in PEM format"))
 }
 
 impl Files {

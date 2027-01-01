@@ -21,11 +21,13 @@ althar-rt-api = { path = "../api" }
 althar-rt-place = { path = "../place" }
 althar-rt-reach = { path = "../reach" }
 althar-record = { path = "../record" }
+althar-rt-workers = { path = "../workers" }
 althar-web = { path = "../web" }
 althar-wire = { path = "../../../../packages/contracts/rust" }
 base64.workspace = true
 futures-util.workspace = true
 getrandom.workspace = true
+regex.workspace = true
 ring.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true

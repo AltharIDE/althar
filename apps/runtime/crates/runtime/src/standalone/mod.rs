@@ -14,6 +14,8 @@ mod network;
 #[cfg(unix)]
 mod stops;
 #[cfg(unix)]
+mod workers;
+#[cfg(unix)]
 mod workspace;
 
 use std::io::Write as _;

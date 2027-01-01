@@ -60,7 +60,8 @@ fn configured(profile: &Path) -> Result<Option<Configuration>, WorkersError> {
     }
 }
 
-fn private(error: PrivateFileError) -> WorkersError {
+/// Why a file the operator named isn't taken: one others may read says so.
+pub(crate) fn private(error: PrivateFileError) -> WorkersError {
     match error {
         PrivateFileError::System(_) => invalid(),
         error => WorkersError::new(WorkersErrorCode::UnsafePermissions, error.to_string()),
