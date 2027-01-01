@@ -17,7 +17,7 @@ use super::downloads::{Answer, within};
 use super::fetching::{
     DOWNLOAD_WITHIN, NotKept, RELEASE_WITHIN, Sum, download_within, to_disk, whole,
 };
-use super::keeping::{Hold, Kept, Scratch, keep, lend_into, unique};
+use super::keeping::{Hold, Kept, Scratch, clear_left, keep, lend_into, unique};
 use super::unpacking::{find_in, is_own_file, make_runnable, run, untar, unzip_into};
 use super::{Installs, Progress, asset_of, megabytes};
 use crate::agents::off_thread;
@@ -143,10 +143,18 @@ impl Under<'_> {
         done.await.map_err(|error| self.not_kept(error))
     }
 
-    /// Makes the folder it works in.
+    /// Makes the folder it works in, with what an install cut short, as by a crash, left beside it gone: no other install of
+    /// the agent is under way, so that is nobody's.
     async fn made(&self) -> Result<(), InstallFailed> {
         let folder = self.folder.clone();
-        self.on_disk(move || std::fs::create_dir_all(folder)).await
+        let what = format!("what an earlier download of {} left", self.name());
+        self.on_disk(move || {
+            if let Some(home) = folder.parent() {
+                clear_left(home, &what);
+            }
+            std::fs::create_dir_all(folder)
+        })
+        .await
     }
 
     /// The agent's latest release, or the newest on its line, and its file for this computer with the digest GitHub gives it.

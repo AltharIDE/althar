@@ -7,6 +7,7 @@
     "about",
     "account",
     "accounts",
+    "afterMergeQuiet",
     "afterMergeReview",
     "agents",
     "allowAlways",
@@ -148,6 +149,7 @@
     "rename",
     "report",
     "restarts",
+    "reviewOffer",
     "rounds",
     "rules",
     "run",
@@ -207,10 +209,6 @@
     {
       "specs": ["commandLine", "movedByOthers"],
       "why": "The command line's socket isn't opened in Rust yet."
-    },
-    {
-      "specs": ["afterMergeQuiet", "reviewOffer"],
-      "why": "A review put on a task whose pull request is open isn't in Rust yet (owedParts.json)."
     },
     {
       "specs": ["computers", "pairing", "workspaces", "workspaceSetup", "workspaceTerminal", "workspaceWork"],

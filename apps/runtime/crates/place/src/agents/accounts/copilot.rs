@@ -15,7 +15,7 @@ use althar_agents::registry::PaidBy;
 use althar_agents::sign_in::{SignInCheck, SignInStatus};
 use althar_connectors::credentials::sign_in::{SignIn, TokenSet};
 use althar_connectors::errors::{Ended, NotSignedIn};
-use althar_connectors::http::{Fetch, Headers, Request, Response};
+use althar_connectors::http::{Fetch, Headers, Redirects, Request, Response};
 use althar_connectors::model::Product;
 use althar_kit::background::{Background, KeyedLock, Scope};
 use althar_kit::clock::SharedClock;
@@ -453,7 +453,7 @@ impl CopilotAccounts {
             authorization: Some(Secret::new(format!("Bearer {}", token.told()))),
             headers: headers.into_iter().collect::<Headers>(),
             body: None,
-            redirects: Default::default(),
+            redirects: Redirects::Manual,
         };
         let answer = within(self.clock(), ANSWERS_WITHIN, parts.fetch.fetch(request)).await;
         answer

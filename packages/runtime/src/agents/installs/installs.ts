@@ -20,7 +20,7 @@ import {
   writeSync,
 } from 'node:fs'
 import { open } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import type { Fetch } from '@althar/connectors'
 import {
@@ -131,6 +131,15 @@ const pinned = (download: AgentDownload): download is PinnedDownload => 'version
 
 /** The exact npm package the lockfile pins (Claude Code's and Codex's programs). */
 const fromNpm = (download: AgentDownload): download is NpmDownload => 'npm' in download
+
+/**
+ * Whether a release's tag can name the folder its version is kept in, beside `current`: never the folder itself or the one
+ * above, which the version before is removed from, nor `current`, nor a name Althar keeps for what it is working on.
+ */
+const namesFolder = (tag: string) => /^[\w-][\w.-]{0,39}$/.test(tag) && tag.toLowerCase() !== 'current'
+
+/** What an install cut short, as by a crash, leaves beside the versions: where it downloaded, and a link not yet in place. */
+const LEFT = /^\.(?:download|adopt|current)-/
 
 /** Hears a download's bytes as they come, and its whole where known. */
 export type Progress = (received: number, total: number | undefined) => void
@@ -414,7 +423,7 @@ export class Installs extends Context.Service<
                   ) ?? {})
             const found = body.assets?.find((each) => each.name === asset)
             const digest = typeof found?.digest === 'string' ? /^sha256:([0-9a-f]{64})$/.exec(found.digest)?.[1] : undefined
-            if (typeof body.tag_name !== 'string' || !/^[\w.-]{1,40}$/.test(body.tag_name) || found === undefined)
+            if (typeof body.tag_name !== 'string' || !namesFolder(body.tag_name) || found === undefined)
               return yield* fail(definition.id, `${definition.name}'s latest release has no download for this computer.`)
             if (digest === undefined || typeof found.browser_download_url !== 'string')
               return yield* fail(definition.id, `${definition.name}'s download can't be checked, so Althar won't run it.`)
@@ -612,9 +621,13 @@ export class Installs extends Context.Service<
           Effect.gen(function* () {
             const already = yield* Ref.modify(installing, (now) => [now.has(definition.id), new Set([...now, definition.id])])
             if (already) return yield* fail(definition.id, `${definition.name} is already downloading.`)
-            return yield* Effect.suspend(() => {
+            return yield* Effect.gen(function* () {
+              const home = dirname(scratch)
+              // No other install of it is under way: whatever one left is nobody's.
+              for (const entry of existsSync(home) ? readdirSync(home) : [])
+                if (LEFT.test(entry)) yield* cleanUp(join(home, entry), `what an earlier download of ${definition.name} left`)
               mkdirSync(scratch, { recursive: true })
-              return work
+              return yield* work
             }).pipe(
               Effect.catchDefect((defect) =>
                 Effect.fail(fail(definition.id, `${definition.name} couldn't be kept on this computer.`, defect)),

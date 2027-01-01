@@ -130,7 +130,8 @@ async fn said(code: &Value, method: &str, path: &str, body: &str) -> Option<(u16
     let tls = trusting(CertificateDer::from(authority.unwrap()));
     let socket = TcpStream::connect(("127.0.0.1", port)).await.ok()?;
     let name = ServerName::try_from(SERVER_NAME).unwrap();
-    let mut socket = tls.connect(name, socket).await.unwrap();
+    // A port let go of may be another test's by now, with certificates of its own.
+    let mut socket = tls.connect(name, socket).await.ok()?;
     let length = body.len();
     let asked = format!(
         "{method} {path} HTTP/1.1\r\nhost: {SERVER_NAME}\r\nconnection: close\r\ncontent-length: {length}\r\n\r\n{body}"

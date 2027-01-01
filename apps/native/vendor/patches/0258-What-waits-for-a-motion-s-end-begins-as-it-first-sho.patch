@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Bal=C3=A1zs?= <balazs@otakomaiya.com>
+Date: Fri, 1 Jan 2027 04:12:25 +0000
+Subject: [PATCH] What waits for a motion's end begins as it first shows
+
+As what a press starts does: a diff whose lines fade in as their dialog has opened takes several frames to draw at first, and that much
+of its fade was never seen.
+---
+ gpui/src/executor.rs | 6 ++++++
+ gpui/src/kept.rs     | 4 ++++
+ 2 files changed, 10 insertions(+)
+
+diff --git a/gpui/src/executor.rs b/gpui/src/executor.rs
+index 72f3a6c..150e806 100644
+--- a/gpui/src/executor.rs
++++ b/gpui/src/executor.rs
+@@ -117,6 +117,12 @@ pub(crate) fn pressed() {
+     });
+ }
+ 
++/// Whether what comes next begins so.
++#[cfg(test)]
++pub(crate) fn waits_to_show() -> bool {
++    HELD.get().pressed
++}
++
+ impl FrameTime {
+     /// A frame shown at `at`, as each is for `every`, begun at `now`.
+     pub(crate) fn begin(at: Instant, every: Duration, now: Instant) -> Self {
+diff --git a/gpui/src/kept.rs b/gpui/src/kept.rs
+index 4cd4ee2..4545f71 100644
+--- a/gpui/src/kept.rs
++++ b/gpui/src/kept.rs
+@@ -1822,6 +1822,8 @@ impl Window {
+                         wait = yet;
+                         return false;
+                     }
++                    // What comes in as it is shown starts as that is: nothing else moves for the time to hold up.
++                    crate::executor::pressed();
+                     if let Some(then) = then.take() {
+                         then(window, cx);
+                     }
+@@ -4895,9 +4897,11 @@ mod tests {
+         cx.executor().advance_clock(ms(90));
+         cx.run_until_parked();
+         assert!(!ran.get(), "it moves yet");
++        assert!(!crate::executor::waits_to_show());
+         cx.executor().advance_clock(ms(20));
+         cx.run_until_parked();
+         assert!(ran.take(), "it is over");
++        assert!(crate::executor::waits_to_show(), "what it starts begins as it shows");
+         assert!(!asks(cx), "nothing moves");
+         cx.executor().advance_clock(ms(500));
+         cx.run_until_parked();

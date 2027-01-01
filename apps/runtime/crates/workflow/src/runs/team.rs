@@ -215,7 +215,7 @@ struct Written {
     /// Who its session is told leads it from its next turn.
     tells: Option<Planned>,
     review: Option<ReviewChanged>,
-    /// Its reviewer reads what is up in its open pull request, as no round is to come in it.
+    /// The review put on has no round to come in it, and the work is up in an open pull request: it reads that now.
     reads_head: bool,
     /// Why nothing of it changed, said once its session is told.
     refuses: Option<ActError>,

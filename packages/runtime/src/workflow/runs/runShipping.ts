@@ -1344,7 +1344,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
                 FROM folders w
                 LEFT JOIN repository_changes c ON c.rowid = (
                   SELECT max(x.rowid) FROM repository_changes x WHERE x.folder_id = w.id AND x.pull_request_url IS NOT NULL)
-                LEFT JOIN external_links l ON l.url = c.pull_request_url AND l.kind = 'change'
+                LEFT JOIN external_links l ON l.url = c.pull_request_url AND l.kind = 'change' AND l.task_id = w.task_id
                 WHERE w.id = ${id}`
           if (one === undefined || one.number === null) continue
           const name = one.name ?? one.branch

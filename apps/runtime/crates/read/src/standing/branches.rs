@@ -151,7 +151,7 @@ pub fn held_below(
     let open: Option<(String, Option<String>)> = first(
         facts.connection,
         "SELECT l.url, json_extract(l.snapshot, '$.headSha') AS head FROM repository_changes c
-            JOIN external_links l ON l.url = c.pull_request_url AND l.kind = 'change'
+            JOIN external_links l ON l.url = c.pull_request_url AND l.kind = 'change' AND l.task_id = (SELECT task_id FROM folders WHERE id = c.folder_id)
             WHERE c.folder_id = ?1 ORDER BY l.created_at DESC LIMIT 1",
         [&below],
         |row| Ok((row.get(0)?, row.get(1)?)),
