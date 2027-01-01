@@ -14,6 +14,7 @@ use std::ptr::null_mut;
 
 use super::Command;
 use super::unix::Running;
+use crate::machine::os::unix::one_by_one;
 
 /// Starts it, with a pipe to its input and from each output; none where it can't be started so, and then nothing was: the
 /// standard library's way starts it, or says why not.
@@ -39,9 +40,8 @@ pub(super) fn start(command: &Command) -> Option<Running> {
     }
     let program = c_path(&program).ok()?;
 
-    let (stdin, ours) = io::pipe().ok()?;
-    let (out, stdout) = io::pipe().ok()?;
-    let (err, stderr) = io::pipe().ok()?;
+    let pipes = one_by_one(|| Ok::<_, io::Error>([io::pipe()?, io::pipe()?, io::pipe()?]));
+    let [(stdin, ours), (out, stdout), (err, stderr)] = pipes.ok()?;
     let given = [stdin.as_raw_fd(), stdout.as_raw_fd(), stderr.as_raw_fd()];
     // This process started with one of its own three closed: a pipe took its number, which the copies below would write over.
     if given.iter().any(|fd| *fd <= libc::STDERR_FILENO) {

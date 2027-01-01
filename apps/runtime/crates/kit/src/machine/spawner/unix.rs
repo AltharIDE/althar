@@ -12,7 +12,9 @@ use std::os::unix::process::ExitStatusExt as _;
 use std::process::{ExitStatus, Stdio};
 
 use super::{CHUNK, Collected, Command, Control, Ended, Output};
-use crate::machine::os::unix::{lead_session, signal_group, signal_name, signal_process};
+use crate::machine::os::unix::{
+    lead_session, one_by_one, signal_group, signal_name, signal_process,
+};
 
 pub(super) use crate::machine::os::unix::error_name;
 
@@ -97,7 +99,7 @@ pub(super) fn forked(command: &Command) -> io::Result<Running> {
     if command.detached {
         lead_session(&mut process);
     }
-    let mut child = process.spawn()?;
+    let mut child = one_by_one(|| process.spawn())?;
     Ok(Running {
         pid: child.id(),
         stdin: child.stdin.take().map(|end| OwnedFd::from(end).into()),

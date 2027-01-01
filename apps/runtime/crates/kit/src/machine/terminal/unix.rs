@@ -25,7 +25,9 @@ use tokio::net::unix::pipe::{Receiver, Sender};
 use tokio::process::Child;
 
 use super::{Exit, Screen, Shell, Starts, Terminal};
-use crate::machine::os::unix::{lead_terminal, program_of, signal_group, signal_process};
+use crate::machine::os::unix::{
+    lead_terminal, one_by_one, program_of, signal_group, signal_process,
+};
 use crate::machine::reader::is_left_in;
 
 /// How often what ran in front is looked for, once its shell has ended.
@@ -100,7 +102,7 @@ pub(super) fn open(starts: &Starts) -> io::Result<Terminal> {
     let output = Receiver::from_owned_fd_unchecked(ours.try_clone()?)?;
     let input = Sender::from_owned_fd_unchecked(ours.try_clone()?)?;
     // Its own ends of the terminal go with the command, so nothing but the shell holds them.
-    let child = tokio::process::Command::from(command).spawn()?;
+    let child = one_by_one(|| tokio::process::Command::from(command).spawn())?;
     let pid = child.id().unwrap_or_default();
     let ours = Arc::new(ours);
     let shell = Leader {
