@@ -67,28 +67,38 @@ pub struct ProjectShown<'a> {
     pub keys: bool,
     /// What went wrong with the project's own work, over its panes; the person may dismiss it.
     pub error: Option<&'a str>,
-    /// How wide the conversation is beside the board, in px, and the divider that says so.
-    pub talk_width: f32,
-    pub divider: Option<AnyElement>,
-    /// Drawn by the screen; this places it.
-    pub conversation: AnyElement,
+    /// The conversation and the board, as [`rooms`] has them.
+    pub rooms: AnyElement,
     /// Where Run runs and the Run button, in the header; none until what it runs is read.
     pub runs: Vec<AnyElement>,
     /// The dialog open over the screen, from Run's list.
     pub over: Option<AnyElement>,
-    /// What the conversation has open over the board, over it, and in the tree right after the conversation.
-    pub laid: Option<AnyElement>,
-    /// The conversation's composer, under the board while the conversation is hidden.
-    pub docked: Option<AnyElement>,
     /// An aside on its way to the board, over both.
     pub flying: Option<AnyElement>,
-    /// [`board`](crate::features::board::view::board), drawn by the screen; this places it.
-    pub board: AnyElement,
     /// A view that stands in place of the panes (settings), drawn by the screen; this places it.
     pub instead: Option<AnyElement>,
     /// The terminal bar along the foot, and whether it shows.
     pub foot_shown: bool,
     pub foot: AnyElement,
+}
+
+/// What the conversation and the board beside each other are drawn from ([`rooms`]).
+pub struct RoomsShown {
+    /// Which of them show (`shown_of(room)`).
+    pub panes: Shown,
+    /// The conversation is on the right of the board.
+    pub swapped: bool,
+    /// How wide the conversation is beside the board, in px, and the divider that says so.
+    pub talk_width: f32,
+    pub divider: AnyElement,
+    /// Drawn by the screen; this places it.
+    pub conversation: AnyElement,
+    /// What the conversation has open over the board, over it, and in the tree right after the conversation.
+    pub laid: Option<AnyElement>,
+    /// [`board`](crate::features::board::view::board), drawn by the screen; this places it.
+    pub board: AnyElement,
+    /// The conversation's composer, under the board while the conversation is hidden.
+    pub docked: Option<AnyElement>,
 }
 
 /// What a press on the project screen asks of its screen.
@@ -282,13 +292,9 @@ fn failure(error: &str, on: &On) -> AnyElement {
         .into_any_element()
 }
 
-/// The project's screen: its header, then its panes, the conversation beside the board, each shown or not, the
-/// conversation on the board's right where the person swapped them.
-///
-/// Away from the home (automations, artifacts, settings) no pane shows: those views are drawn by the screen in their
-/// place, under the same header.
-pub fn project(mut shown: ProjectShown<'_>, on: On) -> AnyElement {
-    let bar = header(&mut shown, &on);
+/// The project's panes: the conversation beside the board, each shown or not, the conversation on the board's right where the
+/// person swapped them.
+pub fn rooms(shown: RoomsShown) -> AnyElement {
     let both = shown.panes.talk && shown.panes.board;
     let classes = match (both, shown.swapped) {
         (true, true) => "rooms both swapped",
@@ -302,8 +308,8 @@ pub fn project(mut shown: ProjectShown<'_>, on: On) -> AnyElement {
             talk = talk.style("width", format!("{}px", shown.talk_width));
         }
         talk = talk.element(shown.conversation);
-        if let Some(divider) = shown.divider.filter(|_| both) {
-            talk = talk.element(divider);
+        if both {
+            talk = talk.element(shown.divider);
         }
         rooms = rooms.child(talk);
     }
@@ -320,6 +326,16 @@ pub fn project(mut shown: ProjectShown<'_>, on: On) -> AnyElement {
         }
         rooms = rooms.child(board);
     }
+    rooms.into_any_element()
+}
+
+/// The project's screen: its header, then its panes, the conversation beside the board, each shown or not, the
+/// conversation on the board's right where the person swapped them.
+///
+/// Away from the home (automations, artifacts, settings) no pane shows: those views are drawn by the screen in their
+/// place, under the same header.
+pub fn project(mut shown: ProjectShown<'_>, on: On) -> AnyElement {
+    let bar = header(&mut shown, &on);
     let mut window = el(&STYLES, "window").on(div().id(id_of("window")).size_full());
     if !shown.bare {
         window = window.element(bar);
@@ -339,7 +355,7 @@ pub fn project(mut shown: ProjectShown<'_>, on: On) -> AnyElement {
                 .overflow_hidden()
                 .child(instead),
         ),
-        None => window.child(rooms),
+        None => window.element(shown.rooms),
     };
     window = window.element(shown.foot);
     if let Some(flying) = shown.flying {

@@ -17,8 +17,8 @@ use althar_kit::background::{Background, Scope};
 use althar_kit::clock::SystemClock;
 use althar_rt_workers::enrolled::{Resume, WaitsFor, WorkersHere};
 use althar_rt_workers::execution::{
-    Agent, Aside, Assigned, At, Behind, BranchPush, Execution, FetchesFrom, Helper, HowOpens,
-    NotPushed, Opening, OpensFolder, Owned, Started, TaskFolders,
+    Agent, Aside, Assigned, At, Behind, Beside, BranchPush, Execution, FetchesFrom, Helper,
+    HowOpens, NotPushed, Opening, OpensFolder, Owned, Started, TaskFolders,
 };
 use althar_rt_workers::network;
 use althar_rt_workers::runs::commands::{Kind, Outcome, Starts};
@@ -235,6 +235,39 @@ impl Home {
 
 const PROJECT: &str = "proj_33333333333333333333333333333333";
 const COMMITS: &str = "echo more > more.txt && git add more.txt && git commit -qm More";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_helper_that_says_more_than_the_workspace_takes_in_is_stopped_saying_why() {
+    let home = Home::new().await;
+    let lead = home.lead().await;
+    let opening = home.opening();
+    let beside = Beside {
+        worker_id: home.worker_id.clone(),
+        project_id: PROJECT.to_owned(),
+        worktree: home.path.clone(),
+        tool_port: opening.tool_port,
+    };
+    let helper = Helper {
+        provider_id: opening.provider_id.clone(),
+        ..Helper::default()
+    };
+    let helper = home.execution.starts_helper(&beside, helper).await;
+    let mut helper = helper.unwrap_or_else(|error| panic!("{error}"));
+    // It says back all it is told, and nothing of it is read: told a little at a time, as its computer takes it.
+    let tells = async {
+        while helper.input.write_all(&[b'a'; 16 * 1024]).await.is_ok() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let ended = tokio::select! {
+        ended = helper.ended => ended,
+        () = async { tells.await; std::future::pending().await } => unreachable!(),
+    };
+    assert!(ended.is_stopped);
+    let why = ended.reason.unwrap_or_default();
+    assert!(why.contains("so Althar stopped it"), "{why}");
+    drop(lead);
+}
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_lead_and_a_command_share_the_folder_and_it_closes_once_all_of_it_was_pushed() {
@@ -712,7 +745,9 @@ async fn a_repository_sets_canvases_go_there_and_come_back_with_its_lead_and_a_r
         .await;
     home.until(|home| home.execution.behind(&api).is_none())
         .await;
-    // How its lead ended isn't known, the worker having lost it.
+    // How its lead ended isn't known, the worker having lost it: why it went is said.
     let ended = lead.ended.await;
     assert_eq!((ended.code, ended.is_stopped), (None, false));
+    let why = ended.reason.unwrap_or_default();
+    assert!(why.contains("came back without it after"), "{why}");
 }

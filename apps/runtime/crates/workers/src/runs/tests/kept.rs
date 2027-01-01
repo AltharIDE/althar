@@ -76,6 +76,28 @@ async fn a_lead_goes_on_through_a_dropped_connection_where_its_conversation_was(
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_lead_whose_worker_holds_its_folder_no_more_hears_that_rather_than_that_it_ended() {
+    let home = Home::with(|options| options.takes_kept_runs = true);
+    home.pool.keep_runs(Arc::new(Keeps::default()));
+    let mut call = home.connected().await;
+    let process = home.opened(&mut call).await;
+    let heard = Heard::default();
+    let lead = started(&mut call, &process, '1', helper(), &heard)
+        .await
+        .unwrap();
+    drop(call);
+    settles().await;
+    // Its worker started again: asked to take the folder up, it can't say how it ended.
+    let mut call = home.connected().await;
+    hears!(call, Resume);
+    call.exits(&process.run_id, Ends::Unconfirmed, None);
+    assert_eq!(
+        lead.exit.known_then().await.unwrap_err().message,
+        KEPT_RUN_GONE
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn one_its_worker_no_longer_has_is_gone_and_one_stopped_while_away_stops_there() {
     let home = Home::with(|options| options.takes_kept_runs = true);
     home.pool.keep_runs(Arc::new(Keeps::default()));

@@ -645,6 +645,13 @@ impl ChangeView {
         if first.read(cx).is_none() {
             let now = if read { Lines::Came } else { Lines::ToCome };
             first.update(cx, |lines, _| *lines = Some(now));
+            // What is read meanwhile comes as it has opened, and with its lines.
+            if !althar_kit::motion::reduced_motion(cx) {
+                althar_kit::motion::undisturbed(
+                    althar_kit::motion::now(cx),
+                    althar_kit::motion::ENTER.duration,
+                );
+            }
         }
         if read {
             if *first.read(cx) == Some(Lines::ToCome) {

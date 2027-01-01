@@ -34,7 +34,8 @@ use crate::runs::outbox::Outbox;
 use crate::runs::pool::{Home, Pool, RepositoryAccess, Shared};
 use crate::runs::previews::asked;
 use crate::runs::process::{
-    Exit, Facts, LOST, Offers, Patch, Process, SNAPSHOT_WITHIN, SetAside, SetupReport, SetupResult,
+    Exit, Facts, KEPT_RUN_GONE, LOST, Offers, Patch, Process, SNAPSHOT_WITHIN, SetAside,
+    SetupReport, SetupResult,
 };
 use crate::runs::received::{Parts, Unkept};
 use crate::runs::said::{Said, is_path, is_shown, is_whole_hello};
@@ -1268,7 +1269,8 @@ impl State {
             return Err(Failure::out_of_turn(why).into());
         }
         // Asked to take up one it no longer holds, its folder kept: reconciled on its next stream.
-        if version >= 2 && is_unconfirmed && is_taking_up {
+        let is_gone = version >= 2 && is_unconfirmed && is_taking_up;
+        if is_gone {
             self.unheld.insert(run_id.clone());
         }
         let Some(stream) = self.streams.get_mut(&id) else {
@@ -1307,7 +1309,9 @@ impl State {
             let _ = answer.send(Err(Refused::new(why)));
         }
         run.exit.settle(Ok(exit));
-        self.lose_kept(&run_id, &why);
+        // What ran there hears that its worker has it no more, rather than that its folder ended.
+        let gone = Refused::new(KEPT_RUN_GONE);
+        self.lose_kept(&run_id, if is_gone { &gone } else { &why });
         self.release(on, id, LOST, None);
         Err(Stopped::Over)
     }

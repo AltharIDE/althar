@@ -266,6 +266,25 @@ describe('A step a restart stopped', () => {
     }),
   )
 
+  it.live('carries on with what it was publishing though another step a restart stopped can’t be marked', () =>
+    Effect.gen(function* () {
+      const file = join(mkdtempSync(join(tmpdir(), 'althar-restart-')), 'profile.sqlite')
+      const stuck = yield* working(file)
+      const published = yield* working(file)
+      const store = new DatabaseSync(file)
+      const stepsOf = `SELECT n.id FROM nodes n JOIN workflow_executions e ON e.id = n.execution_id JOIN runs r ON r.id = e.run_id WHERE r.task_id`
+      // As it stopped while it published, and the other's step can't be written.
+      store.exec(`UPDATE nodes SET node_key = 'publish' WHERE id IN (${stepsOf} = '${published.taskId}');
+        UPDATE node_attempts SET state = 'running' WHERE node_id IN (${stepsOf} = '${stuck.taskId}');
+        CREATE TABLE unmarked AS SELECT id FROM node_attempts WHERE node_id IN (${stepsOf} = '${stuck.taskId}');
+        CREATE TRIGGER held BEFORE UPDATE ON node_attempts WHEN OLD.id IN (SELECT id FROM unmarked) BEGIN SELECT RAISE(ABORT, 'held'); END`)
+      store.close()
+      yield* Effect.gen(function* () {
+        yield* until(notices(published.threadId), (all) => all.some((notice) => notice['title'] === CARRIED))
+      }).pipe(Effect.provide(runtime(file)))
+    }),
+  )
+
   it.live('carries on a day later where its agent’s first turns do nothing, as Claude Code’s do while its sign-in is renewed', () =>
     Effect.gen(function* () {
       const file = store()

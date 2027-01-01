@@ -139,6 +139,7 @@ const TurnKept = Schema.Struct({
   failure: Schema.optionalKey(Schema.String),
   stopReason: Schema.optionalKey(Schema.String),
   stoppedBy: Schema.optionalKey(Schema.Literals(['person', 'task_stop', 'stall', 'loop', 'connection', 'agent'])),
+  refused: Schema.optionalKey(Schema.String),
 })
 const SessionKept = Schema.Struct({
   threadId: Schema.String,
