@@ -158,6 +158,9 @@ jobs:
         run: |
           cargo build --locked --profile dist -p althar-runtime
           node apps/host/scripts/runtimeRelease.ts target/dist/althar-runtime "$ALTHAR_HOST_RUNTIME"
+      # Said by its symbols above, and shown here on the oldest system the README names.
+      - name: Start the runtime on RHEL 9's C library
+        run: docker run --rm -v "$ALTHAR_HOST_RUNTIME:/runtime:ro" almalinux:9 /runtime/althar-runtime release-info --json
       - name: Verify a signed portable release with real bundled adapters
         working-directory: apps/host
         env:
