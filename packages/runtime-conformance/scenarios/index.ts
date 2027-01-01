@@ -22,6 +22,7 @@ import { asked } from './asked'
 import { app } from './app'
 import { appTools } from './appTools'
 import { around } from './around'
+import { asides } from './asides'
 import { attaching } from './attaching'
 import { canvases } from './canvases'
 import { computerChats } from './chats'
@@ -188,6 +189,7 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...questions,
   ...turns,
   ...meanwhile,
+  ...asides,
   ...missing,
   ...windows,
   ...leads,
