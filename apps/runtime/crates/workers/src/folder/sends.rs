@@ -318,7 +318,7 @@ async fn aside(
             "Git object storage with a line break in its path cannot be transferred to a worker.";
         return Err(fails(why));
     }
-    let folder = tempfile::Builder::new().prefix(prefix).tempdir();
+    let folder = althar_kit::files::private_temp(prefix);
     let folder = folder.map_err(|_| fails("Could not create a private folder transfer folder."))?;
     let format = match commit.len() {
         64 => "--object-format=sha256",

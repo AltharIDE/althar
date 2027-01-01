@@ -159,6 +159,8 @@ impl Home {
         self.execution = execution(self.profile.path(), &self.tasks, &scope);
         self.scope = Some(scope);
         self.execution.listen().await;
+        self.computer
+            .finds_it_at(self.execution.port().expect("a port"));
         self.execution.workspace_tools(4100);
     }
 
@@ -436,14 +438,26 @@ async fn a_folder_let_go_while_its_worker_is_away_stops_there_once_it_is_back() 
     let stopped = "box wasn’t connected as the task’s folder there was let go, so what wasn’t pushed from there didn’t come into the task.";
     home.until(|home| home.execution.behind(&home.path).as_deref() == Some(stopped))
         .await;
-    // The worker lets the settled task's folder go.
-    let let_go = |home: &Home| !home.there().exists();
-    home.execution.settles_folders(&[]);
-    if !let_go(&home) {
-        home.tasks.owned.lock().unwrap().project_ids = vec![PROJECT.to_owned()];
+    // The worker lets the settled task's folder go. It is told as it is connected, which it may not be for a moment here: its run's
+    // stream ended, and its next isn't open yet.
+    home.tasks.owned.lock().unwrap().project_ids = vec![PROJECT.to_owned()];
+    home.until(|home| {
         home.execution.settles_folders(&[]);
-    }
-    home.until(let_go).await;
+        !home.there().exists()
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worker_told_on_a_stream_that_ends_is_told_again_which_folders_to_keep() {
+    let home = Home::new().await;
+    drop(home.lead().await);
+    assert!(home.there().exists());
+    home.tasks.owned.lock().unwrap().project_ids = vec![PROJECT.to_owned()];
+    home.computer.cuts_keeping();
+    home.execution
+        .settles_folders(std::slice::from_ref(&home.path));
+    home.until(|home| !home.there().exists()).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -627,6 +641,26 @@ async fn a_folder_nothing_uses_is_opened_again_and_one_reserved_is_held() {
             .iter()
             .all(|one| *one != kept)
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_canvas_in_a_tasks_one_checkout_goes_there_and_comes_back_though_git_ignores_it() {
+    let home = Home::new().await;
+    let canvas = |under: &Path, name: &str| under.join(".althar/canvases").join(name);
+    let here = Path::new(&home.path);
+    fs::create_dir_all(canvas(here, "flow")).unwrap();
+    for name in ["flow/flow.md", "flow/chart.md"] {
+        fs::write(canvas(here, name), "drawn here").unwrap();
+    }
+    let lead = home.execution.starts_lead(&home.opening(), None).await;
+    let lead = lead.unwrap_or_else(|error| panic!("{error}"));
+    let there = home.there();
+    fs::write(canvas(&there, "flow/flow.md"), "drawn there").unwrap();
+    fs::remove_file(canvas(&there, "flow/chart.md")).unwrap();
+    (lead.checkpoint)().await.unwrap();
+    let flow = fs::read_to_string(canvas(here, "flow/flow.md")).unwrap();
+    assert_eq!(flow, "drawn there");
+    assert!(!canvas(here, "flow/chart.md").exists());
 }
 
 #[tokio::test(flavor = "multi_thread")]

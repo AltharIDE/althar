@@ -5,6 +5,7 @@
 //! running. One a launch stopped under is left with an outcome nobody knows, and is never done again.
 
 use std::collections::HashMap;
+use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use althar_kit::background::{Background, Scope};
@@ -16,6 +17,7 @@ use althar_rt_store::ActError;
 use althar_rt_store::reads::first;
 use althar_wire::generated::{ApiError, ClientIdentity};
 use althar_wire::server::{Answered, Answering, Failure};
+use futures_util::FutureExt as _;
 use serde_json::Value;
 use tokio::sync::watch;
 
@@ -240,7 +242,10 @@ impl ApiCommands {
         let this = self.clone();
         self.background
             .fork("ApiCommands.perform", &self.scope, async move {
-                let outcome = match work().await {
+                let work = AssertUnwindSafe(async { work().await });
+                let work = work.catch_unwind().await;
+                // The app has heard of the panic itself, and where it was.
+                let outcome = match work.unwrap_or_else(|_| Err(Failure::die("It panicked"))) {
                     Ok(answer) => Ok(answer),
                     Err(Failure::Fail(error)) => Err(error),
                     // What broke in the handler, whose outcome nobody can tell.

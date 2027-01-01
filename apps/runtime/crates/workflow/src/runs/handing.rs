@@ -18,8 +18,10 @@ use futures_util::future::BoxFuture;
 
 use super::carrying::{Carrying, Picked, StepAnswer};
 use super::record::{Run, current_run};
+use super::resuming::ResumingThere;
 use super::service::Runs;
 use super::stuck_info::{On, StepKind, StuckInfo};
+use super::tools::refuses;
 use crate::busy::{Entering, Hold};
 
 /// A run's step held for a usage limit.
@@ -71,6 +73,7 @@ fn releases(
     writing: &Writing<'_>,
     held: &Held,
     (said, answer, place): (&Envelope, &Json, &Json),
+    resuming: &ResumingThere,
 ) -> Result<bool, ActError> {
     let still: Option<(String, Option<String>)> = writing.read(|connection| {
         let still = "SELECT state, hold_reason FROM node_attempts WHERE id = ?1";
@@ -81,6 +84,8 @@ fn releases(
     })?;
     let waits =
         still.is_some_and(|(state, why)| state == "held" && why.as_deref() == Some("usage_limit"));
+    // Its worker is starting who it was held for already.
+    let waits = waits && !resuming.is_resuming(&held.attempt);
     if !waits || !held.run.reads_going(writing)? {
         return Ok(false);
     }
@@ -146,6 +151,10 @@ impl Runs {
         };
         let info = StuckInfo::new(on, "usage_limit", None);
         let answer = StepAnswer::Retry(picked);
+        let of = (held.run.project.as_str(), held.run.task.as_str());
+        if let Some(why) = inner.unfit_there(of, step, &answer).await? {
+            return Err(refuses(why));
+        }
         let place = fields! {
             "how" => "handed",
             "info" => info.json().clone(),
@@ -153,13 +162,14 @@ impl Runs {
         };
         let (run, attempt) = (held.run.clone(), held.attempt.clone());
         let (admits, by, to) = (inner.own(), said.clone(), answer.json());
+        let resuming = inner.resuming_there.clone();
         let released = inner.write(move |writing| {
             let asked = Entering {
                 order: Order::Underway,
                 ..Entering::first(&held.run.task)
             };
             let room = admits.enter(writing, &asked)?;
-            if !releases(writing, &held, (&by, &to, &place))? {
+            if !releases(writing, &held, (&by, &to, &place), &resuming)? {
                 return Ok(Released::Gone);
             }
             let Some(room) = room else {

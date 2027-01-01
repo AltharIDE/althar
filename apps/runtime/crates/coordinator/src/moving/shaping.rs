@@ -4,7 +4,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use althar_kit::errors::{ErrorCode, PersonRequiredWhy, PlacementRefusedWhy};
+use althar_kit::errors::{ErrorCode, PersonRequiredWhy};
 use althar_kit::js;
 use althar_record::json::Json;
 use althar_record::{Cause, fields};
@@ -15,9 +15,7 @@ use althar_rt_place::code_hosts::recorded_remotes::RemotesOf;
 use althar_rt_place::worktrees::local::{Moved, To};
 use althar_rt_read::thread::end_of;
 use althar_rt_sessions::briefs::news::ModelNames;
-use althar_rt_sessions::worker_wait::worker_name;
 use althar_rt_store::cards::touch_task;
-use althar_rt_store::device::this_device;
 use althar_rt_store::items::{At, add_item};
 use althar_rt_store::plan_parameters::{PlanStep, StepKey};
 use althar_rt_store::reads::first;
@@ -81,26 +79,6 @@ fn named(names: &ModelNames, planned: &Planned) -> String {
         model: planned.model.clone(),
         effort: planned.effort.clone(),
         skipped: false,
-    })
-}
-
-/// Why a task can't work Local where it is now: it runs on a worker, whose folder there is its work, and the person's checkout
-/// is on the workspace (`localRefusal`, packages/runtime/src/workspace/workers/taskPlaces.ts).
-fn on_worker(team: &Team) -> Option<ErrorCode> {
-    let is_local = team.plan.text_of("worksIn") == Some("checkout");
-    let worker = team.plan.text_of("workerId")?;
-    (team.is_accepted && !is_local).then(|| ErrorCode::PlacementRefused {
-        why: PlacementRefusedWhy::OnWorker,
-        name: Some(worker_name(worker, Default::default())),
-        count: None,
-        most: None,
-        free_mib: None,
-        model: None,
-        problem: None,
-        workspace: Some(this_device().to_owned()),
-        repository: None,
-        host: None,
-        sign_in: None,
     })
 }
 
@@ -583,10 +561,13 @@ impl Moves {
             }
         };
         // Nor a preset that works Local, for a task on a worker: it moves to the workspace first.
-        if preset.parts.folder == PresetPartsFolder::Local
-            && let Some(refusal) = on_worker(&team)
-        {
-            return Err(self.unchanged(of, ActError::from(refusal)));
+        let works_local = team.plan.text_of("worksIn") == Some("checkout");
+        if preset.parts.folder == PresetPartsFolder::Local && team.is_accepted && !works_local {
+            let refusal = self.checkouts.local_refusal(&of.task.id).await;
+            let refusal = refusal.map_err(|error| self.unchanged(of, ActError::from(error)))?;
+            if let Some(refusal) = refusal {
+                return Err(self.unchanged(of, ActError::from(refusal)));
+            }
         }
         let (end, follows) = self.preset_end(of, &preset).await?;
         let end = end.as_deref();

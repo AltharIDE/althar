@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use althar_connectors::model::Product;
-use althar_kit::background::{AfterOpen, Background, Opener, Scope};
+use althar_kit::background::{AfterOpen, Background, LagOptions, Opener, Scope, watch_lag};
 use althar_kit::files::TaskRoot;
 use althar_kit::js::slice_to;
 use althar_protocol::pipe::{Client, Control, Pipe};
@@ -50,6 +50,8 @@ struct Told {
     load: bool,
     /// Whether the person's Althar account is on (`accounts`), where that is said before the runtime is open.
     accounts: Option<bool>,
+    /// Whether the person lets the command line in (`command-line`), where that is said before the runtime is open.
+    command_line: Option<bool>,
     /// The proxies its own requests go by (`proxy`), once the app has said others than it started with.
     proxies: Option<Proxies>,
 }
@@ -250,6 +252,9 @@ impl Host {
         if let Some(on) = self.told.accounts.take() {
             runtime.cloud().turn(on);
         }
+        if let Some(on) = self.told.command_line.take() {
+            self.let_command_line_in(&runtime, on);
+        }
         // As the app said while it started.
         runtime.load().meter(self.told.load);
         if let Some(proxies) = &self.told.proxies {
@@ -272,6 +277,9 @@ impl Host {
                     .await;
             }
         });
+        if environment.says_late {
+            watch_lag(background, scope, LagOptions::default());
+        }
         // What the harness asked while it started is answered from here on, after the app has heard it is ready.
         #[cfg(feature = "testing")]
         if let Some(testing) = &self.testing {
@@ -324,6 +332,16 @@ impl Host {
             return Heard::GoesOn;
         }
         let request = message["requestId"].as_str();
+        // A test has it panic, where it hosts the runtime or in background work.
+        #[cfg(feature = "testing")]
+        if message["type"] == "test-panic" {
+            if message["in"] == "host" {
+                panic!("a made-up panic");
+            }
+            self.background
+                .fork("Test.panics", scope, async { panic!("a made-up panic") });
+            return Heard::GoesOn;
+        }
         let on = |key: &str| message[key].as_bool();
         match message["type"].as_str() {
             Some("shutdown") => return Heard::Stop,
@@ -351,6 +369,14 @@ impl Host {
                     match &self.runtime {
                         Some(runtime) => runtime.cloud().turn(on),
                         None => self.told.accounts = Some(on),
+                    }
+                }
+            }
+            Some("command-line") => {
+                if let Some(on) = on("on") {
+                    match self.runtime.clone() {
+                        Some(runtime) => self.let_command_line_in(&runtime, on),
+                        None => self.told.command_line = Some(on),
                     }
                 }
             }
@@ -385,6 +411,14 @@ impl Host {
             _ => {}
         }
         Heard::GoesOn
+    }
+
+    /// Opens the command line's socket, or shuts it, as the person's switch says.
+    fn let_command_line_in(&self, runtime: &Arc<Runtime>, on: bool) {
+        let turning = runtime.command_line().turn(on);
+        // Its own opening and shutting wait for each other, the runtime's stop among them, which it isn't cut short by.
+        self.background
+            .finish("Host.commandLine", &self.clients, turning);
     }
 
     /// A folder the person chose in the app's picker, or dropped on it: its grant goes back, for the window to open it by.
@@ -533,6 +567,7 @@ mod tests {
             accounts: Default::default(),
             cloud_origin: None,
             development: Default::default(),
+            says_late: Default::default(),
             #[cfg(feature = "testing")]
             specs: Default::default(),
         };

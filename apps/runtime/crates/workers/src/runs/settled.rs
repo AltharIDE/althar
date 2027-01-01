@@ -11,6 +11,8 @@ pub struct Refused {
     pub message: String,
     /// Only because another run holds the worker: one to wait for, not a failure.
     pub worker_busy: bool,
+    /// Only because its connection went, or there is none: one to ask again once there is.
+    pub worker_gone: bool,
 }
 
 impl Refused {
@@ -18,6 +20,14 @@ impl Refused {
         Self {
             message: message.into(),
             worker_busy: false,
+            worker_gone: false,
+        }
+    }
+
+    pub(crate) fn gone(message: impl Into<String>) -> Self {
+        Self {
+            worker_gone: true,
+            ..Self::new(message)
         }
     }
 
@@ -25,6 +35,7 @@ impl Refused {
         Self {
             message: message.into(),
             worker_busy: true,
+            worker_gone: false,
         }
     }
 }

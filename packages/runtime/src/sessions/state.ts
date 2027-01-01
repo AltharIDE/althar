@@ -353,6 +353,8 @@ export interface Running {
   readonly account: Account
   readonly agent: AgentSession
   readonly connection: AgentConnection
+  /** Its agent runs on its task's worker. */
+  readonly onWorker: boolean
   readonly scope: Scope.Closeable
   readonly wake: Queue.Queue<void>
   /** Held while a turn is delivered, so stopping waits for the turn to be recorded. */
@@ -551,6 +553,8 @@ export interface RunningSummary {
   readonly context: { readonly used: number; readonly size: number } | null
   /** It is being stopped: on its way out, not one to carry on with. */
   readonly stopping: boolean
+  /** Its agent runs on its task's worker, in the copy made there as it started. */
+  readonly onWorker: boolean
   /** What it left running in the background. */
   readonly background: ReadonlyArray<ShownLeftRunning>
   /** The commands its agent last said it has, its skills among them; absent until it says. */
@@ -575,6 +579,7 @@ export const summaryOf = (running: Running): RunningSummary => ({
   pid: running.connection.process?.pid ?? null,
   context: running.context,
   stopping: running.stopping,
+  onWorker: running.onWorker,
   background: [...running.background.values()].map(shownOf),
   ...(running.commands === undefined ? {} : { commands: running.commands }),
   cwd:

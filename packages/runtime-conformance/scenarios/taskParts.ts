@@ -338,7 +338,7 @@ export const taskParts: ReadonlyArray<Scenario> = [
     ],
   },
   {
-    name: 'a coordinator that has a task review someone’s pull request as a part of it, beside its own work, then no more, and then once more',
+    name: 'a coordinator that has a task review someone’s pull request as a part of it, beside its own work, then no more, then once more, and again where its copy couldn’t be made',
     ...beside,
     turns: {
       coordinator: [
@@ -359,8 +359,9 @@ export const taskParts: ReadonlyArray<Scenario> = [
           own('add_review', { task: 'retry-checkout', pull_request: 1 }),
           { say: 'It reads it again.' },
         ],
+        [part('add_part', 'reviewing', { pull_request: '#1' }, 'retry-checkout'), { say: 'It has its copy now.' }],
       ],
-      lead: [ready, [{ say: 'I read it.' }], [{ say: 'I read it again.' }]],
+      lead: [ready, [{ say: 'I read it.' }], [{ say: 'I read it again.' }], [{ say: 'I have it.' }]],
     },
     steps: [
       ...built,
@@ -379,6 +380,10 @@ export const taskParts: ReadonlyArray<Scenario> = [
       toCoordinator('No more.'),
       goesBy,
       toCoordinator('Or yes, once more.'),
+      goesBy,
+      goesBy,
+      { beside: [{ last: 'folders', set: { state: 'failed' } }] },
+      toCoordinator('It has no copy.'),
       goesBy,
       goesBy,
       ...looked,

@@ -661,23 +661,8 @@ impl Execution {
         if !offers.file_writes {
             return;
         }
-        let root = hold.root();
-        let places: Vec<(std::path::PathBuf, String)> = match &root {
-            None => hold
-                .repositories
-                .iter()
-                .map(|one| {
-                    (
-                        (&one.worktree).into(),
-                        one.folder_id.clone().unwrap_or_default(),
-                    )
-                })
-                .collect(),
-            Some(_) if !offers.folder_files => return,
-            Some(root) => vec![(root.clone(), String::new())],
-        };
         let mut all_went = true;
-        for (folder, folder_id) in places {
+        for (folder, folder_id) in hold.canvas_places() {
             let read = tokio::task::spawn_blocking(move || read_canvases(&folder)).await;
             for (path, file) in read.ok().and_then(Result::ok).unwrap_or_default() {
                 let put = hold
@@ -687,8 +672,11 @@ impl Execution {
                 all_went &= put.is_ok();
             }
         }
+        if !all_went {
+            return self.canvases_stay(hold);
+        }
         // Above a repository set's repositories, all of them there: the two agree on them.
-        if let Some(root) = root.filter(|_| all_went) {
+        if let Some(root) = hold.root() {
             self.agrees_now(hold, root).await;
         }
     }

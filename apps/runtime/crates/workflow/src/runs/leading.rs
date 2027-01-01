@@ -211,7 +211,7 @@ impl Inner {
     ) -> Result<String, SessionError> {
         let instead = match &implement {
             Some(plan) if onto.is_none() => {
-                (self.instead_of(run, plan, StepKind::Implement, false)).await?
+                (self.instead_of(run, plan, StepKind::Implement, (false, &[]))).await?
             }
             _ => None,
         };
@@ -379,12 +379,28 @@ impl Inner {
         let lead = run.steps()?.implement;
         if let Some(lead) = lead.as_ref().filter(|_| picked.is_none()) {
             let step = (StepKind::Implement, attempt, 0);
-            if self.held_low(run, step, lead).await? {
+            if self.held_low(run, step, lead, false).await? {
                 return Ok(());
             }
         }
-        match self.lead_on(run, picked.clone()).await {
-            Ok(session) => {
+        let started = match &lead {
+            Some(lead) if picked.is_none() => self.leads_as_planned(run, attempt, lead).await,
+            _ => self.lead_on(run, picked.clone()).await.map(Some),
+        };
+        let started = match (started, &lead) {
+            (Err(error), Some(lead)) if picked.is_none() => {
+                let step = (StepKind::Implement, attempt, 0);
+                match self.waits_unstarted(run, step, lead, &error).await? {
+                    true => Ok(None),
+                    false => Err(error),
+                }
+            }
+            (started, _) => started,
+        };
+        match started {
+            // Held, or asked about, until what its worker has can take it.
+            Ok(None) => {}
+            Ok(Some(session)) => {
                 let on = (session.as_str(), run.thread.as_str());
                 self.begins(run, &attempt.id, on, false).await?;
                 // Its first step has started: the issue it came from moves to In Progress, as the person would move it.
@@ -397,6 +413,58 @@ impl Inner {
             }
         }
         Ok(())
+    }
+
+    /// Its plan's lead on a first step: on its worker, where it runs on one and the lead is out, whichever of what it has can take
+    /// it starts, one after the other. None where none could, and the step waits for the lead's reset, or asks.
+    async fn leads_as_planned(
+        &self,
+        run: &Run,
+        attempt: &Attempt,
+        lead: &Planned,
+    ) -> Result<Option<String>, SessionError> {
+        if self
+            .worker_choice(run, StepKind::Implement)
+            .await?
+            .is_none()
+        {
+            return self.lead_on(run, None).await.map(Some);
+        }
+        let mut tried = Vec::new();
+        loop {
+            let instead = self.instead_of(run, lead, StepKind::Implement, (true, &tried));
+            let Some(instead) = instead.await? else {
+                let step = (StepKind::Implement, attempt, 0);
+                if !tried.is_empty() && self.held_low(run, step, lead, true).await? {
+                    return Ok(None);
+                }
+                return self.lead_on(run, None).await.map(Some);
+            };
+            let onto = Planned {
+                agent_id: instead.agent_id.clone(),
+                model: instead.model.clone(),
+                effort: None,
+            };
+            match self.lead_on(run, Some(instead.onto())).await {
+                Err(SessionError::Failed(failed)) if !failed.quit && self.is_going(run).await? => {
+                    tried.push(onto);
+                }
+                started => return started.map(Some),
+            }
+        }
+    }
+
+    /// Whether a step on a worker whose agent didn't start waits for its planned agent's reset, or asks about it, where that is
+    /// out or nearly out; any other start that fails needs the person.
+    pub(super) async fn waits_unstarted(
+        &self,
+        run: &Run,
+        step: (StepKind, &Attempt, i64),
+        planned: &Planned,
+        error: &SessionError,
+    ) -> Result<bool, ActError> {
+        let failed = matches!(error, SessionError::Failed(failed) if !failed.quit);
+        Ok(failed && self.is_going(run).await? && self.held_low(run, step, planned, true).await?)
     }
 
     /// A first step whose lead didn't start, or whose folder couldn't be made, needs the person: again, where it was
@@ -439,11 +507,43 @@ impl Inner {
         let turn = turn.comes().await;
         let (attempt, task) = (waiter.id.clone(), waiter.agent.task_id.clone());
         let (system, now) = (self.instance.system_id.clone(), self.now_millis());
+        let listed_on = waiter.worker.clone();
         let placed = self.write(move |writing| {
             let still = writing.read(|connection| still_waits(connection, &task, &attempt))?;
             let Some(step) = still else {
                 return Ok(None);
             };
+            // Moved to another place since it was let in, this one isn't its own: it waits again, for the one it goes to, which the
+            // move woke the line for. A review always runs here.
+            let reviews = step.key == StepKind::Review.as_str();
+            if !reviews && step.run.runs_on() != listed_on {
+                return Ok(None);
+            }
+            if step.resets_there() {
+                // Held still for its limit until its worker has started it, so a restart tries it again before any session is there.
+                let place = &step.waiting.place;
+                let hold = place.get("usageHold").cloned().map_or_else(
+                    || {
+                        Ok::<_, ActError>(fields! {
+                            "heldFor" => place.get("agentId").cloned(),
+                            "until" => writing.timestamp()?,
+                            "account" => place.get("accountId").cloned(),
+                            "model" => place.get("model").cloned(),
+                        })
+                    },
+                    Ok,
+                )?;
+                let held = Move {
+                    to: NodeAttemptState::Held,
+                    set: set!("node_attempts";
+                        "hold_reason" => "usage_limit".to_owned(),
+                        "output" => hold.text(),
+                    ),
+                    by: "Runs.startPlaced",
+                };
+                move_attempt(writing, &step.attempt.id, held)?;
+                return Ok(Some(step));
+            }
             // What the person answered stays with it until its agent has started: a start that fails loses none of it.
             let forgets = !step.waiting.is_answered();
             let admitted = Move {
@@ -475,6 +575,10 @@ impl Inner {
             return Ok(());
         };
         self.touch(&step.run.task).await;
+        if step.resets_there() {
+            self.holds_changed.offer(());
+            return Ok(());
+        }
         if step.waiting.how() == "reset" {
             drop(turn);
             return self.resumes_placed(&step).await;
@@ -548,7 +652,18 @@ impl Inner {
             model: text("model"),
         };
         let failing = place.get("connection").map(Failing::read);
-        self.resumes(&step.run, &held, (failing, true)).await
+        match self.resumes(&step.run, &held, (failing, true)).await {
+            Err(SessionError::Act(error)) => Err(error),
+            // Only a step its worker is to start is left to be tried again, and none of those goes on from here.
+            Err(SessionError::Failed(failed)) => {
+                tracing::warn!(
+                    reason = failed.reason,
+                    "A step back from its limit couldn't go on"
+                );
+                Ok(())
+            }
+            Ok(()) => Ok(()),
+        }
     }
 }
 
@@ -566,6 +681,16 @@ impl Inner {
         self.leads_again(&step.run, &step.attempt, on, (&lead, said, true))
             .await?;
         self.touched(&step.run).await
+    }
+}
+
+impl Placed {
+    /// Whether it is back from its limit on the worker its run is on.
+    fn resets_there(&self) -> bool {
+        self.waiting.how() == "reset"
+            && self.waiting.place.get("connection").is_none()
+            && self.key != StepKind::Review.as_str()
+            && self.run.runs_on().is_some()
     }
 }
 

@@ -213,8 +213,15 @@ impl Planner {
     }
 
     /// Where an agent said a task runs, where it said so: found first, so a worker that can't be used drafts nothing.
-    pub(super) fn placing_of(given: &Json) -> Result<Option<Placing>, Failure> {
-        text(given, "runs_on").map(Placing::of).transpose()
+    pub(super) async fn placing_of(
+        &self,
+        access: &Access,
+        given: &Json,
+    ) -> Result<Option<Placing>, Failure> {
+        match text(given, "runs_on") {
+            Some(said) => self.placing_in(&access.project_id, said).await.map(Some),
+            None => Ok(None),
+        }
     }
 
     async fn draft(self, call: Call) -> Result<Answer, Failure> {
@@ -224,7 +231,7 @@ impl Planner {
         if pull_request.is_none() {
             self.parts.not_a_review(&access).await?;
         }
-        let placing = Self::placing_of(&given)?;
+        let placing = self.placing_of(&access, &given).await?;
         let (created, issues) = self.drafting(&access, &given, Kind::default()).await?;
         if let Some(placing) = &placing {
             self.place_draft(&access.project_id, &created.task_id, placing)

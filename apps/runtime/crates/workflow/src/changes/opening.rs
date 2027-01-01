@@ -24,6 +24,7 @@ use super::publishing::{After, Going, Of, Row};
 use super::records::{Snapshot, word_of};
 use super::review_record;
 use super::turns::Listening;
+use crate::drafts::Came;
 use crate::failed::Failed;
 use crate::outward::Action;
 
@@ -349,6 +350,8 @@ impl Listening {
             .iter()
             .filter(|issue| !is_there(issue, product, path));
         self.link_issues(of.project_id, elsewhere, &link).await?;
+        // And is moved on to review.
+        self.issues_follow(of.task_id, Came::Opened, &seen);
         let task = of.task_id.to_owned();
         let touching = move |writing: &Writing<'_>| touch_card(writing, &task);
         self.ledger.write(None, touching).await?;

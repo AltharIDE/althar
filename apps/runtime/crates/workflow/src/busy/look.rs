@@ -323,7 +323,10 @@ impl Inner {
                 None => Place::Held(self.mind.hold_in(&mut kept, agent)),
             };
             starts.push(Start {
-                waiter: one.waiter.clone(),
+                waiter: Waiter {
+                    worker,
+                    ..one.waiter.clone()
+                },
                 place,
                 unplaced: one.placed || started,
             });

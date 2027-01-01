@@ -677,7 +677,13 @@ impl Run {
     /// A step moved, its line said in its thread as whoever starts the step says it.
     async fn lighter(&self, ground: &Ground, given: &Value) -> Result<Value, ActError> {
         let of = |name: &str| given[name].as_str().unwrap();
+        // What its worker has of the agent's models, where it runs on one.
+        let there = given["there"].as_array();
+        let accepts = |choice: Choice<'_>| {
+            there.is_none_or(|there| there.iter().any(|one| one.as_str() == choice.model))
+        };
         let step = Step {
+            accepts: there.is_some().then_some(&accepts),
             task_id: of("taskId"),
             project_id: of("projectId"),
             thread_id: of("threadId"),

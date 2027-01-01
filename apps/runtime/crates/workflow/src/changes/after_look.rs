@@ -22,6 +22,7 @@ use super::said::ForLead;
 use super::turns::Listening;
 use crate::conflicts::rounds::is_under_way;
 use crate::conflicts::words::FailedChecks;
+use crate::drafts::Came;
 use crate::failed::Failed;
 
 /// A look at a pull request done with, but for what it leaves to once what it goes into is fetched.
@@ -81,6 +82,7 @@ impl Look<'_> {
     ) -> Result<Option<Rest>, Failed> {
         let Looked { now, after, .. } = looked;
         if looked.landed {
+            (self.of).issues_follow(&self.link.task_id, Came::Merged, after);
             self.of.base_moved(&self.link.project_id);
         }
         if after.state() == ChangeState::Merged {

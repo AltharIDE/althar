@@ -140,6 +140,18 @@ pub(crate) struct PaintedThrough {
 }
 
 impl PaintedThrough {
+    /// What is in `bounds` was moved to where `now` is what it is painted through, with round corners elsewhere: where neither
+    /// comes near it, those are its own by then ([`Scene::replay_moved`]).
+    pub(crate) fn goes_along(&mut self, now: &Self, bounds: Bounds<ScaledPixels>) {
+        let clear = |corners: &Option<Rc<Rounding>>| {
+            (corners.as_ref())
+                .is_none_or(|corners| corners.corners_in(bounds).iter().all(Option::is_none))
+        };
+        if self.corners != now.corners && clear(&self.corners) && clear(&now.corners) {
+            self.corners.clone_from(&now.corners);
+        }
+    }
+
     /// Whether what is in `bounds` is painted the same through both: one's round corners can be elsewhere far from it.
     pub(crate) fn same_in(&self, other: &Self, bounds: Bounds<ScaledPixels>) -> bool {
         self.turn == other.turn
@@ -1486,7 +1498,11 @@ impl Scene {
         for operation in &prev_scene.paint_operations[range] {
             match operation {
                 PaintOperation::Cut(primitive, _, corners) => {
-                    let corners = corners.clone();
+                    // The round corners are those of the box it is in now, which may have moved otherwise.
+                    let corners = match self.cut {
+                        Some(_) => self.corners.clone(),
+                        None => corners.clone(),
+                    };
                     let moved = primitive.clone().moved(by);
                     if let Primitive::MonochromeSprite(sprite) = &moved
                         && let Some(animation) = prev_scene.animations.get(sprite.animation.index())

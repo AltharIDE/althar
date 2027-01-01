@@ -13,9 +13,11 @@ import { RpcClient, RpcSchema } from 'effect/rpc'
 
 import { approvalsOf } from '../process/approvals'
 import { cloudHere } from '../process/cloud'
+import { lineIn, lineSaid } from '../process/commandLine'
 import { devicesOn, freePort, PHONE_HOST } from '../process/devices'
 import { type WorkerAct, workerKeyOf, workersHere } from '../process/workers'
-import { type ByHand, homeOn } from '../process/home'
+import { type ByHand, type Folder, homeOn } from '../process/home'
+import { TOOLS, toolServerHere } from '../process/toolServer'
 import { CLOCK } from '../process/processServer'
 import { type AppAsk, type AppDoes, processRuntime } from '../process/processRuntime'
 import type { Program } from '../process/programs'
@@ -92,27 +94,29 @@ const nameOf = (step: Step) =>
                       : 'offline'
                     : 'cloud' in step
                       ? 'the cloud'
-                      : 'worker' in step
-                        ? `the worker ${step.worker}`
-                        : 'accounts' in step
-                          ? `accounts ${step.accounts ? 'on' : 'off'}`
-                          : 'enroll' in step
-                            ? `${step.enroll} enrolls`
-                            : 'pair' in step
-                              ? `${step.pair} pairs`
-                              : 'knock' in step
-                                ? `knocks at ${step.knock.path}`
-                                : 'cut' in step
-                                  ? `${step.cut} cut`
-                                  : 'answered' in step
-                                    ? `${step.answered} answered`
-                                    : 'starts' in step
-                                      ? `starts ${step.starts}`
-                                      : 'recorded' in step
-                                        ? `${step.recorded.last} recorded`
-                                        : 'there' in step
-                                          ? 'there'
-                                          : step.do
+                      : 'commandLine' in step
+                        ? `the command line ${step.commandLine ? 'let in' : 'kept out'}`
+                        : 'worker' in step
+                          ? `the worker ${step.worker}`
+                          : 'accounts' in step
+                            ? `accounts ${step.accounts ? 'on' : 'off'}`
+                            : 'enroll' in step
+                              ? `${step.enroll} enrolls`
+                              : 'pair' in step
+                                ? `${step.pair} pairs`
+                                : 'knock' in step
+                                  ? `knocks at ${step.knock.path}`
+                                  : 'cut' in step
+                                    ? `${step.cut} cut`
+                                    : 'answered' in step
+                                      ? `${step.answered} answered`
+                                      : 'starts' in step
+                                        ? `starts ${step.starts}`
+                                        : 'recorded' in step
+                                          ? `${step.recorded.last} recorded`
+                                          : 'there' in step
+                                            ? 'there'
+                                            : step.do
 
 /** `value` with each reference in it (`Ref`), a key's too, what it names among `kept`, and a path after one's, of what is in that folder. */
 const resolved = (value: unknown, kept: Readonly<Record<string, unknown>>): unknown => {
@@ -218,6 +222,15 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
         ),
         (made) => Effect.sync(made.remove),
       )
+      const usesTools = JSON.stringify(scenario.folders ?? {}).includes(TOOLS)
+      const tools = usesTools
+        ? yield* Effect.acquireRelease(
+            Effect.promise(() => toolServerHere()),
+            (here) => Effect.promise(here.close),
+          )
+        : undefined
+      const withTools = (made: Folder): Folder =>
+        tools === undefined ? made : (JSON.parse(JSON.stringify(made).replaceAll(TOOLS, tools.address)) as Folder)
       const known = idsIn(home.profile)
       const commandId = (name: string | number) =>
         `cmd_${createHash('sha256').update(`${scenario.name}:${name}`).digest('hex').slice(0, 32)}`
@@ -225,7 +238,7 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
         command: new Proxy({}, { get: (_, name) => commandId(String(name)) }),
         worker: new Proxy({}, { get: (_, name) => workerKeyOf(String(name)) }),
         repository: Object.fromEntries((scenario.repositories ?? []).map((name) => [name, home.repository(name)])),
-        made: Object.fromEntries(Object.entries(scenario.folders ?? {}).map(([name, made]) => [name, home.folder(name, made)])),
+        made: Object.fromEntries(Object.entries(scenario.folders ?? {}).map(([name, made]) => [name, home.folder(name, withTools(made))])),
         binding: bindingsIn(home.profile),
         worktrees: join(home.root, 'worktrees'),
       }
@@ -263,6 +276,7 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
             phones: { host: PHONE_HOST, port },
             attestationRoot: approvals.root,
             ...(cloud === undefined ? {} : { cloud: cloud.origin }),
+            ...(scenario.pressure === undefined ? {} : { pressure: scenario.pressure }),
           }
           return { running, runtime: yield* Scope.provide(processRuntime(start), running) }
         })
@@ -285,6 +299,17 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
             }),
           )
         })
+
+      /** The command line comes in once for each time it is let in. */
+      let line: Speaking | undefined
+      const lineOf = Effect.suspend(() => {
+        if (line !== undefined) return Effect.succeed(line)
+        const said = wire()
+        return lineIn(home.profile, said.heard).pipe(
+          Scope.provide(running),
+          Effect.map((client) => (line = { client, said })),
+        )
+      })
 
       const clients = new Map<Who, Speaking>()
       const clientOf = (who: Who) =>
@@ -417,6 +442,7 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
             const clock = runtime.now()
             clients.clear()
             comeIn.clear()
+            line = undefined
             yield* Scope.close(running, Exit.void)
             ;({ running, runtime } = yield* launched(clock))
             feed = yield* watching(feed.threads, feed.at())
@@ -450,6 +476,14 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
             return given
           }
           if ('knock' in step) return { answer: yield* devices.knock(resolved(step.knock, kept) as typeof step.knock) }
+          if ('commandLine' in step) {
+            yield* runtime.commandLine(step.commandLine)
+            const said = yield* Effect.promise(() => lineSaid(home.profile, step.commandLine))
+            if (step.commandLine) return { answer: said }
+            line = undefined
+            const found = yield* Effect.scoped(Effect.flip(lineIn(home.profile, () => {})))
+            return { answer: { said, found: found instanceof Error ? found.message : String(found) } }
+          }
           if ('cut' in step) {
             yield* (yield* deviceOf(step.cut)).cut
             comeIn.delete(step.cut)
@@ -534,7 +568,11 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
               return yield* Effect.fail(new Error(`${scenario.name}, step ${index + 1}: ${step.call} gave ${JSON.stringify(given)}`))
             return given
           }
-          const asked = asking(yield* step.by === undefined ? clientOf(step.as ?? 'person') : deviceOf(step.by), step, payload)
+          const asked = asking(
+            yield* step.over !== undefined ? lineOf : step.by === undefined ? clientOf(step.as ?? 'person') : deviceOf(step.by),
+            step,
+            payload,
+          )
           let given = yield* asked
           const { until } = step
           const from = Date.now()

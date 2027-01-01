@@ -10,6 +10,7 @@ use althar_rt_place::projects::tasks::NewTask;
 use althar_rt_place::projects::waits;
 use althar_rt_place::worktrees::local::{MoveConsent, Moved, To};
 use althar_rt_read::tasks as listed;
+use althar_rt_sessions::turns::thread_moves::MovedLead;
 use althar_rt_store::{ActError, Lane};
 use althar_rt_workflow::changes::Changes;
 use althar_rt_workflow::changes::lead_stopped::{Stopped, StoppedOf};
@@ -17,14 +18,16 @@ use althar_rt_workflow::course::Done;
 use althar_rt_workflow::failed::Failed;
 use althar_rt_workflow::runs::checkouts;
 use althar_rt_workflow::runs::record::Planned;
+use althar_rt_workflow::runs::task_places::{Place, TaskPlaced, WORKSPACE};
 use althar_rt_workflow::runs::toward::Toward;
 use althar_rt_workflow::tasks;
 use althar_wire::generated::{
     AbandonTaskPayload, CreateTaskPayload, DropMovePayload, KeepTaskForLaterPayload,
     MarkTaskDonePayload, MoveOutcome, MoveOutcomeAsks, MoveOutcomeAsksSeen, MoveOutcomeMoved,
-    MoveOutcomeWaits, MoveTaskPayload, RenameTaskPayload, ReopenTaskPayload, ResumeTaskPayload,
+    MoveOutcomeWaits, MoveTaskPayload, MoveTaskToPayload, PlaceOutcome, PlaceOutcomePlaced,
+    PlaceOutcomeSame, PlaceOutcomeWaits, RenameTaskPayload, ReopenTaskPayload, ResumeTaskPayload,
     SeeTaskPayload, SettledWithOnePressPayload, ShelveTaskPayload, StopHelperPayload,
-    StopTaskPayload, StopWaitingPayload, TaskSummary, WorkTowardPayload, WorksIn,
+    StopTaskPayload, StopWaitingPayload, TaskPlace, TaskSummary, WorkTowardPayload, WorksIn,
 };
 use althar_wire::server::Answered;
 use futures_util::stream::{self, StreamExt as _, TryStreamExt as _};
@@ -261,6 +264,36 @@ pub async fn move_task(asked: Commanded<MoveTaskPayload>) -> Answered<MoveOutcom
     };
     let moved = asked.services.checkouts.move_task(&cause, moving).await;
     moved.map(outcome).map_err(act_failed("MoveTask"))
+}
+
+/// `MoveTaskTo`: between the workspace and a worker, or between workers.
+pub async fn move_task_to(asked: Commanded<MoveTaskToPayload>) -> Answered<PlaceOutcome> {
+    let given = &asked.payload;
+    let place = Place {
+        task_id: given.task_id.clone(),
+        to: match &given.to {
+            TaskPlace::Text(_) => WORKSPACE.to_owned(),
+            TaskPlace::Text2(worker) => worker.to_string(),
+        },
+        lead: given.lead.as_ref().map(|lead| MovedLead {
+            model: lead.model.clone(),
+            effort: lead.effort.clone(),
+        }),
+        from_last_turn: given.from_last_turn == Some(true),
+    };
+    let by = &asked.caller.identity.actor_id;
+    let placed = Box::pin(asked.services.runs.place(place, by)).await;
+    Ok(match placed.map_err(act_failed("MoveTaskTo"))? {
+        TaskPlaced::Placed(said) => PlaceOutcome::Placed(PlaceOutcomePlaced {
+            said,
+            ..Default::default()
+        }),
+        TaskPlaced::Waits(why) => PlaceOutcome::Waits(PlaceOutcomeWaits {
+            why,
+            ..Default::default()
+        }),
+        TaskPlaced::Same => PlaceOutcome::Same(PlaceOutcomeSame::default()),
+    })
 }
 
 /// `WorkToward`: its change pointed at another branch, or back at its repository's default: what it says of it, in words.

@@ -276,7 +276,9 @@ impl Inner {
         // agent turned off since counts as spent: the round starts where its work goes now.
         let picked = on.account_id.as_deref();
         let elsewhere = agent != on.step.agent_id || picked.is_some_and(|picked| picked != account);
+        // On a worker it reads the copy made there as it started, which has none of the work since: it starts afresh, in one that does.
         if elsewhere
+            || live.summary().on_worker
             || limits.out_account(account).await?.is_some()
             || limits.agent_off(agent).await?
         {

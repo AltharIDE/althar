@@ -1,13 +1,13 @@
 //! What goes on for the person's work in this runtime, as the layers below ask it to stop (`Going`): its agents' sessions,
-//! and what a project or a task launches, the person's terminals too. The rest of a settled task's leavings is a later wave's
-//! (packages/runtime/src/workflow/tasks/leftBehind.ts): what its agent left running, asked through it, and what is found by
-//! its mark alone.
+//! and what a project or a task launches, the person's terminals too. What a settled task's agents left running goes with them
+//! (`left_behind`).
 
 use std::collections::{HashMap, HashSet};
+use std::ops::Deref;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
 
-use althar_kit::background::{Background, Loop, Scope};
+use althar_kit::background::{Background, Scope};
+use althar_record::Ledger;
 use althar_rt_place::going::{Going, Quiet};
 use althar_rt_place::launches::LaunchesGo;
 use althar_rt_read::Connection;
@@ -18,10 +18,7 @@ use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{Lane, ReadError, Reads};
 use futures_util::future::{BoxFuture, join, join_all};
 
-/// How long settling waits for an agent's turn to end, so what it says reaches the person, before it stops it all the same.
-const TURN_ENDS: Duration = Duration::from_secs(2 * 60);
-/// How often it looks whether the turn has.
-const LOOKS: Duration = Duration::from_millis(200);
+use crate::left_behind::marked::Beside;
 
 /// All that goes on for the person's work: each part is told what the others are, at once, so none waits for another's.
 pub struct AllGo {
@@ -113,19 +110,41 @@ impl Going for AllGo {
 
 /// The sessions, as what goes on for the person's work. Cloning it shares it.
 #[derive(Clone)]
-pub struct SessionsGo(Arc<Shared>);
+pub struct SessionsGo(pub(crate) Arc<Shared>);
 
-struct Shared {
-    sessions: Later,
-    reads: Reads,
-    background: Background,
-    scope: Scope,
+/// What they are made of.
+pub struct Parts {
+    /// The sessions, once they are open.
+    pub sessions: Later,
+    pub reads: Reads,
+    pub ledger: Ledger,
+    /// What runs beside this runtime, spared as what settled work left running stops.
+    pub beside: Beside,
+    pub background: Background,
+    pub scope: Scope,
+}
+
+pub(crate) struct Shared {
+    of: Parts,
     /// The settled tasks whose agents are being stopped, and by how many tellings.
     stopping: Mutex<HashMap<String, usize>>,
+    /// Those being settled now: one told of twice is stopped once.
+    settling: Mutex<HashSet<String>>,
+}
+
+impl Deref for Shared {
+    type Target = Parts;
+
+    fn deref(&self) -> &Parts {
+        &self.of
+    }
 }
 
 /// A settled task's stopping, counted until it is over, however it ends.
-struct Stopping(Arc<Shared>, String);
+pub(crate) struct Stopping(Arc<Shared>, String);
+
+/// A settled task's settling, counted as its stopping is.
+pub(crate) struct Settling(Stopping);
 
 impl Shared {
     fn stopping(&self) -> MutexGuard<'_, HashMap<String, usize>> {
@@ -135,6 +154,23 @@ impl Shared {
     fn begin(self: &Arc<Self>, task_id: &str) -> Stopping {
         *self.stopping().entry(task_id.to_owned()).or_default() += 1;
         Stopping(self.clone(), task_id.to_owned())
+    }
+
+    fn settling(&self) -> MutexGuard<'_, HashSet<String>> {
+        self.settling.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// None where it is being settled already.
+    pub(crate) fn settles(self: &Arc<Self>, task_id: &str) -> Option<Settling> {
+        let first = self.settling().insert(task_id.to_owned());
+        first.then(|| Settling(self.begin(task_id)))
+    }
+}
+
+impl Drop for Settling {
+    fn drop(&mut self) {
+        let Stopping(shared, task_id) = &self.0;
+        shared.settling().remove(task_id);
     }
 }
 
@@ -152,7 +188,11 @@ impl Drop for Stopping {
 
 /// Whether a task's agent on a thread is over with it now: not one of a task opened again since, or written to already, as by the
 /// person, whose agent stays, nor the reviewer of what it merged, who goes once it reports. In a removed project it always is.
-fn over(connection: &Connection, task_id: &str, thread_id: &str) -> Result<bool, ReadError> {
+pub(crate) fn over(
+    connection: &Connection,
+    task_id: &str,
+    thread_id: &str,
+) -> Result<bool, ReadError> {
     let found = first(
         connection,
         "SELECT p.archived_at IS NOT NULL
@@ -168,7 +208,7 @@ fn over(connection: &Connection, task_id: &str, thread_id: &str) -> Result<bool,
 }
 
 /// Stops the agent on a thread, or finds it gone already.
-async fn stop(sessions: &Sessions, thread_id: &str, by: Option<TurnStopper>) {
+pub(crate) async fn stop(sessions: &Sessions, thread_id: &str, by: Option<TurnStopper>) {
     if sessions.on(thread_id).is_none() {
         return;
     }
@@ -178,14 +218,11 @@ async fn stop(sessions: &Sessions, thread_id: &str, by: Option<TurnStopper>) {
 }
 
 impl SessionsGo {
-    /// The sessions `later` has, once they are open.
-    pub fn new(sessions: Later, reads: Reads, background: Background, scope: Scope) -> Self {
+    pub fn new(parts: Parts) -> Self {
         Self(Arc::new(Shared {
-            sessions,
-            reads,
-            background,
-            scope,
+            of: parts,
             stopping: Mutex::default(),
+            settling: Mutex::default(),
         }))
     }
 
@@ -218,36 +255,11 @@ impl SessionsGo {
     }
 
     /// The threads of a task's with an agent on them.
-    fn threads(&self, sessions: &Sessions, task_id: &str) -> Vec<String> {
+    pub(crate) fn threads(&self, sessions: &Sessions, task_id: &str) -> Vec<String> {
         let on = sessions.on_tasks().into_iter();
         on.filter(|(of, _)| of == task_id)
             .map(|(_, on)| on.thread_id().to_owned())
             .collect()
-    }
-
-    /// Stops the agent on a settled task's thread, once its turn ends.
-    async fn settle(&self, looping: &Loop, task_id: &str, thread_id: String) {
-        let Some(sessions) = self.0.sessions.sessions() else {
-            return;
-        };
-        let end = looping.clock().now_millis() + TURN_ENDS.as_millis() as i64;
-        while sessions.on(&thread_id).is_some_and(|on| on.in_turn())
-            && looping.clock().now_millis() < end
-        {
-            looping.sleep(LOOKS).await;
-        }
-        let stopping = async {
-            let (task, thread) = (task_id.to_owned(), thread_id.clone());
-            let read = move |connection: &Connection| over(connection, &task, &thread);
-            match self.0.reads.run(Lane::Background, read).await {
-                Ok(true) => stop(&sessions, &thread_id, None).await,
-                Ok(false) => {}
-                Err(error) => {
-                    tracing::warn!(%error, "A settled task couldn't be read, so its agent goes on");
-                }
-            }
-        };
-        looping.round(stopping).await;
     }
 }
 
@@ -264,22 +276,14 @@ impl Going for SessionsGo {
 
     fn task_settled(&self, _: String, task_id: String, at_once: bool) -> BoxFuture<'static, ()> {
         let on = self.clone();
-        if at_once {
-            return Box::pin(async move { on.stop_all(task_id).await });
-        }
         Box::pin(async move {
-            let Some(sessions) = on.0.sessions.sessions() else {
-                return;
-            };
-            for thread_id in on.threads(&sessions, &task_id) {
-                let counted = on.0.begin(&task_id);
-                let (settling, task_id) = (on.clone(), task_id.clone());
-                let (background, scope) = (&on.0.background, &on.0.scope);
-                background.run("LeftBehind.settle", scope, |looping| async move {
-                    let _counted = counted;
-                    settling.settle(&looping, &task_id, thread_id).await;
-                });
+            let counted = on.0.begin(&task_id);
+            if at_once {
+                on.stop_all(task_id.clone()).await;
             }
+            // What they left running goes after them, in the background.
+            on.settle(task_id);
+            drop(counted);
         })
     }
 
@@ -300,11 +304,14 @@ impl Going for SessionsGo {
         self.0.sessions.in_turn(thread_id)
     }
 
+    /// What is said to its lead next starts a fresh session in the folder it works in now, handed the work so far.
     fn moved(&self, thread_id: String) -> BoxFuture<'static, ()> {
-        if let Some(sessions) = self.0.sessions.sessions() {
-            sessions.moved(&thread_id, None);
-        }
-        Box::pin(async {})
+        let sessions = self.0.sessions.sessions();
+        Box::pin(async move {
+            if let Some(sessions) = sessions {
+                sessions.moved(&thread_id, None);
+            }
+        })
     }
 
     fn runs_from(&self, task_id: &str, _: &str) -> bool {

@@ -56,7 +56,8 @@ export type ByHand =
 export interface Folder {
   /**
    * What is in it, each file by its path there; one that ends in `/` is a folder, and one of a script (`#!`) can be run. In
-   * both, `<run>` is the run's own folder, and `<run->` that folder as Claude Code names a session's after it.
+   * both, `<run>` is the run's own folder, and `<run->` that folder as Claude Code names a session's after it; `<tools>` is the address of
+   * a tool server of the person's own, made for the run (toolServer.ts).
    */
   readonly files?: Readonly<Record<string, string>>
   /** Databases in it, as another tool keeps one, each by its path there and the SQL that makes it, `<run>` as in its files. */

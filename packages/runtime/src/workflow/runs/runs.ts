@@ -87,7 +87,7 @@ import {
   waitingOf,
 } from './runRecords'
 import { PlanParameters, type PlanStep, type TaskEnd, type TaskEnding } from '../../store/plans/parameters'
-import { backFirst } from '../../workspace/workers/workerPush'
+import { backFirst, fromWorker } from '../../workspace/workers/workerPush'
 import { type Placed, makeRunRecovery } from './recovery'
 import { callsToBeTask, oweMade } from './toBeTask'
 import { makeRunShipping } from './runShipping'
@@ -102,6 +102,7 @@ import { type StandIn, standInOf } from '../../sessions/standIn'
 import { moveTask } from '../../store/records/taskStates'
 import { addItem } from '../../store/threads/threads'
 import { ToolServer } from '../../agents/tools/toolServer'
+import { refusalWords } from '../../store/tools/toolRefusal'
 import { ToolRefused } from '../../kit/errors/toolErrors'
 import { stuckWhyOf, summarize } from '../../store/words/words'
 
@@ -2581,8 +2582,11 @@ export class Runs extends Context.Service<
             (Option.isSome(yield* limits.outAccount(running.value.accountId)) || (yield* isAgentOff(running.value.agentId)))
           const elsewhere = (session: { readonly agentId: string; readonly accountId: string }) =>
             session.agentId !== step.agentId || (accountId !== undefined && session.accountId !== accountId)
-          if (Option.isSome(running) && (spent || elsewhere(running.value))) yield* Effect.ignore(sessions.stop(threadId))
-          const onIt = Option.filter(running, (session) => !spent && !elsewhere(session))
+          // On a worker it reads the copy made there as it started, which has none of the work since: it starts afresh, in one that does.
+          const outdated = (session: { readonly onWorker: boolean }) => session.onWorker
+          if (Option.isSome(running) && (spent || elsewhere(running.value) || outdated(running.value)))
+            yield* Effect.ignore(sessions.stop(threadId))
+          const onIt = Option.filter(running, (session) => !spent && !elsewhere(session) && !outdated(session))
           // A new round, as any new step: its account nearly out for the model, it starts afresh on another of the agent's with room.
           const roomier = Option.isSome(onIt)
             ? yield* roomierAccount(run, 'review', onIt.value, step.model ?? (yield* modelOf(onIt.value.sessionId)), threadId)
@@ -3198,6 +3202,7 @@ export class Runs extends Context.Service<
       yield* makeRunTools({
         acceptShipWork,
         backWhereItWas,
+        broughtBack: (taskId) => Effect.map(provide(fromWorker(taskId)), (refused) => (refused === null ? null : refusalWords(refused))),
         changes,
         conclude,
         currentRun,

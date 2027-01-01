@@ -1,6 +1,6 @@
 import { removeTreeSync } from '@althar/testing'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -8,7 +8,7 @@ import { join } from 'node:path'
 
 import { assert, describe, it } from '@effect/vitest'
 import { Ids, newId } from '@althar/domain'
-import { Effect, Fiber } from 'effect'
+import { Duration, Effect, Fiber } from 'effect'
 import { SqlClient } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 
@@ -73,6 +73,14 @@ const answer = (attentionId: string, decision: 'allow' | 'reject') =>
     const permissions = yield* Permissions
     yield* permissions.answer({ envelope: yield* Runtime.envelope('attention.answer', { attentionId, decision }), attentionId, decision })
   })
+
+/** Has the repository's pushes to its remote taken by a script of its own, as one whose connection drops part-way. */
+const receivesBy = (root: string, script: string) => {
+  const path = join(mkdtempSync(join(tmpdir(), 'althar-receive-')), 'receive')
+  writeFileSync(path, `#!/bin/sh\n${script}\n`)
+  chmodSync(path, 0o755)
+  git(root, 'config', 'remote.origin.receivepack', path)
+}
 
 describe('push_tag', () => {
   it.live('pushes a tag the lead made once the person allows it, and never one they refused or the remote has', () =>
@@ -171,6 +179,31 @@ describe('push_tag, where the tag doesn’t go up at once', () => {
         assert.strictEqual(git(remote, 'rev-parse', 'v3.0.0^{commit}'), head)
       }).pipe(Effect.provide(runtime())),
     ),
+  )
+
+  it.live('pushes the tag the person was asked about, not what its name came to while they were', () =>
+    Effect.gen(function* () {
+      const { access, worktree, remote } = yield* leadWithRemote()
+      tagged(worktree, 'v4.0.0')
+      const asked = git(worktree, 'rev-parse', 'HEAD')
+      const pushing = yield* Effect.forkChild(callTool(access, 'push_tag', { tag: 'v4.0.0' }))
+      const { id } = yield* card
+      git(worktree, 'tag', '-f', 'v4.0.0', 'HEAD~1')
+      yield* answer(id, 'allow')
+      assert.strictEqual(yield* Fiber.join(pushing), `Pushed v4.0.0, on ${asked.slice(0, 8)}, to origin.`)
+      assert.strictEqual(git(remote, 'rev-parse', 'v4.0.0^{commit}'), asked)
+    }).pipe(Effect.provide(runtime())),
+  )
+
+  it.live.skipIf(process.platform === 'win32')('says a tag is pushed where the remote took it before its answer was lost', () =>
+    Effect.gen(function* () {
+      const { access, worktree, remote, root } = yield* leadWithRemote()
+      receivesBy(root, 'git-receive-pack "$@"\nexit 1')
+      tagged(worktree, 'v4.0.0')
+      const head = git(worktree, 'rev-parse', 'HEAD')
+      assert.strictEqual(yield* allowed(access, 'v4.0.0'), `Pushed v4.0.0, on ${head.slice(0, 8)}, to origin.`)
+      assert.strictEqual(git(remote, 'rev-parse', 'v4.0.0^{commit}'), head)
+    }).pipe(Effect.provide(runtime())),
   )
 
   it.live('says there is nowhere to push it in a repository with no remote, and asks nothing', () =>
@@ -281,6 +314,32 @@ describe('push_tag, on the person’s word in the lead’s thread', () => {
       assert.include(yield* callTool(access, 'push_tag', { tag: 'v1.0.0', message: again }), "Althar doesn't move it")
       assert.strictEqual(git(remote, 'rev-parse', 'v1.0.0^{commit}'), head)
     }).pipe(Effect.provide(runtime())),
+  )
+
+  it.effect.skipIf(process.platform === 'win32')(
+    'says it isn’t known whether a tag went up where the remote never answers, and can’t be read after',
+    () =>
+      onTestClock(
+        Effect.gen(function* () {
+          const { access, worktree, remote, root } = yield* leadWithRemote()
+          // It goes away as the tag is pushed, and nothing comes back.
+          receivesBy(root, `mv '${remote}' '${remote}.gone'\nexec sleep 600`)
+          git(worktree, 'tag', 'v1.2.0')
+          const message = yield* turn(access, 'person', 'Push the v1.2.0 tag')
+          const pushing = yield* Effect.forkChild(callTool(access, 'push_tag', { tag: 'v1.2.0', message }))
+          yield* until(
+            Effect.sync(() => existsSync(`${remote}.gone`)),
+            (gone) => gone,
+          )
+          yield* TestClock.adjust(Duration.minutes(1))
+          assert.include(
+            yield* Fiber.join(pushing),
+            "Althar couldn't tell whether v1.2.0 went up: origin didn't answer in time. Look for it there before you push it again.",
+          )
+          const sql = yield* SqlClient.SqlClient
+          assert.deepStrictEqual(yield* sql`SELECT state FROM mutation_receipts WHERE operation = 'push_tag'`, [{ state: 'uncertain' }])
+        }).pipe(Effect.provide(runtime())),
+      ),
   )
 
   it.live('reads where the remote pushes, not where it fetches from, before saying the tag is there', () =>

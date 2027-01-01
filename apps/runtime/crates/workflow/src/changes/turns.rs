@@ -35,6 +35,7 @@ use super::records::{Link, links_of};
 use super::resolving::Rounds;
 use super::{Catalog, Inner, Says};
 use crate::busy::Busy;
+use crate::drafts::Drafts;
 use crate::failed::Failed;
 use crate::outward::Outside;
 use crate::reviews::after_merge::MergeReviews;
@@ -146,6 +147,8 @@ pub(super) struct Listening {
     pub looks: Looks,
     /// What reads the work that merged with no review of it, made with the sessions; none where nothing reads it.
     pub merge_reviews: Arc<OnceLock<MergeReviews>>,
+    /// What moves a task's issues on with its pull requests, made with the cards of changes to them; none where nothing does.
+    pub drafts: Arc<OnceLock<Drafts>>,
     /// The places among the agents at work, which a lead asked to resolve one takes.
     pub busy: Busy,
     /// Tasks' work on their workers, brought back and pushed from there.

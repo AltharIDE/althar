@@ -173,6 +173,14 @@ impl OwnTag {
         Ok(())
     }
 
+    /// What is said where the remote didn't answer in time and can't be read either.
+    fn not_known(&self) -> String {
+        let (remote, tag) = (&self.remote, &self.tag);
+        format!(
+            "Althar couldn't tell whether {tag} went up: {remote} didn't answer in time. Look for it there before you push it again."
+        )
+    }
+
     /// Why the remote turned it down, for the lead.
     fn why_not(&self, failed: &GitFailed) -> String {
         let (remote, tag) = (&self.remote, &self.tag);
@@ -214,16 +222,18 @@ impl OwnTag {
             why,
             PushRefusal::Failed | PushRefusal::Unreachable | PushRefusal::Unanswered
         ) && !TAKEN.test(&failed.stderr);
-        let reason = match there {
-            Err(_) if is_unsaid => Reason::Unreachable,
-            _ => Reason::Rejected,
+        let (reason, said) = match there {
+            Err(_) if is_unsaid => {
+                let said = match why {
+                    PushRefusal::Unanswered => self.not_known(),
+                    _ => self.why_not(&failed),
+                };
+                (Reason::Unreachable, said)
+            }
+            _ => (Reason::Rejected, self.why_not(&failed)),
         };
         // Its product is nobody's to read: git's own remote may be on any host, or none.
-        Err(ConnectorFailed::new(
-            Product::GitHub,
-            reason,
-            self.why_not(&failed),
-        ))
+        Err(ConnectorFailed::new(Product::GitHub, reason, said))
     }
 
     async fn look(&self) -> Result<Fresh, Failed> {

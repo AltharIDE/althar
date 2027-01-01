@@ -22,6 +22,7 @@ use althar_rt_store::evidence::handing::{
 use althar_rt_store::evidence::{handed_as, handed_pictures};
 use althar_rt_store::items::{At, Content, Links, add_linked};
 use althar_rt_store::reads::{first, rows};
+use althar_rt_store::redact::redact_credentials;
 use althar_rt_store::{ActError, ReadError, content};
 use althar_tools::access::Access;
 use futures_util::future::BoxFuture;
@@ -258,6 +259,14 @@ impl Tools {
             return Err(refuses(
                 "Your step is waiting on an external condition. End your turn; do not finish it before the wait resolves.",
             ));
+        }
+        // On a worker, what the lead did is there: it comes here first, as whether there is anything to review, what changed and what
+        // it built are read from the workspace's copy. Where it can't, the step goes on, and the lead hears why.
+        if let Some(refused) = self.runs.work_back.from_worker(&task_id, None).await? {
+            return Err(refuses(format!(
+                "Your step isn't finished: {} Call finish_step again once that's fixed.",
+                redact_credentials(&refused.words)
+            )));
         }
         let worktrees = known.worktrees;
         let evidence = self

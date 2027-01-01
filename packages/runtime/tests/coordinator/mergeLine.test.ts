@@ -1591,7 +1591,7 @@ describe('the coordinator merging through the host’s own queue', () => {
       const number = pull('Retry refunds')
       const ref = { pull_request: number }
       service.enqueueByHand(number)
-      service.failNext('change', 'unreachable', undefined, 503, { after: 1 })
+      service.failNext('change', 'forbidden', undefined, 403, { after: 1 })
       assert.match(yield* callTool(access, 'leave_queue', ref), /didn’t take PR #1 out/)
       assert.match(yield* callTool(access, 'leave_queue', ref), /still has PR #1 set to merge/)
       assert.deepStrictEqual(service.merged, [])
@@ -1674,6 +1674,40 @@ describe('the coordinator merging through the host’s own queue', () => {
       assert.match(yield* takeStep(access, errands.get(first)?.id ?? ''), /is merged into main/)
       assert.strictEqual((yield* errandsOf(access)).get(first)?.state, 'done')
       assert.strictEqual((yield* errandsOf(access)).get(second)?.state, 'paused')
+    }).pipe(Effect.provide(layer(service)))
+  })
+
+  it.live('one taken out of its queue goes in again at once on the person’s word, not waited for as a merge still in flight', () => {
+    const { service, pull } = host()
+    const { working } = hosted(['meridian', 'api'])
+    return Effect.gen(function* () {
+      const access = yield* opened(working)
+      service.mergeQueue()
+      const number = pull('Retry refunds')
+      const message = yield* turn(access, 'person')
+      assert.match(yield* merge(access, { pull_request: number, head: `head-${number}`, message }), /is in main’s merge queue/)
+      assert.match(yield* callTool(access, 'leave_queue', { pull_request: number }), /Took PR #1 out of main’s merge queue/)
+      const errand = (yield* errandsOf(access)).get(number)?.id ?? ''
+      const again = yield* turn(access, 'person', 'Put it back in')
+      assert.match(yield* callTool(access, 'resume_errand', { errand, message: again }), /^Resumed the errand/)
+      assert.match(yield* merge(access, { errand, step: 'merge' }), /is in main’s merge queue/)
+      assert.lengthOf(service.merged, 2)
+    }).pipe(Effect.provide(layer(service)))
+  })
+
+  it.live('a queue withdrawal whose answer was lost is said as not known, never as not taken out', () => {
+    const { service, pull } = host()
+    const { working } = hosted(['meridian', 'api'])
+    return Effect.gen(function* () {
+      const access = yield* opened(working)
+      service.mergeQueue()
+      const number = pull('Retry refunds')
+      service.enqueueByHand(number)
+      service.failNext('leaveQueue', 'unreachable')
+      const said = yield* callTool(access, 'leave_queue', { pull_request: number })
+      assert.include(said, 'didn’t say whether it took PR #1 out: the person looks on ')
+      service.failNext('leaveQueue', 'forbidden', undefined, 403)
+      assert.match(yield* callTool(access, 'leave_queue', { pull_request: number }), /didn’t take PR #1 out: the person takes it out on /)
     }).pipe(Effect.provide(layer(service)))
   })
 

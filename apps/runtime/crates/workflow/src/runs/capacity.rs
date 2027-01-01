@@ -1,6 +1,6 @@
 //! A step whose agent has no usage for it, or nearly none (`makeRunCapacity`, packages/runtime/src/workflow/runs/capacity.ts;
 //! docs/architecture/05): as the project's rule says, another agent takes it, or it is held until the reset, or the person is
-//! asked. A step on a worker, which starts only what its worker has, isn't here yet: none runs there.
+//! asked. A lead's step on a worker goes only to what its worker has ([`on_worker`]).
 
 use althar_domain::{AggregateType, NodeAttemptState, ThreadItemKind};
 use althar_kit::clock::iso_of_millis;
@@ -12,8 +12,10 @@ use althar_record::{Writing, fields, set};
 use althar_rt_place::agents::accounts::limits::words::{
     OutStep, Taker, Then, Waits, low_words, out_words,
 };
-use althar_rt_place::agents::accounts::limits::{Out, Ranking, Room, Routed, Routing};
+use althar_rt_place::agents::accounts::limits::{Choice, Out, Ranking, Room, Routed, Routing};
 use althar_rt_place::agents::models::moves::{Moved, Step, lighter};
+use althar_rt_place::workers::choice::WorkerChoice;
+use althar_rt_sessions::sessions::switching::HandedOn;
 use althar_rt_store::cards::touch_card;
 use althar_rt_store::items::{At, Content, add_item};
 use althar_rt_store::reads::first;
@@ -21,7 +23,7 @@ use althar_rt_store::{ActError, ReadError, content};
 use althar_wire::generated::UsageLimit;
 
 use super::admission::Attempt;
-use super::leading::DEFAULT_LEAD;
+use super::leading::{DEFAULT_LEAD, Onto};
 use super::record::{Planned, Run, Steps};
 use super::service::Inner;
 use super::stuck::session_on_step;
@@ -29,6 +31,19 @@ use super::stuck_info::{On, StepKind, StuckInfo};
 
 /// How long a step waits for an account whose reset nobody knows, in milliseconds.
 pub(super) const UNKNOWN_RESET: i64 = 60 * 60 * 1000;
+
+/// What a step on a worker may go to: what its worker can start, but for what didn't start there already. Any, where it runs on
+/// this computer.
+pub(super) fn on_worker<'a>(worker: Option<&'a WorkerChoice>, tried: &'a [Planned]) -> Accepts<'a> {
+    let worker = worker?;
+    Some(Box::new(move |choice| {
+        let was_tried = tried.iter().any(|one| one.choice() == choice);
+        !was_tried && worker.accepts(choice)
+    }))
+}
+
+/// Which agents and models a step may go to.
+pub(super) type Accepts<'a> = Option<Box<dyn Fn(Choice<'_>) -> bool + Send + Sync + 'a>>;
 
 /// A step at work, or about to be, as what a limit or a failure does to it reads it.
 #[derive(Clone, Debug, PartialEq)]
@@ -68,6 +83,19 @@ pub(super) struct Instead {
     pub account_id: String,
     /// What the thread says of it.
     pub said: String,
+}
+
+impl Instead {
+    /// As the step starts on it.
+    pub fn onto(self) -> Onto {
+        Onto {
+            agent_id: self.agent_id,
+            model: self.model,
+            effort: None,
+            account_id: Some(self.account_id),
+            said: Some((self.said, HandedOn::Limit)),
+        }
+    }
 }
 
 /// What Althar deals with where it says so in a thread.
@@ -153,6 +181,20 @@ pub(super) struct Stops<'a> {
 }
 
 impl Inner {
+    /// What the worker a step's agent runs on can start; none where it runs on this computer, as every review's may.
+    pub async fn worker_choice(
+        &self,
+        run: &Run,
+        step: StepKind,
+    ) -> Result<Option<WorkerChoice>, ActError> {
+        match (&self.workers, step) {
+            (Some(choices), StepKind::Implement | StepKind::Settle) => {
+                Ok(choices.of(&run.project, &run.task).await?)
+            }
+            _ => Ok(None),
+        }
+    }
+
     /// Who led a run's task last, and on what; else its plan's lead.
     pub async fn last_lead(&self, run: &Run) -> Result<Planned, ActError> {
         let thread = run.thread.clone();
@@ -182,14 +224,25 @@ impl Inner {
         agent_id: &str,
         model: Option<&str>,
     ) -> Option<Moved> {
+        let model = Some(model?);
+        let worker = self.worker_choice(run, StepKind::Implement).await.ok()?;
+        let accepts = on_worker(worker.as_ref(), &[]);
         let step = Step {
             task_id: &run.task,
             project_id: &run.project,
             thread_id: &run.thread,
             agent_id,
-            model: Some(model?),
+            model,
+            accepts: accepts.as_deref(),
         };
         let moved = lighter(self.limits(), step).await.ok().flatten()?;
+        let onto = Choice {
+            agent_id,
+            model: Some(&moved.model),
+        };
+        if accepts.as_ref().is_some_and(|accepts| !accepts(onto)) {
+            return None;
+        }
         if let Some(said) = moved.said.clone() {
             let (at, said) = (run.at(), said.text());
             let said = Content::read(ThreadItemKind::ModelMove, &said)?;
@@ -219,13 +272,14 @@ impl Inner {
 
     /// A planned agent that is out of usage, or nearly out, where the project moves on: the next free agent, the model it
     /// takes over on, and what the thread says of it, which it says unless `quiet`. Nearly out, it moves only to one with
-    /// room; with none, the step starts on what is left. None where the planned one is fine, or nothing is free.
+    /// room; with none, the step starts on what is left. None where the planned one is fine, or nothing is free. On a worker,
+    /// never one `tried` there already.
     pub async fn instead_of(
         &self,
         run: &Run,
         planned: &Planned,
         step: StepKind,
-        quiet: bool,
+        (quiet, tried): (bool, &[Planned]),
     ) -> Result<Option<Instead>, ActError> {
         if self.usage_limit_of(run).await? != UsageLimit::Move {
             return Ok(None);
@@ -233,12 +287,15 @@ impl Inner {
         let limits = self.limits();
         let (agent_id, model) = (planned.agent_id.as_str(), planned.model.as_deref());
         let project = run.project.as_str();
+        let worker = self.worker_choice(run, step).await?;
+        let accepts = on_worker(worker.as_ref(), tried);
         // Its model turned off or gone on the planned agent and offered by another: it starts there as the lead, not as a
         // stand-in for a way it can't take.
         let way = limits.route(Routing {
             agent_id,
             model,
             project_id: project,
+            accepts: accepts.as_deref(),
             ..Routing::default()
         });
         if let Routed::Elsewhere(..) = way.await? {
@@ -256,6 +313,7 @@ impl Inner {
         let besides = [planned.agent_id.clone()];
         let next = limits.free(Ranking {
             besides: &besides,
+            accepts: accepts.as_deref(),
             project_id: Some(project),
             with_room: low.is_some(),
             planned: Some(planned.choice()),
@@ -313,16 +371,59 @@ impl Inner {
             .await
     }
 
-    /// A new step held, or asked about, before it starts, its planned agent nearly out where the project waits or asks:
-    /// whether it was.
+    /// What keeps a new step on a worker from starting on its planned agent, out or nearly out, where the project moves on:
+    /// nothing its worker has can take it, or what could didn't start there.
+    async fn out_on_worker(
+        &self,
+        run: &Run,
+        step: StepKind,
+        planned: &Planned,
+        start_failed: bool,
+    ) -> Result<(Option<Out>, Option<Room>), ActError> {
+        let limits = self.limits();
+        let (agent_id, model) = (planned.agent_id.as_str(), planned.model.as_deref());
+        // Turned off, its step goes elsewhere as it starts: never held for its reset.
+        if limits.agent_off(agent_id).await? {
+            return Ok((None, None));
+        }
+        let project = Some(run.project.as_str());
+        let out = limits.out(agent_id, project).await?;
+        let low = limits.nearly_out(agent_id, project, model).await?;
+        if out.is_none() && low.is_none() {
+            return Ok((None, None));
+        }
+        if !start_failed
+            && (self
+                .instead_of(run, planned, step, (true, &[]))
+                .await?
+                .is_some()
+                || self.lighter_model(run, agent_id, model).await.is_some())
+        {
+            return Ok((None, None));
+        }
+        Ok((out, low))
+    }
+
+    /// A new step held, or asked about, before it starts, its planned agent nearly out where the project waits or asks, or, on
+    /// a worker, out with nothing there to take it: whether it was. `start_failed`, what it was to start on there didn't.
     pub async fn held_low(
         &self,
         run: &Run,
         (step, attempt, round): (StepKind, &Attempt, i64),
         planned: &Planned,
+        start_failed: bool,
     ) -> Result<bool, ActError> {
-        let Some(low) = self.low_at_start(run, planned).await? else {
+        let worker = self.worker_choice(run, step).await?;
+        if start_failed && worker.is_none() {
             return Ok(false);
+        }
+        let moves = self.usage_limit_of(run).await? == UsageLimit::Move;
+        let (out, low) = match worker {
+            Some(_) if moves => {
+                let out = self.out_on_worker(run, step, planned, start_failed);
+                out.await?
+            }
+            _ => (None, self.low_at_start(run, planned).await?),
         };
         let on = OnStep {
             run: run.clone(),
@@ -331,6 +432,20 @@ impl Inner {
             output: None,
             input: String::new(),
             round,
+        };
+        if let Some(out) = &out {
+            let stops = Stops {
+                agent_id: &planned.agent_id,
+                account_id: Some(&out.account_id),
+                out: Some(out),
+                low: None,
+                model: planned.model.as_deref(),
+            };
+            self.waits_or_asks(&on, stops).await?;
+            return Ok(true);
+        }
+        let Some(low) = low else {
+            return Ok(false);
         };
         // Out until the reset of its tightest window.
         let out = low.resets_at.clone().map(|resets_at| Out {
@@ -448,13 +563,15 @@ impl Inner {
         let steps = run.steps()?;
         let policy = self.usage_limit_of(run).await?;
         let other = self.other_step_of(run, &steps, on.step).await?;
+        let worker = self.worker_choice(run, on.step).await?;
+        let accepts = on_worker(worker.as_ref(), &[]);
         let rather: Vec<String> = other.map(|other| other.agent_id).into_iter().collect();
         let given = limits.choices(
             stops.account_id.filter(|_| stops.low.is_none()),
             &run.project,
             &rather,
             planned_of(&steps, on.step).map(Planned::choice),
-            None,
+            accepts.as_deref(),
         );
         let given = given.await?;
         // Where the project asks but no one could take it over, there is nothing to choose: it waits for the reset, as where
@@ -467,7 +584,9 @@ impl Inner {
             && stops.low.is_none()
             && !limits.can_take_over(&could.collect::<Vec<_>>()).await?;
         let choices = Json::List(given.into_iter().map(choice_json).collect());
-        if (policy == UsageLimit::Ask && !no_one) || resets_at.is_none() {
+        // On a worker where the project moves on, it waits whatever is known of the reset: nothing there could take it.
+        let waits_there = policy == UsageLimit::Move && worker.is_some();
+        if (policy == UsageLimit::Ask && !no_one) || (resets_at.is_none() && !waits_there) {
             let limit = fields! {
                 "accountId" => stops.account_id,
                 "resetsAt" => resets_at,

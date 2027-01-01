@@ -47,6 +47,9 @@ const KNOWN: ReadonlyArray<Known> = [
   { id: 'bbedit', name: 'BBEdit', app: 'BBEdit.app' },
 ]
 
+/** The commands editors go by on Linux. */
+export const EDITOR_COMMANDS: ReadonlyArray<string> = KNOWN.flatMap((known) => (known.cli === undefined ? [] : [known.cli.name]))
+
 /** The system's file manager, which shows the file rather than opening it. */
 export const fileManagerOf = (platform: NodeJS.Platform) =>
   platform === 'darwin'

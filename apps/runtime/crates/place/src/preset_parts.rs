@@ -102,6 +102,14 @@ pub fn alike(a: &PresetParts, b: &PresetParts) -> bool {
     shaped(a, b) && agrees(&a.lead, &b.lead) && agrees(&a.reviewer, &b.reviewer)
 }
 
+/// As a card names them: in its copy, one that ends where it is ends with nothing, as a chat does.
+pub fn as_named(mut parts: PresetParts) -> PresetParts {
+    if parts.folder == PresetPartsFolder::Copy && parts.end == Some(TaskEnd::Here) {
+        parts.end = Some(TaskEnd::None);
+    }
+    parts
+}
+
 /// A preset's parts, as their row keeps them.
 pub fn parts_json(parts: &PresetParts) -> Json {
     fields! {

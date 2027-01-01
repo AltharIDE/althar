@@ -17,6 +17,8 @@ use althar_rt_place::agents::services::AgentServices;
 use althar_rt_place::connections::Connections;
 use althar_rt_place::connections::services::Services;
 use althar_rt_place::policy::revisions::{Policies, rules_of};
+use althar_rt_place::workers::back::WorkBack;
+use althar_rt_place::workers::choice::Choices;
 use althar_rt_sessions::out_of_usage::OutOfUsage;
 use althar_rt_sessions::sessions::Sessions;
 use althar_rt_sessions::sessions::errors::SessionError;
@@ -25,11 +27,13 @@ use althar_rt_sessions::stalls::{Stalls, Steps};
 use althar_rt_store::follow_ups::FollowUps;
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, Artifacts, Instance, Lane, ReadError, Reads};
+use althar_rt_workers::execution::Execution;
 use althar_wire::generated::UsageLimit;
 
 use super::admission::Admitting;
 use super::checkouts::Checkouts;
 use super::record::{Run, current_run};
+use super::resuming::ResumingThere;
 use super::toward::Towards;
 use super::turnstile::Turnstile;
 use super::watching::Called;
@@ -63,6 +67,11 @@ pub struct Parts {
     pub changes: Changes,
     /// What reads the work that merged with no review of it.
     pub merge_reviews: MergeReviews,
+    /// What each task's worker can start; none where this runtime has no workers.
+    pub workers: Option<Choices>,
+    /// Tasks' work on their workers, and where their folders are open there.
+    pub work_back: WorkBack,
+    pub execution: Execution,
     /// What went wrong, in words for the person.
     pub says: Says,
     pub background: Background,
@@ -94,6 +103,11 @@ pub(super) struct Inner {
     pub checkouts: Checkouts,
     pub changes: Changes,
     pub merge_reviews: MergeReviews,
+    pub workers: Option<Choices>,
+    pub work_back: WorkBack,
+    pub execution: Execution,
+    /// The held steps whose agents are being started on their workers.
+    pub resuming_there: ResumingThere,
     pub says: Says,
     pub background: Background,
     pub follow_ups: FollowUps,
@@ -152,6 +166,10 @@ impl Runs {
             checkouts: parts.checkouts,
             changes: parts.changes,
             merge_reviews: parts.merge_reviews,
+            workers: parts.workers,
+            work_back: parts.work_back,
+            execution: parts.execution,
+            resuming_there: ResumingThere::default(),
             says: parts.says,
             background: parts.background,
             follow_ups: parts.follow_ups,

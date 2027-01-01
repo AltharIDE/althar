@@ -61,10 +61,7 @@ impl Guards {
 /// Writes the folder: the guard, every hook, and nothing in its passes yet. It stays for as long as anything may run its
 /// hooks, past this run of the runtime.
 fn make(root: &Path) -> io::Result<Guard> {
-    let folder = tempfile::Builder::new()
-        .prefix("althar-guard-")
-        .rand_bytes(6)
-        .tempdir_in(root)?;
+    let folder = althar_kit::files::private_temp_in(root, "althar-guard-")?;
     let (hooks, passes) = (folder.path().join("hooks"), folder.path().join("passes"));
     fs::create_dir(&hooks)?;
     fs::create_dir(&passes)?;

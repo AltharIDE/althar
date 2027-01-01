@@ -130,6 +130,32 @@ export const rounds: ReadonlyArray<Scenario> = [
     ],
   },
   {
+    name: 'a quick task whose lead left a command running, marked done: the command goes, then its lead, and nothing is said of it',
+    seed: 'opened',
+    compared: APART,
+    folders: MADE,
+    turns: {
+      coordinator: [starts('ledger')],
+      lead: [
+        [{ serve: true }, { call: 'finish_step', input: { summary: 'I looked.', built: 'Nothing.' } }, { say: 'It runs at its address.' }],
+      ],
+    },
+    steps: [
+      ...opened,
+      ...quick,
+      ...says('It runs at its address.'),
+      ...goesOn(4),
+      ...looked,
+      { call: 'MarkTaskDone', with: { taskId: TASK } },
+      ...goesOn(4),
+      ...looked,
+      // The look for what was left behind, a while after Althar starts and every few minutes after, finds nothing more.
+      { do: 'advance', ms: 6 * 60_000, during: true },
+      ...goesOn(1),
+      ...looked,
+    ],
+  },
+  {
     name: 'a quick task’s round stopped as its lead is on it, and carried on: the change is what the round was opened for',
     seed: 'opened',
     compared: APART,
