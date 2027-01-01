@@ -699,7 +699,21 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
         /** Carried on as handed; a lead that can't start leaves the step needing the person, as when a plan starts. */
         const carry = Effect.gen(function* () {
           const carried = yield* Effect.exit(
-            carryOn(current, held.attemptId, info, answer, input.envelope, undefined, undefined, undefined, 'underway'),
+            carryOn(
+              current,
+              held.attemptId,
+              info,
+              answer,
+              input.envelope,
+              undefined,
+              undefined,
+              undefined,
+              'underway',
+              undefined,
+              undefined,
+              undefined,
+              false,
+            ),
           )
           if (carried._tag === 'Failure')
             yield* refusedOr(carried.cause, stuck(current, { id: held.attemptId }, couldNotStart(info, answer, carried.cause)))
@@ -751,6 +765,8 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
        * attempt's end where the hand-over ends it, so only a hand-over that ended it records one.
        */
       missed?: Readonly<Record<string, unknown>>,
+      /** Althar's own doing, at no word of the person's: what it ends is ended by Althar. */
+      itself = by !== 'person',
     ) =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
@@ -820,7 +836,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
                     revision,
                     type: `node_attempt.${state}`,
                     payload: output,
-                    actorId: envelope.actorId,
+                    actorId: itself ? instance.systemId : envelope.actorId,
                   })
                   return true
                 }),
