@@ -760,29 +760,34 @@ export class TaskActions extends Context.Service<
             words === undefined
               ? `${into === undefined ? '' : `, its work going on in “${into.title}”`}${becauseOf(asked.why)}`
               : `, as you asked: ${quoted(words)}`
-          if (!noted) {
-            if (hearsOf(access, task)) yield* line(task.projectId, access.threadId, `${DID[move](`“${task.title}”`)}${as}`)
-            yield* line(task.projectId, task.threadId, `${own ? 'Its lead' : yield* whoOf(access)} ${DID_HERE[move]}${as}`)
-          }
-          yield* fact({
-            projectId: task.projectId,
-            aggregateType: 'task',
-            aggregateId: task.id,
-            revision: (yield* sql<{ revision: number }>`SELECT revision FROM tasks WHERE id = ${task.id}`)[0]?.revision ?? 1,
-            type: words === undefined ? 'task.moved' : 'task.moved_on_word',
-            payload: {
-              move,
-              ...(words === undefined ? {} : { words }),
-              ...(nonEmpty(asked.why) ? { why: asked.why.trim() } : {}),
-              ...(into === undefined ? {} : { into: into.id }),
-              // Said of a task stopped already: a reason or a fold, never who stopped it.
-              ...(noted ? { noted: true } : {}),
-              by: access.role,
-              // The task whose lead did it, so its card can name that task.
-              ...(access.role === 'lead' && access.taskId !== null ? { from: access.taskId } : {}),
-            },
-            actorId: actorOf(access),
-          })
+          // Its lines and its record in one write: a line alone would say a move the board never reads.
+          yield* sql.withTransaction(
+            Effect.gen(function* () {
+              if (!noted) {
+                if (hearsOf(access, task)) yield* line(task.projectId, access.threadId, `${DID[move](`“${task.title}”`)}${as}`)
+                yield* line(task.projectId, task.threadId, `${own ? 'Its lead' : yield* whoOf(access)} ${DID_HERE[move]}${as}`)
+              }
+              yield* fact({
+                projectId: task.projectId,
+                aggregateType: 'task',
+                aggregateId: task.id,
+                revision: (yield* sql<{ revision: number }>`SELECT revision FROM tasks WHERE id = ${task.id}`)[0]?.revision ?? 1,
+                type: words === undefined ? 'task.moved' : 'task.moved_on_word',
+                payload: {
+                  move,
+                  ...(words === undefined ? {} : { words }),
+                  ...(nonEmpty(asked.why) ? { why: asked.why.trim() } : {}),
+                  ...(into === undefined ? {} : { into: into.id }),
+                  // Said of a task stopped already: a reason or a fold, never who stopped it.
+                  ...(noted ? { noted: true } : {}),
+                  by: access.role,
+                  // The task whose lead did it, so its card can name that task.
+                  ...(access.role === 'lead' && access.taskId !== null ? { from: access.taskId } : {}),
+                },
+                actorId: actorOf(access),
+              })
+            }),
+          )
           if (noted)
             return `${task.slug} was stopped already: its card now says ${into === undefined ? 'why' : `its work went on in ${into.slug}`}.`
           return `${outcome.said} ${threadsSaying(access, task)}; say it in a sentence.`
@@ -1069,8 +1074,14 @@ export class TaskActions extends Context.Service<
         Effect.gen(function* () {
           const own = access.role === 'lead' && task.id === access.taskId
           const as = becauseOf(whyOf(asked))
-          if (hearsOf(access, task)) yield* line(task.projectId, access.threadId, `${what}${as}`)
-          yield* line(task.projectId, task.threadId, `${own ? 'Its lead' : yield* whoOf(access)} ${here}${as}`)
+          const sql = yield* SqlClient.SqlClient
+          // Both threads say it, or neither.
+          yield* sql.withTransaction(
+            Effect.gen(function* () {
+              if (hearsOf(access, task)) yield* line(task.projectId, access.threadId, `${what}${as}`)
+              yield* line(task.projectId, task.threadId, `${own ? 'Its lead' : yield* whoOf(access)} ${here}${as}`)
+            }),
+          )
         })
 
       /**
