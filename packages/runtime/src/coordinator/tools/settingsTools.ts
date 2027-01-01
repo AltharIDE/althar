@@ -1043,7 +1043,7 @@ export class SettingsTools extends Context.Service<
               if (asked === undefined) return
               const known = new Set(((yield* RuntimeConfig).workers?.enrolled?.() ?? []).map((one) => one.workerId))
               const unknown = Object.keys(asked).filter((workerId) => !known.has(workerId))
-              if (unknown.length > 0) return yield* Effect.fail(new Error(`This workspace has no worker ${unknown.join(', ')}.`))
+              if (unknown.length > 0) return yield* new ToolRefused({ message: `This workspace has no worker ${unknown.join(', ')}.` })
               const busy = yield* Busy
               for (const [workerId, count] of Object.entries(asked)) yield* busy.setWorker(workerId, count)
             }),
