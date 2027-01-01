@@ -220,7 +220,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     # A Mac's are two builds, for Apple silicon and for Intel, its runtimes in Rust built apart; elsewhere the runtime in Rust is one
     # more, kept by no cache.
-    timeout-minutes: ${{ inputs.runtime == 'node' && matrix.os != 'macos-15' && 75 || 150 }}
+    timeout-minutes: ${{ inputs.runtime == 'node' && matrix.os != 'macos-15' && 75 || 210 }}
     defaults:
       run:
         working-directory: apps/native
