@@ -175,6 +175,19 @@ mod tests {
     }
 
     #[test]
+    fn a_plan_kept_here_with_no_ending_said_is_the_preset_that_ends_here() {
+        let kept = store(r#","here":true,"endChosen":true,"preset":"Stays here""#);
+        assert_eq!(name_of(&kept), CHANGE);
+        let parts = PARTS.replace(r#""worktree""#, r#""copy","end":"here""#);
+        kept.execute(
+            "INSERT INTO presets (id, name, parts, created_at) VALUES ('1', 'Stays here', ?1, '1')",
+            [parts],
+        )
+        .unwrap();
+        assert_eq!(name_of(&kept), "Stays here");
+    }
+
+    #[test]
     fn an_offer_stands_until_it_is_declined_and_says_what_was_kept_from_it() {
         let store = store("");
         assert!(offer_on(&store, "task_a").unwrap().is_none());

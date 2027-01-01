@@ -39,8 +39,7 @@ async fn each_task_without_a_row_is_given_one_and_nothing_is_written_once_all_ha
     let rows = "SELECT count(*), count(DISTINCT task_id) FROM task_search_rows";
     assert_eq!(home.read(rows).text(), "[[120,120]]");
     // Found by its words, as search finds it.
-    let found =
-        "SELECT r.task_id FROM task_search s JOIN task_search_rows r ON r.id = s.rowid WHERE task_search MATCH '\"amount 77\"'";
+    let found = "SELECT r.task_id FROM task_search s JOIN task_search_rows r ON r.id = s.rowid WHERE task_search MATCH '\"amount 77\"'";
     assert_eq!(home.read(found).text(), format!("[[\"task_{:032}\"]]", 77));
     let before = version(&home);
     index_missing(&home.ledger, &reads).await.unwrap();

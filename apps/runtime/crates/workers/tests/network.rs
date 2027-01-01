@@ -204,16 +204,18 @@ fn held(port: u16) -> std::io::Result<Socket> {
         socket.listen(1)?;
         Ok(socket)
     };
-    on(
+    match on(
         Domain::IPV6,
         SocketAddr::from((Ipv6Addr::UNSPECIFIED, port)),
-    )
-    .or_else(|_| {
-        on(
+    ) {
+        // Held already: taken for IPv4 alone, which Windows lets, it would be free again for both once that one lets go.
+        Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => Err(error),
+        Err(_) => on(
             Domain::IPV4,
             SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)),
-        )
-    })
+        ),
+        held => held,
+    }
 }
 
 /// As `held`, once the tests beside this one that open their workers there have let it go; none where a program of this
