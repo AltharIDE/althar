@@ -15,7 +15,8 @@ import { approvalsOf } from '../process/approvals'
 import { cloudHere } from '../process/cloud'
 import { devicesOn, freePort, PHONE_HOST } from '../process/devices'
 import { type WorkerAct, workerKeyOf, workersHere } from '../process/workers'
-import { type ByHand, homeOn } from '../process/home'
+import { type ByHand, type Folder, homeOn } from '../process/home'
+import { TOOLS, toolServerHere } from '../process/toolServer'
 import { CLOCK } from '../process/processServer'
 import { type AppAsk, type AppDoes, processRuntime } from '../process/processRuntime'
 import type { Program } from '../process/programs'
@@ -218,6 +219,15 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
         ),
         (made) => Effect.sync(made.remove),
       )
+      const usesTools = JSON.stringify(scenario.folders ?? {}).includes(TOOLS)
+      const tools = usesTools
+        ? yield* Effect.acquireRelease(
+            Effect.promise(() => toolServerHere()),
+            (here) => Effect.promise(here.close),
+          )
+        : undefined
+      const withTools = (made: Folder): Folder =>
+        tools === undefined ? made : (JSON.parse(JSON.stringify(made).replaceAll(TOOLS, tools.address)) as Folder)
       const known = idsIn(home.profile)
       const commandId = (name: string | number) =>
         `cmd_${createHash('sha256').update(`${scenario.name}:${name}`).digest('hex').slice(0, 32)}`
@@ -225,7 +235,7 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
         command: new Proxy({}, { get: (_, name) => commandId(String(name)) }),
         worker: new Proxy({}, { get: (_, name) => workerKeyOf(String(name)) }),
         repository: Object.fromEntries((scenario.repositories ?? []).map((name) => [name, home.repository(name)])),
-        made: Object.fromEntries(Object.entries(scenario.folders ?? {}).map(([name, made]) => [name, home.folder(name, made)])),
+        made: Object.fromEntries(Object.entries(scenario.folders ?? {}).map(([name, made]) => [name, home.folder(name, withTools(made))])),
         binding: bindingsIn(home.profile),
         worktrees: join(home.root, 'worktrees'),
       }

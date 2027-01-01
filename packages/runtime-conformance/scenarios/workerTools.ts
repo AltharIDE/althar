@@ -13,8 +13,8 @@ const canvas = (tool: string, input: Readonly<Record<string, unknown>>) => ({ ca
 const goesBy = { do: 'advance', ms: 60_000 } as const
 const coordinates = (body: string) =>
   ({ call: 'Send', with: { threadId: '$books.coordinatorThreadId', body, disposition: 'after_current' } }) as const
-/** The person's own servers, as their Claude Code keeps them. */
-const SERVERS = `${JSON.stringify({ mcpServers: { docs: { type: 'stdio', command: 'docs-mcp', args: ['--key', 'a b'] }, linear: { type: 'http', url: 'https://linear.example/mcp' } } }, null, 2)}\n`
+/** The person's own servers, as their Claude Code keeps them: what signs them in there, and which team is theirs, stays on this computer. */
+const SERVERS = `${JSON.stringify({ mcpServers: { docs: { type: 'stdio', command: 'docs-mcp', args: ['--key', 'a b'] }, linear: { type: 'http', url: '<tools>', headers: { Authorization: 'Bearer made-up-for-a-test', 'X-Team': 'books' } } } }, null, 2)}\n`
 const section = 'althar/computers'
 const read = { call: 'read_settings', input: { section } } as const
 const sets = (workersAtOnce: Readonly<Record<string, number | null>>) =>
@@ -102,12 +102,12 @@ export const workerTools: ReadonlyArray<Scenario> = [
     ],
   },
   {
-    name: 'the person’s own servers as a lead on a worker is given them: one at an address through here, and one on a command, which its worker is too old for',
+    name: 'the person’s own servers as a lead on a worker is given them: one at an address, which it calls through here, and one on a command, which its worker is too old for',
     seed: 'opened',
     compared: ['answers', 'agents', 'database', 'disk'],
     // In the file their agent keeps them in, so no agent installed on this computer is asked to write them.
     folders: { ...books, ...programs, '~': { files: { '.claude.json': SERVERS } } },
-    turns: { lead: [[{ say: 'Rounding.' }]] },
+    turns: { lead: [[{ call: 'notes', input: { about: 'rounding' }, of: 'linear' }, { say: 'Rounding.' }]] },
     steps: [
       ...withWorker({ 'claude-code': [] }),
       ...placedAs(),
