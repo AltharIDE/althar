@@ -160,6 +160,23 @@ describe('the tracker', () => {
     }),
   )
 
+  it.effect('reads what is no moment as none: a blank, a word, a number past what a time can be, a day past what one is written as', () =>
+    Effect.gen(function* () {
+      for (const [said, updatedAt] of [
+        ['', '2025-11-01T12:26:40.000Z'],
+        [' ', '2025-11-01T12:26:40.000Z'],
+        ['soon', '2025-11-01T12:26:40.000Z'],
+        ['100000000000000000', '2025-11-01T12:26:40.000Z'],
+        ['1000000000000000', '+033658-09-27T01:46:40.000Z'],
+      ] as const) {
+        const { tracker } = clickup([
+          ['GET', `${API}/task/86a1b2c3d?include_markdown_description=true`, { json: task({ due_date: said, date_updated: said }) }],
+        ])
+        assert.deepInclude(yield* tracker.issue('86a1b2c3d'), { due: null, updatedAt }, said)
+      }
+    }),
+  )
+
   it.effect('reads a task by its id, a custom id with its workspace, or a custom id asked of each workspace', () =>
     Effect.gen(function* () {
       const { tracker, sent } = clickup([

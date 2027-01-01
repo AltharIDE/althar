@@ -1,8 +1,8 @@
 //! What ClickUp answers with, and the same as Althar has it.
 
-use althar_kit::js::{slice_to, trim};
+use althar_kit::js::trim;
 
-use crate::dates::iso;
+use crate::dates::{day_in, iso};
 use crate::json::{Num, number_in};
 use crate::model::{
     Account, Issue, ParentSaid, Person, Priority, PrioritySaid, Status, StatusCategory,
@@ -173,20 +173,15 @@ impl User {
     }
 }
 
-/// A moment ClickUp says in milliseconds, as ISO 8601.
+/// A moment ClickUp says in milliseconds, as ISO 8601; none where it says none, or what no moment is.
 pub(super) fn moment_of(ms: Option<&String>) -> Option<String> {
-    let ms = ms?;
-    let at = if trim(ms).is_empty() {
-        0.0
-    } else {
-        number_in(ms)?
-    };
-    iso(at as i64)
+    let ms = ms.filter(|ms| !trim(ms).is_empty())?;
+    iso(number_in(ms)? as i64)
 }
 
-/// The day a task is due, in UTC; none where it has none.
+/// The day a task is due, in UTC; none where it has none, or one past the year 9999, which no day is written as.
 pub(super) fn day_of(due: Option<&String>) -> Option<String> {
-    moment_of(due).map(|at| slice_to(&at, 10))
+    day_in(&moment_of(due)?)
 }
 
 /// What else is known of a task as it is read: its workspace's types by id, where they were read, and other tasks by id, for its
