@@ -3,6 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 use std::time::Duration;
 
 use althar_agents::processes::Processes;
@@ -10,6 +11,7 @@ use althar_agents::system::Variables;
 use althar_kit::background::Scope;
 use althar_record::json::Json;
 use althar_rt_place::setups::{Parts, Setups};
+use althar_rt_workers::enrolled::NoWorkers;
 use serde_json::{Value, json};
 
 use crate::common::instance;
@@ -97,6 +99,7 @@ impl Yard {
         let setups = Setups::open(Parts {
             ledger: self.home.ledger.clone(),
             instance: instance(),
+            workers: Arc::new(NoWorkers),
             launch: LAUNCH.into(),
             processes: Processes::new(&self.home.background, Variables::of_this_process()),
             shell: Some(shell.to_owned()),

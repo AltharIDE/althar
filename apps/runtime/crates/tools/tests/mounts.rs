@@ -3,7 +3,6 @@
 
 #[path = "support/made.rs"]
 mod made;
-#[allow(dead_code, reason = "each test file uses its own part")]
 #[path = "support/raw.rs"]
 mod raw;
 

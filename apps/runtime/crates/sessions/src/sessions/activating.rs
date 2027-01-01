@@ -374,6 +374,7 @@ impl Core {
         drop::<Session>(session);
         drop(tools);
         let stop = holds.connection.close().await;
+        drop(holds.there);
         holds.skills.away().await;
         let (session, thread) = (connecting.session_id, connecting.loaded.thread);
         tracing::warn!(
