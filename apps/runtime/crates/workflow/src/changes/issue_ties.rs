@@ -2,6 +2,7 @@
 //! to it, on any tracker, and moved to their tracker's In Progress as its work begins, each once.
 
 use althar_connectors::model::Started;
+use althar_connectors::products::product_info;
 use althar_domain::{AggregateType, kinds};
 use althar_record::json::Json;
 use althar_record::states::links::{Seen, keep_snapshot, seen as with_snapshot};
@@ -257,8 +258,9 @@ impl Listening {
             Ok(None) => return Ok(()),
             Ok(Some(started)) => Ok(started),
             Err(Failed::Act(ActError::Read(ReadError::NotFound { .. }))) => {
-                let product = &tied.issue.product;
-                Err(format!("Althar isn’t connected to {product} any more"))
+                let product = product_info(&tied.issue.product);
+                let name = product.map_or("its tracker", |info| info.name);
+                Err(format!("Althar isn’t connected to {name} any more"))
             }
             Err(error) => {
                 if !matches!(error, Failed::Host(_)) {

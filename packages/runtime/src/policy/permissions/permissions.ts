@@ -997,14 +997,15 @@ export class Permissions extends Context.Service<
           run(
             Effect.gen(function* () {
               const sql = yield* SqlClient.SqlClient
-              const [row] = yield* sql<{ projectId: ProjectId; payload: string; state: string }>`
-                SELECT project_id, payload, state FROM attention_requests WHERE id = ${attentionId}`
-              if (row === undefined) return yield* new NotFound({ kind: 'attention_request', id: attentionId })
-              // Only the first device it reached is kept, and only while it waits.
-              const kept = JSON.parse(row.payload) as Record<string, unknown>
-              if (row.state !== 'open' || kept['reached'] !== undefined) return
-              yield* sql.withTransaction(
+              // Read with what it writes: what else is noted on it meanwhile, as that it was set aside, stays.
+              const noted = yield* sql.withTransaction(
                 Effect.gen(function* () {
+                  const [row] = yield* sql<{ projectId: ProjectId; payload: string; state: string }>`
+                    SELECT project_id, payload, state FROM attention_requests WHERE id = ${attentionId}`
+                  if (row === undefined) return yield* new NotFound({ kind: 'attention_request', id: attentionId })
+                  // Only the first device it reached is kept, and only while it waits.
+                  const kept = JSON.parse(row.payload) as Record<string, unknown>
+                  if (row.state !== 'open' || kept['reached'] !== undefined) return false
                   const revision = yield* change('attention_requests', attentionId, {
                     payload: JSON.stringify({ ...kept, reached: { device, at } }),
                   })
@@ -1017,8 +1018,10 @@ export class Permissions extends Context.Service<
                     payload: { device, at },
                     actorId: instance.systemId,
                   })
+                  return true
                 }),
               )
+              if (!noted) return
               const waiter = waiting.get(attentionId)
               if (waiter !== undefined)
                 yield* live.publish({

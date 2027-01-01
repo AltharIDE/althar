@@ -116,6 +116,7 @@ fn unopened(
             WHERE w.task_id = ?1 AND w.device_id = ?2 AND w.access = 'write' AND w.state = 'ready'
               AND w.reviewing IS NULL AND w.branched_at IS NOT NULL
               AND NOT EXISTS (SELECT 1 FROM repository_changes c JOIN external_links l ON l.url = c.pull_request_url AND l.kind = 'change'
+                  AND l.task_id = w.task_id
                 WHERE c.folder_id = w.id AND l.state = 'open')
               AND EXISTS (SELECT 1 FROM tasks k WHERE k.id = w.task_id AND k.state IN ('open', 'draft'))",
         [task_id, device_id],

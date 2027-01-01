@@ -191,6 +191,34 @@ describe('An ask that waits while the person is away', () => {
     }).pipe(Effect.provide(withQueries())),
   )
 
+  it.live('keeps both that it was set aside and where it reached the person, noted at once', () =>
+    Effect.gen(function* () {
+      const permissions = yield* Permissions
+      const sql = yield* SqlClient.SqlClient
+      const met = yield* lead
+      const asked = yield* Effect.forkChild(met.ask('git status'))
+      const call = yield* waiting(met.created.threadId)
+      const at = new Date().toISOString()
+      // Both wait on a write under way, and go on as it is over: whatever order they come in, neither writes over the other.
+      const over = yield* Deferred.make<void>()
+      const writing = yield* Effect.forkChild(sql.withTransaction(Deferred.await(over)))
+      const meanwhile = Effect.repeat(Effect.yieldNow, { times: 50 })
+      yield* meanwhile
+      const reached = yield* Effect.forkChild(permissions.reached(call.id, 'iPhone', at))
+      yield* meanwhile
+      const aside = yield* Effect.forkChild(permissions.setAside(call.id))
+      yield* meanwhile
+      yield* Deferred.succeed(over, undefined)
+      yield* Fiber.join(writing)
+      yield* Fiber.join(reached)
+      yield* Fiber.join(aside)
+      const kept = yield* waiting(met.created.threadId)
+      assert.isTrue(kept.setAside)
+      assert.deepStrictEqual(kept.reached, { device: 'iPhone', at })
+      yield* Fiber.join(asked)
+    }).pipe(Effect.provide(withQueries())),
+  )
+
   it.live('keeps the call until answered: allowed, it goes through once the lead makes it again', () =>
     Effect.gen(function* () {
       const permissions = yield* Permissions

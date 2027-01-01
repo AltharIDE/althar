@@ -970,6 +970,7 @@ impl Runtime {
             launches: launches.clone(),
             fetches: fetches.clone(),
             work_back: work_back.clone(),
+            workers: workers.clone(),
             computer: Holding::begin(asks.agents.clone(), reads.clone(), background, scope),
             app: asks.agents,
             saves: canvas_saves.clone(),

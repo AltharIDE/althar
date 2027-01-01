@@ -1,0 +1,145 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Bal=C3=A1zs?= <balazs@otakomaiya.com>
+Date: Fri, 1 Jan 2027 02:55:03 +0000
+Subject: [PATCH] A view is told once of what ends one after another
+
+What the scene moves once tells its view as it ends, to be drawn as it rests. Several of a view's as long as each other that start one
+after another end so too: a grid of squares that come in by their columns, 8 ms apart, had its page drawn again for each frame of the
+200 ms its columns ended in. Their view is told once the last is over, a quarter of a second after the first at most.
+---
+ gpui/src/looped.rs | 81 +++++++++++++++++++++++++++++++++++++++++++---
+ gpui/src/window.rs | 21 ++++++++++--
+ 2 files changed, 95 insertions(+), 7 deletions(-)
+
+diff --git a/gpui/src/looped.rs b/gpui/src/looped.rs
+index 61dca5c..55b7086 100644
+--- a/gpui/src/looped.rs
++++ b/gpui/src/looped.rs
+@@ -224,11 +224,32 @@ impl LoopMotion {
+             .flatten()
+     }
+ 
+-    /// The window shows it at `now`: the first time it is over, the view to tell, which what no view paints has none of.
+-    pub(crate) fn shows(&self, now: Instant) -> Option<Option<EntityId>> {
++    /// The window shows it at `now`.
++    pub(crate) fn shows(&self, now: Instant) {
++        if let Some(once) = &self.0.once {
++            once.shown.set(self.at(now));
++        }
++    }
++
++    /// The first time one that moves once is over, the view to tell, which what no view paints has none of. Of several of a
++    /// view's as long as each other, which start one after another, the last is waited for, `last` being when that ends:
++    /// told of each, a view of two hundred squares that come in by their columns was drawn again for each frame of it.
++    pub(crate) fn tells(&self, now: Instant, last: Option<Instant>) -> Option<Option<EntityId>> {
++        /// For no longer than this.
++        const WAITS: Duration = Duration::from_millis(250);
++        let once = self.0.once.as_ref()?;
++        let waits = last.is_some_and(|last| last > now) && now < self.ends() + WAITS;
++        (self.is_over(now) && !waits && !once.told.replace(true)).then(|| once.view.get().copied())
++    }
++
++    pub(crate) fn ends(&self) -> Instant {
++        self.0.since + self.0.round
++    }
++
++    /// Whose it is, and how long: one that moves once is alike those of the same ([`Self::tells`]).
++    pub(crate) fn alike(&self) -> Option<(EntityId, Duration)> {
+         let once = self.0.once.as_ref()?;
+-        once.shown.set(self.at(now));
+-        (self.is_over(now) && !once.told.replace(true)).then(|| once.view.get().copied())
++        Some((*once.view.get()?, self.0.round))
+     }
+ 
+     /// Nothing of it shows as it rests, where the scene has yet to move it or can't: one of several that show in turn,
+@@ -884,6 +905,58 @@ mod tests {
+             .unwrap();
+     }
+ 
++    /// Several that start one after another: their view is drawn again once the last is over, not for each.
++    #[crate::test]
++    fn a_view_is_told_once_of_those_that_end_one_after_another(cx: &mut TestAppContext) {
++        struct Rows(Vec<LoopMotion>, Rc<std::cell::Cell<usize>>);
++        impl Render for Rows {
++            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++                self.1.set(self.1.get() + 1);
++                let motions = self.0.clone();
++                canvas(
++                    |_, _, _| (),
++                    move |_, _, window, _| {
++                        for (at, motion) in motions.iter().enumerate() {
++                            let corner = point(px(at as f32 * 30.), px(0.));
++                            let bounds = Bounds::new(corner, size(px(20.), px(20.)));
++                            window.paint_moving(motion, bounds, bounds.center(), |window| {
++                                window.paint_quad(fill(bounds, rgb(0x00ff00)));
++                            });
++                        }
++                    },
++                )
++                .size_full()
++            }
++        }
++        let start = cx.executor().now();
++        let ms = Duration::from_millis;
++        let fades = |at: f32| LoopPose {
++            opacity: at,
++            ..LoopPose::default()
++        };
++        // Ten, one each 10 ms, of 100 ms; and one of another length, told of by itself.
++        let mut motions: Vec<_> = (0..10)
++            .map(|at| LoopMotion::once(ms(100), start + ms(at * 10), fades))
++            .collect();
++        motions.push(LoopMotion::once(ms(50), start, fades));
++        let drawn = Rc::<std::cell::Cell<usize>>::default();
++        let told = drawn.clone();
++        let (_, cx) = cx.add_window_view(|_, _| Rows(motions, told));
++        cx.run_until_parked();
++        let mut on = |by: u64| {
++            drawn.set(0);
++            for _ in 0..by / 10 {
++                cx.executor().advance_clock(ms(10));
++                cx.update(|window, cx| window.simulate_next_frame(cx));
++                cx.run_until_parked();
++            }
++            drawn.get()
++        };
++        assert_eq!(on(90), 1, "the short one has ended");
++        assert_eq!(on(90), 0, "the last of the rest hasn't");
++        assert_eq!(on(60), 1, "it has");
++    }
++
+     /// A small box with round corners is one thing painted, so nothing of what is under it is kept as it fades and grows:
+     /// a grid of them, each with a copy of its own, had the graphics card start a frame over hundreds of times.
+     #[crate::test]
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index 32b4ef0..a0c1628 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -4592,9 +4592,24 @@ impl Window {
+         let now = clock.now();
+         self.rendered_frame.scene.advance_animations(now - *since);
+         self.rendered_frame.scene.advance_loops(now);
+-        let over: SmallVec<[_; 2]> = (self.rendered_frame.scene.moving_once())
+-            .filter_map(|motion| motion.shows(now))
+-            .collect();
++        let scene = &self.rendered_frame.scene;
++        let mut ends = FxHashMap::default();
++        for motion in scene.moving_once() {
++            motion.shows(now);
++            if let Some(alike) = motion.alike() {
++                let last = ends.entry(alike).or_insert_with(|| motion.ends());
++                *last = motion.ends().max(*last);
++            }
++        }
++        let mut over: SmallVec<[_; 2]> = SmallVec::new();
++        for motion in scene.moving_once() {
++            let last = motion.alike().map(|alike| ends[&alike]);
++            if let Some(view) = motion.tells(now, last)
++                && !over.contains(&view)
++            {
++                over.push(view);
++            }
++        }
+         for view in over {
+             // Shown where it ends: what comes after that is the next frame's.
+             self.on_next_frame(move |window, cx| match view {

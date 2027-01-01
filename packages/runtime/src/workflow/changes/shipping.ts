@@ -1532,7 +1532,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
           if (row.heldAt !== null || unshipped.has(row.id)) return true
           const [open] = yield* sql<{ url: string; head: string | null; projectId: string }>`
                 SELECT l.url, json_extract(l.snapshot, '$.headSha') AS head, l.project_id FROM repository_changes c
-                JOIN external_links l ON l.url = c.pull_request_url AND l.kind = 'change' AND l.listening = 1
+                JOIN external_links l ON l.url = c.pull_request_url AND l.kind = 'change' AND l.listening = 1 AND l.task_id = (SELECT task_id FROM folders WHERE id = c.folder_id)
                 WHERE c.folder_id = ${row.id} AND l.state = 'open' LIMIT 1`
           if (open === undefined || !existsSync(row.path)) return false
           const here = yield* aheadOf(row.path, null, [yield* sentTo(open.projectId, open.url), open.head])
@@ -1937,7 +1937,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
             FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
             WHERE w.task_id = ${taskId} AND w.device_id = ${instance.deviceId} AND w.access = 'write' AND w.state = 'ready'
               AND w.reviewing IS NULL AND w.branched_at IS NOT NULL
-              AND NOT EXISTS (SELECT 1 FROM repository_changes c JOIN external_links l ON l.url = c.pull_request_url AND l.kind = 'change'
+              AND NOT EXISTS (SELECT 1 FROM repository_changes c JOIN external_links l ON l.url = c.pull_request_url AND l.kind = 'change' AND l.task_id = w.task_id
                 WHERE c.folder_id = w.id AND l.state = 'open')
               AND EXISTS (SELECT 1 FROM tasks k WHERE k.id = w.task_id AND k.state IN ('open', 'draft'))`
       for (const row of rows) {

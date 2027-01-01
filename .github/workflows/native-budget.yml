@@ -35,6 +35,10 @@ on:
         description: With `feel`, on a Mac, each display to measure on, by its rate, as a JSON list; the runner's own is 60, and one of another rate is made for it (budget/display.m).
         type: string
         default: '[60]'
+      window:
+        description: With `feel`, how large both apps' windows are. The runner's own display takes no more than 1000x640; one made for another rate, 1440x900.
+        type: string
+        default: 1000x640
       sampled:
         description: Only what holds the native app's main thread on a Mac as `only`'s rows are taken, by the system's own sampler, with the app a run of native-specs built, by that run's id.
         type: string
@@ -117,6 +121,7 @@ jobs:
         if: inputs.heads
         timeout-minutes: 60
         env:
+          WINDOW: ${{ inputs.window || '1000x640' }}
           ONLY: ${{ inputs.only }}
           RATES: ${{ inputs.rates }}
         run: |
@@ -126,7 +131,7 @@ jobs:
             for at in "$RUNNER_TEMP"/heads/*; do
               program=$at/althar-native; [ "$RUNNER_OS" = Windows ] && program=$program.exe
               echo "== $(basename "$at"), turn $turn"
-              eval "$ROOT bun run budget:feel --inside --app native ${ONLY:+--only $ONLY} --window 1000x640 --program '$program' --node '$(node -p process.execPath)'" || failed=1
+              eval "$ROOT bun run budget:feel --inside --app native ${ONLY:+--only $ONLY} --window $WINDOW --program '$program' --node '$(node -p process.execPath)'" || failed=1
               mv conformance/out/budget/feel-native.log "conformance/out/budget/feel-$rate-$(basename "$at")-$turn.log" || true
               mv conformance/out/budget/feel-inside.json "conformance/out/budget/feel-$rate-$(basename "$at")-$turn.json" || true
             done
@@ -138,6 +143,7 @@ jobs:
         if: ${{ !inputs.heads }}
         timeout-minutes: 30
         env:
+          WINDOW: ${{ inputs.window || '1000x640' }}
           ONLY: ${{ inputs.only }}
           RATES: ${{ inputs.rates }}
         run: |
@@ -148,7 +154,7 @@ jobs:
             for app in electron native; do
               # The native app as it moved before too, where how evenly it moves is all that is asked.
               before=; [ "$app-$ONLY" = native-evenness ] && before=--before
-              eval "$ROOT bun run budget:feel --inside --app $app $before ${ONLY:+--only $ONLY} --window 1000x640 --program $program --shots --node '$(node -p process.execPath)'" 2>&1 | tee "$RUNNER_TEMP/feel.txt" || failed=1
+              eval "$ROOT bun run budget:feel --inside --app $app $before ${ONLY:+--only $ONLY} --window $WINDOW --program $program --shots --node '$(node -p process.execPath)'" 2>&1 | tee "$RUNNER_TEMP/feel.txt" || failed=1
               { echo "On a display of $rate Hz"; echo '```'; cat "$RUNNER_TEMP/feel.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
             done
             mv conformance/out/budget/feel-inside.json "conformance/out/budget/feel-inside-$rate.json" || true

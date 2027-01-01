@@ -378,6 +378,31 @@
       "scenario": "a window reads a profile of 1,200 tasks",
       "one": "(nothing)",
       "reason": "A settled card a board just showed: the TypeScript works it out for the board and keeps it in memory alone, and the Rust shows it from the record, looks at it after, and keeps it as written."
+    },
+    {
+      "at": "feed › * advance.logs.home_*",
+      "scenario": "a coordinator that reads the workspace’s workers, and has each take fewer agents, there or away",
+      "reason": "Each of Althar's settings an agent changes is said on the feed by which it is too, as one the person changes is: the TypeScript says only that a setting changed."
+    },
+    {
+      "at": "feed › * UndoSettingChange.logs.home_*",
+      "scenario": "a coordinator that reads the workspace’s workers, and has each take fewer agents, there or away",
+      "reason": "Each of Althar's settings an agent changes is said on the feed by which it is too, as one the person changes is: the TypeScript says only that a setting changed."
+    },
+    {
+      "at": "database › change_log › , *",
+      "scenario": "a coordinator that reads the workspace’s workers, and has each take fewer agents, there or away",
+      "reason": "Each of Althar's settings an agent changes is said on the feed by which it is too, as one the person changes is: the TypeScript says only that a setting changed."
+    },
+    {
+      "at": "agents › answered.coordinator.0.answer",
+      "scenario": "a coordinator that reads the workspace’s workers, and has each take fewer agents, there or away",
+      "reason": "Each setting says when a change to it waits for the person's yes on a card, and more do than the TypeScript lets wait: all else the two say is the same, word for word."
+    },
+    {
+      "at": "agents › answered.coordinator.3.answer",
+      "scenario": "a coordinator that reads the workspace’s workers, and has each take fewer agents, there or away",
+      "reason": "Each setting says when a change to it waits for the person's yes on a card, and more do than the TypeScript lets wait: all else the two say is the same, word for word."
     }
   ]
 }

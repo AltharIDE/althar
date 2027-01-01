@@ -45,6 +45,7 @@ const ROWS = [
   'board',
   'resizing',
   'streaming',
+  'working',
 ] as const
 
 const native = resolve(import.meta.dir, '../..')
@@ -145,6 +146,8 @@ const middle = (at: { readonly x: number; readonly y: number; readonly width: nu
 /** One figure of a row, less being better. */
 type Figures = Record<string, number | string>
 const results: Record<string, Record<string, Figures>> = {}
+/** What each app's last run wrote. */
+const kept = join(out, inside ? 'feel-inside.json' : 'feel.json')
 
 const round = (n: number) => Math.round(n * 10) / 10
 const sorted = (all: ReadonlyArray<number>) => all.toSorted((a, b) => a - b)
@@ -237,8 +240,14 @@ const spent = (hand: Hand) => {
     }, 0)
 }
 
-/** How far each page scrolled went in Electron, in px, for the native app to be judged no further. */
-const ends = new Map<string, number>()
+/** How far a page scrolled went in Electron, in px, for the native app to be judged no further: from this run, or the one before where
+ * each app is run by itself. */
+const endOf = (what: string): number | undefined => {
+  const of = (all: typeof results) => all[`${what}, a trackpad's flick`]?.electron?.[ENDS]
+  const end = of(results) ?? of(existsSync(kept) ? (JSON.parse(readFileSync(kept, 'utf8')) as typeof results) : {})
+  return typeof end === 'number' ? end : undefined
+}
+const ENDS = 'its page ends, px'
 /** One that goes less far than this, in px, says nothing of a scroll. */
 const REACHES = 100
 
@@ -308,15 +317,17 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
       seen.push(one)
       all.push({ frames, hand, every: every(one) })
     }
-    if (app === 'electron') ends.set(what, Math.min(...all.map(({ frames }) => frames.at(-1)?.stands ?? 0)))
-    const end = ends.get(what) ?? Number.POSITIVE_INFINITY
+    const end =
+      app === 'electron' ? Math.min(...all.map(({ frames }) => frames.at(-1)?.stands ?? 0)) : (endOf(what) ?? Number.POSITIVE_INFINITY)
+    const said: Figures = app === 'electron' ? { [ENDS]: round(end) } : {}
     if (end < REACHES) {
+      if (app === 'electron') row(`${what}, a trackpad's flick`, said)
       say(`  ${what}: left out, it goes ${round(end)} px`)
       return
     }
     const judged = all.map((one) => scrolledUnevenly(shownTo(one.frames, end), one.hand, one.every))
     keep(what, seen)
-    row(`${what}, a trackpad's flick`, evenly(judged, 'px', seen))
+    row(`${what}, a trackpad's flick`, { ...evenly(judged, 'px', seen), ...said })
   }
 
   /** What moves by itself after an act: each frame's own time against when it was seen. */
@@ -437,8 +448,10 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
     await rest()
     // Over Up next, long enough for a flick never to come to its end, beside its rows: so narrow, one is less high as it is
     // pointed at, in either app, and out from under a pointer at its foot it is pointed at in every other frame, for ever.
-    const edge = await found(/^Width of the conversation$/)
-    await flicked('a full board', edge.x + (width - edge.x) * 0.38, height / 2)
+    // A window too narrow for both has the board alone, which is next.
+    const edge = await found(/^Width of the conversation$/).catch(() => undefined)
+    if (edge === undefined) say('  a full board: left out, the window is too narrow for it beside the conversation')
+    else await flicked('a full board', edge.x + (width - edge.x) * 0.38, height / 2)
     // On its own, a row is as high whether it is pointed at or not, and those that go by under the pointer are lit.
     await hand.go(`#/projects/${project}?room=board`)
     await rest()
@@ -638,6 +651,26 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
       ...evenness([seen]),
     })
   }
+  // The board as its person has it: an agent writing in two of its tasks, whose cards and threads change as they do.
+  if (only.includes('working')) {
+    for (const title of [long, other]) {
+      await open({ thread: thread(title) })
+      await rest()
+      await click(/^Tell /)
+      // Over two minutes of words.
+      await act('key m o r e space bracketleft s t r e a m s colon 2 0 0 bracketright')
+      await act('send Return')
+      await act('watch 1500')
+    }
+    await hand.go(`#/projects/${project}?room=board`)
+    await act('watch 3000')
+    await shot('working')
+    await flicked('a board alone, an agent at work in two', width * 0.15, height * 0.6)
+    begins()
+    const seen = await act('watch 6000')
+    row('a board with an agent at work in two, left alone', evenness([seen]))
+  }
+
   row('memory held at the end', {
     MB: round(
       tree(hand.driver.root())
@@ -777,7 +810,6 @@ const draws = () => {
 }
 if (inside) say(`Drawn by: ${draws()}`)
 
-const kept = join(out, inside ? 'feel-inside.json' : 'feel.json')
 if (!existsSync(program) && values.app.includes('native')) throw new Error(`No native app at ${program}`)
 for (const app of [...values.app.split(','), ...(values.before ? ['before'] : [])]) await on(app)
 const before = existsSync(kept) ? (JSON.parse(readFileSync(kept, 'utf8')) as typeof results) : {}
