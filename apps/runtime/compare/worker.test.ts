@@ -125,6 +125,8 @@ exit 0`,
   script(join(own, 'grok'), 'echo "You are not authenticated."; exit 1')
   script(join(own, 'git'), 'echo "git version 9.9.9"')
   script(join(own, 'go'), '[ "$1" = version ] && echo "go version go1.99.1 linux"')
+  // The computer's own may take longer to start, the first time, than a tool is waited for.
+  script(join(own, 'java'), '[ "$1" = -version ] && echo "openjdk version 17.99.1" >&2')
   const env = {
     HOME: root,
     PATH: `${bin}:/usr/bin:/bin`,
