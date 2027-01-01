@@ -1554,9 +1554,7 @@
       "rust": ["apps/runtime/crates/place/src/setups/lock_outside.rs"]
     },
     "packages/runtime/tests/workflow/reviews/reviews.test.ts": {
-      "rust": [
-        "apps/runtime/crates/workflow/tests/drafts.rs"
-      ],
+      "rust": ["apps/runtime/crates/workflow/tests/drafts.rs"],
       "scenarios": [
         "packages/runtime-conformance/scenarios/waiting.ts",
         "packages/runtime-conformance/scenarios/drafts.ts",
@@ -1566,10 +1564,7 @@
       "owed": "One asked for, read on its copy, drafted, drafted again, posted by itself or by the person, settled, and opened again are held; one waiting in the line, a posted one written to again, and Bitbucket's have no scenario."
     },
     "packages/runtime/tests/workflow/reviews/reviewStartAndPost.test.ts": {
-      "scenarios": [
-        "packages/runtime-conformance/scenarios/reviewsOfOthers.ts",
-        "packages/runtime-conformance/scenarios/drafts.ts"
-      ],
+      "scenarios": ["packages/runtime-conformance/scenarios/reviewsOfOthers.ts", "packages/runtime-conformance/scenarios/drafts.ts"],
       "owed": "A review started and posted is held; one of a history that never meets its base, of a change that merged, and a copy that couldn't be made have no scenario."
     },
     "packages/runtime/tests/workspace/worktrees/plain.test.ts": {
@@ -1867,18 +1862,17 @@
       "scenarios": [
         "packages/runtime-conformance/scenarios/waiting.ts",
         "packages/runtime-conformance/scenarios/team.ts",
-        "packages/runtime-conformance/scenarios/reviewsAfterMerge.ts"
+        "packages/runtime-conformance/scenarios/reviewsAfterMerge.ts",
+        "packages/runtime-conformance/scenarios/askedReviews.ts"
       ],
-      "owed": "The task's own word and its project's rule, before a merge and after, and what each brings back are held; a lead's review_after_merge comes with that tool, and one chosen for an open pull request beside a merged one has no scenario."
+      "owed": "The task's own word and its project's rule, before a merge and after, and what each brings back are held, with one chosen for a pull request opened after a merge."
     },
     "packages/runtime/tests/workflow/reviews/mergeReviews.test.ts": {
       "rust": [
         "apps/runtime/crates/workflow/src/reviews/after_merge/record.rs",
         "apps/runtime/crates/workflow/src/reviews/after_merge/starting.rs"
       ],
-      "scenarios": [
-        "packages/runtime-conformance/scenarios/reviewsAfterMerge.ts"
-      ],
+      "scenarios": ["packages/runtime-conformance/scenarios/reviewsAfterMerge.ts"],
       "owed": "What merged read, found, fixed or left, and what couldn't start tried again are held; a merge whose owing a stop cut short, and one whose reviewer changed with its lead, have no scenario."
     },
     "packages/runtime/tests/workflow/reviews/mergeReviewsEdges.test.ts": {
@@ -1886,9 +1880,7 @@
         "apps/runtime/crates/workflow/src/reviews/after_merge/answering.rs",
         "apps/runtime/crates/workflow/src/reviews/after_merge/starting.rs"
       ],
-      "scenarios": [
-        "packages/runtime-conformance/scenarios/reviewsAfterMerge.ts"
-      ],
+      "scenarios": ["packages/runtime-conformance/scenarios/reviewsAfterMerge.ts"],
       "owed": "Each of its waits, reminders and refusals a scenario can bring about is held; a merged head fetched from its host, one rewritten there, and a task's worktree on another computer have none."
     },
     "packages/runtime/tests/workflow/tasks/issueChanges.test.ts": {
@@ -2225,9 +2217,7 @@
       "owed": "What a task may wait for, what propose_plan says of it, wait_for_tasks and the person's Stop waiting are held; a plan that starts once they merge is workflow's (plans)."
     },
     "packages/runtime/tests/workflow/reviews/reviewRouting.test.ts": {
-      "rust": [
-        "apps/runtime/crates/coordinator/src/tools/words.rs"
-      ],
+      "rust": ["apps/runtime/crates/coordinator/src/tools/words.rs"],
       "scenarios": [
         "packages/runtime-conformance/scenarios/coordinatorsTools.ts",
         "packages/runtime-conformance/scenarios/reviewsOfOthers.ts"

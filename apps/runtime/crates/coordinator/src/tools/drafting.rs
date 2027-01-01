@@ -275,5 +275,5 @@ impl Planner {
 
 /// `draft_task`.
 pub(super) async fn draft_task(planning: Planning, call: Call) -> Result<Answer, Failure> {
-    planning.get()?.draft(call).await
+    Box::pin(planning.get()?.draft(call)).await
 }

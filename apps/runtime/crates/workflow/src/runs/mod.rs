@@ -6,6 +6,7 @@ mod after_stop;
 pub mod answering;
 mod answering_checkout;
 mod asked;
+pub mod asking_fix;
 mod beginning;
 mod capacity;
 pub mod carrying;
