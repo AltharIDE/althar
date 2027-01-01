@@ -46,8 +46,12 @@ const asked = (projectId: string) =>
   })
 
 describe('a merge an agent asks for of a pull request that lacks what its lead committed', () => {
-  for (const goes of [true, false])
-    it.live(goes ? 'sends it, and merges nothing nobody saw' : 'says it isn’t on it yet where it can’t be sent, and merges nothing', () => {
+  for (const [how, title] of [
+    ['goes', 'sends it, and merges nothing nobody saw'],
+    ['stuck', 'says it isn’t on it yet each time it is asked where it can’t be sent, and merges nothing'],
+    ['persons', 'says the person pushes it where the project leaves that to them, and merges nothing'],
+  ] as const)
+    it.live(title, () => {
       const { working, bare } = hosted()
       const github = makeFakeService({ pushUrl: () => bare, headOf: tipOf(bare) })
       github.addRepository(['meridian', 'api'])
@@ -68,16 +72,24 @@ describe('a merge an agent asks for of a pull request that lacks what its lead c
         writeFileSync(join(path, 'late.ts'), 'export const late = true\n')
         git(path, 'add', '-A')
         git(path, 'commit', '-q', '-m', 'Cap the retries')
-        if (!goes) {
+        if (how === 'persons') yield* sql`UPDATE policies SET rules = json_set(rules, '$.pushCommits', json('false'))`
+        if (how === 'stuck') {
           const hook = join(bare, 'hooks', 'pre-receive')
           writeFileSync(hook, '#!/bin/sh\necho "Not now" >&2\nexit 1\n')
           chmodSync(hook, 0o755)
         }
         const { access, message } = yield* asked(projectId)
-        const said = yield* callTool(access, 'merge_pull_request', { pull_request: '#1', head, message })
-        assert.include(said, goes ? 'Althar pushed them now, so it wasn’t merged.' : 'aren’t on PR #1 yet: they go up before it merges')
+        const merge = callTool(access, 'merge_pull_request', { pull_request: '#1', head, message })
+        const waits = {
+          goes: 'Althar pushed them now, so it wasn’t merged.',
+          stuck: 'aren’t on PR #1 yet: they go up before it merges, with its lead’s push_to_pull_request.',
+          persons: 'aren’t on PR #1 yet, and this project leaves pushing to the person: they push them before it merges.',
+        }[how]
+        assert.include(yield* merge, waits)
+        // Its card says why they wait by now, which is the person's to go on past, never an agent's.
+        if (how !== 'goes') assert.include(yield* merge, waits)
         assert.deepStrictEqual(github.merged, [])
-        assert.strictEqual(tipOf(bare)() === git(path, 'rev-parse', 'HEAD'), goes)
+        assert.strictEqual(tipOf(bare)() === git(path, 'rev-parse', 'HEAD'), how === 'goes')
       }).pipe(Effect.provide(runtimeWith({ github })))
     })
 })

@@ -2,7 +2,7 @@
 //! packages/runtime/src/workflow/changes/changes.ts): that nothing here would be left out of it, nor its work go nowhere.
 
 use super::Changes;
-use super::merging::LeftOut;
+use super::merging::{Lacks, LeftOut};
 use crate::errands::taking::NotTaken;
 use crate::failed::Failed;
 
@@ -45,6 +45,16 @@ impl Changes {
             LeftOut::Nothing => self.left_out(task_id, url).await,
             left => Ok(left),
         }
+    }
+
+    /// What the task's pull request at `url` lacks that an agent's merge never leaves out.
+    pub(crate) async fn lacks(&self, task_id: &str, url: &str) -> Result<Option<Lacks>, Failed> {
+        let listening = &self.0.listening;
+        let on = listening.current(task_id, Some(url)).await?;
+        if !on.seen.is_open() {
+            return Ok(None);
+        }
+        listening.lacks(&on).await
     }
 
     /// Where the task's pull request at `url` is to go, where merging it into `target` would leave its work out of there.

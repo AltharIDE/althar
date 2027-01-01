@@ -95,10 +95,34 @@ async fn a_merge_an_agent_asks_for_waits_where_what_the_lead_committed_cant_be_s
     std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
     on.stage.word();
     let merges = json!({ "pull_request": "#1", "head": on.first, "message": WORD });
-    let merges = on.stage.calls("merge_pull_request", merges);
-    let said = merges.await.unwrap_err();
-    assert!(said.contains("aren’t on PR #1 yet"), "{said}");
+    // Its card says why they wait once it was asked, which is the person's to go on past, never an agent's.
+    for _ in 0..2 {
+        let said = on.stage.calls("merge_pull_request", merges.clone()).await;
+        let said = said.unwrap_err();
+        let waits = "aren’t on PR #1 yet: they go up before it merges, with its lead’s push_to_pull_request.";
+        assert!(said.contains(waits), "{said}");
+    }
     assert_eq!(on.there(), on.first);
+    assert!(on.stage.host.merged().is_empty());
+}
+
+#[tokio::test]
+async fn a_merge_an_agent_asks_for_waits_for_the_person_where_pushing_is_theirs() {
+    let on = Pushed::new().await;
+    on.stage.look().await;
+    turn(&on.stage);
+    by_lead(&on.work, "c.txt", "three");
+    on.stage.run(
+        r#"UPDATE repository_bindings SET remote_fingerprints = '["https://github.com/meridian/api.git"]';
+           UPDATE connections SET state = 'ready';
+           UPDATE policies SET rules = json_set(rules, '$.pushCommits', json('false'));"#,
+    );
+    on.stage.word();
+    let merges = json!({ "pull_request": "#1", "head": on.first, "message": WORD });
+    let said = on.stage.calls("merge_pull_request", merges).await;
+    let said = said.unwrap_err();
+    let waits = "aren’t on PR #1 yet, and this project leaves pushing to the person: they push them before it merges.";
+    assert!(said.contains(waits), "{said}");
     assert!(on.stage.host.merged().is_empty());
 }
 

@@ -21,7 +21,7 @@ use super::look::{Look, Next, or_null};
 use super::notes::note;
 use super::press::stands;
 use super::words::{HELD, PUSHED, UNSENT, astray, queue_words, short, unstopped};
-use crate::changes::merging::LeftOut;
+use crate::changes::merging::{Lacks, LeftOut};
 use crate::errands::seen_in;
 use crate::errands::taking::{
     Answer, Asked, Fresh, MAY_LAND_FOR, MERGE, NotTaken, Now, Sending, Takes,
@@ -75,6 +75,9 @@ impl Takes for Merging<'_> {
                     if let Some(why) = left_out(left, &seen) {
                         return Err(NotTaken::Refused(why));
                     }
+                    if let Some(lacks) = line.changes.lacks(task_id, &entry.target).await? {
+                        return Err(NotTaken::Refused(lacking(lacks, &seen)));
+                    }
                     return line
                         .merge_step((self.project_id, entry), &seen, sending, back)
                         .await;
@@ -106,14 +109,23 @@ fn left_out(left: LeftOut, seen: &Look) -> Option<String> {
     match left {
         LeftOut::Nothing => None,
         LeftOut::ForShip => Some("Commits wait for Ship: ship them before merging.".to_owned()),
-        LeftOut::Unsent => Some(format!(
-            "Commits on its task’s branch aren’t on {} yet: they go up before it merges, with its lead’s push_to_pull_request.",
-            seen.name
-        )),
+        LeftOut::Unsent => Some(lacking(Lacks::Unsent, seen)),
         LeftOut::SentNow => Some(format!(
             "Commits on its task’s branch weren’t on {} yet: Althar pushed them now, so it wasn’t merged. Read it again before merging what nobody saw.",
             seen.name
         )),
+    }
+}
+
+fn lacking(lacks: Lacks, seen: &Look) -> String {
+    let on = format!("Commits on its task’s branch aren’t on {} yet", seen.name);
+    match lacks {
+        Lacks::Unsent => {
+            format!("{on}: they go up before it merges, with its lead’s push_to_pull_request.")
+        }
+        Lacks::Persons => format!(
+            "{on}, and this project leaves pushing to the person: they push them before it merges."
+        ),
     }
 }
 

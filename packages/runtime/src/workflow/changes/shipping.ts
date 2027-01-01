@@ -2089,6 +2089,26 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
     })
 
   /**
+   * What the task's pull request at `url` lacks of its branch, where merging it as it stands isn't the person's own word: each
+   * time, whoever is to push it (`persons` where the project's rules leave that to the person) and whatever its card said
+   * already. What waits for Ship is `waitsForShip`'s, and one the task stepped back from stays as it is.
+   */
+  const lacksForAgent = (taskId: string, url: string) =>
+    Effect.gen(function* () {
+      for (const link of yield* linksOf(taskId)) {
+        const seen = yield* decodeStanding(link.snapshot)
+        if (seen.url !== url || seen.state !== 'open' || link.listening !== 1) continue
+        const folder = yield* worktreeOf(taskId, url)
+        if (folder === undefined || !existsSync(folder.path) || (yield* keptOpenOf(taskId))) return null
+        const here = yield* aheadOf(folder.path, null, [yield* sentTo(link.projectId, url), seen.headSha ?? null])
+        if (here.kind !== 'ahead' || here.count === 0 || !(yield* isOnItsBranch(folder))) return null
+        const { rules } = yield* (yield* Policies).current(link.projectId)
+        return pushesCommits(rules) ? ('unsent' as const) : ('persons' as const)
+      }
+      return null
+    })
+
+  /**
    * Sends what the task's lead left before its pull request at `url` merges, as its turn's end would: `sent` where the pull
    * request lacked it and has it now, so its head is past what whoever merges read; `unsent` where it lacks it still, its card
    * saying why; `nothing` where it lacked nothing.
@@ -2185,6 +2205,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
     waitingTheirs,
     attachedOf,
     theirsOf,
+    lacksForAgent,
     sendLeft,
     waitsForShip,
   }
