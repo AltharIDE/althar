@@ -208,6 +208,12 @@ const DISK_FULL = 'disk_full'
 /** From which failure in a row to write a brief the thread says so: the third, some three seconds on. One that passes isn't worth a word. */
 const BRIEF_FAILS_SAID = 3
 
+/** How often a turn that couldn't be recorded as delivered is tried again before it waits for something else to wake it. */
+const RECORDED_TRIES = 8
+
+/** How long what couldn't be recorded rests once `failed` tries before this one failed too: a second, then twice as long each time, up to a minute. */
+const restAfter = (failed: number) => Duration.seconds(Math.min(60, 2 ** Math.min(failed, 6)))
+
 export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
   const {
     applyLead,
@@ -819,8 +825,10 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       if (
         thread.role === 'task' &&
         (inputs.some((input) => input.author === 'person' && input.shown === 1) ||
-          (yield* sql`SELECT 1 FROM turn_deliveries WHERE thread_id = ${thread.threadId} AND checkpoints IS NOT NULL AND undone_at IS NULL LIMIT 1`)
-            .length > 0)
+          (yield* sql`SELECT 1 FROM turn_deliveries WHERE thread_id = ${thread.threadId} AND checkpoints IS NOT NULL AND undone_at IS NULL LIMIT 1`.pipe(
+            // Not known, it is kept: one too many loses nothing.
+            Effect.orElseSucceed(() => ['unread']),
+          )).length > 0)
       )
         yield* checkpointBeforeTurn(thread.threadId, turnId).pipe(
           Effect.catchCause((cause) => Effect.logWarning('Could not checkpoint a chat turn', cause)),
@@ -860,32 +868,41 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       // The agent's first word, thought or call: how long the model took before it said anything.
       let first: number | undefined
       if (!compacting) {
-        running.turnHeads = yield* changeHeads(thread.threadId)
+        running.turnHeads = yield* changeHeads(thread.threadId).pipe(Effect.orElseSucceed(() => undefined))
         // What it did outside a turn before is over with: this turn is what it is at.
         running.callsOpen.clear()
         running.workedAt = null
         running.wakeAt = null
       }
+      // What it says as it begins never stops it: claimed, a turn goes to its agent or its end is recorded.
+      const begins = <A, E, R>(saying: Effect.Effect<A, E, R>) =>
+        Effect.catchCause(Effect.asVoid(saying), (cause) => Effect.logWarning('Could not say that a turn began', cause))
       const begun = running.begun
       running.begun = undefined
       if (begun !== undefined) yield* begun
       // Images the agent doesn't get are said in the thread as well as to the agent, so none goes missing unsaid.
       const withheld = inputs.reduce((sum, input) => sum + (input.withheld ?? 0), asked?.withheld ?? 0)
       if (withheld > 0)
-        yield* reserve.kept(
-          addItem({ projectId: thread.projectId, threadId: thread.threadId, sessionId: running.sessionId, deliveryId: turnId }, 'notice', {
-            source: 'runtime',
-            severity: 'warning',
-            title: running.connection.info.images
-              ? withheld === 1
-                ? `An image you sent isn't kept any more. ${running.entry.definition.name} didn't get it.`
-                : `${withheld} images you sent aren't kept any more. ${running.entry.definition.name} didn't get them.`
-              : `${running.entry.definition.name} doesn't take images. ${withheld === 1 ? 'The image' : `The ${withheld} images`} you sent ${withheld === 1 ? "wasn't" : "weren't"} passed on.`,
-          }),
-        )
+        yield* reserve
+          .kept(
+            addItem(
+              { projectId: thread.projectId, threadId: thread.threadId, sessionId: running.sessionId, deliveryId: turnId },
+              'notice',
+              {
+                source: 'runtime',
+                severity: 'warning',
+                title: running.connection.info.images
+                  ? withheld === 1
+                    ? `An image you sent isn't kept any more. ${running.entry.definition.name} didn't get it.`
+                    : `${withheld} images you sent aren't kept any more. ${running.entry.definition.name} didn't get them.`
+                  : `${running.entry.definition.name} doesn't take images. ${withheld === 1 ? 'The image' : `The ${withheld} images`} you sent ${withheld === 1 ? "wasn't" : "weren't"} passed on.`,
+              },
+            ),
+          )
+          .pipe(begins)
       // A task's card says when its lead or reviewer is at work, and so does its thread, open: what was read of it while a round
       // opened for the person's words (ADR-034), before this, says it isn't.
-      if (thread.role !== 'coordinator') yield* reserve.kept(touchTask(thread.taskId))
+      if (thread.role !== 'coordinator') yield* reserve.kept(touchTask(thread.taskId)).pipe(begins)
       // Said once the agent has the prompt and its turn can be stopped: what hears it may stop it at once, as a spent budget of turns does.
       const promptSent = yield* Deferred.make<void>()
       running.promptSent = promptSent
@@ -1075,41 +1092,57 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         }
         return Effect.gen(function* () {
           // Recorded as delivered before the prompt goes out: after a crash, a delivered turn may have acted.
-          const admitted = yield* reserve.kept(
-            sql.withTransaction(
-              Effect.gen(function* () {
-                if (autoCompact && !(yield* idleCanStart)) return false
-                if (goalRound && (inputBatches.pending(thread.threadId) || (yield* inputWaiting(thread.threadId)))) return false
-                if (activeGoal !== null && !(yield* startGoalRound(thread.threadId, activeGoal, goalRound))) return false
-                const revision = yield* change('turn_deliveries', turnId, { state: 'delivered', deliveredAt: yield* timestamp })
-                yield* fact({
-                  projectId: thread.projectId,
-                  aggregateType: 'turn_delivery',
-                  aggregateId: turnId,
-                  revision,
-                  type: 'turn_delivery.delivered',
-                  actorId: instance.systemId,
-                })
-                for (const input of inputs) {
-                  const inputRevision = yield* change('user_inputs', input.id, { state: 'delivered' })
+          const admitted = yield* reserve
+            .kept(
+              sql.withTransaction(
+                Effect.gen(function* () {
+                  if (autoCompact && !(yield* idleCanStart)) return false
+                  if (goalRound && (inputBatches.pending(thread.threadId) || (yield* inputWaiting(thread.threadId)))) return false
+                  if (activeGoal !== null && !(yield* startGoalRound(thread.threadId, activeGoal, goalRound))) return false
+                  const revision = yield* change('turn_deliveries', turnId, { state: 'delivered', deliveredAt: yield* timestamp })
                   yield* fact({
                     projectId: thread.projectId,
-                    aggregateType: 'user_input',
-                    aggregateId: input.id,
-                    revision: inputRevision,
-                    type: 'user_input.delivered',
+                    aggregateType: 'turn_delivery',
+                    aggregateId: turnId,
+                    revision,
+                    type: 'turn_delivery.delivered',
                     actorId: instance.systemId,
                   })
-                }
-                // How the thread shows it never stops the turn: each change to it is its own savepoint, undone where it fails.
-                yield* shownWhereRead(running, turnId, inputs).pipe(
-                  Effect.catchCause((cause) => Effect.logWarning('Could not show what a turn gives the agent where it reads it', cause)),
-                )
-                return true
-              }),
-            ),
-          )
-          if (!admitted) {
+                  for (const input of inputs) {
+                    const inputRevision = yield* change('user_inputs', input.id, { state: 'delivered' })
+                    yield* fact({
+                      projectId: thread.projectId,
+                      aggregateType: 'user_input',
+                      aggregateId: input.id,
+                      revision: inputRevision,
+                      type: 'user_input.delivered',
+                      actorId: instance.systemId,
+                    })
+                  }
+                  // How the thread shows it never stops the turn: each change to it is its own savepoint, undone where it fails.
+                  yield* shownWhereRead(running, turnId, inputs).pipe(
+                    Effect.catchCause((cause) => Effect.logWarning('Could not show what a turn gives the agent where it reads it', cause)),
+                  )
+                  return true
+                }),
+              ),
+            )
+            .pipe(
+              Effect.tap(() => Effect.sync(() => (running.unrecorded = 0))),
+              // Its agent never had it: what it would have read goes back to wait, its brief with it, and is tried again in a while.
+              Effect.catchCause((cause) =>
+                outOfRoom(cause)
+                  ? Effect.failCause(cause)
+                  : Effect.as(Effect.logWarning('Could not record a turn as delivered', cause), undefined),
+              ),
+            )
+          if (admitted === undefined) {
+            const tries = (running.unrecorded ?? 0) + 1
+            running.unrecorded = tries
+            if (tries > RECORDED_TRIES) yield* Effect.logError('What waits can’t be recorded as delivered')
+            else yield* Effect.forkIn(Effect.delay(Queue.offer(running.wake, undefined), restAfter(tries - 1)), running.scope)
+          }
+          if (admitted !== true) {
             prevent()
             return
           }
@@ -1295,7 +1328,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
             : { source: 'runtime', severity: 'info', title: compactedWords(running.entry.definition.name, before, running.context) },
         ).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not say how a compaction went', cause)))
       // Until it is written the turn reads as running, and no other can begin on the thread: written as soon as it can be.
-      yield* reserve.kept(
+      const recordEnd = reserve.kept(
         sql.withTransaction(
           Effect.gen(function* () {
             const revision = yield* change('turn_deliveries', turnId, {
@@ -1354,7 +1387,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
                   ? given().filter((input) => !('body' in input) || input.body !== COMPACT)
                   : held
                     ? given()
-                    : []
+                    : (steered?.inputs ?? []).filter((input) => input.untaken === true)
             for (const input of back) {
               // A note goes back to being one: it still starts no turn of its own. What the person said, out of reach, is held for
               // them, on the input: only their own word lets it go, whatever else starts or resumes the thread meanwhile.
@@ -1389,6 +1422,26 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
           }),
         ),
       )
+      // Nor, where it can't be for another reason than room, is it left so: what the agent never had would be lost with it.
+      for (let tries = 0; ; tries++) {
+        const recorded = yield* Effect.exit(recordEnd)
+        if (Exit.isSuccess(recorded)) break
+        const owed = running.owed
+        running.owed = undefined
+        if (owed !== undefined) yield* followUps.drop(owed)
+        if (Cause.hasInterrupts(recorded.cause) || outOfRoom(recorded.cause)) return yield* Effect.failCause(recorded.cause)
+        yield* Effect.logWarning('Could not record the end of a turn', recorded.cause)
+        yield* Effect.sleep(restAfter(tries))
+        // Its session may have ended meanwhile, and recorded what it left open.
+        const still = yield* sql<{ one: number }>`
+          SELECT 1 AS one FROM turn_deliveries WHERE id = ${turnId} AND state IN ('pending', 'delivered')`.pipe(
+          Effect.orElseSucceed(() => [{ one: 1 }]),
+        )
+        if (still.length === 0) return false
+      }
+      // Recorded, its end is said and what follows from it given, whatever of this its thread can't be told.
+      const ends = <A, E, R>(saying: Effect.Effect<A, E, R>) =>
+        Effect.catchCause(Effect.asVoid(saying), (cause) => Effect.logWarning('Could not say how a turn ended', cause))
       // What the person said waits aside from here, as it does for any session the thread starts later.
       if (heldTheirs.length + aside.length > 0) running.blockedInputs = new Set([...(running.blockedInputs ?? []), ...heldTheirs, ...aside])
       // A brief the agent never read goes with the next turn: refused, or out of usage before it began.
@@ -1404,7 +1457,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       running.retryBrief = state === 'failed' && !compacting ? brief : undefined
       if (!held && running.blockedInputs !== undefined) {
         const waiting = yield* sql<{ id: string }>`SELECT id FROM user_inputs
-              WHERE thread_id = ${thread.threadId} AND state = 'queued'`
+              WHERE thread_id = ${thread.threadId} AND state = 'queued'`.pipe(Effect.orElseSucceed(() => []))
         if (waiting.length > 0 && waiting.every((input) => running.blockedInputs?.has(input.id))) running.deliveryHeld = 'recovery'
       }
       if (refused) {
@@ -1422,18 +1475,26 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         (yield* sql`SELECT a.id FROM node_attempts a JOIN nodes n ON n.id = a.node_id
               JOIN workflow_executions e ON e.id = n.execution_id JOIN runs r ON r.id = e.run_id
               WHERE a.provider_session_id = ${running.sessionId} AND r.state = 'running'
-                AND (a.state IN ('admitted', 'running') OR (a.state = 'held' AND a.hold_reason = 'agent_unavailable')) LIMIT 1`).length > 0
+                AND (a.state IN ('admitted', 'running') OR (a.state = 'held' AND a.hold_reason = 'agent_unavailable')) LIMIT 1`.pipe(
+          Effect.orElseSucceed(() => []),
+        )).length > 0
       const saidElsewhere = errorClass === 'usage_limit' || workflowOwnsFailure || lost
       if (errorClass === DISK_FULL)
-        yield* reserve.kept(
-          addItem({ projectId: thread.projectId, threadId: thread.threadId, sessionId: running.sessionId, deliveryId: turnId }, 'notice', {
-            source: 'runtime',
-            severity: 'error',
-            title: FULL_WORDS.title,
-            description: FULL_WORDS.turn,
-            failure: DISK_FULL,
-          }),
-        )
+        yield* reserve
+          .kept(
+            addItem(
+              { projectId: thread.projectId, threadId: thread.threadId, sessionId: running.sessionId, deliveryId: turnId },
+              'notice',
+              {
+                source: 'runtime',
+                severity: 'error',
+                title: FULL_WORDS.title,
+                description: FULL_WORDS.turn,
+                failure: DISK_FULL,
+              },
+            ),
+          )
+          .pipe(ends)
       else if (failed && !saidElsewhere && !refused)
         yield* addItem(
           { projectId: thread.projectId, threadId: thread.threadId, sessionId: running.sessionId, deliveryId: turnId },
@@ -1449,23 +1510,23 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
             ...(typeof said === 'string' && said !== '' ? { description: said } : {}),
             failure: errorClass,
           },
-        )
+        ).pipe(ends)
       // A step can report mid-turn, so its task is ready only once the turn is over: its card is read again.
       // Its commits go up a moment after (ADR-072), under way meanwhile: once that moment is over, it is read again (DEV-173).
       if (thread.role !== 'coordinator') {
-        yield* reserve.kept(touchCard(thread.taskId))
+        yield* reserve.kept(touchCard(thread.taskId)).pipe(ends)
         yield* Effect.forkIn(run(Effect.ignore(Effect.delay(touchCard(thread.taskId), betweenAgents))), sessionsScope)
       }
       const resetsAt =
         Option.isSome(failure) && failure.value._tag === 'AgentRequestFailed' ? failure.value.resetsAt : ended?.failure?.resetsAt
-      if (errorClass === 'usage_limit') yield* dependencies.accountLimited(running, resetsAt)
+      if (errorClass === 'usage_limit') yield* dependencies.accountLimited(running, resetsAt).pipe(ends)
       // The person stopped it: the thread says so where it stopped.
       if (state === 'interrupted' && running.stoppedBy === 'person')
         yield* addItem(
           { projectId: thread.projectId, threadId: thread.threadId, sessionId: running.sessionId, deliveryId: turnId },
           'notice',
           { source: 'runtime', severity: 'info', role: 'interrupted', title: INTERRUPTED },
-        )
+        ).pipe(ends)
       running.stoppedBy = undefined
       if (
         compacted !== undefined &&

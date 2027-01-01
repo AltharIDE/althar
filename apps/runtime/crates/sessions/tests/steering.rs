@@ -137,6 +137,8 @@ impl SteeredSession for Session {
         mine.retain(|input| !input_ids.iter().any(|id| input["id"] == json!(id)));
     }
 
+    fn untaken(&self, _: &str, _: &[String]) {}
+
     fn steer<'a>(
         &'a self,
         words: String,
