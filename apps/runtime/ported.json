@@ -3864,6 +3864,205 @@
     "packages/runtime/tests/api/workerWorkspace/workerWorkspaceUpdate.test.ts": {
       "rust": ["apps/runtime/crates/workers/src/runs/tests/workers.rs", "apps/runtime/crates/workers/src/protocol.rs"],
       "scenarios": ["packages/runtime-conformance/scenarios/workers.ts"]
+    },
+    "packages/runtime/tests/workspace/launches/leadRunTools.test.ts": {
+      "rust": ["apps/runtime/crates/runtime/src/asking.rs"],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/worktreeTools.ts",
+        "packages/runtime-conformance/scenarios/setups.ts",
+        "packages/runtime-conformance/scenarios/asides.ts",
+        "packages/runtime-conformance/scenarios/appTools.ts"
+      ]
+    },
+    "packages/runtime/tests/workspace/launches/setupsReviewsSettingsEdges.test.ts": {
+      "rust": [
+        "apps/runtime/crates/place/tests/setups/words.rs",
+        "apps/runtime/crates/place/tests/setups/copies.rs",
+        "apps/runtime/crates/place/tests/setups/recording.rs",
+        "apps/runtime/crates/place/src/projects/setup.rs",
+        "apps/runtime/crates/runtime/tests/setups.rs"
+      ],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/setups.json"],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/worktreeTools.ts",
+        "packages/runtime-conformance/scenarios/coordinatorsSettings.ts",
+        "packages/runtime-conformance/scenarios/reviewsAfterMerge.ts",
+        "packages/runtime-conformance/scenarios/setups.ts"
+      ],
+      "owed": "A lead on a worker told its setup went there, and that it can't install from here, has no case."
+    },
+    "packages/runtime/tests/workspace/launches/toolNeeds.test.ts": {
+      "rust": ["apps/runtime/crates/place/src/workers/needs.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/workers.ts"]
+    },
+    "packages/runtime/tests/workspace/launches/workerSetupWords.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/setups/words.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/setups.json"],
+      "owed": "What a lead on a worker is told of its setup there is held by the words alone."
+    },
+    "packages/runtime/tests/workspace/projects/towards.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/tasks.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/plans.ts", "packages/runtime-conformance/scenarios/towards.ts"]
+    },
+    "packages/runtime/tests/workspace/projects/vocabularyWithin.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/worktrees/main.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/windows.ts"]
+    },
+    "packages/runtime/tests/workspace/tasks/asides.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/tasks.rs", "apps/runtime/crates/place/tests/setups/folders.rs"],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/asides.ts",
+        "packages/runtime-conformance/scenarios/finishing.ts",
+        "packages/runtime-conformance/scenarios/questions.ts",
+        "packages/runtime-conformance/scenarios/setups.ts",
+        "packages/runtime-conformance/scenarios/answers.ts"
+      ],
+      "owed": "An aside cleared as a plan opens between two of Done's looks has no case: the Rust looks and settles in one write."
+    },
+    "packages/runtime/tests/workspace/tasks/kinds.test.ts": {
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/finishing.ts",
+        "packages/runtime-conformance/scenarios/asides.ts",
+        "packages/runtime-conformance/scenarios/made.ts",
+        "packages/runtime-conformance/scenarios/reviewsOfOthers.ts",
+        "packages/runtime-conformance/scenarios/rounds.ts",
+        "packages/runtime-conformance/scenarios/steps.ts"
+      ],
+      "owed": "A command that won't stop as its task is done, said and its task done all the same, has no case of a task's."
+    },
+    "packages/runtime/tests/workspace/tasks/needsYou.test.ts": {
+      "rust": ["apps/runtime/crates/read/src/standing/vectors.rs"],
+      "vectors": ["apps/runtime/crates/read/tests/vectors/mergeNeeds.json", "apps/runtime/crates/read/tests/vectors/readyWords.json"]
+    },
+    "packages/runtime/tests/workspace/tasks/scratchAndPresets.test.ts": {
+      "rust": ["apps/runtime/crates/read/tests/presets.rs", "apps/runtime/crates/place/tests/setups/folders.rs"],
+      "vectors": ["apps/runtime/crates/read/tests/vectors/planPresets.json"],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/presets.ts",
+        "packages/runtime-conformance/scenarios/asides.ts",
+        "packages/runtime-conformance/scenarios/coordinatorsTools.ts",
+        "packages/runtime-conformance/scenarios/taskParts.ts",
+        "packages/runtime-conformance/scenarios/team.ts"
+      ]
+    },
+    "packages/runtime/tests/workspace/tasks/search.test.ts": {
+      "rust": [
+        "apps/runtime/crates/read/src/search.rs",
+        "apps/runtime/crates/read/tests/finder.rs",
+        "apps/runtime/crates/read/src/tools/tasks/vectors.rs",
+        "apps/runtime/compare/found.test.ts",
+        "apps/runtime/compare/reads.test.ts"
+      ],
+      "vectors": ["apps/runtime/crates/read/tests/vectors/foundWords.json"],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/reads.ts",
+        "packages/runtime-conformance/scenarios/coordinatorsTools.ts",
+        "packages/runtime-conformance/scenarios/steps.ts"
+      ]
+    },
+    "packages/runtime/tests/workspace/tasks/searchEdges.test.ts": {
+      "rust": ["apps/runtime/crates/read/src/search.rs", "apps/runtime/compare/found.test.ts"]
+    },
+    "packages/runtime/tests/workspace/workers/movingTasks.test.ts": {
+      "rust": ["apps/runtime/crates/workers/tests/execution.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/workerMoves.ts"],
+      "owed": "A command there that commits after a move's first push, brought by the same move, has no case."
+    },
+    "packages/runtime/tests/workspace/workers/placementVectors.test.ts": {
+      "none": "It writes the vectors the Rust's placement is held to (crates/read/tests/placement.rs)."
+    },
+    "packages/runtime/tests/workspace/workers/placingTasks.test.ts": {
+      "rust": [
+        "apps/runtime/crates/coordinator/src/tools/whereabouts.rs",
+        "apps/runtime/crates/read/tests/placement.rs",
+        "apps/runtime/crates/workers/src/placement.rs"
+      ],
+      "vectors": ["apps/runtime/crates/coordinator/tests/vectors/whereabouts.json"],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/workerMoves.ts",
+        "packages/runtime-conformance/scenarios/workerRuns.ts",
+        "packages/runtime-conformance/scenarios/workerTools.ts",
+        "packages/runtime-conformance/scenarios/windows.ts"
+      ]
+    },
+    "packages/runtime/tests/workspace/workers/stoppingAStart.test.ts": {
+      "rust": ["apps/runtime/crates/workers/src/runs/tests/runs.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/workerRuns.ts"]
+    },
+    "packages/runtime/tests/workspace/workers/taskPlacesEdges.test.ts": {
+      "rust": ["apps/runtime/crates/workers/tests/execution.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/workerMoves.ts", "packages/runtime-conformance/scenarios/missing.ts"]
+    },
+    "packages/runtime/tests/workspace/workers/workerFetch.test.ts": {
+      "rust": ["apps/runtime/crates/place/src/workers/fetching.rs", "apps/runtime/crates/workers/src/runs/checkout.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/workers.ts"]
+    },
+    "packages/runtime/tests/workspace/workers/workerOpening.test.ts": {
+      "rust": ["apps/runtime/crates/workers/tests/execution.rs", "apps/runtime/crates/place/src/workers/needs.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/workerRuns.ts", "packages/runtime-conformance/scenarios/workerCrews.ts"]
+    },
+    "packages/runtime/tests/workspace/workers/workerPush.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/from_worker.rs", "apps/runtime/crates/workers/src/execution/pushes.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/workerRuns.ts"]
+    },
+    "packages/runtime/tests/workspace/workers/workerRefusal.test.ts": {
+      "rust": ["apps/runtime/crates/workers/src/placement.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/workerRuns.ts"]
+    },
+    "packages/runtime/tests/workspace/workers/workerRun.test.ts": {
+      "rust": ["apps/runtime/crates/workers/src/placement.rs", "apps/runtime/crates/workers/src/runs/tests/commands.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/workerRuns.ts", "packages/runtime-conformance/scenarios/workers.ts"],
+      "owed": "Each sentence that says what an older release works on instead of a command has no case of its own."
+    },
+    "packages/runtime/tests/workspace/workers/workspaceWorkers.test.ts": {
+      "rust": ["apps/runtime/crates/workers/src/runs/tests/workers.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/workers.ts", "packages/runtime-conformance/scenarios/workerCrews.ts"]
+    },
+    "packages/runtime/tests/workspace/worktrees/moves.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/worktrees/stays.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/local.json"],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/made.ts",
+        "packages/runtime-conformance/scenarios/steps.ts",
+        "packages/runtime-conformance/scenarios/questions.ts",
+        "packages/runtime-conformance/scenarios/coordinatorsMoves.ts"
+      ]
+    },
+    "packages/runtime/tests/workspace/worktrees/movesEdges.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/worktrees/stays.rs", "apps/runtime/crates/place/tests/worktrees/work_kept.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/local.json"],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/made.ts",
+        "packages/runtime-conformance/scenarios/taskParts.ts",
+        "packages/runtime-conformance/scenarios/steps.ts"
+      ]
+    },
+    "packages/runtime/tests/workspace/worktrees/sanityWorktrees.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/worktrees/mending.rs", "apps/runtime/crates/place/tests/setups/recording.rs"],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/answers.ts",
+        "packages/runtime-conformance/scenarios/ends.ts",
+        "packages/runtime-conformance/scenarios/steps.ts"
+      ]
+    },
+    "packages/runtime/tests/workspace/worktrees/vectors/folderVectors.test.ts": {
+      "none": "It writes the vectors the Rust's task folders are held to (crates/place/tests/vectors/folders.json)."
+    },
+    "packages/runtime/tests/workspace/worktrees/vectors/localVectors.test.ts": {
+      "none": "It writes the vectors the Rust's moves to Local are held to (crates/place/tests/vectors/local.json)."
+    },
+    "packages/runtime/tests/workspace/worktrees/vectors/readerVectors.test.ts": {
+      "none": "It writes the vectors the Rust's readers of git are held to (crates/place/tests/vectors/readers.json)."
+    },
+    "packages/runtime/tests/workspace/worktrees/vectors/recordVectors.test.ts": {
+      "none": "It writes the vectors the Rust's record of worktrees is held to (crates/place/tests/vectors/records.json)."
+    },
+    "packages/runtime/tests/workspace/worktrees/vectors/worktreeVectors.test.ts": {
+      "none": "It writes the vectors the Rust's worktrees are held to (crates/place/tests/vectors/worktrees.json)."
+    },
+    "packages/runtime/tests/workspace/worktrees/worktreeReads.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/worktrees/reading.rs", "apps/runtime/crates/place/tests/code_hosts/reading.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/windows.ts"]
     }
   }
 }

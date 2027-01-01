@@ -62,7 +62,7 @@ const copy: Put = {
 }
 
 /** The coordinator's card in its chat, asking the person to move a task. */
-const card = (of: string, sequence: number, taskId: string, state = 'open'): Put => ({
+export const card = (of: string, sequence: number, taskId: string, state = 'open'): Put => ({
   into: 'thread_items',
   row: {
     id: `item_${of.repeat(32)}`,
@@ -83,7 +83,7 @@ const card = (of: string, sequence: number, taskId: string, state = 'open'): Put
     created_at: at,
   },
 })
-const answers = (of: string, yes: boolean) => ({ itemId: `item_${of.repeat(32)}`, yes })
+export const answers = (of: string, yes: boolean) => ({ itemId: `item_${of.repeat(32)}`, yes })
 
 /** What the person is asked of a task, or takes back of what they allowed it. */
 export const asked: ReadonlyArray<Scenario> = [

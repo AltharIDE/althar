@@ -579,6 +579,41 @@ export const workerRuns: ReadonlyArray<Scenario> = [
     ],
   },
   {
+    name: 'a task started on a worker whose one agent has next to nothing of its plan left: its step waits for the reset, saying why there',
+    seed: 'opened',
+    compared: ['answers', 'agents', 'database', 'disk'],
+    folders: books,
+    turns: { lead: [[{ say: 'Rounding.' }, { steered: 'takes' }]] },
+    leftAtWork: true,
+    steps: [
+      { call: 'Status', with: {}, keep: 'status' },
+      {
+        beside: [
+          {
+            into: 'plan_usage_readings',
+            row: {
+              account_id: '$status.agents.1.accounts.0.id',
+              agent_id: 'codex',
+              source: 'agent',
+              windows: [{ kind: 'weekly', usedPercent: 98, resetsAt: '2026-12-01T10:00:00.000Z' }],
+              observed_at: '2026-12-01T09:00:00.000Z',
+            },
+          },
+        ],
+      },
+      // Read as Althar opens.
+      { relaunch: 'quit' },
+      ...withWorker(),
+      startedThere('codex'),
+      { do: 'advance', ms: 5_000, during: true },
+      ...lookedAt,
+      { do: 'advance', ms: 61 * 60_000, during: true },
+      // Its agent there speaks in a time of its own, so the clock moves once alone.
+      { do: 'advance', ms: 30_000, during: true },
+      ...lookedAt,
+    ],
+  },
+  {
     name: 'tasks started on a worker that can’t take them, and one it can, by any free one',
     seed: 'opened',
     compared: ['answers', 'agents', 'database', 'disk'],

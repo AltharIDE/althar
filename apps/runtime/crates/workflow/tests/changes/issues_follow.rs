@@ -93,6 +93,8 @@ async fn one_done_in_part_is_told_what_landed_though_issues_move_by_hand() {
         .await
         .unwrap();
     on.open().await.unwrap();
+    // Its issue moves as the pull request opens, in its own time, before issues no longer do.
+    on.stage.home.background.settled().await;
     on.stage
         .run("UPDATE policies SET rules = json_set(rules, '$.moveIssues', json('false'))");
     on.merges(2).await;

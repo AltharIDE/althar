@@ -10,6 +10,7 @@ use althar_agents::connection::ServerNotice;
 use althar_agents::processes::child_environment;
 use althar_agents::system::Variables;
 use althar_kit::background::Latch;
+use althar_kit::background::Scope;
 use althar_rt_place::agents::tools::HeldSkills;
 use althar_rt_place::policy::permissions::Reach;
 use althar_rt_sessions::sessions::Asked;
@@ -180,7 +181,7 @@ async fn quitting_stops_what_runs_beside_a_start_that_takes_its_time() {
     })
     .await;
     let sessions = runtime.sessions().clone();
-    let quitting = tokio::spawn(async move { sessions.stop_all().await });
+    let quitting = tokio::spawn(async move { sessions.stop_all(Scope::new().over().await).await });
     until("the lead's end is recorded", || {
         runtime.rows(SESSIONS) == r#"[["codex","completed"],["claude-code","starting"]]"#
     })

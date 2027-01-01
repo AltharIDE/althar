@@ -1,0 +1,119 @@
+import type { Scenario } from '../src/index'
+import { listed, make, of } from './automations'
+import { type Cut, cut, FACTS } from './cutElsewhere'
+import { goesOn, looked, MADE, under } from './finishing'
+import { BOOKS, opened as books, pair } from './made'
+import { atWork, folders } from './pushes'
+import { coordinator, goesBy, opened, said, type Step, works } from './turns'
+
+const its = { taskId: '$task.id' }
+const reads: Step = { call: 'GetThread', with: { threadId: '$task.threadId' }, during: true }
+const board: Step = { call: 'GetBoard', with: { projectId: BOOKS } }
+const task: Step = { call: 'CreateTask', with: { projectId: BOOKS, title: 'Round the amounts', repositories: ['ledger'] }, keep: 'task' }
+const goal = (control: Readonly<Record<string, unknown>>) =>
+  ({ call: 'SetThreadGoal', with: { threadId: '$task.threadId', control } }) as unknown as Step
+const factOf = (type: string): Cut => ({ ...FACTS, when: `NEW.type = '${type}'` })
+
+/** What settles, goes and carries on beside the rest, each but for one write, and pressed again. */
+export const cutLater: ReadonlyArray<Scenario> = [
+  {
+    name: 'a task holding commits for Ship, settled but for letting go of them: it is settled whole once it is pressed again',
+    seed: 'fresh',
+    folders,
+    // Its hold is put in the store by hand, which the TypeScript's card hears of only as its task is next written.
+    compared: ['answers', 'database › tasks ', 'database › folders ', 'database › record_events '],
+    steps: [
+      ...atWork,
+      { beside: [{ last: 'folders', set: { held_at: '2026-12-01T09:00:00.000Z' } }] },
+      ...cut({ call: 'AbandonTask', with: its }, factOf('folder.hold_left'), [reads]),
+    ],
+  },
+  {
+    name: 'a goal set and cleared, each but for one write, and pressed again',
+    seed: 'opened',
+    folders: pair,
+    steps: [
+      ...books,
+      task,
+      ...cut(goal({ action: 'set', objective: 'Every amount in whole cents' }), { refuses: 'INSERT', of: 'thread_goals' }, [reads]),
+      ...cut(goal({ action: 'clear' }), { refuses: 'UPDATE', of: 'thread_goals' }, [reads]),
+    ],
+  },
+  {
+    name: 'a project removed but for one write, and removed again',
+    seed: 'opened',
+    folders: pair,
+    steps: [
+      ...books,
+      task,
+      ...cut({ call: 'RemoveProject', with: { projectId: BOOKS } }, factOf('project.removed'), [{ call: 'ListProjects' }]),
+      board,
+    ],
+  },
+  {
+    name: 'a settled task’s folder removed but for one write, and removed again',
+    seed: 'opened',
+    folders: pair,
+    steps: [
+      ...books,
+      task,
+      { call: 'AbandonTask', with: its },
+      { beside: [{ refuses: 'UPDATE', of: 'folders' }] },
+      { call: 'RemoveTaskFolder', with: { ...its, seen: null } },
+      { call: 'GetTaskFolders' },
+      { beside: [{ takes: 'folders' }] },
+      { call: 'RemoveTaskFolder', with: { ...its, seen: null } },
+      { call: 'GetTaskFolders' },
+      ...cut({ call: 'ReopenTask', with: its }, { refuses: 'UPDATE', of: 'folders' }, [reads, board]),
+    ],
+  },
+  {
+    name: 'the coordinator handed to another agent but for one write, and handed over again',
+    seed: 'opened',
+    turns: { coordinator: [[{ say: 'The ledger balances.' }], [{ say: 'It does.' }]] },
+    steps: [
+      ...opened,
+      { call: 'StartSession', with: { threadId: coordinator, agentId: 'claude-code' } },
+      said('Does it balance?'),
+      goesBy,
+      ...cut({ call: 'SwitchAgent', with: { threadId: coordinator, agentId: 'codex', body: 'Do you agree?' } }, FACTS, [goesBy]),
+      goesBy,
+    ],
+  },
+  {
+    name: 'an automation run now but for one write, and run again',
+    seed: 'opened',
+    steps: [
+      ...opened,
+      make(),
+      listed,
+      ...cut(of('RunAutomationNow'), { refuses: 'INSERT', of: 'automation_occurrences' }, [
+        goesBy,
+        { call: 'GetAutomation', with: { automationId: '$all.automations.0.id' } },
+      ]),
+      goesBy,
+    ],
+  },
+  {
+    name: 'a step whose service is back, its lead told so but for one write: the person is asked, and it goes on as they say',
+    seed: 'opened',
+    folders: MADE,
+    turns: { lead: [[{ fail: 'service' }], [{ say: 'Reading.' }, { steered: 'takes' }]] },
+    leftAtWork: true,
+    steps: [
+      ...under(['ledger']),
+      { beside: [{ refuses: 'INSERT', of: 'thread_items', when: "NEW.content LIKE '%The connection is back%'" }], during: true },
+      ...goesOn(6),
+      { recorded: { last: 'attention_requests', says: { state: 'open' } }, during: true },
+      { call: 'GetThread', with: { threadId: '$task.threadId' }, keep: 'shown', during: true },
+      { beside: [{ takes: 'thread_items' }], during: true },
+      {
+        call: 'AnswerStuck',
+        with: { attentionId: '$shown.attention.0.id', answer: { kind: 'retry', agentId: 'claude-code' } },
+        during: true,
+      },
+      works,
+      ...looked,
+    ],
+  },
+]

@@ -27,6 +27,8 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 
 use tokio::sync::oneshot;
 
+#[cfg(target_os = "linux")]
+mod session;
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
