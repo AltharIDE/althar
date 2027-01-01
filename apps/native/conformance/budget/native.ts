@@ -2,7 +2,8 @@
  * The native app (crates/app, `althar-native`), launched by its command on the seeded profile with the environment the
  * specs give the Electron app (apps/desktop/e2e/support.ts, `launch`), and the window's size asked of it in
  * `ALTHAR_WINDOW_SIZE`. Its runtime is the Node child it starts (crates/shell/src/runtime/launch.rs: `node …
- * runtime/runtime.js`), picked by its command line and left out with what it starts.
+ * runtime/runtime.js`), or the runtime in Rust where the environment names one (`ALTHAR_RUNTIME_PROGRAM`), picked by its command
+ * line and left out with what it starts.
  *
  * Its build with `test-hooks` serves a driver on a socket the launch names, or on Windows on its own input and output
  * (`ALTHAR_DRIVER`, crates/app/src/hooks.rs):
@@ -43,8 +44,8 @@ export interface NativeOptions {
   readonly atOnce?: boolean
 }
 
-/** The Node the native app starts its runtime on, or the runtime's bundle on its command line. */
-export const NATIVE_RUNTIME = /(^|[\\/])node(\.exe)?(\s|$)|(^|[\s\\/])runtime\.js(\s|$)/
+/** The Node the native app starts its runtime on, or the runtime's bundle on its command line; or the runtime in Rust, its own program. */
+export const NATIVE_RUNTIME = /(^|[\\/])node(\.exe)?(\s|$)|(^|[\s\\/])runtime\.js(\s|$)|(^|[\\/])althar-runtime(\.exe)?"?(\s|$)/
 
 /** How long the launch waits for the app to say its first frame is drawn, in ms. */
 const FIRST_FRAME = 15_000

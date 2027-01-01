@@ -3,7 +3,7 @@
 
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Once};
 use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
@@ -21,6 +21,20 @@ use crate::writer::{Writer, transaction};
 /// How many prepared statements each connection keeps: more than the runtime has, with room for it to grow. It keeps
 /// only what it has run, so room costs nothing until it's used.
 pub const PREPARED: usize = 3_000;
+
+/// Has SQLite keep no count of the memory it uses, before this process first uses it, as SQLite advises: nothing asks, and
+/// counting takes one lock for the whole process at each allocation, which every store's threads then wait their turn for.
+#[allow(unsafe_code)]
+fn without_counting_memory() {
+    static SAID: Once = Once::new();
+    SAID.call_once(|| {
+        // SAFETY: `sqlite3_config` takes this option with one int. Where another connection of this process came first, SQLite is
+        // set up already: it then answers that it can't be changed, touches nothing, and counts on.
+        unsafe {
+            libsqlite3_sys::sqlite3_config(libsqlite3_sys::SQLITE_CONFIG_MEMSTATUS, 0);
+        }
+    });
+}
 
 /// Where the store is.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -173,6 +187,7 @@ impl Store {
     ///    build's, a copy where one is pending, the migrations, `foreign_key_check`, foreign keys on. Then it closes.
     /// 5. The writer's connection, in WAL's normal locking mode, so the readers can read beside it.
     pub fn open(options: Options) -> Result<Self, OpenError> {
+        without_counting_memory();
         let asked = match &options.location {
             Location::File(path) => path.clone(),
             Location::Memory => PathBuf::from(":memory:"),

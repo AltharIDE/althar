@@ -3,7 +3,7 @@ import { opens, theirs } from './attaching'
 import { goesOn, looked, MADE, onHost, reports, under } from './finishing'
 import { CHANGES, changes, ISSUE, issue, REVIEW, review } from './drafts'
 import { stoppedByLimit } from './holds'
-import { merges, two } from './mergeLine'
+import { checks as checksOf, half as halfATurn, leaves, merges, sweeps, two } from './mergeLine'
 import { MADE as OVER, overTheirs } from './answers'
 import { BOOKS, opened as books, pair } from './made'
 import { checks, goes, opened as shipOpened, waits as shipWaits } from './shipping'
@@ -76,6 +76,11 @@ const changing = (of: string, press: { readonly call: string; readonly with: Wit
   const seen: Step = { call: 'GetThread', with: { threadId: '$task.threadId' } }
   return [{ beside: [{ refuses: 'UPDATE', of }] }, { ...press, refused: true } as Step, seen, takes(of), press as Step, seen]
 }
+
+const LINE = kept('errands', 'errand_steps', 'tasks', 'thread_items', 'mutation_receipts')
+const checks1 = (state: 'passed') => checksOf(1, state)
+
+const HELD = '2026-12-01T09:00:00.000Z'
 
 const WORKTREE = '$worktrees/api/retry-checkout/api'
 
@@ -269,6 +274,33 @@ export const cutHalfWay: ReadonlyArray<Scenario> = [
       ...twice('StopTask', its, 'run.suspended'),
       ...goesOn(1),
       ...twice('ResumeTask', its, 'run.resumed'),
+      ...goesOn(2),
+      ...looked,
+    ],
+  },
+  {
+    name: 'a stopped task carried on whose step couldn’t be: it stays stopped, and goes on once it is pressed again',
+    seed: 'opened',
+    folders: MADE,
+    compared: kept('task_plans', 'runs', 'run_attempts', 'node_attempts', 'tasks'),
+    turns: {
+      lead: [
+        [{ say: 'I am on it.' }, { steered: 'takes' }],
+        [{ say: 'I go on.' }, { steered: 'takes' }],
+      ],
+    },
+    leftAtWork: true,
+    steps: [
+      ...under(['ledger']),
+      ...goesOn(2),
+      asks('StopTask', its),
+      ...goesOn(1),
+      refuses('node_attempts', "NEW.state = 'admitted'"),
+      asks('ResumeTask', its, { refused: true }),
+      { recorded: { last: 'runs', says: { state: 'suspended' } }, during: true },
+      { call: 'GetThread', with: { threadId: '$task.threadId' }, during: true },
+      takes('node_attempts'),
+      asks('ResumeTask', its),
       ...goesOn(2),
       ...looked,
     ],
@@ -482,7 +514,7 @@ export const cutHalfWay: ReadonlyArray<Scenario> = [
     name: 'commits left out, and a pull request closed, each but for one write, and pressed again',
     seed: 'fresh',
     folders,
-    compared: HOST,
+    compared: [...HOST, 'database › folders '],
     looksInOwnTime: true,
     steps: [
       ...atWork,
@@ -494,7 +526,15 @@ export const cutHalfWay: ReadonlyArray<Scenario> = [
       { host: [{ act: 'merge', number: 1 }] },
       { call: 'RefreshTask', with: its },
       { byHand: commits('b.txt', 'two') },
-      ...twice('LeaveOutCommits', its, 'task.left_out'),
+      // Held for Ship until they are left out, or they would go up by themselves meanwhile.
+      { beside: [{ last: 'folders', set: { held_at: HELD } }] },
+      refuses('record_events', fact('task.left_out')),
+      asks('LeaveOutCommits', its, { refused: true }),
+      { recorded: { last: 'folders', says: { held_at: HELD } }, during: true },
+      takes('record_events'),
+      asks('LeaveOutCommits', its),
+      { recorded: { last: 'folders', says: { held_at: null } }, during: true },
+      ...hosted,
       { byHand: commits('c.txt', 'three') },
       asks('OpenChange', its),
       refuses('record_events', fact('mutation_receipt.confirmed')),
@@ -632,6 +672,73 @@ export const cutHalfWay: ReadonlyArray<Scenario> = [
       ...hosted,
       takes('runs'),
       { call: 'AnswerCheckout', with: { attentionId: '$shown.attention.0.id', answer: 'wait' } },
+      ...hosted,
+    ],
+  },
+  {
+    name: 'a merge waiting for its checks that couldn’t be kept: it says so, and waits once it is pressed again',
+    seed: 'fresh',
+    folders,
+    looksInOwnTime: true,
+    // Each says in its own words that it couldn’t: what is held is what it kept.
+    compared: LINE.slice(1),
+    steps: [
+      ...two,
+      refuses('errands'),
+      merges(1, 'one'),
+      halfATurn,
+      ...hosted,
+      takes('errands'),
+      merges(1, 'two'),
+      ...sweeps,
+      ...hosted,
+      checks1('passed'),
+      ...sweeps,
+      ...sweeps,
+      ...hosted,
+    ],
+  },
+  {
+    name: 'a merge waiting for its checks, taken back though it couldn’t be kept: it is out once it is pressed again',
+    seed: 'fresh',
+    folders,
+    looksInOwnTime: true,
+    // Each says in its own words that it couldn’t: what is held is what it kept.
+    compared: LINE.slice(1),
+    steps: [
+      ...two,
+      merges(1, 'one'),
+      ...sweeps,
+      { beside: [{ refuses: 'UPDATE', of: 'errands' }] },
+      { ...leaves(1, 'two'), refused: true },
+      halfATurn,
+      ...hosted,
+      takes('errands'),
+      leaves(1, 'three'),
+      ...sweeps,
+      checks1('passed'),
+      ...sweeps,
+      ...hosted,
+    ],
+  },
+  {
+    name: 'a merge sent as its checks pass, its end kept only later: it merged once, and its line says so',
+    seed: 'fresh',
+    folders,
+    looksInOwnTime: true,
+    compared: LINE,
+    steps: [
+      ...two,
+      merges(1, 'one'),
+      ...sweeps,
+      { beside: [{ refuses: 'UPDATE', of: 'errands' }] },
+      checks1('passed'),
+      ...sweeps,
+      ...sweeps,
+      ...hosted,
+      takes('errands'),
+      ...sweeps,
+      ...sweeps,
       ...hosted,
     ],
   },

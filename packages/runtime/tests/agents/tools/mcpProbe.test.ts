@@ -47,6 +47,27 @@ describe('a server that runs as a command', () => {
     expect(await probe(stdio('exits'))).toEqual({ tools: null, why: 'It didn’t start: fake: GITHUB_TOKEN isn’t set.' })
   })
 
+  it('reads what it writes a byte at a time, a character of several whole', async () => {
+    /** Writes `text` on `to` in two parts, cut inside its last character of several bytes. */
+    const cut = (to: string, text: string) =>
+      `const b = Buffer.from(${JSON.stringify(text)}); const at = b.lastIndexOf(0xc3) + 1; process.${to}.write(b.subarray(0, at)); setTimeout(() => { process.${to}.write(b.subarray(at)); end?.() }, 50)`
+    const refusal = `${JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code: 1, message: 'Clé refusée' } })}\n`
+    const runs = (name: string, script: string): ServerSpec => ({
+      name,
+      transport: 'stdio',
+      command: process.execPath,
+      args: ['-e', script],
+    })
+    expect(await probe(runs('cut-out', `const end = undefined; process.stdin.once('data', () => { ${cut('stdout', refusal)} })`))).toEqual({
+      tools: null,
+      why: 'It didn’t start: Clé refusée.',
+    })
+    expect(await probe(runs('cut-err', `const end = () => process.exit(3); ${cut('stderr', 'Clé refusée')}`))).toEqual({
+      tools: null,
+      why: 'It didn’t start: Clé refusée.',
+    })
+  })
+
   it('says it answered with an error where it refused to start', async () => {
     expect(await probe(stdio('refuses'))).toEqual({ tools: null, why: 'It didn’t start: Unsupported protocol version.' })
   })

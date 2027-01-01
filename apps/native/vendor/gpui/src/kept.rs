@@ -750,6 +750,8 @@ struct Alone {
     element: Option<AnyElement>,
     bars: Option<DrawnScrollbars>,
     prepainted: bool,
+    /// Whether it has another layout node than what it is in holds for it.
+    moved: bool,
 }
 
 impl Keeping {
@@ -1420,13 +1422,15 @@ impl Window {
         let mut built = facts.built.borrow_mut();
         let held = built.as_mut()?;
         let element = held.element.take().filter(|_| held.layout == layout);
-        let mut alone = false;
+        // A part in it drawn alone takes its place as that comes to be prepainted, in the node it was held by.
+        let mut moved = false;
         facts.each(&|_| false, &mut |part| {
-            alone |= self.keeping.is_alone(part.record)
+            moved |= (self.keeping.alone.iter())
+                .any(|alone| alone.part.record == part.record && alone.moved)
         });
         SAID.set(false);
         let element = element
-            .filter(|_| !alone)
+            .filter(|_| !moved)
             .and_then(|mut element| element.again().then_some(element));
         let Some(element) = element else {
             *built = None;
@@ -2120,8 +2124,9 @@ impl Window {
         // As the window is sized, what stands in the middle of it, or at its other end, goes along with that: no pointer is at
         // anything in it meanwhile.
         let sized = self.keeping.drawn_in != self.viewport_size;
-        if !(facts.travels.get() || sized)
-            || self.cut.is_some() && !sized
+        // So does what a box holds that is scrolled past what was drawn of it ahead, and is drawn there.
+        let along = sized || self.cut.is_some();
+        if !(facts.travels.get() || along)
             || self.keeping.pressing
             || self.captured_hitbox().is_some()
             || self.is_read_whole()
@@ -2131,7 +2136,7 @@ impl Window {
         let last = facts.last.borrow();
         let was = last.place.as_ref()?;
         // In a box drawn past what shows of it, all in reach of a scroll was.
-        let ahead = (was.cut.filter(|_| sized)).map(|_| was.content_mask.bounds);
+        let ahead = (was.cut.filter(|_| along)).map(|_| was.content_mask.bounds);
         let drawn_in = last.drawn_in.or(ahead)?;
         let by = place.bounds.origin - was.bounds.origin;
         // Neither its size nor how it is drawn changed. How it came there, by its own layout or by what scrolls it, is no
@@ -2153,12 +2158,21 @@ impl Window {
                 clip.corners_in(around).iter().all(Option::is_none)
             })
         };
-        if sized && clear(was) && clear(place) {
+        if along && clear(was) && clear(place) {
             there.rounded_mask = place.rounded_mask;
             there.cut = was.cut.and(place.cut);
         }
         if last.restless > 0 || there != *place {
             return None;
+        }
+        // In a box drawn past what shows of it, all of it was drawn and is to be: one at the end of that is drawn as it is cut there.
+        if place.cut.is_some() {
+            let went = ContentMask {
+                bounds: was.content_mask.bounds + by,
+            };
+            if !cut_the_same(&went, &place.content_mask, place.bounds) {
+                return None;
+            }
         }
         // By whole pixels of the device, or it would be drawn between them.
         let scale = self.scale_factor() * place.paint_scale.scale;
@@ -2174,9 +2188,10 @@ impl Window {
         if !shown.is_empty() && drawn_in.intersect(&shown) != shown {
             return None;
         }
+        // Nothing in it stands where it was drawn, nor was laid out otherwise since, out of sight ([`Self::hides_at`]).
         let mut stands = false;
         facts.each(&|_| false, &mut |part| {
-            stands |= part.stands.get();
+            stands |= part.stands.get() || part.hidden.get();
         });
         let record = self.rendered_frame.records.get(facts.record)?;
         let paint = record.paint.as_ref()?;
@@ -2578,6 +2593,7 @@ impl Window {
                 element: None,
                 bars: None,
                 prepainted: false,
+                moved: false,
             });
             return true;
         }
@@ -2610,6 +2626,7 @@ impl Window {
             element: Some(element),
             bars: None,
             prepainted: false,
+            moved: was != layout,
         });
         if was != layout
             && let Some(engine) = &mut self.layout_engine
@@ -3253,7 +3270,10 @@ impl<K: PartialEq + 'static> Element for Kept<K> {
             let held = held.expect("it was laid out");
             let facts = held.facts.clone();
             window.set_view_id(facts.view);
-            let mut element = laid.element.take();
+            let mut element = (laid.element.take()).or_else(|| {
+                // Drawn alone, and what it is in drawn again around it of what it was built of.
+                window.take_drawn(&facts).map(|(element, _)| element)
+            });
             if element.is_none() {
                 let place = Place::of(bounds, window);
                 // One in it drawn anew can move what is around it yet.
@@ -5469,6 +5489,61 @@ mod tests {
         }
     }
 
+    /// One in it that changes as it is sized is built alone, in its place in what is drawn again around it.
+    #[gpui::test]
+    fn a_part_that_is_sized_has_one_in_it_that_changes_built_alone(cx: &mut TestAppContext) {
+        struct Sized {
+            wide: f32,
+            said: Entity<usize>,
+            built: Rc<RefCell<Vec<&'static str>>>,
+        }
+        impl Render for Sized {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let (said, built) = (self.said.clone(), self.built.clone());
+                let part = kept("part", (), move |_, _: &mut App| {
+                    built.borrow_mut().push("part");
+                    let (said, built) = (said.clone(), built.clone());
+                    let inside = kept("in it", (), move |_, cx: &mut App| {
+                        built.borrow_mut().push("in it");
+                        let words =
+                            format!("said {} times, which takes a line or two", said.read(cx));
+                        div().w_full().bg(rgb(0x0000ff)).child(words)
+                    });
+                    (div().w_full().bg(rgb(0x00ff00)).child("above"))
+                        .child(inside)
+                        .child(div().h(px(10.)).w_1_2().bg(rgb(0xff0000)))
+                });
+                div().child(div().w(px(self.wide)).child(part))
+            }
+        }
+        let built = Rc::<RefCell<Vec<_>>>::default();
+        let into = built.clone();
+        let (view, cx) = cx.add_window_view(|_, cx| Sized {
+            wide: 400.,
+            said: cx.new(|_| 0),
+            built: into,
+        });
+        for step in 0..40 {
+            built.borrow_mut().clear();
+            view.update(cx, |view, cx| {
+                view.wide -= 6.;
+                view.said.update(cx, |said, cx| {
+                    *said += 1;
+                    cx.notify();
+                });
+                cx.notify();
+            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            if step % 4 != 0 {
+                assert_eq!(*built.borrow(), ["in it"], "step {step}");
+            }
+            if step % 4 == 3 {
+                let stale = cx.update(|window, cx| window.stale_in_frame(cx));
+                assert_eq!(stale, None, "step {step}");
+            }
+        }
+    }
+
     /// The same as it is made less wide too: a card that wasn't drawn as wide as it is by then is, before a scroll shows it.
     #[gpui::test]
     fn what_a_box_holds_out_of_sight_is_not_drawn_as_the_box_is_sized(cx: &mut TestAppContext) {
@@ -5587,6 +5662,62 @@ mod tests {
         let (view, cx) = lane(true, false, 1., cx);
         let drawn: usize = (0..25).map(|_| wheel(&view, -180., cx).0).sum();
         assert_eq!(drawn, 2, "4,500 px, 2,000 at a time");
+        assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
+    }
+
+    /// And of what it holds, what was drawn and is to be again is moved there as it is, in the one frame.
+    #[gpui::test]
+    fn what_a_box_scrolled_past_holds_yet_is_moved_as_it_is(cx: &mut TestAppContext) {
+        struct Long(Rc<Cell<usize>>);
+        impl Render for Long {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let drawn = self.0.clone();
+                kept("list", (), move |_, _: &mut App| {
+                    let rows = (0..400usize).map(|at| {
+                        let drawn = drawn.clone();
+                        kept(("row", at), (), move |_, _: &mut App| {
+                            let drawn = drawn.clone();
+                            let row = div().id("inside").flex_none().h(px(20.)).w_full();
+                            (row.bg(rgb(0x00ff00)).child("row"))
+                                .on_click(|_, _, _| {})
+                                .child(says_drawn(move || drawn.set(drawn.get() + 1)))
+                        })
+                    });
+                    let list = div().id("scrolls").w(px(200.)).h(px(300.));
+                    (list.overflow_y_scroll().slides().flex().flex_col()).children(rows)
+                })
+            }
+        }
+        let drawn = Rc::<Cell<usize>>::default();
+        let into = drawn.clone();
+        let (_, cx) = cx.add_window_view(|_, _| Long(into));
+        cx.simulate_resize(size(px(300.), px(400.)));
+        for _ in 0..3 {
+            cx.executor().advance_clock(READY);
+            cx.run_until_parked();
+        }
+        let turn = |by: f32, cx: &mut VisualTestContext| {
+            drawn.set(0);
+            cx.simulate_event(crate::ScrollEvent {
+                position: point(px(100.), px(150.)),
+                delta: crate::ScrollDelta::Pixels(point(px(0.), px(by))),
+                ..Default::default()
+            });
+            drawn.get()
+        };
+        let mut past = 0;
+        for step in 0..30 {
+            let rows = turn(-170., cx);
+            // Of some 215 rows drawn then, those 2,000 px on are new: the 15 that showed before aren't.
+            if rows > 20 {
+                past += 1;
+                assert!(rows < 120, "step {step}: {rows} rows");
+            }
+        }
+        assert_eq!(past, 2, "5,100 px, 2,000 at a time");
+        assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
+        cx.executor().advance_clock(RESTS * 2);
+        cx.run_until_parked();
         assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
     }
 

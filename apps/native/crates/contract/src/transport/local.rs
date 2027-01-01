@@ -5,21 +5,15 @@
 
 use std::path::{Path, PathBuf};
 
-#[cfg(unix)]
 use serde::Deserialize;
 
-// What only reading a description and opening its socket use is Unix's for now: on Windows a profile's socket is a
-// named pipe, which this client doesn't open yet (`read_endpoint`, `open`).
 use super::connection::{Connection, Driver};
-#[cfg(unix)]
 use super::handshake::Handshake;
-#[cfg(unix)]
 use crate::API_VERSION;
 use crate::ApiError;
 use crate::generated::ClientIdentity;
 
 /// The longest description a profile may have.
-#[cfg(unix)]
 const MAX_ENDPOINT: u64 = 16_384;
 
 /// Where a profile's workspace listens, as its description says.
@@ -28,13 +22,6 @@ pub struct LocalEndpoint {
     pub workspace_id: String,
     pub api_version: i64,
     pub address: PathBuf,
-    #[cfg_attr(
-        not(unix),
-        expect(
-            dead_code,
-            reason = "said back in the Hello, once a profile's named pipe is opened here"
-        )
-    )]
     secret: String,
     /// The pairing settings of the process that listens there, where it has some.
     pub network_fingerprint: Option<String>,
@@ -54,7 +41,6 @@ impl std::fmt::Debug for LocalEndpoint {
 
 /// The description as written: the workspace's id keeps the key `homeId` it had in protocol 1, so a client of any
 /// release reads the version it serves.
-#[cfg(unix)]
 #[derive(Deserialize)]
 struct Described {
     protocol: i64,
@@ -68,7 +54,6 @@ struct Described {
     network_fingerprint: Option<String>,
 }
 
-#[cfg(unix)]
 fn hex(text: &str, length: usize) -> bool {
     text.len() == length
         && text
@@ -134,8 +119,14 @@ pub fn read_endpoint(
     if bytes.len() as u64 > MAX_ENDPOINT {
         return Err(ApiError::unsafe_endpoint());
     }
+    described(&bytes, expected_home)
+}
+
+/// What a description says, refusing one that isn't whole, one of another workspace than `expected_home`, and one of
+/// another API version.
+fn described(bytes: &[u8], expected_home: Option<&str>) -> Result<LocalEndpoint, Box<ApiError>> {
     let described: Described =
-        serde_json::from_slice(&bytes).map_err(|_| ApiError::unsafe_endpoint())?;
+        serde_json::from_slice(bytes).map_err(|_| ApiError::unsafe_endpoint())?;
     let address = PathBuf::from(&described.address);
     let workspace = described
         .workspace_id
@@ -169,13 +160,40 @@ pub fn read_endpoint(
     })
 }
 
-/// A profile's socket is a named pipe on Windows, which this client doesn't open yet.
+/// As on Unix, but for who may write it: Windows says that by the profile's own access, which its folder has from the
+/// person's.
 #[cfg(not(unix))]
 pub fn read_endpoint(
-    _profile: &Path,
-    _expected_home: Option<&str>,
+    profile: &Path,
+    expected_home: Option<&str>,
 ) -> Result<LocalEndpoint, Box<ApiError>> {
-    Err(ApiError::not_listening().with_detail("a profile's socket isn't opened on this system yet"))
+    if !profile.is_absolute() {
+        return Err(ApiError::unsafe_endpoint());
+    }
+    let refused = |error: std::io::Error| match error.kind() {
+        std::io::ErrorKind::NotFound => ApiError::not_listening(),
+        _ => ApiError::unsafe_endpoint(),
+    };
+    // A profile that isn't there is one mistyped; an api folder that isn't, one nothing listens on.
+    let folder = std::fs::symlink_metadata(profile).map_err(|_| ApiError::unsafe_endpoint())?;
+    let api = std::fs::symlink_metadata(profile.join("api")).map_err(refused)?;
+    let path = profile.join("api").join("endpoint.json");
+    let file = std::fs::symlink_metadata(&path).map_err(refused)?;
+    if !folder.is_dir() || !api.is_dir() || !file.is_file() || file.len() > MAX_ENDPOINT {
+        return Err(ApiError::unsafe_endpoint());
+    }
+    described(&std::fs::read(&path).map_err(refused)?, expected_home)
+}
+
+impl LocalEndpoint {
+    /// How a client says it may come in there, for one that opens the connection itself: on Windows it is a named pipe,
+    /// which this crate opens none of.
+    pub fn handshake(&self) -> Handshake {
+        Handshake::Secret {
+            workspace_id: self.workspace_id.clone(),
+            secret: self.secret.clone(),
+        }
+    }
 }
 
 /// Connects to a profile's workspace and signs in with its secret: the connection, its driver, and who the workspace
@@ -199,20 +217,18 @@ pub async fn open(
         }
         Err(error) => return Err(ApiError::not_listening().with_detail(error.to_string())),
     };
-    let handshake = Handshake::Secret {
-        workspace_id: endpoint.workspace_id.clone(),
-        secret: endpoint.secret.clone(),
-    };
     let (connection, driver, identity) =
-        Connection::open(socket.clone(), socket, handshake).await?;
+        Connection::open(socket.clone(), socket, endpoint.handshake()).await?;
     let identity = identity.ok_or_else(ApiError::authentication_failed)?;
     Ok((connection, driver, identity))
 }
 
+/// A named pipe, which this client opens none of: one that can does, and says who it is with [`LocalEndpoint::handshake`].
 #[cfg(not(unix))]
 pub async fn open(
     profile: &Path,
     expected_home: Option<&str>,
 ) -> Result<(Connection, Driver, ClientIdentity), Box<ApiError>> {
-    read_endpoint(profile, expected_home).map(|_| unreachable!())
+    read_endpoint(profile, expected_home)?;
+    Err(ApiError::not_listening().with_detail("a profile's named pipe isn't opened here"))
 }

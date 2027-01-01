@@ -44,6 +44,11 @@ impl Peer {
         }
     }
 
+    /// Its certificate's own fingerprint, which an operator enrolls it by.
+    pub(crate) fn fingerprint(self) -> String {
+        self.certificate
+    }
+
     /// The worker it is, enrolled now.
     pub fn enrolled(&self, ledger: &Ledger) -> Result<Option<String>, LedgerError> {
         if let Some(worker) = ledger.worker_for(&self.certificate)? {

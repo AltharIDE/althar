@@ -30,7 +30,8 @@ import { stepOwes } from './stepPublishing'
 import { LOGS_TO_LEAD, logForLead, logPage, readLog } from '../../connections/codeHosts/checkLogs'
 import type { Agents } from '../../store/instance/config'
 import type { Connections } from '../../connections/connections'
-import { editPullRequest, personsWordOf, replyOnPullRequest } from '../pullRequests/coordinatorPullRequests'
+import { editPullRequest, notDone, personsWordOf, repliedOn, replyOnPullRequest } from '../pullRequests/coordinatorPullRequests'
+import { answerLost } from '../../store/records/outward'
 import { thisDevice } from '../../store/words/device'
 import { TagAsked, tagOnHost } from '../pullRequests/coordinatorReleases'
 import type { AskedAction, Errands } from '../../connections/errands/errands'
@@ -757,6 +758,11 @@ export const makeChangeLeadTools = (dependencies: ChangeLeadToolsDependencies) =
                   threadId: replied.thread_id ?? null,
                   by,
                   ...(named === undefined ? {} : { url: named.url }),
+                }),
+              ).pipe(
+                Effect.mapError((error) => {
+                  const on = named ?? seen[0]
+                  return answerLost(error) ? notDone(repliedOn(on === undefined ? 'the pull request' : nameOf(on)))(error) : error
                 }),
               )
               return `Replied on ${nameOf(change)}.`

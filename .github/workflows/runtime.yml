@@ -16,7 +16,7 @@ name: runtime
 #   protocol's cases, and every scenario run on two of the TypeScript's, which must differ in nothing; then the Rust
 #   one held to the TypeScript's on the scenarios whose calls it serves.
 # - `specs`: the app's own end-to-end specs on the native app with this runtime in the TypeScript's place, on Linux: those
-#   held to pass there (apps/runtime/specs.json). macOS and Windows by hand, with native.yml's `rust`.
+#   held to pass there (apps/runtime/specs.json). On macOS and Windows native.yml runs them, by hand.
 #
 # Until the Rust runtime ships it holds up nobody else's change: the merge queue doesn't wait for this workflow.
 on:
@@ -24,6 +24,9 @@ on:
   pull_request:
     paths:
       - 'apps/runtime/**'
+      - 'apps/host/src/**'
+      - 'apps/host/tests/**/*Vectors.test.ts'
+      - 'apps/cli/src/**'
       - 'packages/contracts/**'
       - 'packages/domain/**'
       - 'packages/connectors/src/**'
@@ -202,7 +205,7 @@ jobs:
     name: Runtime in Rust (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     # Built from nothing on each system, on macOS' few cores the slowest.
-    timeout-minutes: 75
+    timeout-minutes: 110
     strategy:
       fail-fast: false
       matrix:
@@ -210,7 +213,7 @@ jobs:
     env:
       # A failure's lines, not all a debugger reads: that is much of what a build writes and links.
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
-      CRATES: -p althar-domain -p althar-kit -p althar-web -p althar-git -p althar-record -p althar-wire -p althar-protocol -p althar-rules -p althar-agents -p althar-tools -p althar-connectors -p althar-skills -p althar-rt-store -p althar-rt-place -p althar-rt-sessions -p althar-rt-workflow -p althar-rt-coordinator -p althar-rt-read -p althar-rt-reach -p althar-rt-workers -p althar-rt-api -p althar-runtime
+      CRATES: -p althar-domain -p althar-kit -p althar-web -p althar-git -p althar-record -p althar-wire -p althar-protocol -p althar-rules -p althar-agents -p althar-tools -p althar-connectors -p althar-skills -p althar-rt-store -p althar-rt-place -p althar-rt-sessions -p althar-rt-workflow -p althar-rt-coordinator -p althar-rt-read -p althar-rt-reach -p althar-rt-workers -p althar-rt-api -p althar-rt-host -p althar-runtime -p althar-cli
     defaults:
       run:
         shell: bash
@@ -242,7 +245,7 @@ jobs:
   together:
     name: Runtime in Rust, with the TypeScript
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v5
       - run: rustup show
@@ -295,12 +298,12 @@ jobs:
         working-directory: packages/runtime
         run: bunx vp test run --config ../../apps/runtime/compare/vite.config.ts
 
-  # The harness, and the TypeScript runtime held to itself on half of the scenarios, enough to reach the harness:
-  # what it gives twice alike is what the Rust one is held to. The rest are held in `again`, with these.
+  # The harness, and the TypeScript runtime held to itself on a seventh of the scenarios, and those that reach all of the harness:
+  # what it gives twice alike is what the Rust one is held to. All of them are held in `again`, twice.
   compared:
     name: Runtimes compared
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 110
     steps:
       - uses: actions/checkout@v5
       - uses: oven-sh/setup-bun@v2
@@ -317,7 +320,7 @@ jobs:
       - run: bun run test:coverage
         working-directory: packages/runtime-conformance
         env:
-          ALTHAR_SCENARIOS_PART: '1/2'
+          ALTHAR_SCENARIOS_PART: '1/7'
           ALTHAR_SCENARIOS_EACH_STEP: '1'
 
   # Every scenario twice, for what differs only now and then, a seventh of them on each machine.

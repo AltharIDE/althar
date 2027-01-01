@@ -422,7 +422,26 @@ fn offset_of(name: &str) -> Option<i64> {
 
 /// The name of the zone the computer is in now, as its clock says; UTC where the computer gives its zone no name.
 pub fn local_zone() -> String {
-    TimeZone::system().iana_name().unwrap_or("UTC").to_owned()
+    zone_said(TimeZone::system().iana_name().unwrap_or("UTC")).to_owned()
+}
+
+/// A zone as JavaScript says it: UTC by any of its names is `UTC`.
+fn zone_said(name: &str) -> &str {
+    const UTC: [&str; 9] = [
+        "GMT",
+        "GMT+0",
+        "GMT-0",
+        "GMT0",
+        "Greenwich",
+        "UCT",
+        "UTC",
+        "Universal",
+        "Zulu",
+    ];
+    match UTC.contains(&name.strip_prefix("Etc/").unwrap_or(name)) {
+        true => "UTC",
+        false => name,
+    }
 }
 
 /// When a local date and time comes in UTC, as though the zone were UTC, in milliseconds since the epoch.
@@ -551,6 +570,16 @@ mod tests {
 
     fn at_or_before(schedule: &TimedSchedule, local: &str) -> String {
         slot_at_or_before(schedule, slot(local)).to_string()
+    }
+
+    #[test]
+    fn utc_is_said_by_one_name() {
+        for name in ["UTC", "Etc/UTC", "GMT", "Etc/GMT0", "Zulu"] {
+            assert_eq!(zone_said(name), "UTC", "{name}");
+        }
+        for name in ["Europe/London", "Etc/GMT+1"] {
+            assert_eq!(zone_said(name), name);
+        }
     }
 
     #[test]

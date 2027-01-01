@@ -1237,11 +1237,14 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
       // Nor one whose task came to stay here as it shipped: what waited waits for the next Ship. Nor one that ends with its branch
       // while its pull request stands open (a change stepped back to prototyping): pushing the branch would send its work there,
       // so it waits on the branch until the task ends in a pull request again, and that one carries on.
-      const kept =
-        end === 'none' && (yield* changes.keptOpen(run.taskId))
-          ? (yield* changes.readableOf(run.taskId)).filter((one) => one.state === 'open')
-          : []
-      const stays = shipping?.stays === true || kept.length > 0
+      const keepsOpen = end === 'none' && (yield* changes.keptOpen(run.taskId))
+      const kept = keepsOpen ? (yield* changes.readableOf(run.taskId)).filter((one) => one.state === 'open') : []
+      // One that stands open and can't be read, as a newer Althar kept it, can't be named, but is no reason to push to it.
+      const [standing] = keepsOpen
+        ? yield* sql<{ one: number }>`
+            SELECT 1 AS one FROM external_links WHERE task_id = ${run.taskId} AND kind = 'change' AND state = 'open' LIMIT 1`
+        : []
+      const stays = shipping?.stays === true || kept.length > 0 || standing !== undefined
       // A new pull request opens as far as its route goes: a draft for a push, ready for review beyond. One admitted before
       // routes opens as the plan ends.
       const far = farOf(shipping)

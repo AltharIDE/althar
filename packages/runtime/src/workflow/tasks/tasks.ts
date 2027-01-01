@@ -11,6 +11,7 @@ import { touchCard } from '../../store/threads/cards'
 import { addItem } from '../../store/threads/threads'
 import { shelve } from '../../workspace/tasks/scratch'
 import { Changes } from '../changes/changes'
+import { leaveHolds } from '../changes/shipping'
 import { NotFound, TaskRefused } from '../../kit/errors/errors'
 import { bringBack as bringFoldersBack } from '../../workspace/worktrees/bringBack'
 import { Instance } from '../../store/instance/instance'
@@ -478,12 +479,11 @@ export class Tasks extends Context.Service<
                 type: 'task.abandoned',
                 ...said,
               })
+              yield* leaveHolds(instance, input.taskId)
               return true
             }),
           )
           if (!abandoned) return
-          // What waited for Ship stays on its branch: nothing holds it any more.
-          yield* changes.releaseHolds(input.taskId, 'left')
           // Its run is suspended, so no step answers an agent going: each one on it stops, and what it runs with them.
           yield* stopAgents(input.taskId)
           yield* launches.stopAll(standing.projectId, input.taskId)
@@ -714,15 +714,14 @@ export class Tasks extends Context.Service<
                 actorId: input.envelope.actorId,
                 commandId: input.envelope.commandId,
               })
+              // Settled by the person, it is read: an answer of its lead's they hadn't opened doesn't bring it back to Needs you.
+              yield* see({ taskId: input.taskId })
+              yield* leaveHolds(instance, input.taskId)
               return true
             }),
           )
           // The person's clear still applies if something opened between the two eligibility reads.
           if (!settled) return input.clear === true ? yield* clearing(input) : false
-          // Settled by the person, it is read: an answer of its lead's they hadn't opened doesn't bring it back to Needs you.
-          yield* see({ taskId: input.taskId })
-          // What waited for Ship stays on its branch, settled with it: nothing holds it any more.
-          yield* changes.releaseHolds(input.taskId, 'left')
           // What it runs stops too: nothing is left to stop it from. What its agents left running stops in the background, then
           // they do once their turns end, and what wouldn't is said in its thread (leftBehind.ts).
           yield* launches.stopAll(ready.projectId, input.taskId)
@@ -790,12 +789,12 @@ export class Tasks extends Context.Service<
                 actorId: input.envelope.actorId,
                 commandId: input.envelope.commandId,
               })
+              yield* see({ taskId: input.taskId })
+              yield* leaveHolds(instance, input.taskId)
               return task.projectId
             }),
           )
           if (cleared === undefined) return false
-          yield* see({ taskId: input.taskId })
-          yield* changes.releaseHolds(input.taskId, 'left')
           yield* stopAgents(input.taskId)
           yield* launches.stopAll(cleared, input.taskId)
           yield* leftBehind.settled(input.taskId)
@@ -829,11 +828,11 @@ export class Tasks extends Context.Service<
                 actorId: input.envelope.actorId,
                 commandId: input.envelope.commandId,
               })
+              yield* see({ taskId: input.taskId })
               return chat.projectId
             }),
           )
           if (away === undefined) return false
-          yield* see({ taskId: input.taskId })
           yield* launches.stopAll(away, input.taskId)
           yield* leftBehind.settled(input.taskId)
           yield* touchCard(input.taskId)

@@ -11,7 +11,7 @@ use althar_rt_place::agents::models::usable::usable_models;
 use althar_rt_place::worktrees::first_write::scratch_of;
 use althar_rt_place::worktrees::on_disk;
 use althar_rt_sessions::sessions::errors::SessionError;
-use althar_rt_store::reads::first;
+use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, ReadError, content};
 
 use super::{AGENT_WENT, HELPER, Helper, Helpers, NOT_STARTED, PAUSES, helper_of};
@@ -51,6 +51,21 @@ struct End {
     helper: Helper,
     result: Option<String>,
     unanswered: Option<String>,
+}
+
+/// The command a helper's end is told by, from how it ended. Each answer it was asked for is a message of its own, as is each it
+/// couldn't give: its first end's is as it always was.
+fn news_of(helper: &Helper, unanswered: Option<&str>) -> String {
+    let how = match (helper.state.as_str(), unanswered) {
+        ("done", Some(_)) => "unanswered",
+        (state, _) => state,
+    };
+    let asked = match helper.asks {
+        0 => String::new(),
+        asks => format!("\0{asks}"),
+    };
+    let digest = sha256_hex(&format!("helper {how}\0{}{asked}", helper.id));
+    format!("cmd_{}", &digest[..32])
 }
 
 /// What a lead is told of a helper's end.
@@ -330,17 +345,7 @@ impl Helpers {
         // Why it couldn't go on, or answer what it was asked; none where it is done with its result or answer.
         let why = if failed { &end.result } else { &end.unanswered };
         let went = why.as_deref() == Some(AGENT_WENT);
-        let how = match (done, why) {
-            (true, Some(_)) => "unanswered",
-            _ => helper.state.as_str(),
-        };
-        // Each answer it was asked for is a message of its own, as is each it couldn't give: its first end's is as it always was.
-        let asked = match helper.asks {
-            0 => String::new(),
-            asks => format!("\0{asks}"),
-        };
-        let digest = sha256_hex(&format!("helper {how}\0{}{asked}", helper.id));
-        let once = format!("cmd_{}", &digest[..32]);
+        let once = news_of(helper, end.unanswered.as_deref());
         let lead = self.lead_of(&helper.task_id).await?;
         let ends_session = !went && (failed || why.is_some());
         let telling = async {
@@ -369,6 +374,36 @@ impl Helpers {
             once,
             wakes: !went,
         }))
+    }
+
+    /// An end kept whose telling failed is told now, within its hour (`since`): its lead may wait on nothing else. One told
+    /// already has its message, so it isn't told again.
+    pub(super) async fn tell_untold(&self, since: String) -> Result<(), ActError> {
+        let untold = self.read(move |connection| {
+            let over = format!(
+                "SELECT {HELPER} WHERE (state = 'failed' OR (state = 'done' AND let_go_at IS NULL)) AND result IS NOT ?1
+                  AND ended_at >= ?2 AND EXISTS (SELECT 1 FROM tasks k JOIN projects p ON p.id = k.project_id
+                    WHERE k.id = helpers.task_id AND k.settled_at IS NULL AND p.archived_at IS NULL)"
+            );
+            let mut untold = Vec::new();
+            for helper in rows(connection, &over, [NOT_STARTED, &since], helper_of)? {
+                let why = "SELECT unanswered FROM helpers WHERE id = ?1";
+                let why: Option<Option<String>> =
+                    first(connection, why, [&helper.id], |row| row.get(0))?;
+                let once = news_of(&helper, why.flatten().as_deref());
+                let told = "SELECT 1 FROM user_inputs WHERE command_id = ?1";
+                if first(connection, told, [once], |_| Ok(()))?.is_none() {
+                    untold.push(helper.id);
+                }
+            }
+            Ok(untold)
+        });
+        for id in untold.await? {
+            let telling = Box::pin(self.tell(&id, None));
+            let told = self.0.delivering.with_lock(&id, telling).await?;
+            self.hear(told).await?;
+        }
+        Ok(())
     }
 
     /// Once a helper's lead is told, and the helper's lock let go: its lead started to hear it where its news waits still, and

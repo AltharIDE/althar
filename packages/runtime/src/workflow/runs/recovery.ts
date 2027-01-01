@@ -1136,7 +1136,48 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
      * this gives is what goes on from there, its agent starting or its work going up, for its caller to run once a stop can
      * come between again.
      */
-    const resume = (input: { readonly envelope: CommandEnvelope; readonly taskId: string; readonly lead?: Lead }) =>
+    const resume = (input: { readonly envelope: CommandEnvelope; readonly taskId: string; readonly lead?: Lead }) => {
+      const stays = Effect.tapCause(() => stoppedStill(input.taskId, input.envelope))
+      return stays(resuming(input)).pipe(Effect.map((goesOn) => goesOn && stays(goesOn)))
+    }
+
+    /**
+     * A run carried on whose step couldn't begin is stopped as it was, or it would read as going on with nothing under way, and
+     * couldn't be carried on again. Not where a step is under way: that one goes on, or asks the person itself.
+     */
+    const stoppedStill = (taskId: string, said: CommandEnvelope) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const current = yield* currentRun(taskId)
+        if (current === undefined) return
+        yield* sql.withTransaction(
+          Effect.gen(function* () {
+            const [left] = yield* sql<{ one: number }>`
+                SELECT 1 AS one FROM node_attempts a JOIN nodes n ON n.id = a.node_id
+                WHERE n.execution_id = ${current.executionId} AND a.ended_at IS NULL LIMIT 1`
+            if (left !== undefined || !(yield* going(current))) return
+            const at = yield* timestamp
+            const active = yield* sql<{ id: string }>`SELECT id FROM run_attempts WHERE run_id = ${current.runId} AND state = 'active'`
+            for (const attempt of active) yield* change('run_attempts', attempt.id, { state: 'interrupted', endedAt: at })
+            const revision = yield* moveRun(current.runId, { to: 'suspended', by: 'runRecovery.resume' })
+            yield* fact({
+              projectId: current.projectId,
+              aggregateType: 'run',
+              aggregateId: current.runId,
+              revision,
+              type: 'run.suspended',
+              payload: { why: 'stopped' },
+              actorId: said.actorId,
+              commandId: said.commandId,
+            })
+          }),
+        )
+        yield* touchCard(taskId)
+      }).pipe(
+        Effect.catchCause((cause) => refusedOr(cause, Effect.logWarning('Could not stop a run again whose step couldn’t begin', cause))),
+      )
+
+    const resuming = (input: { readonly envelope: CommandEnvelope; readonly taskId: string; readonly lead?: Lead }) =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
         const resumed = yield* sql.withTransaction(
@@ -1638,8 +1679,9 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
           if (unavailable !== undefined)
             return yield* new SessionFailed({ agentId: held.agentId, reason: unavailable, summary: unavailable })
           const resuming = yield* envelope('thread.send', { threadId: current.threadId, resumed: held.attemptId })
-          if (connection !== undefined) {
-            // Its turn again, in the session it was in, where that is still there on the agent it was on.
+          /** Its turn again, in the session it was in, where that is still there on the agent it was on: whether it is. */
+          const goesOnThere = Effect.gen(function* () {
+            if (connection === undefined) return false
             const [review] =
               held.nodeKey === 'review'
                 ? yield* sql<{
@@ -1661,9 +1703,11 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
                 quiet: true,
               })
               yield* sessions.wake(threadId)
-              return yield* touchCard(held.taskId)
+              yield* touchCard(held.taskId)
+              return true
             }
-          }
+            return false
+          })
           const info: StuckInfo = {
             step: stepOf(held.nodeKey),
             why: connection === undefined ? 'usage_limit' : 'transient',
@@ -1678,10 +1722,12 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
             ...(held.accountId === null ? {} : { accountId: held.accountId }),
             ...(held.model === null ? {} : { model: held.model }),
           } as const
-          const carrying = carryOn(current, held.attemptId, info, again, resuming)
+          const carrying = Effect.flatMap(goesOnThere, (there) =>
+            there ? Effect.void : carryOn(current, held.attemptId, info, again, resuming),
+          )
           // One a worker is still to start stays held, and is tried again.
           if (worker !== undefined) return yield* carrying
-          // Its hold is over, so nothing tries it again: an agent that can't start leaves the step needing the person.
+          // Its hold is over, so nothing tries it again: an agent that can't start, or be told, leaves the step needing the person.
           const carried = yield* Effect.exit(carrying)
           if (carried._tag === 'Failure')
             yield* refusedOr(carried.cause, stuck(current, { id: held.attemptId }, couldNotStart(info, again, carried.cause)))

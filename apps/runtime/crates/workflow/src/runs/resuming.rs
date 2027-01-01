@@ -223,9 +223,11 @@ impl Inner {
         let resumed = fields! { "threadId" => &run.thread, "resumed" => &held.attempt_id };
         let envelope = self.sends_by(resumed).await?;
         let there = worker.is_some();
-        if let Some(failing) = failing
-            && self.goes_on_there(run, held, (failing, &envelope)).await?
-        {
+        let goes_on = match failing {
+            Some(failing) => self.goes_on_there(run, held, (failing, &envelope)).await,
+            None => Ok(false),
+        };
+        if matches!(goes_on, Ok(true)) {
             return Ok(());
         }
         let on = On {
@@ -248,18 +250,25 @@ impl Inner {
             itself: true,
             ..Carrying::of(again.clone(), envelope, None)
         };
-        let carried = self.carries_on(run, Some(&held.attempt_id), &info, carrying);
+        let carried = match goes_on {
+            Ok(_) => {
+                self.carries_on(run, Some(&held.attempt_id), &info, carrying)
+                    .await
+            }
+            Err(error) => Err(error.into()),
+        };
         // One a worker is still to start stays held, and is tried again.
         if there {
-            return carried.await;
+            return carried;
         }
-        let Err(error) = carried.await else {
+        let Err(error) = carried else {
             return Ok(());
         };
         if error.is_quit() {
             return Ok(());
         }
-        // Its hold is over, so nothing tries it again: an agent that can't start leaves the step needing the person.
+        // Its hold is over, so nothing tries it again: an agent that can't start, or be told, leaves the step needing
+        // the person.
         let failed = ("failed_to_start", self.summarized(error));
         let asks = asked_again(&info, &again, failed);
         self.stuck(run, Some(&held.attempt_id), asks).await?;

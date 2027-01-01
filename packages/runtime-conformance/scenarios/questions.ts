@@ -7,12 +7,12 @@ import type { Step } from './turns'
 type With = Readonly<Record<string, unknown>>
 
 /** Waits until its thread says so, a turn beginning in its own time. */
-const reads = (words: string): ReadonlyArray<Step> => [
+export const reads = (words: string): ReadonlyArray<Step> => [
   ...goesOn(1),
   { call: 'GetThread', with: { threadId: '$task.threadId' }, until: words, during: true },
 ]
 
-const answers = (values: ReadonlyArray<string>, more: With = {}): Step =>
+export const answers = (values: ReadonlyArray<string>, more: With = {}): Step =>
   ({
     call: 'AnswerQuestion',
     with: { attentionId: '$last.asking', answers: values.length === 0 ? {} : { database: { values } } },
@@ -24,7 +24,7 @@ const answers = (values: ReadonlyArray<string>, more: With = {}): Step =>
 const APART = ['answers ›', 'database ›', 'disk ›']
 
 const ends = [reports(), { say: 'All of it is in.' }] as const
-const goesTo = (agentId: string, more: With = {}, step: With = {}): Step =>
+export const goesTo = (agentId: string, more: With = {}, step: With = {}): Step =>
   ({ call: 'HandOverHeld', with: { taskId: '$task.id', agentId, ...more }, during: true, ...step }) as Step
 
 const RESETS = '2026-12-01T09:20:00.000Z'
@@ -57,7 +57,7 @@ const waitsFor = (step: 'implement' | 'review' | 'settle', agentId: string): Rea
  * Its lead out of usage in its first turn, and the person waits for the reset, which the agent's words didn't say: its step is
  * held until then.
  */
-const held: ReadonlyArray<Step> = [
+export const held: ReadonlyArray<Step> = [
   ...under(['ledger']).slice(0, 2),
   { call: 'SetUsageLimit', with: { projectId: '$project.id', policy: 'ask' } },
   ...under(['ledger']).slice(2),
@@ -244,7 +244,10 @@ export const questions: ReadonlyArray<Scenario> = [
       ...reads('All of it is in.'),
       ...goesOn(2),
       tells('What does it round to?'),
-      ...goesOn(4),
+      ...goesOn(1),
+      // Its card says it waits for the reset with nothing else to wake it, before the clock moves further.
+      { call: 'GetThread', with: { threadId: '$task.threadId' }, until: '"waits":{', during: true },
+      ...goesOn(3),
       ...looked,
       { do: 'advance', ms: 65 * 60_000, during: true },
       ...reads('To a whole cent.'),

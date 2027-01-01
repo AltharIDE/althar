@@ -6,16 +6,16 @@ use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
 use althar_agents::system::Variables;
-use althar_domain::MovePolicy;
+use althar_domain::{MovePolicy, kinds};
 use althar_git::push_guard::Guards;
 use althar_git::{Git, Parts};
-use althar_kit::background::{AfterOpen, Background, Queue, Scope};
+use althar_kit::background::{AfterOpen, Background, Over, Queue, Scope};
 use althar_kit::machine::name::name;
 use althar_kit::machine::spawner::Lanes;
 use althar_protocol::Ended;
 use althar_protocol::frames::{Incoming, Outgoing};
 use althar_protocol::pipe::Role;
-use althar_record::{Ledger, Making, OpenError, Options, Store};
+use althar_record::{Cause, Envelope, Ledger, Making, OpenError, Options, Store, fields};
 use althar_rt_api::errors::{change_said, code_said};
 use althar_rt_api::{ApiCommands, GrantedFolders, PreviewSockets, Services};
 use althar_rt_coordinator::canvases::look::Draws;
@@ -32,6 +32,7 @@ use althar_rt_coordinator::tools::app::App as AgentsApp;
 use althar_rt_coordinator::tools::computer::Holding;
 use althar_rt_coordinator::tools::planner::{Planner, Planning};
 use althar_rt_place::agents::judging::CoordinatorJudges;
+use althar_rt_place::agents::reaching::AgentStderr;
 use althar_rt_place::cloud::{self, Accounts, CloudAccount, asking};
 use althar_rt_place::connections::fetches::Fetches;
 use althar_rt_place::connections::services::Services as AgentsAnswer;
@@ -43,8 +44,9 @@ use althar_rt_place::policy::permissions::{self, Permissions};
 use althar_rt_place::policy::questions::Questions;
 use althar_rt_place::policy::revisions::Policies;
 use althar_rt_place::projects::Projects;
+use althar_rt_place::projects::opening::{Open, OpenedProject};
 use althar_rt_place::projects::tasks::{self, Tasks};
-use althar_rt_place::secrets::Sealer;
+use althar_rt_place::secrets::Secrets;
 use althar_rt_place::setups::{self, Setups};
 use althar_rt_place::workers::back::{self, WorkBack};
 use althar_rt_place::workers::choice::Choices;
@@ -64,8 +66,8 @@ use althar_rt_reach::identities::ClientIdentities;
 use althar_rt_reach::local::{CommandLine, LocalGround};
 use althar_rt_reach::network::Listens;
 use althar_rt_reach::pairings::DevicePairings;
-use althar_rt_reach::phones::{Phones, PhonesTls};
-use althar_rt_reach::relay::here::{Parts as RelayParts, RelayHere};
+use althar_rt_reach::phones::Phones;
+use althar_rt_reach::relay::here::RelayHere;
 use althar_rt_reach::relay::reaches::RelayReaches;
 use althar_rt_read::card_watcher::watch_cards;
 use althar_rt_read::host::store_size;
@@ -87,6 +89,7 @@ use althar_rt_store::search_rows::fill_index;
 use althar_rt_store::{
     ActError, Artifacts, Config, Cpu, Failures, Instance, Lane, Launch, Live, ReadError, Reads,
 };
+use althar_rt_workers::WorkersError;
 use althar_rt_workers::execution::Execution;
 use althar_rt_workers::network;
 use althar_rt_workflow::automations::running::{self, Automations};
@@ -112,19 +115,19 @@ use althar_rt_workflow::runs::{self, Runs, TurnsBegin, mend_stranded_ships};
 use althar_rules::system::Machine;
 use althar_web::{Proxies, Web};
 use althar_wire::generated::{ClientIdentity, ClientRole};
-use futures_util::future::BoxFuture;
+use futures_util::future::{self, BoxFuture, OptionFuture};
 use tokio::sync::watch;
 
 use crate::agents::{self, Standing};
 use crate::connections;
 use crate::environment::worker_release;
-use crate::environment::{Environment, opened_by};
+use crate::environment::{Environment, RunFor, opened_by};
 use crate::going::{self, AllGo, SessionsGo};
 use crate::ground::Ground;
 use crate::hearing::Threads;
 use crate::leads::Leads;
 use crate::left_behind::marked::Beside;
-use crate::reach::{Serving, Signed, attestations};
+use crate::reach::{Serving, Signed, attestations, switched};
 use crate::sessions;
 use crate::tools::{self, NoTools};
 
@@ -152,6 +155,9 @@ pub enum StartError {
     /// Althar's own tools couldn't be served to its agents.
     #[error("The agents' tools couldn't be served: {0}")]
     Tools(NoTools),
+    /// The workers a service is set up for couldn't be listened for.
+    #[error(transparent)]
+    Workers(WorkersError),
     /// What the sessions carry on from an earlier launch couldn't be read.
     #[error("The agents' sessions couldn't be opened: {0}")]
     Sessions(ActError),
@@ -169,8 +175,7 @@ impl UnderWay {
     /// Stops what agents it had started. Before its scope closes, as [`Runtime::quit`].
     pub async fn quit(&self) {
         if let Some((sessions, above)) = self.sessions.get() {
-            above.close().await;
-            sessions.stop_all().await;
+            sessions.stop_all(above.over().await).await;
         }
     }
 
@@ -189,10 +194,14 @@ async fn ends(launch: &Launch, ledger: &Ledger) {
     }
 }
 
-/// What only the app can do, which the runtime asks of it.
+/// What only the runtime's host can do, which the runtime asks of it: Althar's app, or a workspace's own service.
 pub struct App {
-    /// Its keychain.
-    pub sealer: Arc<dyn Sealer>,
+    /// Where the person's secrets are kept: sealed by the app's keychain, or in the service's vault.
+    pub secrets: Arc<dyn Secrets>,
+    /// Where what agents write to their stderr goes, where its host hears it itself; else the app's log of it.
+    pub stderr: Option<AgentStderr>,
+    /// What lets it open a store an update holds (`Options::maintenance_token`): only the service that update started.
+    pub permit: Option<String>,
     /// Its window for screenshots: none where no app hosts the runtime.
     pub draws: Option<Arc<dyn Draws>>,
     /// What agents' tools ask of it: pages, and this computer's apps.
@@ -203,10 +212,9 @@ pub struct App {
 pub struct Runtime {
     serving: Arc<Serving>,
     command_line: CommandLine,
-    /// The listener phones come in by, while they are let in.
-    phones: Arc<Phones>,
-    /// Its link to Althar's relay, while the person wants one.
-    relay: RelayHere,
+    /// Where the app's person is, what they switch from a window of its: the listener phones come in by, and its link to
+    /// Althar's relay.
+    switched: Option<(Arc<Phones>, RelayHere)>,
     launch: Launch,
     ledger: Ledger,
     follow_ups: FollowUps,
@@ -240,6 +248,11 @@ impl Runtime {
         let folder = environment.profile.clone();
         let version = environment.app_version.clone();
         let options = Options::file(environment.database()).backups(environment.backups());
+        let options = match asks.permit {
+            Some(permit) => options.maintenance_token(permit),
+            None => options,
+        };
+        let has_app = environment.has_app();
         #[cfg(feature = "testing")]
         let options = environment.specs.store(options);
         // It makes the folder of a new person's profile, takes the lock, copies and migrates, all of which block. Not
@@ -250,7 +263,7 @@ impl Runtime {
                 error,
             })?;
             let store = Store::open(options)?;
-            if let Err(error) = opened_by(&folder, &version) {
+            if has_app && let Err(error) = opened_by(&folder, &version) {
                 tracing::warn!(%error, "Which version opened the store could not be kept");
             }
             Ok::<_, StartError>(store)
@@ -401,7 +414,8 @@ impl Runtime {
             reads: reads.clone(),
             launch: launch.clone(),
             after_open: after_open.clone(),
-            sealer: asks.sealer,
+            secrets: asks.secrets,
+            stderr: asks.stderr,
         };
         let agents = agents::begin(environment, standing, background, scope).await;
         let agents = agents.map_err(StartError::Agents)?;
@@ -629,7 +643,7 @@ impl Runtime {
             agents: credited.clone(),
             runs: Arc::new(move || runs.running()),
             computer,
-            app: app(),
+            app: app().filter(|_| has_app),
             clock: background.clock().clone(),
             background: background.clone(),
             scope: above.child(),
@@ -712,7 +726,8 @@ impl Runtime {
             projects: projects.clone(),
             course: course.clone(),
             profile: environment.profile.clone(),
-            computer: Some(agents.computer_name),
+            // A place for chats with no project only where the computer is the person's own.
+            computer: has_app.then_some(agents.computer_name),
         })
         .await;
         chats.put_away_quiet(background, &above);
@@ -1124,7 +1139,16 @@ impl Runtime {
             scope: above.child(),
         });
         let worker_lists = WorkerLists::new(queries.clone(), worker_fetches, background, &above);
-        workers.listen().await;
+        if environment.run_for != RunFor::SettingUp {
+            let listening = workers.listen().await;
+            // What an operator set up stops their workspace where it can't be, rather than leave it serving without.
+            if let Err(error) = listening {
+                if !has_app {
+                    return Err(StartError::Workers(error));
+                }
+                tracing::warn!(%error, "The worker listener could not start");
+            }
+        }
         let (named, installs) = (
             agents.services.base.agents.clone(),
             agents.services.installs.clone(),
@@ -1230,32 +1254,20 @@ impl Runtime {
             identities: listens.identities.clone(),
             serves: serving.clone(),
             background: background.clone(),
+            admin: !has_app,
         };
         let command_line = CommandLine::new(reached, scope.child());
-        let given = environment.phones.clone();
-        let tls = PhonesTls::new(&environment.profile, given, background.clock().clone());
-        let version = environment.app_version.clone();
-        let tls = Arc::new(tls);
-        let relayed = RelayParts {
-            profile: environment.profile.clone(),
-            on: listens.clone(),
-            cloud: Arc::new(Signed(cloud)),
-            tls: tls.clone(),
-            software: format!("Althar {version}"),
-            workers: Some(Arc::new(workers)),
-            reaches,
-            over: Default::default(),
-            scope: scope.child(),
+        let switched = if has_app {
+            let cloud = Arc::new(Signed(cloud));
+            let relays = (workers, reaches);
+            Some(switched(environment, listens, cloud, relays, scope).await)
+        } else {
+            None
         };
-        let phones = Phones::begin(listens, tls, version, scope.child()).await;
-        let relay = RelayHere::begin(relayed).await;
-        phones.beside(relay.clone());
-        phones.keeps_its_certificate();
         Ok(Self {
             serving,
             command_line,
-            phones,
-            relay,
+            switched,
             launch,
             ledger,
             follow_ups,
@@ -1313,10 +1325,36 @@ impl Runtime {
         &self.used
     }
 
-    /// The projects of the workspace.
-    #[cfg(feature = "testing")]
-    pub(crate) fn projects(&self) -> &Projects {
-        &self.serving.api.0.projects
+    /// Opens a folder as a project on the host's own word, as its operator sets a workspace up: no client's command.
+    pub async fn open_project(&self, path: String) -> Result<OpenedProject, ActError> {
+        let instance = self.instance();
+        let command_id = (self.ledger)
+            .write(None, |writing| writing.id::<kinds::Command>())
+            .await?;
+        let cause = Cause {
+            actor_id: instance.person_id.clone(),
+            command_id: Some(command_id.clone()),
+        };
+        let envelope = Envelope {
+            command_id,
+            command_type: "project.open",
+            actor_id: instance.person_id.clone(),
+            on_behalf_of: None,
+            device_id: instance.device_id.clone(),
+            aggregate_id: None,
+            payload: fields! { "path" => path.as_str() },
+        };
+        let open = Open {
+            envelope,
+            path,
+            name: None,
+            repositories: None,
+            project_id: None,
+            bring_back: false,
+            ink: None,
+            computer: false,
+        };
+        self.services().projects.open(&cause, open).await
     }
 
     /// Has its own requests go by these proxies from here on.
@@ -1344,6 +1382,11 @@ impl Runtime {
         &self.failures
     }
 
+    /// The port its workers connect to, while it takes any.
+    pub fn worker_port(&self) -> Option<u16> {
+        self.services().workers.port()
+    }
+
     /// The ports it listens on for its agents, which no canvas may reach (ADR-104).
     pub fn ports(&self) -> Vec<u16> {
         let workers = self.services().workers.port();
@@ -1356,15 +1399,22 @@ impl Runtime {
         // No device comes in any more, nor asks anything.
         tokio::join!(
             self.command_line.close(),
-            self.phones.end(),
-            self.relay.end()
+            OptionFuture::from(
+                (self.switched.as_ref())
+                    .map(|(phones, relay)| future::join(phones.end(), relay.end()))
+            ),
         );
-        // First, so what they free starts nothing, and nothing takes their end for one of its own: it is the next launch's.
+        let over = self.stands_down().await;
+        self.sessions.stop_all(over).await;
+        self.services().workers.close().await;
+    }
+
+    /// Puts away what stands on its agents' sessions, before they stop: so what they free starts nothing, and nothing takes their
+    /// end for one of its own, which is the next launch's.
+    pub(crate) async fn stands_down(&self) -> Over {
         self.serving.api.0.busy.closes();
         self.follow_ups.close().await;
-        self.above.close().await;
-        self.sessions.stop_all().await;
-        self.services().workers.close().await;
+        self.above.over().await
     }
 
     /// Records that it ended, once nothing of it runs any more.
@@ -1395,6 +1445,17 @@ impl Runtime {
         outgoing: impl Outgoing,
     ) -> impl Future<Output = Ended> {
         self.serving.serve(identity, incoming, outgoing, true)
+    }
+
+    /// The same over the connection of the command line's own task, where that is what hosts the runtime.
+    pub(crate) fn serve_command_line<I: Incoming, O: Outgoing>(
+        &self,
+        identity: ClientIdentity,
+        incoming: I,
+        outgoing: O,
+    ) -> impl Future<Output = Ended> + use<I, O> {
+        self.serving
+            .serve_command_line(identity, incoming, outgoing)
     }
 }
 

@@ -158,7 +158,7 @@ impl Home {
         let scope = Scope::new();
         self.execution = execution(self.profile.path(), &self.tasks, &scope);
         self.scope = Some(scope);
-        self.execution.listen().await;
+        self.execution.listen().await.unwrap();
         self.computer
             .finds_it_at(self.execution.port().expect("a port"));
         self.execution.workspace_tools(4100);

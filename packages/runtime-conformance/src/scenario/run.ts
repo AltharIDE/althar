@@ -507,6 +507,7 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
             return { answer: null }
           }
           if ('cloud' in step) {
+            yield* Effect.promise(async () => cloud?.quiet())
             if (step.cloud === 'heard') return { answer: cloud?.heard() }
             cloud?.act(step.cloud)
             return { answer: null }

@@ -39,7 +39,7 @@ on:
         type: boolean
         default: false
       rust:
-        description: Whether the app starts the runtime in Rust (apps/runtime) in place of the TypeScript's, with what tests set of it built in.
+        description: Whether the app starts the runtime in Rust (apps/runtime), which the packages carry, in place of the TypeScript's, with what tests set of it built in.
         type: boolean
         default: false
       apart:

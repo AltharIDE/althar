@@ -20,7 +20,7 @@ import { RuntimeConfig } from '../../store/instance/config'
 import { ChangedSinceSeen, FolderStayed, NotInWorkspace, TaskRefused } from '../../kit/errors/errors'
 import { contained } from '../../store/instance/failures'
 import { KEPT, taskThreadOf, withFolder } from '../../workspace/worktrees/bringBack'
-import { forgetGone, git, gitOutcome, isReadCopy } from '../../kit/git/git'
+import { detachedGone, forgetGone, git, gitOutcome, isReadCopy } from '../../kit/git/git'
 import { commitsInSubmodules, uncommittedWhole } from '../../kit/git/submodules'
 import { isWorktreeOf } from '../../kit/git/worktreeLinks'
 import { keptEvidencePaths } from '../../store/artifacts/evidence'
@@ -899,7 +899,19 @@ export class FolderCleanup extends Context.Service<
                     yield* take(folder.path, isWorktreeOf(folder.path, folder.repository) ? folder.repository : null)
                   }
                   // Where a folder was gone before its git knew.
-                  for (const path of [copy, folder.path]) yield* Effect.ignore(forgetGone(folder.repository, path))
+                  for (const [path, ref] of [
+                    [copy, `${KEPT}${folder.id}-review`],
+                    [folder.path, `${KEPT}${folder.id}`],
+                  ] as const)
+                    yield* Effect.ignore(
+                      Effect.gen(function* () {
+                        // Deleted, or moved, by hand: a detached head's commit is only in git's record of it, which goes only
+                        // once it is kept.
+                        const head = yield* detachedGone(folder.repository, path)
+                        if (head !== null) yield* git(folder.repository, 'update-ref', ref, head)
+                        yield* forgetGone(folder.repository, path)
+                      }),
+                    )
                 } else yield* take(folder.path, null)
                 yield* sql.withTransaction(
                   Effect.gen(function* () {
