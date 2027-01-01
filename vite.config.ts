@@ -182,6 +182,7 @@ export default defineConfig({
       // And what it writes for them to read as they are built.
       'apps/runtime/crates/*/src/**/*.json',
       // What the Rust runtime owes, written by more than one hand at once: a word to a line, so their changes merge.
+      'apps/runtime/owed.json',
       'apps/runtime/owedParts.json',
       // The tools agents are offered, for the Rust to serve (tests/agents/tools/toolCatalog.test.ts): one a line.
       'packages/runtime/tools.json',
