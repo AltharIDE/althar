@@ -475,6 +475,24 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
   })
 
   /**
+   * Whether the thread says already that its lead couldn't start, in just these words, in the wait under way: a step held for
+   * its agent's reset that Althar tries again by itself, every while, until it starts. Said once, unless what is said differs.
+   */
+  const saidInThisWait = (thread: ThreadContext, notice: { readonly title: string; readonly description?: string }) =>
+    Effect.gen(function* () {
+      if (thread.role === 'coordinator') return false
+      const sql = yield* SqlClient.SqlClient
+      const [last] = yield* sql<{ title: string; description: string | null }>`
+        SELECT json_extract(i.content, '$.title') AS title, json_extract(i.content, '$.description') AS description FROM thread_items i
+        WHERE i.thread_id = ${thread.threadId} AND i.kind = 'notice' AND json_extract(i.content, '$.startFailed') IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM turn_deliveries d WHERE d.thread_id = i.thread_id AND d.requested_at > i.created_at)
+          AND EXISTS (SELECT 1 FROM node_attempts a JOIN nodes n ON n.id = a.node_id JOIN workflow_executions e ON e.id = n.execution_id
+            JOIN runs r ON r.id = e.run_id WHERE r.task_id = ${thread.taskId} AND r.state = 'running' AND a.state = 'held')
+        ORDER BY i.sequence DESC LIMIT 1`
+      return last !== undefined && last.title === notice.title && last.description === (notice.description ?? null)
+    })
+
+  /**
    * Starts the agent and its session, in the mode that asks, and records
    * its process. The session stays `starting`: it takes over the thread
    * only when `activate` runs, so a failed start leaves the thread as it was.
@@ -1162,14 +1180,16 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           }),
         )
         // The thread says why nothing happened, as well as the call that asked.
-        yield* addItem({ projectId: thread.projectId, threadId: thread.threadId, sessionId }, 'notice', {
+        const unstarted = {
           source: 'runtime',
           severity: 'error',
           title: `${definition.name} couldn't start.`,
           ...(summary === '' ? {} : { description: summary }),
           // What it was started on: what waits for it is unsent, and Try again starts it so again (read/queries/queries.ts, sessions.ts).
           startFailed: { agentId: definition.id, model: model ?? null, effort: effort ?? null },
-        })
+        } as const
+        if (!(yield* saidInThisWait(thread, unstarted)))
+          yield* addItem({ projectId: thread.projectId, threadId: thread.threadId, sessionId }, 'notice', unstarted)
         return yield* new SessionFailed({
           agentId: definition.id,
           reason,
