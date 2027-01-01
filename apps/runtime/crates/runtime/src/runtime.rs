@@ -1397,6 +1397,17 @@ impl Runtime {
     ) -> impl Future<Output = Ended> {
         self.serving.serve(identity, incoming, outgoing, true)
     }
+
+    /// The same over the connection of the command line's own task, where that is what hosts the runtime.
+    pub(crate) fn serve_command_line<I: Incoming, O: Outgoing>(
+        &self,
+        identity: ClientIdentity,
+        incoming: I,
+        outgoing: O,
+    ) -> impl Future<Output = Ended> + use<I, O> {
+        self.serving
+            .serve_command_line(identity, incoming, outgoing)
+    }
 }
 
 /// Says in the log how much the store holds, which a slow start is read by.

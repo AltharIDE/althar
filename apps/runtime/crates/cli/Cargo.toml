@@ -1,7 +1,8 @@
 # `althar` on the command line, on the runtime in Rust (docs/plans/native/runtime.md, section 1): what apps/cli is on the
 # TypeScript's. It talks to a workspace as any client does, by the API: one already running, over its profile's private
 # socket or the person's own SSH, as the native app's client does (apps/native/crates/contract). Its words, options,
-# output, exit codes and signals are apps/cli's, which `tests/` and `compare/` hold it to.
+# output, exit codes and signals are apps/cli's, which `compare/` holds it to. A task of its own, with no app open, runs
+# on the runtime in this process.
 [package]
 name = "althar-cli"
 version = "0.0.0"
@@ -17,16 +18,27 @@ workspace = true
 name = "althar"
 path = "src/main.rs"
 
+[features]
+# The fake agents in place of this computer's, for the comparison with apps/cli.
+testing = ["althar-runtime/testing"]
+
 [dependencies]
+althar-agents = { path = "../agents" }
 althar-contract = { path = "../../../native/crates/contract" }
 althar-kit = { path = "../kit" }
+althar-rt-sessions = { path = "../sessions" }
+althar-rules = { path = "../rules" }
+althar-runtime = { path = "../runtime" }
+althar-web = { path = "../web" }
 # What a refusal this client makes itself says: the app's words, generated from `@althar/words`.
 althar-words = { path = "../../../native/crates/words" }
 getrandom.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+tokio-util = { workspace = true, features = ["compat"] }
+tracing.workspace = true
 tokio = { workspace = true, features = ["io-std", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 
-[target.'cfg(windows)'.dependencies]
-# A named pipe of tokio's, read and written as the contract's client does.
-tokio-util = { workspace = true, features = ["compat"] }
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

@@ -1,116 +1,24 @@
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { chmodSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { API_VERSION } from '@althar/contracts'
 import { apiClient, openLocalConnection } from '@althar/transport-node'
-import { assert, beforeAll, describe, it } from '@effect/vitest'
+import { assert, describe, it } from '@effect/vitest'
 import { Effect, type Scope } from 'effect'
 
 import { startHost } from '../../../packages/runtime/src/host'
 import { Secrets } from '../../../packages/runtime/src/connections/secrets'
 import { fakeAgents } from '../../../packages/runtime/tests/support/support'
+import { both, builds, type Ended, type Name, runs, told, windows } from './commandLine'
 import { folder } from './folders'
 
 /*
  * `althar` in Rust (crates/cli) held to apps/cli's: both given the same arguments, the same words typed and the same signals,
- * on one workspace that runs, and what each writes, where, and what it ends with compared. It builds both, unless
- * ALTHAR_COMMAND_LINE names the Rust one built already.
+ * on one workspace that runs, and what each writes, where, and what it ends with compared.
  */
 
-const root = join(import.meta.dirname, '../../..')
-const windows = process.platform === 'win32'
-const CLI = join(root, 'apps/cli')
-const rust = process.env.ALTHAR_COMMAND_LINE ?? join(root, 'target/debug', windows ? 'althar.exe' : 'althar')
-const programs = {
-  TypeScript: [process.execPath, join(CLI, 'dist/althar.js')],
-  Rust: [rust],
-} as const
-type Name = keyof typeof programs
-
-beforeAll(() => {
-  execFileSync(process.execPath, [join(CLI, 'node_modules/vite-plus/bin/vp'), 'build'], {
-    cwd: CLI,
-    stdio: ['ignore', 'ignore', 'inherit'],
-  })
-  if (process.env.ALTHAR_COMMAND_LINE === undefined)
-    execFileSync('cargo', ['build', '--locked', '-p', 'althar-cli'], { cwd: root, stdio: ['ignore', 'ignore', 'inherit'] })
-})
-
-interface Ended {
-  readonly code: number | string | null
-  readonly out: string
-  readonly err: string
-}
-
-/** What is done once the program has written `after`: words typed, the input ended, or a signal sent. */
-type Act = { readonly after: string | RegExp } & (
-  | { readonly types: string }
-  | { readonly ends: true }
-  | { readonly signal: NodeJS.Signals }
-  | { readonly does: () => Promise<void> }
-)
-
-const WITHIN = 60_000
-
-const runs = (name: Name, args: ReadonlyArray<string>, acts: ReadonlyArray<Act> = [], home = folder('cli-home')): Promise<Ended> =>
-  new Promise((done, failed) => {
-    const [command, ...before] = programs[name]
-    const child = spawn(command, [...before, ...args], {
-      stdio: 'pipe',
-      env: {
-        HOME: home,
-        USERPROFILE: home,
-        PATH: process.env.PATH,
-        ...(process.env.SystemRoot === undefined ? {} : { SystemRoot: process.env.SystemRoot }),
-      },
-    })
-    let [out, err] = ['', '']
-    const left = [...acts]
-    // Each waits for what is written past where the one before found its own.
-    let from = 0
-    const late = setTimeout(() => {
-      child.kill('SIGKILL')
-      failed(new Error(`${name}: ${args.join(' ')} waits for ${String(left[0]?.after)}, having said:\n${out}\n${err}`))
-    }, WITHIN)
-    const goOn = () => {
-      for (let next = left[0]; next !== undefined; next = left[0]) {
-        const rest = out.slice(from)
-        const at = typeof next.after === 'string' ? rest.indexOf(next.after) : rest.search(next.after)
-        if (at === -1) return
-        from += at + (typeof next.after === 'string' ? next.after.length : 1)
-        left.shift()
-        if ('types' in next) child.stdin.write(next.types)
-        else if ('ends' in next) child.stdin.end()
-        else if ('signal' in next) child.kill(next.signal)
-        else void next.does()
-      }
-    }
-    child.stdin.on('error', () => undefined)
-    child.stdout.on('data', (data: Buffer) => {
-      out += data.toString()
-      goOn()
-    })
-    child.stderr.on('data', (data: Buffer) => void (err += data.toString()))
-    child.once('error', failed)
-    child.once('close', (code, signal) => {
-      clearTimeout(late)
-      done({ code: code ?? signal, out, err })
-    })
-    goOn()
-  })
-
-/** What a program ended as, but for the ids made as it ran. */
-const told = ({ code, out, err }: Ended): Ended => {
-  const named = (text: string) => text.replaceAll(/\b(cmd|thr)_[0-9a-f]{32}\b/g, '$1_*')
-  return { code, out: named(out), err: named(err) }
-}
-
-const both = async (args: ReadonlyArray<string>, acts: ReadonlyArray<Act> = []) => {
-  const [typescript, inRust] = [await runs('TypeScript', args, acts), await runs('Rust', args, acts)]
-  assert.deepStrictEqual(told(inRust), told(typescript), args.join(' '))
-  return inRust
-}
+builds()
 
 const id = (of: string, digit: string) => `${of}_${digit.repeat(32)}`
 

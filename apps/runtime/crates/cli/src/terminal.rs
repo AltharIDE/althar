@@ -6,6 +6,16 @@ use tokio::sync::Mutex;
 
 use crate::failure::Failure;
 
+/// What may be typed to the command line's own task.
+pub const HELP: &str = "Type to talk to the agent; it reads your message when its turn ends.
+  /interrupt <text>        stop the turn, and say this first
+  /model <id>              change the model from the next turn; the session carries on
+  /agent <id> [model]      hand the task to another agent: claude-code, codex, opencode
+  /allow [reason]          answer the permission waiting for you
+  /reject [reason]
+  /stop                    stop the session
+  /quit                    stop everything and leave";
+
 /// What a line typed at the prompt asks for. Plain text goes to the agent, after the turn running; a line starting with
 /// `/` is a command.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -17,7 +27,10 @@ pub enum Action {
         agent: String,
         model: Option<String>,
     },
-    Answer,
+    Answer {
+        allow: bool,
+        reason: Option<String>,
+    },
     Stop,
     Quit,
     Help,
@@ -47,7 +60,10 @@ pub fn parse_line(line: &str) -> Action {
             model: more.first().map(|model| (*model).to_owned()),
         },
         ("agent", _) => unknown("Name the agent: /agent <id> [model]"),
-        ("allow" | "reject", _) => Action::Answer,
+        ("allow" | "reject", reason) => Action::Answer {
+            allow: command == "allow",
+            reason: (!reason.is_empty()).then(|| reason.join(" ")),
+        },
         ("stop", _) => Action::Stop,
         ("quit" | "exit", _) => Action::Quit,
         ("help" | "?", _) => Action::Help,
@@ -120,7 +136,12 @@ mod tests {
         ] {
             assert_eq!(said(line), Action::Unknown(words.into()), "{line}");
         }
-        assert_eq!(said("/reject not that"), Action::Answer);
+        let answer = |allow, reason: Option<&str>| Action::Answer {
+            allow,
+            reason: reason.map(str::to_owned),
+        };
+        assert_eq!(said("/reject not  that"), answer(false, Some("not that")));
+        assert_eq!(said("/allow"), answer(true, None));
         assert_eq!(
             (said("/stop"), said("/exit"), said("/?")),
             (Action::Stop, Action::Quit, Action::Help)

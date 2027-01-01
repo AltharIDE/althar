@@ -2,6 +2,8 @@
 
 mod attachment;
 mod failure;
+mod lines;
+mod local;
 mod terminal;
 
 use std::io::Write as _;
@@ -62,11 +64,15 @@ async fn attached(args: &[String]) -> u8 {
 async fn run(args: &[String]) -> u8 {
     match args.first().map(String::as_str) {
         Some("attach" | "inspect") => attached(args).await,
-        // Its own task, and the workers' commands, come next (docs/plans/native/runtime.md).
-        _ => fails(
+        // The workers' commands come next (docs/plans/native/runtime.md).
+        Some("workers") => fails(
             &Failure::said("This Althar command isn’t in Rust yet.").words(),
             1,
         ),
+        _ => match local::run(args).await {
+            Ok(()) => 0,
+            Err((words, code)) => fails(&words, code),
+        },
     }
 }
 
@@ -74,10 +80,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = (std::env::args_os().skip(1))
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect();
-    let made = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .enable_all()
-        .build();
+    let made = althar_runtime::threads::threads();
     let runtime = match made {
         Ok(runtime) => runtime,
         Err(error) => return fails(&error.to_string(), 1).into(),
