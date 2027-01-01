@@ -17,6 +17,7 @@ mod ends;
 mod from_worker;
 mod holds;
 mod issue_ties;
+mod issues_follow;
 mod joining;
 mod kept_ships;
 mod lead_sends;

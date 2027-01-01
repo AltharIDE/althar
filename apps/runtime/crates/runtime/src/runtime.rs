@@ -727,6 +727,7 @@ impl Runtime {
         });
         merge_reviews.follow(&follow_ups, scope);
         changes.reviewed_after(merge_reviews.clone());
+        changes.moves_issues_with(drafts.clone());
         changes.reconcile().await;
         changes.begin();
         changes.follow_ends();
