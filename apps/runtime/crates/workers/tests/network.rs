@@ -191,9 +191,11 @@ async fn it_opens_when_asked_signs_a_workers_own_key_and_takes_it_and_is_open_ag
 /// Something else listening on a port, on every address this computer has.
 async fn held(port: u16) -> std::io::Result<TcpListener> {
     match TcpListener::bind(("::", port)).await {
-        Ok(listener) => Ok(listener),
+        // Held already: taken for IPv4 alone, which Windows lets, it would be free again for both once that one lets go.
+        Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => Err(error),
         // A computer without IPv6.
         Err(_) => TcpListener::bind(("0.0.0.0", port)).await,
+        held => held,
     }
 }
 
