@@ -137,16 +137,25 @@ says whether the computer is online; the harness sets it, and what the computer 
    until its agent has started with it (`kept_answers.rs`), so an agent that can't start loses no words, and the new card is about who was
    picked. `HandOverHeld` (`handing.rs`): a step held for a usage limit goes to who the person, or `change_lead`, names, before its reset.
    `AnswerQuestion` (`asked.rs`): an agent's question answered goes back to it once it has a place, kept until then, and is told to the one
-   on its thread next, or one started for it, where it has gone. A step that waits for a place as a restart left it gets none until (c). Then `ChangeTeam` and `ShapeTask` (`team.rs`,
+   on its thread next, or one started for it, where it has gone. Then `ChangeTeam` and `ShapeTask` (`team.rs`,
    `reshaping.rs`; the coordinator's `shaping.rs`), `SkipReview`, and a review taken out of a Ship's route as it reads, stopped behind the press as
    `SkipReview` stops it. Owed until 5: a review put on a task whose pull request is open, which reads the pull request's head.
 
 Ports: `Lead` (`changes/lead.rs`) and `Steps` (`sessions/stalls`) get their real implementations here. `AroundTurns` has a turn's place already.
 The coordinator hears of a run through FollowUps, never by a call down.
 
-**(c) After a restart** (`recovery.ts`): `runs/recovery/`, a module for each state a step is left in: at work, starting, waiting for a place,
-held for a limit, the connection, a cause on this computer or something outside, needing the person, and an answer given that Althar
-stopped before carrying on. Each is held by a scenario that crashes there (`relaunch: 'crash'`) and by the store alone.
+**(c) After a restart** (`recovery.ts`), done: `runs/recovering.rs` marks each step the stop cut short before anything is given a place, one
+at a time, so one that can't be marked keeps none of the others. A lead's waits for its place again, since when it was first let in, and
+goes on as it last was, with a line in its thread; one let in with the person's answer goes on with that; one that asked them something
+waits on them; a review's round is read again by the reviewer it was on; a round whose lead's last turn was over ends where it made nothing
+new; and one Althar crashed on twice, soon after it was carried on, asks. A run's own publishing carries on once the first screen is there,
+as a Ship's does (`changes/ship/recovery.rs`). As Althar quits, what follows from ends stops first (`FollowUps::close`), so nothing takes
+its own stop of an agent for one of the agent's; what a reaction was cut off in is given again by the next launch. What a step waits for
+otherwise (a limit, the connection, a cause here, something outside) is read from the store by its own loop, and needs no marking. Held by
+`scenarios/recovering.ts`, which quits and crashes in each. What Althar carries on
+by itself is ended by Althar in the record, where the TypeScript names the person, who did nothing (`Carrying::itself`; `accepted.json`).
+An agent started to be told something takes no turn before it is (`Sessions::starting_told`): beside other work, its first turn could go
+on its brief alone.
 
 Owed before R6, beside what the parts below say:
 

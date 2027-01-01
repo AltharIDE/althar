@@ -19,14 +19,6 @@
   "refused": [
     {
       "of": [
-        "AnswerStuck"
-      ],
-      "part": "carrying on a step that waited for a place",
-      "waits": "The runs",
-      "what": "Nothing of a call: a step the TypeScript runtime left waiting for a place as a restart had it carried on."
-    },
-    {
-      "of": [
         "ChangeTeam"
       ],
       "part": "a review put on a task whose pull request is open",

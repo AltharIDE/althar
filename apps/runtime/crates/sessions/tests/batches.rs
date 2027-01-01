@@ -146,3 +146,21 @@ async fn a_message_sent_as_a_burst_is_flushed_keeps_it_open_until_it_is_quiet_ag
     batches.ready("thread").await;
     assert_eq!(all(&flushed), ["thread", "thread"]);
 }
+
+#[tokio::test]
+async fn an_agent_started_and_told_nothing_leaves_no_quiet_to_wait_for_and_nothing_to_do() {
+    let (batches, clock, flushed) = batches();
+    batches
+        .starting("thread", async { assert!(batches.pending("thread")) })
+        .await;
+    batches.ready("thread").await;
+    assert_eq!(all(&flushed), Vec::<String>::new());
+
+    let told = async { batches.hold("thread", async {}).await };
+    batches.starting("thread", told).await;
+    clock.advance(INPUT_QUIET - MOMENT).await;
+    assert!(batches.pending("thread"));
+    clock.advance(MOMENT).await;
+    batches.ready("thread").await;
+    assert_eq!(all(&flushed), ["thread"]);
+}
