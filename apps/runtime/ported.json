@@ -1958,12 +1958,15 @@
       ]
     },
     "packages/runtime/tests/workflow/busy/nothingAtWork.test.ts": {
-      "rust": ["apps/runtime/crates/workflow/tests/busy/giving.rs"],
-      "owed": "A worker's own places (R5)."
+      "rust": ["apps/runtime/crates/workflow/tests/busy/giving.rs", "apps/runtime/crates/workflow/tests/busy/on_workers.rs"]
     },
     "packages/runtime/tests/workflow/busy/busyPressure.test.ts": {
-      "rust": ["apps/runtime/crates/workflow/tests/busy/giving.rs"],
-      "owed": "Reading how hard the computer works, and what waits placed on a worker (R5)."
+      "rust": [
+        "apps/runtime/crates/workflow/tests/busy/giving.rs",
+        "apps/runtime/crates/workflow/tests/busy/on_workers.rs"
+      ],
+      "scenarios": ["packages/runtime-conformance/scenarios/steps.ts"],
+      "owed": "A task held back, or let in here already, that the person moves to a worker."
     },
     "packages/runtime/tests/workflow/busy/quickLane.test.ts": {
       "rust": ["apps/runtime/crates/workflow/src/busy/quick_lane.rs"]
@@ -1986,6 +1989,9 @@
         "packages/runtime-conformance/scenarios/leads.ts",
         "packages/runtime-conformance/scenarios/ends.ts"
       ]
+    },
+    "packages/runtime/tests/kit/machine/pressureVectors.test.ts": {
+      "rust": ["apps/runtime/crates/kit/tests/machine/pressure.rs"]
     },
     "packages/runtime/tests/kit/machine/resourcePressure.test.ts": {
       "rust": ["apps/runtime/crates/kit/src/machine/pressure.rs"]
