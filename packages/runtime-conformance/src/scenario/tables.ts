@@ -125,10 +125,10 @@ export interface Places {
 
 export const placesIn = (profile: string): Places =>
   opened(profile, (db) => {
-    const row = db
-      .prepare('SELECT (SELECT max(cursor) FROM change_log) AS cursor, (SELECT max(sequence) FROM record_events) AS sequence')
-      .get()
-    return { cursor: Number(row?.cursor ?? 0), sequence: Number(row?.sequence ?? 0) }
+    // Neither has a row in a store just made.
+    const last = (column: string, table: string) => `(SELECT coalesce(max(${column}), 0) FROM ${table}) AS ${column}`
+    const row = db.prepare(`SELECT ${last('cursor', 'change_log')}, ${last('sequence', 'record_events')}`).get() as Record<string, unknown>
+    return { cursor: Number(row.cursor), sequence: Number(row.sequence) }
   }) ?? { cursor: 0, sequence: 0 }
 
 /** Whether the last row of a table says all of this. */
