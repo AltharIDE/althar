@@ -675,6 +675,48 @@ What works instead: build the whole Rust runtime behind the same wire, compare i
 
 **The oracle moves.** Until R4, a change to `packages/runtime/src` lands in TypeScript with its tests first. The harness runs the scenarios it reaches against Rust, for areas already ported, and anything not yet done goes in `apps/runtime/owed.json`, which may only shrink, as the kit's C1 rule works. After R4's freeze, TypeScript takes fixes only, mirrored in Rust.
 
+### The switch, file by file (R6)
+
+Read from the code on 1 January 2027, and **not made**. The app runs the Rust wherever its package carries it alone (`program_alone`, `shell/src/resources.rs`), so
+nothing of the app, the runtime or the store changes: only what a package carries, and what checks it.
+
+**What makes the switch,** one pull request:
+
+| File | What changes |
+|---|---|
+| `apps/native/scripts/package/runtimes.ts` | `carriedIn`: a build that is asked for nothing carries `rust`, not `node`. This is the switch. Its comment with it, and `package.ts`'s |
+| `apps/desktop/tests/scripts/nativeRuntimes.test.ts` | The first test: nothing asked is `rust` |
+| `.github/workflows/native-package.yml` | `inputs.runtime`'s default, and `rust` for `node` in the six places that ask whether a run is the release's own (`order`, `package`'s minutes, its environment and its artifact's name, `installer`, `whole`): else no run counts as evidence for `release.yml`. The weekly run then makes them too |
+| `.github/workflows/release.yml` | Nothing but its minutes, if at all: it asks for no runtime, so it takes the default. It gives the ids already. Linux has 90 and Windows 120, where a check's whole job took %LIN% and %WIN% with the Rust |
+| `apps/native/scripts/package/smoke.ts` | Its `OWED` check goes, once the Rust listens on the profile's private socket: then `althar` on the command line is asked as the bundle is |
+
+**What goes with it, and can come after:** `native.yml`'s specs and the memory budget run on the TypeScript unless told (`inputs.rust`; `conformance/budget/native.ts` finds the
+runtime by its bundle), so they would check what no longer ships; the merge queue doesn't wait for `runtime.yml`, which then guards what does. `apps/host`, `apps/cli` and the
+workers keep the TypeScript, in packages of their own (`host-release.yml`), and so do Electron's releases: the TypeScript runtime can't be removed with this.
+
+**Before it,** both lists must be empty (`owed.json`, `owedParts.json`), and the private socket served. In [what the owner decides](handoff.md#the-owners-to-decide), two of the
+repository's ids.
+
+**Taking it back** is the same line again, and a release. The profile goes back with nothing done to it, since both take the same migrations, as rehearsed below. A person can't
+choose between the two in one release: `both` packages carry the Rust but run the TypeScript, and a setting to choose would be a few lines in `find_program`, and some 110 to
+145 MB more in each app.
+
+**Rehearsed** with the programs as they are packaged, on each system (`apps/runtime/compare/rehearsal.test.ts`; `native-package.yml` runs it after packages made with
+`rust`, or alone with `-f 'inputs[rehearse]=<their run>'`). An agent of the person's stands on the PATH, scripted:
+
+- A profile used on the TypeScript runtime, with a project, a coordinator's chat, a task at work in its worktree, one held whole while offline, an automation that is on and a
+  second Codex account with its sign-in as a file, quit in the middle of the turn. The Rust has all of it, carries the turn on, starts the held task and runs the automation.
+  Quit again in the middle of a turn, the TypeScript has all that the Rust made besides, and carries that on. Every project, task, thread, message, run, account and event of
+  before is there after each, by its id, and the store passes SQLite's own checks.
+- The app, opened with a turn under way, brings its update down; quit with the work going on, it installs it, and the version on the Rust carries the turn on: from the
+  TypeScript, and from the Rust.
+- One of each on a profile at once, either first: the second says another copy of Althar is using the profile, opens nothing, and the first goes on. It opens it once the
+  first has gone.
+
+What a 0.13.1 app as published made is opened by the package's own check (`moveOver.ts`), with its one newer migration, and gone back from. What else is held, and where: a
+restart or a crash at each step of a run (`scenarios/recovering.ts`), what one runtime owed done by the other (`compare/switch.test.ts`), and the app's `restarts`,
+`strandedShip`, `profileInUse` and `update` specs on the Rust, on Linux (`specs.json`).
+
 ### Splitting the work on a 4-core, 15 GB machine
 
 - **Ownership by crate.** The shared crates (`althar-wire`, `-domain`, `-record`, `-kit`) each have one owner and are frozen at the end of R0 after an API review. Generated code is changed only by its generator's owner. All expected dependencies are pinned in R0 in `[workspace.dependencies]`, so later agents rarely touch the root `Cargo.lock`, which the worker, relay and access share.
