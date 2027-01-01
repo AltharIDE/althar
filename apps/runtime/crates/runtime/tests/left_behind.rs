@@ -41,8 +41,7 @@ impl Loners {
 
     /// The same, with another it started that carries no mark.
     fn with_another(&mut self, mark: &str) -> [u32; 2] {
-        let script =
-            "sh -c 'env -u ALTHAR_WORK sleep 300 >/dev/null 2>&1 & echo $!; echo $$; exec >/dev/null 2>&1; wait' &";
+        let script = "sh -c 'env -u ALTHAR_WORK sleep 300 >/dev/null 2>&1 & echo $!; echo $$; exec >/dev/null 2>&1; wait' &";
         let pids = self.run(script, &[("ALTHAR_WORK", mark)]);
         [pids[1], pids[0]]
     }
