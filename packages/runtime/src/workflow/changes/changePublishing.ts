@@ -1469,6 +1469,9 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
             SELECT DISTINCT l.id, l.project_id, l.task_id FROM external_links l JOIN repository_changes c ON c.pull_request_url = l.url
             WHERE l.task_id = ${input.taskId} AND l.kind = 'change' AND l.listening = 1 AND l.url <> ${pull.url}
               AND c.folder_id = ${row.folderId}`
+      const where = places.length > 1 ? ` in ${row.name}` : ''
+      // Found where its pull request on the fork closed: the line says where this one is, and why it is this one.
+      const wentTo = input.upstream === true ? ` on ${path.join('/')}, from the same branch` : ''
       const linkId = yield* sql.withTransaction(
         Effect.gen(function* () {
           const at = yield* timestamp
@@ -1576,31 +1579,31 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
             })
           }
           yield* indexTask(input.taskId)
+          // Said as it is kept: one whose line failed would be refused to the person, and attached all the same.
+          yield* addItem({ projectId: task.projectId, threadId: task.threadId }, 'notice', {
+            source: 'runtime',
+            severity: 'info',
+            title: `Following ${name}${where}${wentTo}: ${pull.title}`,
+          })
+          // A chat on Scratch that follows a pull request now moves to the board.
+          yield* offScratch(input.taskId)
+          yield* touchCard(input.taskId)
           return id
         }),
       )
-      const where = places.length > 1 ? ` in ${row.name}` : ''
-      // Found where its pull request on the fork closed: the line says where this one is, and why it is this one.
-      const wentTo = input.upstream === true ? ` on ${path.join('/')}, from the same branch` : ''
-      yield* addItem({ projectId: task.projectId, threadId: task.threadId }, 'notice', {
-        source: 'runtime',
-        severity: 'info',
-        title: `Following ${name}${where}${wentTo}: ${pull.title}`,
-      })
       const [link] = (yield* linksOf(input.taskId)).filter((one) => one.id === linkId)
-      // News for its lead, read with its next turn: it needs nothing done now.
+      // News for its lead, read with its next turn: it needs nothing done now. It is attached whether or not that is told.
       if (link !== undefined)
-        yield* dependencies.tellLead(
-          link,
-          [
-            `This task follows ${name} on ${path.join('/')} now, "${pull.title}": ${pull.url}. ${started ? `Your branch ${row.branch} starts from its head now, with your own commits on top. ` : ''}read_pull_request reads it, reply_on_pull_request answers on it, and push_to_pull_request pushes your commits to its branch, or asks the person to, ${pull.source}.`,
-          ],
-          false,
-          'note',
-        )
-      // A chat on Scratch that follows a pull request now moves to the board.
-      yield* offScratch(input.taskId)
-      yield* touchCard(input.taskId)
+        yield* dependencies
+          .tellLead(
+            link,
+            [
+              `This task follows ${name} on ${path.join('/')} now, "${pull.title}": ${pull.url}. ${started ? `Your branch ${row.branch} starts from its head now, with your own commits on top. ` : ''}read_pull_request reads it, reply_on_pull_request answers on it, and push_to_pull_request pushes your commits to its branch, or asks the person to, ${pull.source}.`,
+            ],
+            false,
+            'note',
+          )
+          .pipe(Effect.catchCause((cause) => Effect.logWarning('Could not tell a lead which pull request its task follows now', cause)))
       yield* news(input.taskId)
       dependencies.wakeNow(input.taskId)
       return {
@@ -1737,7 +1740,13 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
    * what follows is owed in the same transaction (`followUpstream`), so a
    * restart, or a look its host couldn't answer, doesn't lose it.
    */
-  const saveClosed = (link: LinkRow, snapshot: Snapshot, by: string, set: Readonly<Record<string, unknown>> = {}) =>
+  const saveClosed = (
+    link: LinkRow,
+    snapshot: Snapshot,
+    by: string,
+    set: Readonly<Record<string, unknown>> = {},
+    beside: Effect.Effect<void, SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict, Store> = Effect.void,
+  ) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const followUps = yield* FollowUps
@@ -1745,6 +1754,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       yield* Effect.gen(function* () {
         yield* sql.withTransaction(
           Effect.gen(function* () {
+            yield* beside
             yield* keepSeen(link, snapshot, by, set)
             const [thread] = yield* sql<{ id: string }>`SELECT id FROM threads WHERE task_id = ${link.taskId} AND kind = 'task'`
             if (thread !== undefined)
@@ -1965,7 +1975,9 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
         return yield* new ToolRefused({
           message: `Name the change of the task's to keep ${changeWords(from)} together with: one in the same repository.`,
         })
-      // Joining takes the folder of the change joined away.
+      // Joining takes the folder of the change joined away: never the person's own checkout, which is refused before its commits go.
+      if (from.kind === 'checkout')
+        return yield* new ToolRefused({ message: `${changeWords(from)} works Local: move it to a worktree first.` })
       if (from.madeBy !== null) return yield* madeElsewhere(from)
       for (const one of [from, into])
         if ((yield* pulledOf(one.id)).length > 0)

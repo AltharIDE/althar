@@ -199,4 +199,20 @@ export const leadPushes: ReadonlyArray<Scenario> = [
       goesBy,
     ],
   },
+  {
+    name: 'a lead whose tag went up, which its thread couldn’t be told: the lead is told it went',
+    seed: 'fresh',
+    folders,
+    turns: { lead: [opening, [does('push_tag', { tag: 'v0.1.0' }), { say: 'It is up.' }]] },
+    steps: [
+      ...atWork,
+      { byHand: [...started, reached, ...commits('a.txt', 'one'), tags('v0.1.0')] },
+      models,
+      starts,
+      { beside: [{ refuses: 'INSERT', of: 'thread_items', when: `NEW.content LIKE '%Pushed tag v0.1.0%'` }] },
+      says('Tag it.'),
+      goesBy,
+      { call: 'GetThread', with: { threadId: '$task.threadId' } },
+    ],
+  },
 ]

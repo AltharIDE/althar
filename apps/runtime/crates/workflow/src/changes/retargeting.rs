@@ -27,6 +27,7 @@ use super::next_branch::files_word;
 use super::publishing::{Did, Published};
 use super::shipping::commits_word;
 use super::turns::Listening;
+use crate::conflicts::resolution::names;
 use crate::failed::Failed;
 
 /// An ask as it was kept, and the branch as it is said.
@@ -679,8 +680,8 @@ impl Listening {
         if git.outcome_with(who, path, rebasing).await.is_ok() {
             return Ok(Vec::new());
         }
-        let unmerged = ["diff", "--name-only", "--diff-filter=U"];
-        let stopped = lines(&git.outcome(path, unmerged).await.stdout);
+        let unmerged = ["diff", "--name-only", "--diff-filter=U", "-z"];
+        let stopped = names(&git.outcome(path, unmerged).await.stdout);
         if stopped.is_empty() {
             git.outcome(path, ["rebase", "--abort"]).await;
             let why = format!(
