@@ -492,7 +492,7 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
               AND b.id NOT IN (SELECT w.binding_id FROM folders w WHERE w.task_id = ${thread.taskId})
             ORDER BY b.created_at, b.rowid`
       const [plan] = yield* sql<{ content: string }>`
-            SELECT content FROM thread_items WHERE thread_id = ${thread.threadId} AND kind = 'plan' ORDER BY sequence DESC LIMIT 1`
+            SELECT content FROM thread_items WHERE thread_id = ${thread.threadId} AND kind = 'plan' AND undone_at IS NULL ORDER BY sequence DESC LIMIT 1`
       // Whether the task, or else its project, has its lead resolve conflicts on its own, as they do unless the person turned it
       // off: then Althar pushes that merge (ADR-030).
       const [resolves] = yield* sql<{ resolves: number | null }>`

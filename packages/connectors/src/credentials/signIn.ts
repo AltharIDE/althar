@@ -77,6 +77,8 @@ const post = <A>(product: Product, fetch: Fetch, url: string, form: Readonly<Rec
           method: 'POST',
           headers: { accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded', 'user-agent': 'Althar' },
           body: new URLSearchParams(form).toString(),
+          // The form may carry a refresh token or a code, so a redirect of it is followed nowhere.
+          redirect: 'manual',
           signal: AbortSignal.any([signal, AbortSignal.timeout(ANSWERED_WITHIN)]),
         }),
       catch: (error) => new ConnectorFailed({ product, reason: 'unreachable', message: String(error) }),

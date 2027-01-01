@@ -1079,7 +1079,7 @@ pub(crate) mod general {
 
     /// `errors.general.codes.notConnected`
     pub(crate) fn general_codes_not_connected(service: Option<&str>) -> String {
-        format!("Althar isn't connected to {}. Connect it, then try again.", match service { Some(v_1) => v_1, None => "The service" })
+        format!("Althar isn't connected to {}. Connect it, then try again.", match service { Some(v_1) => v_1, None => "that service" })
     }
 
     /// `errors.general.codes.openElsewhere`

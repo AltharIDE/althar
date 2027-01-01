@@ -285,6 +285,9 @@ async fn a_stalled_download_ends_in_its_time_and_leaves_the_copy_before_it() {
 async fn a_download_let_go_of_leaves_nothing_and_another_may_start() {
     let step = step_failing(LATEST, 0, "https://github.example", "midway");
     let folder = tempfile::tempdir().unwrap();
+    // What one cut short by a crash left goes with it.
+    let left = json!({ "opencode/.download-1/unpacked/a": "", "opencode/.adopt-2/b": "" });
+    put(folder.path(), &left);
     let network = network(&step["network"]);
     let installs = installs(
         &json!({}),

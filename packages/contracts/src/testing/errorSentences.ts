@@ -303,6 +303,7 @@ const PROJECTS: ReadonlyArray<PinnedSentence> = [
  * said only the workspace has.
  */
 const HOSTS: ReadonlyArray<PinnedSentence> = [
+  { code: { _tag: 'NotConnected' }, said: "Althar isn't connected to that service. Connect it, then try again." },
   { code: { _tag: 'NotConnected', service: 'GitHub' }, said: "Althar isn't connected to GitHub. Connect it, then try again." },
   { code: { _tag: 'NotAnIssue', what: 'pull request' }, said: 'That link is to a pull request, not an issue.' },
   { code: { _tag: 'DraftClosed', state: 'filed' }, said: 'That issue is filed already. Change it on its tracker.' },
