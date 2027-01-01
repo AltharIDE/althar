@@ -132,6 +132,8 @@ export const reviewsOfOthers: ReadonlyArray<Scenario> = [
       said('Review it again'),
       goesBy,
       board,
+      { do: 'advance', ms: 5_000, during: true },
+      { app: 'told', during: true },
     ],
   },
   {

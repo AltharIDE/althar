@@ -334,6 +334,8 @@ export const coordinatorsTools: ReadonlyArray<Scenario> = [
       works,
       during(said('Answer the review comments on #12.')),
       works,
+      { do: 'advance', ms: 5_000, during: true },
+      { app: 'told', during: true },
     ],
     leftAtWork: true,
   },
