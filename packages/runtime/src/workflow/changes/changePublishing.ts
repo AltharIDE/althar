@@ -1740,7 +1740,13 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
    * what follows is owed in the same transaction (`followUpstream`), so a
    * restart, or a look its host couldn't answer, doesn't lose it.
    */
-  const saveClosed = (link: LinkRow, snapshot: Snapshot, by: string, set: Readonly<Record<string, unknown>> = {}) =>
+  const saveClosed = (
+    link: LinkRow,
+    snapshot: Snapshot,
+    by: string,
+    set: Readonly<Record<string, unknown>> = {},
+    beside: Effect.Effect<void, SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict, Store> = Effect.void,
+  ) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const followUps = yield* FollowUps
@@ -1748,6 +1754,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       yield* Effect.gen(function* () {
         yield* sql.withTransaction(
           Effect.gen(function* () {
+            yield* beside
             yield* keepSeen(link, snapshot, by, set)
             const [thread] = yield* sql<{ id: string }>`SELECT id FROM threads WHERE task_id = ${link.taskId} AND kind = 'task'`
             if (thread !== undefined)
