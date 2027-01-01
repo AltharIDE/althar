@@ -19,7 +19,7 @@ import { homedir } from 'node:os'
 import { join, relative } from 'node:path'
 
 import { isoAfter, ownPort } from '@althar/testing'
-import { afterAll, beforeAll, describe, expect, it } from '@effect/vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from '@effect/vitest'
 
 import { authoritySignedCertificate, newAuthority } from '../../../packages/transport-node/src'
 import { program } from './compare'
@@ -272,7 +272,12 @@ echo $! > ${state}/althar-host-setup.service`,
     const read = (path: string) => plain(readFileSync(path, 'utf8'))
     const log = () => (existsSync(join(root, 'log')) ? readFileSync(join(root, 'log'), 'utf8') : '')
     const systemctl = (...args: ReadonlyArray<string>) =>
-      execFileSync(real ? 'systemctl' : join(bin, 'systemctl'), ['--user', ...args], { env, stdio: 'ignore', ...ACCOUNT })
+      execFileSync(real ? 'systemctl' : join(bin, 'systemctl'), ['--user', ...args], {
+        env,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+        ...ACCOUNT,
+      })
     // What the units' own programs trust the test's releases by.
     if (real) systemctl('set-environment', `NODE_EXTRA_CA_CERTS=${env.NODE_EXTRA_CA_CERTS}`, `SSL_CERT_FILE=${env.SSL_CERT_FILE}`)
     const unitFiles = () => (existsSync(units) ? readdirSync(units).filter((unit) => unit.startsWith(service) && unit.includes('.')) : [])
@@ -370,6 +375,15 @@ echo $! > ${state}/althar-host-setup.service`,
       `${feed}/${name}.json`,
       '--json',
     )
+    // Systemd's timer has it look for a release as it is turned on, which the stand-in leaves out.
+    if (SYSTEMD)
+      await vi.waitFor(
+        () => {
+          expect(existsSync(join(on.app, 'last-check.json'))).toBe(true)
+          expect(on.systemctl('show', '--value', '--property=ActiveState', `${on.service}-update.service`).trim()).toBe('inactive')
+        },
+        { timeout: 60_000, interval: 200 },
+      )
     sums.push(readlinkSync(join(on.app, 'current')).slice('releases/'.length))
     said.push(
       on
