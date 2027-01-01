@@ -126,3 +126,67 @@ impl Within {
         self.runtime.stop().await;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+    use crate::agents::AgentsGiven;
+
+    /// What goes on as the sessions stop: what they run on, and what has nothing to do with them. Work that hears or reads how
+    /// sessions stand runs in the runtime's `above`, never here: it would take their stop, as the app quits, for an end of theirs,
+    /// and act on it.
+    const GOES_ON: [&str; 13] = [
+        // Theirs, beside what they name so (`Sessions.`).
+        "Reserve.take",
+        "the agents' tools",
+        // The agents' programs, sign-ins, models and plans, whoever runs.
+        "AgentCatalog.workerPrograms",
+        "ModelFacts.fetch",
+        "Models.signedIn",
+        "PlanUsage.read",
+        "SetupHealth.ask",
+        // What followed from an end done a week ago, swept.
+        "FollowUps.sweep",
+        // The store's search, and the person: their account, their devices, and whether they are there.
+        "CloudAccount.refresh",
+        "Finder.index",
+        "Phones.certificate",
+        "Presence.lapse",
+        "Relay.account",
+    ];
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn nothing_that_stands_on_the_sessions_is_left_as_they_stop() {
+        let root = tempfile::tempdir().unwrap();
+        let at = |name: &str| root.path().join(name);
+        // No agent of this computer's is found, and none of its settings read.
+        let none = |name: &str| (name == "ALTHAR_AGENT_HOME").then(|| at("home").into_os_string());
+        let (agents, proxies) = (AgentsGiven::read(none), althar_web::Proxies::none());
+        let environment =
+            Environment::of_command_line(at("profile"), at("worktrees"), agents, proxies, |_| None);
+        let ground = Ground::computer();
+        ground.connectivity.set(false);
+        let within = Within::start(&environment, ground, std::future::pending());
+        let within = Box::pin(within).await.unwrap().unwrap();
+        let names = || -> BTreeSet<String> {
+            let running = within.background.running();
+            running.into_iter().map(|work| work.name).collect()
+        };
+        let all = names();
+        let _over = within.runtime.stands_down().await;
+        let left = names();
+        assert!(all.len() > left.len());
+        let known: BTreeSet<String> = GOES_ON.map(str::to_owned).into();
+        let new: Vec<&String> = left
+            .difference(&known)
+            .filter(|name| !name.starts_with("Sessions."))
+            .collect();
+        assert!(
+            new.is_empty(),
+            "Work that goes on as the sessions stop, and isn't said to: {new:#?}"
+        );
+        within.stop().await;
+    }
+}

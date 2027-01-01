@@ -185,6 +185,31 @@ const Standing = Schema.Struct({
 type Standing = typeof Standing.Type
 export const decodeStanding = Schema.decodeUnknownEffect(Schema.fromJsonString(Standing))
 
+/**
+ * What waited for Ship stays on its task's branch: nothing holds it any more. In the transaction that settles the task or leaves
+ * it out: kept apart, one that failed would leave the task settled with what its agents run never stopped, or what it held
+ * free to go up.
+ */
+export const leaveHolds = (instance: Pick<InstanceInfo, 'deviceId' | 'systemId'>, taskId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const held = yield* sql<{ id: string; projectId: ProjectId }>`
+      SELECT id, project_id FROM folders
+      WHERE task_id = ${taskId} AND device_id = ${instance.deviceId} AND access = 'write' AND held_at IS NOT NULL`
+    for (const folder of held) {
+      const revision = yield* change('folders', folder.id, { heldAt: null })
+      yield* fact({
+        projectId: folder.projectId,
+        aggregateType: 'folder',
+        aggregateId: folder.id,
+        revision,
+        type: 'folder.hold_left',
+        actorId: instance.systemId,
+      })
+    }
+    yield* touchCard(taskId)
+  })
+
 export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => {
   const {
     acceptedHead,
@@ -840,35 +865,48 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       if (task.state === 'open') {
         if (!(yield* mergeOf(input.taskId)).merged) return
       } else if (task.state !== 'done') return
-      // What waited for Ship is left out with the rest: it stays on the branch, and nothing holds it.
-      yield* releaseHolds(input.taskId, 'left')
-      const left: Array<{ readonly repository: string; readonly branch: string; readonly at: string; readonly commits: number }> = []
-      for (const one of after) {
-        const at = yield* commitOf(one.path, 'HEAD')
-        yield* git(one.path, 'update-ref', `${LEFT_OUT}${one.folderId}`, at)
-        left.push({ repository: one.name, branch: one.branch, at, commits: one.commits.length })
-      }
-      yield* sql.withTransaction(
-        Effect.gen(function* () {
-          const revision = yield* bumpRevision('tasks', input.taskId, task.revision)
-          yield* fact({
-            projectId: task.projectId,
-            aggregateType: 'task',
-            aggregateId: input.taskId,
-            revision,
-            type: 'task.left_out',
-            payload: { left },
-            actorId: input.envelope.actorId,
-            commandId: input.envelope.commandId,
-          })
-        }),
-      )
-      const commits = after.reduce((sum, one) => sum + one.commits.length, 0)
-      yield* addItem({ projectId: task.projectId, threadId: task.threadId }, 'notice', {
-        source: 'runtime',
-        severity: 'info',
-        title: `Abandoned ${commitsWord(commits)}.`,
-      })
+      const marked: Array<{ readonly path: string; readonly ref: string; readonly before: string }> = []
+      // Marked in git, what the record doesn't say is left out would read as left out all the same, and pressing it again would
+      // find nothing to leave out: the marks go back as they were.
+      const unmark = Effect.forEach(
+        marked,
+        ({ path, ref, before }) => gitOutcome(path, 'update-ref', ...(before === '' ? ['-d', ref] : [ref, before])),
+        { discard: true },
+      ).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not take back what was marked as left out', cause)))
+      yield* Effect.gen(function* () {
+        const left: Array<{ readonly repository: string; readonly branch: string; readonly at: string; readonly commits: number }> = []
+        for (const one of after) {
+          const at = yield* commitOf(one.path, 'HEAD')
+          const ref = `${LEFT_OUT}${one.folderId}`
+          const before = (yield* gitOutcome(one.path, 'rev-parse', '--verify', '-q', `${ref}^{commit}`)).stdout
+          marked.push({ path: one.path, ref, before })
+          yield* git(one.path, 'update-ref', ref, at)
+          left.push({ repository: one.name, branch: one.branch, at, commits: one.commits.length })
+        }
+        yield* sql.withTransaction(
+          Effect.gen(function* () {
+            // What waited for Ship is left out with the rest: it stays on the branch, and nothing holds it.
+            yield* leaveHolds(instance, input.taskId)
+            const revision = yield* bumpRevision('tasks', input.taskId, task.revision)
+            yield* fact({
+              projectId: task.projectId,
+              aggregateType: 'task',
+              aggregateId: input.taskId,
+              revision,
+              type: 'task.left_out',
+              payload: { left },
+              actorId: input.envelope.actorId,
+              commandId: input.envelope.commandId,
+            })
+            const commits = after.reduce((sum, one) => sum + one.commits.length, 0)
+            yield* addItem({ projectId: task.projectId, threadId: task.threadId }, 'notice', {
+              source: 'runtime',
+              severity: 'info',
+              title: `Abandoned ${commitsWord(commits)}.`,
+            })
+          }),
+        )
+      }).pipe(Effect.tapCause(() => unmark))
       if (task.state === 'open') yield* settleIfDone(input.taskId, { actorId: input.envelope.actorId })
       // Done already, it settles again without them: what its lead did since stops.
       else yield* leftBehind.settled(input.taskId)

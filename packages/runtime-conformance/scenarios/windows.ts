@@ -27,6 +27,12 @@ const named = {
   },
 } as const
 
+const drafts = { call: 'draft_task', input: { title: 'Name the months', repositories: ['ledger'] } } as const
+const boards: ReadonlyArray<Step> = [
+  { call: 'GetBoard', with: { projectId: '$books.id' } },
+  { call: 'GetCoordinator', with: { projectId: '$books.id' } },
+]
+
 const NAMES = ['src/RefundLedger.ts', 'RefundLedger.ts', 'charges-api.ts:1', 'notes.md', 'RefundLedger', 'nowhere.ts', '../notes.md', '']
 
 /** The code its words name, and the files of it a window opens: now, and as they were. */
@@ -122,6 +128,40 @@ export const windows: ReadonlyArray<Scenario> = [
     ],
   },
   {
+    name: 'a project that is a folder inside its repository: its words are that folder’s, and a repository nested in its task’s worktree isn’t its work',
+    seed: 'opened',
+    folders: {
+      mono: {
+        git: 'committed',
+        files: {
+          'packages/refunds/ledger.ts': 'export const settleRefundLedger = (refundBatch: number) => refundBatch\n',
+          'packages/refunds/blob.ts': 'ex\u0000makeBlob',
+          'packages/charges/charge.ts': 'export const captureChargeIntent = () => 1\n',
+        },
+      },
+    },
+    steps: [
+      { call: 'GrantWorkspaceFolder', with: { path: '$made.mono/packages/refunds' }, keep: 'folder' },
+      { call: 'OpenProject', with: { grant: '$folder.grant' }, keep: 'books' },
+      { call: 'GetRepositories', with: { projectId: BOOKS }, keep: 'all' },
+      { call: 'GetVocabulary', with: { projectId: BOOKS } },
+      { call: 'CreateTask', with: { projectId: BOOKS, title: 'Round it' }, keep: 'task' },
+      { call: 'PlaceInTask', with: { taskId: '$task.id' }, keep: 'place' },
+      {
+        byHand: [
+          { write: '$worktrees/refunds/round-it/mono/packages/refunds/more.ts', text: 'export {}\n' },
+          { write: '$worktrees/refunds/round-it/mono/packages/charges/more.ts', text: 'export {}\n' },
+          { write: '$worktrees/refunds/round-it/mono/vendor/theirs/one.ts', text: 'export {}\n' },
+          { git: ['init', '-q'], at: '$worktrees/refunds/round-it/mono/vendor/theirs' },
+        ],
+      },
+      { call: 'GetThread', with: { threadId: '$task.threadId', fresh: true } },
+      { call: 'GetFileDiff', with: { taskId: '$task.id', path: 'packages/refunds/more.ts', untouched: false }, either: true },
+      { call: 'GetFileDiff', with: { taskId: '$task.id', path: 'vendor/theirs/one.ts', untouched: false }, either: true },
+      { call: 'GetSearchFiles', with: { threadId: '$task.threadId' } },
+    ],
+  },
+  {
     name: 'plans that count down, each put on a worker, off it, and on it again as it changes, and started there as their time comes',
     seed: 'opened',
     // When a card is read again beside what else goes on is a matter of time: each is compared as it is asked for.
@@ -162,6 +202,43 @@ export const windows: ReadonlyArray<Scenario> = [
       board,
       ...['0', '1'].map((at) => ({ call: 'GetThread', with: { threadId: `$board.tasks.${at}.threadId` }, during: true }) as Step),
       { call: 'GetWorkers', during: true },
+    ],
+  },
+  {
+    name: 'a task drafted whose plan never comes: drafting while the turn that made it goes on, and the person’s once it was stopped and its moment is over',
+    seed: 'opened',
+    folders: plain,
+    turns: {
+      coordinator: [[drafts, { say: 'Drafted.' }, { steered: 'takes' }]],
+    },
+    steps: [
+      ...open,
+      { watch: [THREAD] },
+      says('Draft the months.'),
+      { do: 'advance', ms: 60_000, during: true },
+      { call: 'GetBoard', with: { projectId: '$books.id' }, during: true },
+      { call: 'Interrupt', with: { threadId: THREAD } },
+      goesBy,
+      ...boards,
+      { do: 'advance', ms: 5 * 60_000 },
+      ...boards,
+    ],
+  },
+  {
+    name: 'a task drafted with no plan as Althar crashes, which the next launch says is the person’s as its moment is over',
+    seed: 'opened',
+    folders: plain,
+    turns: { coordinator: [[drafts, { say: 'Drafted.' }], [{ say: 'I have no plan for it yet.' }]] },
+    steps: [
+      ...open,
+      { watch: [THREAD] },
+      says('Draft the months.'),
+      goesBy,
+      { relaunch: 'crash' },
+      { watch: [THREAD] },
+      ...boards,
+      { do: 'advance', ms: 5 * 60_000 },
+      ...boards,
     ],
   },
 ]

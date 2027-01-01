@@ -280,6 +280,8 @@ export const ends: ReadonlyArray<Scenario> = [
       },
       works,
       ...looked,
+      ...goesOn(5),
+      { app: 'told', during: true },
     ],
   },
   {

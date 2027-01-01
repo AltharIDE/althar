@@ -45,3 +45,45 @@ pub fn home_copy_file(worktree: &Path, path: &str) -> Option<Copied> {
         bytes,
     })
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::fs::{create_dir, create_dir_all, hard_link, write};
+    use std::os::unix::fs::symlink;
+
+    use super::*;
+
+    #[test]
+    fn reads_what_the_worker_would_send_and_nothing_beyond_the_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let (folder, outside) = (root.path().join("task"), root.path().join("outside.txt"));
+        create_dir_all(folder.join("src")).unwrap();
+        create_dir(folder.join(".git")).unwrap();
+        write(folder.join("src/app.ts"), "export {}\n").unwrap();
+        write(folder.join(".git/config"), "its own\n").unwrap();
+        write(&outside, "not the task’s\n").unwrap();
+        // Links in the tree to a file outside it, to its own .git and to a folder of it: none is followed.
+        symlink(&outside, folder.join("escape.txt")).unwrap();
+        symlink(folder.join(".git"), folder.join("git-link")).unwrap();
+        symlink(folder.join("src"), folder.join("linked-src")).unwrap();
+        // A file with another name outside the folder.
+        hard_link(&outside, folder.join("hard.txt")).unwrap();
+
+        let read = home_copy_file(&folder, "src/app.ts").unwrap();
+        assert_eq!(read.bytes, b"export {}\n");
+        assert_eq!(read.sha256, hex(digest(&SHA256, b"export {}\n").as_ref()));
+        for path in [
+            ".git/config",
+            "../outside.txt",
+            "escape.txt",
+            "git-link/config",
+            "linked-src/app.ts",
+            "hard.txt",
+            "src",
+            "missing.ts",
+            "/etc/passwd",
+        ] {
+            assert_eq!(home_copy_file(&folder, path), None, "{path}");
+        }
+    }
+}

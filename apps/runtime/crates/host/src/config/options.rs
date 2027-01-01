@@ -6,7 +6,7 @@ use std::path::Path;
 
 use althar_git::resolve;
 use althar_kit::js;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::error::{HostError, Hosted};
 
@@ -88,7 +88,7 @@ pub struct Setup {
 }
 
 /// The workspace's own listener, as it is configured.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Network {
     pub version: u8,

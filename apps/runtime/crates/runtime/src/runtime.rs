@@ -9,7 +9,7 @@ use althar_agents::system::Variables;
 use althar_domain::{MovePolicy, kinds};
 use althar_git::push_guard::Guards;
 use althar_git::{Git, Parts};
-use althar_kit::background::{AfterOpen, Background, Queue, Scope};
+use althar_kit::background::{AfterOpen, Background, Over, Queue, Scope};
 use althar_kit::machine::name::name;
 use althar_kit::machine::spawner::Lanes;
 use althar_protocol::Ended;
@@ -127,7 +127,7 @@ use crate::ground::Ground;
 use crate::hearing::Threads;
 use crate::leads::Leads;
 use crate::left_behind::marked::Beside;
-use crate::reach::{Serving, Signed, attestations, switched};
+use crate::reach::{OwnNetwork, Serving, Signed, attestations, switched};
 use crate::sessions;
 use crate::tools::{self, NoTools};
 
@@ -175,8 +175,7 @@ impl UnderWay {
     /// Stops what agents it had started. Before its scope closes, as [`Runtime::quit`].
     pub async fn quit(&self) {
         if let Some((sessions, above)) = self.sessions.get() {
-            above.close().await;
-            sessions.stop_all().await;
+            sessions.stop_all(above.over().await).await;
         }
     }
 
@@ -216,6 +215,8 @@ pub struct Runtime {
     /// Where the app's person is, what they switch from a window of its: the listener phones come in by, and its link to
     /// Althar's relay.
     switched: Option<(Arc<Phones>, RelayHere)>,
+    /// What a service reaches its devices by, as its operator set it up.
+    own_network: OwnNetwork,
     launch: Launch,
     ledger: Ledger,
     follow_ups: FollowUps,
@@ -1261,7 +1262,7 @@ impl Runtime {
         let switched = if has_app {
             let cloud = Arc::new(Signed(cloud));
             let relays = (workers, reaches);
-            Some(switched(environment, listens, cloud, relays, scope).await)
+            Some(switched(environment, listens.clone(), cloud, relays, scope).await)
         } else {
             None
         };
@@ -1269,6 +1270,7 @@ impl Runtime {
             serving,
             command_line,
             switched,
+            own_network: OwnNetwork::new(listens.clone(), scope.child()),
             launch,
             ledger,
             follow_ups,
@@ -1383,6 +1385,11 @@ impl Runtime {
         &self.failures
     }
 
+    /// What a service reaches its devices by.
+    pub fn own_network(&self) -> &OwnNetwork {
+        &self.own_network
+    }
+
     /// The port its workers connect to, while it takes any.
     pub fn worker_port(&self) -> Option<u16> {
         self.services().workers.port()
@@ -1400,17 +1407,23 @@ impl Runtime {
         // No device comes in any more, nor asks anything.
         tokio::join!(
             self.command_line.close(),
+            self.own_network.close(),
             OptionFuture::from(
                 (self.switched.as_ref())
                     .map(|(phones, relay)| future::join(phones.end(), relay.end()))
             ),
         );
-        // First, so what they free starts nothing, and nothing takes their end for one of its own: it is the next launch's.
+        let over = self.stands_down().await;
+        self.sessions.stop_all(over).await;
+        self.services().workers.close().await;
+    }
+
+    /// Puts away what stands on its agents' sessions, before they stop: so what they free starts nothing, and nothing takes their
+    /// end for one of its own, which is the next launch's.
+    pub(crate) async fn stands_down(&self) -> Over {
         self.serving.api.0.busy.closes();
         self.follow_ups.close().await;
-        self.above.close().await;
-        self.sessions.stop_all().await;
-        self.services().workers.close().await;
+        self.above.over().await
     }
 
     /// Records that it ended, once nothing of it runs any more.

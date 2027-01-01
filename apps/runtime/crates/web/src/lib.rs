@@ -31,6 +31,46 @@ const REDIRECTS: usize = 5;
 #[error("No reply.")]
 pub struct NoReply;
 
+/// Why there was no answer, for who has to say which: what failed on the way, never what was asked for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unanswered {
+    pub why: Why,
+    /// What the network said of it, in its own words, without the address: for a log, never for the person.
+    pub said: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Why {
+    /// Its name has no address here.
+    Lookup,
+    /// Nothing there took the connection, or kept it.
+    Connect,
+    /// It took too long.
+    Slow,
+}
+
+impl From<reqwest::Error> for Unanswered {
+    fn from(error: reqwest::Error) -> Self {
+        let (connecting, late) = (error.is_connect(), error.is_timeout());
+        let error = error.without_url();
+        let mut said = Vec::new();
+        let mut at: Option<&dyn std::error::Error> = Some(&error);
+        while let Some(error) = at {
+            said.push(error.to_string());
+            at = error.source();
+        }
+        // As the connector names it, whatever the system said.
+        let unknown = said.iter().any(|said| said == "dns error");
+        let why = match (unknown, late && !connecting) {
+            (true, _) => Why::Lookup,
+            (_, true) => Why::Slow,
+            _ => Why::Connect,
+        };
+        let said = said.join(" <- ");
+        Self { why, said }
+    }
+}
+
 /// The network, as Althar asks it. Its copies share their connections and the proxy they go by.
 #[derive(Clone)]
 pub struct Web {
@@ -121,6 +161,20 @@ impl Web {
         self.usable(request.url())?;
         let client = self.client().await?;
         client.execute(request).await.map_err(|_| NoReply)
+    }
+
+    /// The same, for who has to say why none came.
+    pub async fn try_send(
+        &self,
+        request: reqwest::Request,
+    ) -> Result<reqwest::Response, Unanswered> {
+        let unusable = |_| Unanswered {
+            why: Why::Connect,
+            said: "the proxy can't be used".to_owned(),
+        };
+        self.usable(request.url()).map_err(unusable)?;
+        let client = self.client().await.map_err(unusable)?;
+        Ok(client.execute(request).await?)
     }
 }
 

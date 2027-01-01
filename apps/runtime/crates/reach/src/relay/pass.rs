@@ -89,6 +89,13 @@ pub fn read_pass(given: &Value, workspace_id: &str, key: &str) -> Result<Read, L
     Ok(read)
 }
 
+/// Reads a pass whosever it is, and the key it is for: for a host that only keeps it, which the running workspace holds to its
+/// own.
+pub fn read_any(given: &Value) -> Option<(Read, &str)> {
+    let read = shaped(given)?;
+    Some((read, given["pass"]["key"].as_str()?))
+}
+
 fn shaped(given: &Value) -> Option<Read> {
     let pass = &given["pass"];
     let text = |of: &Value, name: &str| of[name].as_str().map(str::to_owned);

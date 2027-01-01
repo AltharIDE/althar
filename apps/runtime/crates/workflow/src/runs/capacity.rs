@@ -605,7 +605,13 @@ impl Inner {
                 let waits = Then::Waits(Waits::Step { nothing_free });
                 out_words(&from, resets_at, step, waits, now)
             }
-            Some(low) => low_words(&from, low, step, None, now),
+            Some(low) => {
+                let words = low_words(&from, low, step, None, now);
+                match waits_there {
+                    true => format!("{words} No other model is ready on this worker. The step waits for the plan to reset."),
+                    false => words,
+                }
+            }
         });
         let hold = LimitHold {
             agent_id: stops.agent_id,

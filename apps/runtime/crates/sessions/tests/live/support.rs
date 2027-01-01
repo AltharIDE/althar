@@ -434,7 +434,7 @@ impl Runtime {
 
     /// The runtime started again over the same store, once this launch has quit.
     pub async fn restart(mut self) -> Self {
-        self.now.sessions.stop_all().await;
+        self.now.sessions.stop_all(Scope::new().over().await).await;
         self.now.launch.ended(&self.home.ledger).await.unwrap();
         self.now = launched(&self.home, &self.script, &self.given).await;
         self

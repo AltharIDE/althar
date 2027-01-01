@@ -5,15 +5,15 @@ import { atWork, commits, folders, reached, started } from './pushes'
 import { points, release } from './towards'
 import { goesBy, opened, type Step } from './turns'
 
-type Cut = { readonly refuses: 'INSERT' | 'UPDATE'; readonly of: string; readonly when?: string }
+export type Cut = { readonly refuses: 'INSERT' | 'UPDATE'; readonly of: string; readonly when?: string }
 
 const its = { taskId: '$task.id' }
 const worktree = '$worktrees/api/retry-checkout/api'
 const reads: Step = { call: 'GetThread', with: { threadId: '$task.threadId' }, during: true }
-const FACTS: Cut = { refuses: 'INSERT', of: 'record_events' }
+export const FACTS: Cut = { refuses: 'INSERT', of: 'record_events' }
 
 /** Pressed while one of its writes is turned down, looked at, then pressed again once it is taken. */
-const cut = (press: Step, by: Cut = FACTS, after: ReadonlyArray<Step> = []): ReadonlyArray<Step> => [
+export const cut = (press: Step, by: Cut = FACTS, after: ReadonlyArray<Step> = []): ReadonlyArray<Step> => [
   { beside: [by] },
   { ...press, refused: true } as Step,
   ...after,

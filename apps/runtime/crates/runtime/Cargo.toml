@@ -24,7 +24,6 @@ testing = [
   "althar-protocol/testing",
   "althar-record/heard",
   "althar-rt-sessions/testing",
-  "dep:base64",
   "dep:jiff",
   "dep:ring",
 ]
@@ -52,10 +51,11 @@ althar-skills = { path = "../skills" }
 althar-tools = { path = "../tools" }
 althar-web = { path = "../web" }
 althar-wire = { path = "../../../../packages/contracts/rust" }
-base64 = { workspace = true, optional = true }
+base64.workspace = true
 futures-util.workspace = true
 jiff = { workspace = true, optional = true }
 ring = { workspace = true, optional = true }
+rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -66,7 +66,7 @@ tracing-subscriber = { workspace = true, features = ["registry", "std"] }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { workspace = true, features = ["fs", "process", "std"] }
-tokio = { workspace = true, features = ["io-util", "process", "signal"] }
+tokio = { workspace = true, features = ["io-std", "io-util", "process", "signal"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Threading"] }
