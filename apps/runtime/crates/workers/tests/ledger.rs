@@ -1,5 +1,6 @@
 //! The private worker ledger (packages/runtime/tests/api/workerWorkspace/workerStore.test.ts).
 
+#[cfg(unix)]
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;

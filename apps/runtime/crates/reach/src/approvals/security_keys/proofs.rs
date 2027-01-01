@@ -5,6 +5,11 @@
 //! A few things that library takes are refused here, none of which a key registered on the workspace's page has or is asked for:
 //! an attestation signed by a maker's certificate (the page asks for none), a P-521 or an RSA key shorter than 2,048 bits, an
 //! elliptic key's signature over SHA-512, and a signature or a text said in more than one way.
+//!
+//! No key is refused at registration for how it is attested: asked for none, a browser gives one of two, both taken. It
+//! replaces whatever the key said of itself with `none`, its statement empty, unless the key signed for itself alone, which
+//! names no maker: that `packed` statement, with no certificate, it may pass on as it is (WebAuthn, "Create a new credential",
+//! where the attestation asked for is `none`). Any other format would be a browser's that doesn't do as it was asked.
 
 use ring::digest::{SHA256, digest};
 use ring::signature::{self, RsaParameters, RsaPublicKeyComponents, UnparsedPublicKey};

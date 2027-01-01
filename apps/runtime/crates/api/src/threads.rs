@@ -303,6 +303,7 @@ pub async fn read_file_piece(
     let asking = Asking {
         git: &queries.git,
         held: &queries.held,
+        workers: &services.workers,
     };
     let piece = piece_asked(offset, length, version);
     let read = asking.piece(source, &path, side.as_ref(), &piece);

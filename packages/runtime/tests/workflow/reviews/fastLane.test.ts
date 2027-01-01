@@ -19,6 +19,7 @@ import { PlanUsage } from '../../../src/agents/accounts/planUsage'
 import { Plans } from '../../../src/workflow/plans/plans'
 import { Projects } from '../../../src/workspace/projects/projects'
 import { Queries } from '../../../src/read/queries/queries'
+import { Reviews } from '../../../src/workflow/reviews/reviews'
 import { Sessions } from '../../../src/sessions/sessions'
 import {
   beforeShipReviewStep,
@@ -462,6 +463,13 @@ describe('Auto’s lighter model', () => {
 /** The fast lane's refusals, and what a line or a plan that says nothing does. */
 describe('the fast lane at its edges', () => {
   const layer = FastLane.layer.pipe(Layer.provideMerge(Queries.layer.pipe(Layer.provideMerge(runtime()))))
+  /** The same, whose reviews are only asked for. */
+  const asked: Array<Parameters<Reviews['Service']['start']>[0]> = []
+  const asks = Layer.effect(
+    Reviews,
+    Effect.map(Reviews, (reviews) => Reviews.of({ ...reviews, start: (input) => Effect.sync(() => void asked.push(input)) as never })),
+  )
+  const asking = Layer.fresh(FastLane.layer).pipe(Layer.provideMerge(asks.pipe(Layer.provideMerge(runtime()))))
   const reasonOf = (error: unknown) =>
     typeof error === 'object' && error !== null && 'message' in error ? String((error as { message: unknown }).message) : ''
 
@@ -605,6 +613,62 @@ describe('the fast lane at its edges', () => {
         assert.include(reasonOf(refusal), 'isn’t connected')
       }
     }).pipe(Effect.provide(layer)),
+  )
+
+  it.effect('asks for each pull request’s review by an id of its own, the same however often it is pressed', () =>
+    Effect.gen(function* () {
+      const fastLane = yield* FastLane
+      const sql = yield* SqlClient.SqlClient
+      const instance = yield* Instance
+      const project = yield* (yield* Projects).open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
+      const task = yield* (yield* Projects).createTask({
+        envelope: yield* Runtime.envelope('task.create', {}),
+        projectId: project.projectId,
+        title: 'Two pull requests',
+        draft: true,
+      })
+      yield* (yield* Plans).propose({
+        projectId: project.projectId as ProjectId,
+        taskId: task.taskId,
+        steps: smallChangeSteps({ lead: { agentId: 'claude-code', model: null }, review: { agentId: 'codex', model: null } }),
+        reason: null,
+        actorId: instance.personId,
+        smallChange: true,
+        startsIn: Duration.hours(1),
+      })
+      const when = '2026-11-06T14:03:00.000Z'
+      const linked = (number: number, state: string) =>
+        Effect.gen(function* () {
+          const url = `https://github.test/meridian/api/pull/${number}`
+          yield* sql`
+            INSERT INTO external_links ${sql.insert({
+              id: yield* newId(Ids.externalLink),
+              projectId: project.projectId,
+              taskId: task.taskId,
+              product: 'github',
+              kind: 'change',
+              externalId: String(number),
+              ref: `PR #${number}`,
+              key: String(number),
+              url,
+              ...snapshotColumns({ state }),
+              listening: 0,
+              createdAt: when,
+              updatedAt: when,
+            })}`
+        })
+      yield* linked(1, 'open')
+      yield* fastLane.makeFullTask(task.taskId)
+      yield* fastLane.makeFullTask(task.taskId)
+      yield* linked(2, 'open')
+      yield* fastLane.makeFullTask(task.taskId)
+      yield* sql`UPDATE external_links SET ${sql.update(snapshotColumns({ state: 'merged' }))} WHERE key = '2'`
+      yield* fastLane.makeFullTask(task.taskId)
+      const [first, again, next, merged] = asked.map((one) => one.envelope.commandId)
+      assert.lengthOf(asked, 4)
+      assert.strictEqual(again, first)
+      assert.strictEqual(new Set([first, next, merged]).size, 3)
+    }).pipe(Effect.provide(asking)),
   )
 
   it.effect('owes nothing for a task with no reviewer or no change, and a merged one with a reviewer its review', () =>

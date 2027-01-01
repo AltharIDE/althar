@@ -18,6 +18,12 @@
   ],
   "refused": [
     {
+      "of": [],
+      "part": "a setup recorded on a worker",
+      "waits": "Workers (R5)",
+      "what": "Nothing of a call: `record_setup` of the lead of a task on a worker, told it isn't done yet."
+    },
+    {
       "of": [
         "AnswerStuck"
       ],
@@ -34,56 +40,10 @@
       "what": "Put on once its run is over, or at its ending: refused before anything changes."
     },
     {
-      "of": [
-        "MoveTask"
-      ],
+      "of": [],
       "part": "moving a task that works on a worker",
       "waits": "Workers (R5)",
-      "what": "To the person's checkout."
-    },
-    {
-      "of": [
-        "ReadFilePiece"
-      ],
-      "part": "a file of a task on a worker",
-      "waits": "Workers (R5)",
-      "what": "For a task on a worker."
-    },
-    {
-      "of": [
-        "RemoveTaskFolder",
-        "CleanUpFolders"
-      ],
-      "part": "removing the folder of a task on a worker",
-      "waits": "Workers (R5)",
-      "what": "For a task on a worker; Clean up counts it as one that couldn't go."
-    },
-    {
-      "of": [
-        "Push",
-        "ReplacePullRequest",
-        "PushBranch",
-        "OpenChange",
-        "Ship",
-        "Merge",
-        "MergeHere",
-        "MergeWhenGreen"
-      ],
-      "part": "pushing a task’s work from its worker",
-      "waits": "Workers (R5)",
-      "what": "For a task on a worker."
-    },
-    {
-      "of": [],
-      "part": "a setup recorded on a worker",
-      "waits": "Workers (R5)",
-      "what": "Nothing of a call: `record_setup` of the lead of a task on a worker, told it isn't done yet."
-    },
-    {
-      "of": [],
-      "part": "a fetch for a task on a worker",
-      "waits": "Workers (R5)",
-      "what": "Nothing of a call: `fetch_from_remote` of the lead of a task on a worker, refused before anything is fetched, as its checkout there would go without."
+      "what": "Nothing of a call: `change_part` of a task at work on a worker, told it isn't done yet, as MoveTaskTo moves it."
     }
   ]
 }

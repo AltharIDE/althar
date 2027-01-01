@@ -48,7 +48,7 @@ import {
   signed,
   standing,
 } from '../../connections/codeHosts/pullRequestWords'
-import { snapshotColumns } from '../../store/records/linkSnapshots'
+import { keepSnapshot, snapshotColumns } from '../../store/records/linkSnapshots'
 import { change, fact, refusedOr, timestamp } from '../../store/records/records'
 import { type Said, typedNow, typedParts } from '../../store/records/typedWords'
 import { forHost } from '../../connections/codeHosts/credit'
@@ -1833,50 +1833,75 @@ export class Reviews extends Context.Service<
             for (let n = 2; existsSync(path); n += 1) path = `${named}-${n}`
             yield* copyReviewed(place.binding.repository, path, reviewed)
             const at = yield* timestamp
-            const folderId = yield* newId(Ids.folder)
-            yield* sql.withTransaction(
-              Effect.gen(function* () {
-                yield* sql`INSERT INTO folders ${sql.insert({
-                  id: folderId,
-                  projectId: task.projectId,
-                  taskId: input.taskId,
-                  bindingId: place.binding.id,
-                  deviceId: instance.deviceId,
-                  access: 'read',
-                  path,
-                  baseRef: pull.target,
-                  baseCommit,
-                  branch: pull.fork === null ? pull.source : [...pull.fork.slice(0, 1), pull.source].join(':'),
-                  state: 'ready',
-                  reviewing: pull.url,
-                  createdAt: at,
-                })}`
-                yield* sql`INSERT INTO external_links ${sql.insert({
-                  id: yield* newId(Ids.externalLink),
-                  projectId: task.projectId,
-                  taskId: input.taskId,
-                  connectionId: place.connectionId,
-                  product: host.product,
-                  kind: 'review',
-                  externalId: pull.id,
-                  ref: `${place.path.join('/')}${host.words.prefix}${pull.number}`,
-                  key: `${host.words.short} ${host.words.prefix}${pull.number}`,
-                  url: pull.url,
-                  ...snapshotColumns(reviewed),
-                  createdAt: at,
-                  updatedAt: at,
-                })}`
-                yield* fact({
-                  projectId: task.projectId,
-                  aggregateType: 'folder',
-                  aggregateId: folderId,
-                  revision: 1,
-                  type: 'folder.reviewing',
-                  payload: { reviews: pull.url, path, head: head.value },
-                  actorId: input.actorId,
-                })
-              }),
-            )
+            yield* sql
+              .withTransaction(
+                Effect.gen(function* () {
+                  const copy = {
+                    path,
+                    baseRef: pull.target,
+                    baseCommit,
+                    branch: pull.fork === null ? pull.source : [...pull.fork.slice(0, 1), pull.source].join(':'),
+                    state: 'ready',
+                  }
+                  // One it reviewed before and let go is taken up again, at the head it has now: how far its code ran, and what was
+                  // set up in the copy that went, were said of that one.
+                  const [before] = yield* sql<{ id: string }>`
+                  SELECT id FROM folders WHERE task_id = ${input.taskId} AND binding_id = ${place.binding.id}
+                    AND device_id = ${instance.deviceId} AND reviewing = ${pull.url} AND state = 'cleaned'`
+                  const folderId = before?.id ?? (yield* newId(Ids.folder))
+                  const revision =
+                    before === undefined ? 1 : yield* change('folders', before.id, { ...copy, cleanedAt: null, trust: null, setup: null })
+                  if (before === undefined)
+                    yield* sql`INSERT INTO folders ${sql.insert({
+                      id: folderId,
+                      projectId: task.projectId,
+                      taskId: input.taskId,
+                      bindingId: place.binding.id,
+                      deviceId: instance.deviceId,
+                      access: 'read',
+                      ...copy,
+                      reviewing: pull.url,
+                      createdAt: at,
+                    })}`
+                  const [link] =
+                    before === undefined
+                      ? []
+                      : yield* sql<{ id: string }>`
+                        SELECT id FROM external_links WHERE task_id = ${input.taskId} AND kind = 'review' AND url = ${pull.url}
+                        ORDER BY created_at LIMIT 1`
+                  if (link !== undefined)
+                    yield* keepSnapshot(link.id, { snapshot: reviewed, set: { connectionId: place.connectionId }, by: 'Reviews.reviewIn' })
+                  else
+                    yield* sql`INSERT INTO external_links ${sql.insert({
+                      id: yield* newId(Ids.externalLink),
+                      projectId: task.projectId,
+                      taskId: input.taskId,
+                      connectionId: place.connectionId,
+                      product: host.product,
+                      kind: 'review',
+                      externalId: pull.id,
+                      ref: `${place.path.join('/')}${host.words.prefix}${pull.number}`,
+                      key: `${host.words.short} ${host.words.prefix}${pull.number}`,
+                      url: pull.url,
+                      ...snapshotColumns(reviewed),
+                      createdAt: at,
+                      updatedAt: at,
+                    })}`
+                  yield* fact({
+                    projectId: task.projectId,
+                    aggregateType: 'folder',
+                    aggregateId: folderId,
+                    revision,
+                    type: 'folder.reviewing',
+                    payload: { reviews: pull.url, path, head: head.value },
+                    actorId: input.actorId,
+                  })
+                }),
+              )
+              .pipe(
+                // Nothing knows of the copy where it couldn't be kept: it goes.
+                Effect.onExit((exit) => (exit._tag === 'Success' ? Effect.void : Effect.ignore(removeFully(path)))),
+              )
             yield* addItem({ projectId: task.projectId, threadId: task.threadId }, 'notice', {
               source: 'runtime',
               severity: 'info',

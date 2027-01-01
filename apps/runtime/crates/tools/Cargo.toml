@@ -17,6 +17,7 @@ workspace = true
 althar-kit = { path = "../kit" }
 althar-rt-store = { path = "../store" }
 althar-rules = { path = "../rules" }
+althar-web = { path = "../web" }
 althar-wire = { path = "../../../../packages/contracts/rust" }
 bytes.workspace = true
 futures-util = { workspace = true, features = ["std"] }
@@ -25,6 +26,7 @@ http-body-util.workspace = true
 hyper = { workspace = true, features = ["http1", "server"] }
 hyper-util = { workspace = true, features = ["tokio"] }
 regex.workspace = true
+reqwest.workspace = true
 ryu-js.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true, features = ["raw_value"] }

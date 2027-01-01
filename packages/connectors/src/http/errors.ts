@@ -43,6 +43,17 @@ export const nothingDone = <A, R>(asked: Effect.Effect<A, ConnectorFailed, R>): 
   })
 
 /**
+ * What is read once something was done, for how it came out: failing, whatever its service says of the read, it was done all
+ * the same, and only its answer is lost. A read turned down (a rate limit, a sign-in that ran out) is no refusal of it.
+ */
+export const onceDone = <A, R>(asked: Effect.Effect<A, ConnectorFailed, R>): Effect.Effect<A, ConnectorFailed, R> =>
+  Effect.mapError(
+    asked,
+    ({ product, reason, message }) =>
+      new ConnectorFailed({ product, reason: reason === 'invalid_response' ? reason : 'unreachable', message }),
+  )
+
+/**
  * A call Althar won't make of a host as it was asked (`HostCalls`), refused by Althar itself, before the host was asked
  * or whatever it answered: its words are Althar's, to pass on as they are, and the host said nothing of it.
  */

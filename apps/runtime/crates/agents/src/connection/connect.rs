@@ -422,7 +422,7 @@ impl Connector {
                     stop_with_owner: false,
                     // An agent and all it starts, its builds and tests, run in the background: Althar's window, and the
                     // person's other apps, first.
-                    background: true,
+                    background: self.processes.agents_behind(),
                     in_full: None,
                 };
                 let mut owned = self.processes.spawn(&spec, &cwd, options).await?;

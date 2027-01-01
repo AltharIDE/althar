@@ -27,6 +27,16 @@ use crate::{
     theme::Theme,
 };
 
+/// The key of a part drawn anew with all it is in, and by itself as its own state moves: what slides or is dragged in it
+/// draws the part for each frame of that, and nothing around it. Never what it was.
+pub struct Anew;
+
+impl PartialEq for Anew {
+    fn eq(&self, _: &Anew) -> bool {
+        false
+    }
+}
+
 /// Has GPUI's kept parts, the window's own too, drawn by what the kit's elements read of what is around them.
 pub(crate) fn init(cx: &mut App) {
     cx.set_surroundings(Kit);

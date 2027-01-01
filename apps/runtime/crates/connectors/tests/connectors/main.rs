@@ -107,6 +107,7 @@ adapters! {
     bitbucket_cloud_answers_as_the_typescript_does: "bitbucketCloudAnswers",
     the_bitbuckets_say_what_a_merge_needs_as_the_typescript_does: "bitbucketRules",
     releases_as_the_typescript_does: "releases",
+    says_what_was_done_and_not_read_as_the_typescript_does: "onceDone",
     checks_a_connection_as_the_typescript_does: "access",
     does_a_hosts_own_ways_as_the_typescript_does: "hosting",
     attaches_a_file_as_the_typescript_does: "issueAttachments",

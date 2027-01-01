@@ -4,11 +4,15 @@
 //! its card beside the person's own Push. A stop between a push and its record leaves the branch past what Althar knows it
 //! sent: nothing goes again, and the next look at the pull request hears where it is.
 
+use std::collections::HashMap;
+use std::path::Path;
+
 use althar_connectors::model::{ChangeRequest, ChangeState};
 use althar_kit::background::contained;
 use althar_kit::errors::{ErrorCode, PushRefusal};
 use althar_record::rusqlite::Connection;
 use althar_record::{Writing, fields};
+use althar_rt_place::workers::back::Brought;
 use althar_rt_read::standing::Folder;
 use althar_rt_store::cards::touch_card;
 use althar_rt_store::reads::{first, rows};
@@ -21,7 +25,7 @@ use super::holding::kept_open;
 use super::plan_ending::step_owes;
 use super::publishing::After;
 use super::pushed::sent_to;
-use super::reaching::{Pushing, on_worker};
+use super::reaching::Pushing;
 use super::records::{Link, links_of};
 use super::shipping::commits_word;
 use super::turns::Listening;
@@ -115,8 +119,7 @@ impl Listening {
                 || is_publishing(connection, &task)?
                 // A run stopped or stuck as it published sends what it was to itself, and what came since is held.
                 || step_owes(connection, &task)?
-                || is_under_way(connection, &task, None)?
-                || on_worker(connection, &task)?;
+                || is_under_way(connection, &task, None)?;
             let links = links_of(connection, &task)?.into_iter();
             let links = links.filter(|link| link.listening).collect::<Vec<_>>();
             Ok((project, waits, thread_of(connection, &task)?, links))
@@ -135,10 +138,15 @@ impl Listening {
             return Ok(());
         }
         // What the person committed by hand meanwhile is held first: Althar's own push would carry it up.
-        let looked = self.hold_hands(task_id).await?;
+        let mut looked = self.hold_hands(task_id).await?;
         for link in links {
-            let pushing =
-                contained(Box::pin(self.push_left_on(&link, &thread, why, &looked))).await;
+            let pushing = contained(Box::pin(self.push_left_on(
+                &link,
+                &thread,
+                why,
+                &mut looked,
+            )))
+            .await;
             if let Some(Err(error)) = pushing {
                 tracing::warn!(%error, "Could not push what the lead committed");
             }
@@ -148,14 +156,14 @@ impl Listening {
 
     /// Pushes what the lead committed to one of its task's open pull requests, saying so in the thread; or keeps why it waits for
     /// the person. What the branch has here is looked at first, so a pull request with nothing new asks nothing of its host. Of
-    /// a folder looked at for commits by hand, only the head that was looked at goes up: what is committed since, while a host is
-    /// asked, waits for the next look.
+    /// a folder looked at for commits by hand, only the head that was looked at goes up, or the one its worker's work brought it to
+    /// since: what is committed since, while a host is asked, waits for the next look.
     async fn push_left_on(
         &self,
         link: &Link,
         thread: &str,
         why: Goes,
-        looked: &Looked,
+        looked: &mut Looked,
     ) -> Result<(), Failed> {
         let (task_id, seen) = (link.task_id.as_str(), link.seen()?);
         if !seen.is_open() {
@@ -168,6 +176,11 @@ impl Listening {
         if !folder.path.exists()
             || self.branch_in(&folder.path).await?.as_deref() != Some(folder.branch.as_str())
         {
+            return Ok(());
+        }
+        // On a worker, what its lead did is read from there first, into the copy here, publishing nothing: what goes up is decided
+        // below on its real head, as for a task here. Where it can't be read, nothing goes, and its card says why.
+        if !self.looked_from_worker(task_id, looked).await? {
             return Ok(());
         }
         let at = match looked.get(&folder.id) {
@@ -218,6 +231,38 @@ impl Listening {
             _ => format!("Althar couldn't reach {}", seen.name()),
         };
         self.hold_push(link, &head, why).await
+    }
+
+    /// The task's work brought back from its worker, with what it brought to each folder's copy taken as looked at, for this pull
+    /// request and those after it: it is its lead's. Not where it went on top of a commit made here since they were looked at: nobody
+    /// has said whose that is, so both wait for the next look. Whether it came.
+    async fn looked_from_worker(&self, task_id: &str, looked: &mut Looked) -> Result<bool, Failed> {
+        let mut brought = HashMap::new();
+        let refused = self
+            .work_back
+            .from_worker(task_id, Some(&mut brought))
+            .await?;
+        for (folder_id, Brought { from, to }) in brought {
+            let Some(at) = looked.get(&folder_id) else {
+                continue;
+            };
+            if let Some(from) = from.filter(|from| Some(from) != at.as_ref()) {
+                let of = folder_id.clone();
+                let path = "SELECT path FROM folders WHERE id = ?1";
+                let read =
+                    self.read(move |connection| first(connection, path, [of], |row| row.get(0)));
+                let path: Option<String> = read.await?;
+                let Some(path) = path else {
+                    continue;
+                };
+                let on = ["merge-base", "--is-ancestor", &from, &to];
+                if self.git.outcome(Path::new(&path), on).await.is_ok() {
+                    continue;
+                }
+            }
+            looked.insert(folder_id, Some(to));
+        }
+        Ok(refused.is_none())
     }
 
     /// Once there is something to push: asks the host, then pushes or holds.
