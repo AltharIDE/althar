@@ -73,8 +73,8 @@ describe('presets, kept for the Rust', () => {
       const brief = pick(BRIEFS)
       const given = plan as unknown as Parameters<typeof partsOfPlan>[0]
       const recorded = typeof plan.preset === 'string' ? { recorded: plan.preset } : {}
-      // A card reads the plan's fields itself (read/queries/standing.ts): an ending the plan doesn't say, as none, reads as ''.
-      const shown = partsOfPlan({ ...given, end: given.end ?? '' }, shelf, '')
+      // A card reads the plan's fields itself (read/queries/standing.ts): an ending the plan doesn't say is none.
+      const shown = partsOfPlan({ ...given, end: given.end || null }, shelf, '')
       vector(
         `plan ${at}`,
         { parameters: JSON.stringify(plan), shelf, brief },
