@@ -346,6 +346,8 @@ export const coordinatorsLeads: ReadonlyArray<Scenario> = [
       goesBy,
       { call: 'AbandonTask', with: { taskId: '$last.task' } },
       runsAgain,
+      // Its folders are cleaned up by then, and none is made again for it.
+      goesBy,
       said('Draw them after all.'),
       goesBy,
     ],

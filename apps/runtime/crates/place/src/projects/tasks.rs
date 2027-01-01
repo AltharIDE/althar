@@ -264,6 +264,8 @@ struct Folder {
     branch: String,
     checkout: bool,
     toward: Option<String>,
+    /// Whether its task is over.
+    over: bool,
 }
 
 impl Tasks {
@@ -403,8 +405,8 @@ impl Tasks {
         Ok(())
     }
 
-    /// The worktrees, after the task is committed: each one marked ready, or failed, once git has finished with it. Where the
-    /// first is, and its branch.
+    /// The worktrees, after the task is committed: each one marked ready, or failed, once git has finished with it. A task asked
+    /// for again once it is over gets none: its own may have been cleaned up since. Where the first is, and its branch.
     async fn prepare_folders(
         &self,
         task: &NewTask,
@@ -419,7 +421,7 @@ impl Tasks {
         let mut ready: Option<(String, String)> = None;
         for folder in planned {
             let place = match chosen.iter().find(|one| one.id == folder.binding_id) {
-                Some(binding) if !folder.ready => {
+                Some(binding) if !(folder.ready || folder.over) => {
                     self.prepare_folder(task, made, folder, binding, ruled)
                         .await?
                 }
@@ -516,8 +518,9 @@ fn folders_of(
 ) -> Result<Vec<Folder>, ReadError> {
     rows(
         connection,
-        "SELECT w.id, w.binding_id, w.state = 'ready', w.path, w.branch, w.kind = 'checkout', w.toward
-        FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
+        "SELECT w.id, w.binding_id, w.state = 'ready', w.path, w.branch, w.kind = 'checkout', w.toward,
+            t.state IN ('done', 'abandoned')
+        FROM folders w JOIN repository_bindings b ON b.id = w.binding_id JOIN tasks t ON t.id = w.task_id
         WHERE w.task_id = ?1 AND w.device_id = ?2 ORDER BY b.created_at, b.rowid",
         (task_id, device_id),
         |row| {
@@ -529,6 +532,7 @@ fn folders_of(
                 branch: row.get(4)?,
                 checkout: row.get::<_, Option<bool>>(5)?.unwrap_or(false),
                 toward: row.get(6)?,
+                over: row.get(7)?,
             })
         },
     )
