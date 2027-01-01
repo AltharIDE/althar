@@ -49,6 +49,7 @@ import { openings } from './openings'
 import { outside } from './outside'
 import { meanwhile } from './meanwhile'
 import { mergeLine } from './mergeLine'
+import { missing } from './missing'
 import { models } from './models'
 import { plans } from './plans'
 import { presets } from './presets'
@@ -186,6 +187,7 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...questions,
   ...turns,
   ...meanwhile,
+  ...missing,
   ...leads,
   ...runs,
   ...setups,

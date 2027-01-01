@@ -14,8 +14,6 @@ use althar_rt_workflow::changes::lead::{Idle, Lead, Leave, Told};
 use althar_rt_workflow::failed::Failed;
 use futures_util::future::BoxFuture;
 
-use crate::running::LEADS_RUN;
-
 /// The agents that lead tasks.
 pub struct Leads {
     pub sessions: Sessions,
@@ -32,7 +30,7 @@ fn failed(error: SessionError) -> Failed {
 
 impl Lead for Leads {
     fn hears(&self) -> bool {
-        LEADS_RUN
+        true
     }
 
     fn running(&self, thread_id: &str) -> bool {
