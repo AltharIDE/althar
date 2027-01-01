@@ -4153,13 +4153,18 @@
       "scenarios": [
         "packages/runtime-conformance/scenarios/app.ts",
         "packages/runtime-conformance/scenarios/approvals.ts",
+        "packages/runtime-conformance/scenarios/asides.ts",
         "packages/runtime-conformance/scenarios/attention.ts",
         "packages/runtime-conformance/scenarios/automationEvents.ts",
         "packages/runtime-conformance/scenarios/automationRuns.ts",
+        "packages/runtime-conformance/scenarios/coordinatorsTools.ts",
         "packages/runtime-conformance/scenarios/ends.ts",
-        "packages/runtime-conformance/scenarios/questions.ts"
+        "packages/runtime-conformance/scenarios/judging.ts",
+        "packages/runtime-conformance/scenarios/meanwhile.ts",
+        "packages/runtime-conformance/scenarios/questions.ts",
+        "packages/runtime-conformance/scenarios/reviewsOfOthers.ts"
       ],
-      "owed": "A task settled on sight, an ask the coordinator or the rules answered, and a task started by writing to its lead have no case: the Rust asks the TypeScript's own statements."
+      "owed": "A task done on sight, which nothing writes any more, and a review started by words before its run have no case."
     },
     "packages/runtime/tests/kit/bridges/computerBridge.test.ts": {
       "vectors": ["apps/runtime/crates/tools/tests/vectors/inputs.json"],
@@ -4644,6 +4649,143 @@
     },
     "packages/runtime/tests/store/words/gitWordVectors.test.ts": {
       "none": "It writes the vectors the Rust's words for git are held to (crates/api/src/git_words.rs)."
+    },
+    "apps/host/tests/config/configuration.test.ts": {
+      "rust": [
+        "apps/runtime/crates/host/tests/vault.rs",
+        "apps/runtime/crates/host/src/config/configuration.rs",
+        "apps/runtime/compare/host.test.ts"
+      ]
+    },
+    "apps/host/tests/config/durability.test.ts": {
+      "rust": ["apps/runtime/crates/host/tests/vault.rs"],
+      "owed": "That a file published or taken away is synced again on a retry is not asserted."
+    },
+    "apps/host/tests/config/options.test.ts": {
+      "rust": ["apps/runtime/crates/host/tests/options.rs"],
+      "vectors": ["apps/runtime/crates/host/tests/vectors/options.json"]
+    },
+    "apps/host/tests/commands/commands.test.ts": {
+      "rust": ["apps/runtime/crates/runtime/src/standalone/commands.rs", "apps/runtime/compare/host.test.ts"]
+    },
+    "apps/host/tests/edges.test.ts": {
+      "rust": ["apps/runtime/crates/host/src/config/error.rs"],
+      "owed": "What a worker says of the workspace it can't join is held on claude/native-p3-rt-reach."
+    },
+    "apps/host/tests/process.test.ts": {
+      "rust": ["apps/runtime/compare/host.test.ts"]
+    },
+    "apps/host/tests/service/service.test.ts": {
+      "rust": ["apps/runtime/crates/host/src/service/unit.rs", "apps/runtime/compare/host.test.ts"]
+    },
+    "apps/host/tests/service/status.test.ts": {
+      "rust": ["apps/runtime/crates/host/src/service/status.rs", "apps/runtime/compare/host.test.ts"]
+    },
+    "apps/host/tests/service/vault.test.ts": {
+      "rust": ["apps/runtime/crates/host/tests/vault.rs", "apps/runtime/compare/host.test.ts"],
+      "vectors": ["apps/runtime/crates/host/tests/vectors/vault.json"]
+    },
+    "apps/host/tests/workspace/agentLog.test.ts": {
+      "rust": ["apps/runtime/crates/runtime/src/standalone/journal.rs"]
+    },
+    "apps/host/tests/workspace/loginEnvironment.test.ts": {
+      "rust": ["apps/runtime/crates/runtime/src/standalone/login.rs", "apps/runtime/compare/host.test.ts"]
+    },
+    "apps/host/tests/workspace/workspace.test.ts": {
+      "rust": ["apps/runtime/crates/runtime/src/standalone/workspace.rs", "apps/runtime/compare/host.test.ts"]
+    },
+    "apps/host/tests/network/network.test.ts": {
+      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: compare/host.test.ts."
+    },
+    "apps/host/tests/network/owner.test.ts": {
+      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: compare/host.test.ts."
+    },
+    "apps/host/tests/network/relay.test.ts": {
+      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: compare/host.test.ts."
+    },
+    "apps/host/tests/network/stdioBridge.test.ts": {
+      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: compare/host.test.ts."
+    },
+    "apps/host/tests/network/stdioVersion.test.ts": {
+      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: compare/host.test.ts."
+    },
+    "apps/host/tests/workerPort/workers.test.ts": {
+      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: compare/host.test.ts."
+    },
+    "apps/host/tests/commands/updateCommands.test.ts": {
+      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: compare/updates.test.ts."
+    },
+    "apps/host/tests/setup/sshSetup.test.ts": {
+      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: compare/updates.test.ts."
+    },
+    "apps/host/tests/network/ssh.test.ts": {
+      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: compare/updates.test.ts."
+    },
+    "apps/host/tests/updates/controller.test.ts": {
+      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: compare/updates.test.ts."
+    },
+    "apps/host/tests/updates/updateExecute.test.ts": {
+      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: compare/updates.test.ts."
+    },
+    "apps/host/tests/updates/updateProcess.test.ts": {
+      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: compare/updates.test.ts."
+    },
+    "apps/host/tests/updates/updateSetup.test.ts": {
+      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: compare/updates.test.ts."
+    },
+    "apps/host/tests/updates/updateStore.test.ts": {
+      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: compare/updates.test.ts."
+    },
+    "apps/host/tests/updates/prepareUpdate.test.ts": {
+      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: compare/updates.test.ts."
+    },
+    "apps/host/tests/updates/preflight.test.ts": {
+      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: compare/updates.test.ts."
+    },
+    "apps/host/tests/updates/reservation.test.ts": {
+      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: compare/updates.test.ts."
+    },
+    "apps/host/tests/updates/retention.test.ts": {
+      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: compare/updates.test.ts."
+    },
+    "apps/host/tests/updates/stage.test.ts": {
+      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: compare/updates.test.ts."
+    },
+    "apps/host/tests/updates/archive.test.ts": {
+      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: crates/host/tests/releases.rs and compare/updates.test.ts."
+    },
+    "apps/host/tests/updates/bundle.test.ts": {
+      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: crates/host/tests/releases.rs and compare/updates.test.ts."
+    },
+    "apps/host/tests/updates/download.test.ts": {
+      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: crates/host/tests/releases.rs and compare/updates.test.ts."
+    },
+    "apps/host/tests/updates/release.test.ts": {
+      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: crates/host/tests/releases.rs and compare/updates.test.ts."
+    },
+    "apps/host/tests/updates/publish.test.ts": {
+      "none": "It publishes a release, which stays the TypeScript's scripts."
+    },
+    "apps/host/tests/worker/workerTools.test.ts": {
+      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: crates/host/tests/tools.rs."
+    },
+    "apps/host/tests/setup/workerSetup.test.ts": {
+      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: compare/worker.test.ts."
+    },
+    "apps/host/tests/worker/workerAgents.test.ts": {
+      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: compare/worker.test.ts."
+    },
+    "apps/host/tests/worker/workerCheck.test.ts": {
+      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: compare/worker.test.ts."
+    },
+    "apps/host/tests/worker/workerReach.test.ts": {
+      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: compare/worker.test.ts."
+    },
+    "apps/host/tests/vectors/optionsVectors.test.ts": {
+      "none": "It writes the vectors the Rust host's options are held to (crates/host/tests/options.rs)."
+    },
+    "apps/host/tests/vectors/vaultVectors.test.ts": {
+      "none": "It writes the vectors the Rust host's vault is held to (crates/host/tests/vault.rs)."
     }
   }
 }
