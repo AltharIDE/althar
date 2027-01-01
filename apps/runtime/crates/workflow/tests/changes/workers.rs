@@ -49,6 +49,7 @@ impl FakeWorkers {
     }
 
     /// Refuses pushes in git's words there.
+    #[cfg(unix)]
     pub fn refuses_pushes(&self, said: &str) {
         *self.refusing.lock().unwrap() = Some(said.to_owned());
     }

@@ -3,7 +3,9 @@
 
 use std::path::{Path, PathBuf};
 
-use althar_kit::errors::{ErrorCode, NotInWorkspaceWhy, PushRefusal};
+#[cfg(unix)]
+use althar_kit::errors::PushRefusal;
+use althar_kit::errors::{ErrorCode, NotInWorkspaceWhy};
 use althar_rt_read::board::board;
 use althar_rt_store::Lane;
 use althar_rt_workers::execution::NotPushed;
