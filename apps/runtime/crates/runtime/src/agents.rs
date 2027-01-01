@@ -21,10 +21,11 @@ use althar_rt_place::agents::accounts::copilot::{Clients, CopilotAccounts, Copil
 use althar_rt_place::agents::accounts::usage::{Sources, UsageSources};
 use althar_rt_place::agents::installs::{Installs, InstallsOptions, OnDevice};
 use althar_rt_place::agents::models::facts::FactsFrom;
+use althar_rt_place::agents::reaching::AgentStderr;
 use althar_rt_place::agents::services::{AgentServices, Given};
 use althar_rt_place::agents::tools::ToolsGiven;
 use althar_rt_place::agents::{Agents, Base, Roots};
-use althar_rt_place::secrets::{Sealed, Sealer, Secrets, SecretsUnavailable};
+use althar_rt_place::secrets::{Sealer, Secrets, SecretsUnavailable};
 use althar_rt_store::{Failures, Launch, ReadError, Reads};
 use althar_web::{Secret, Web};
 use futures_util::future::BoxFuture;
@@ -69,8 +70,8 @@ pub struct Begun {
     pub open_page: Option<OpenPage>,
     /// What opens a line of theirs in the person's terminal, where that can be done here.
     pub open_terminal: Option<OpenTerminal>,
-    /// The person's editors here.
-    pub editors: Arc<dyn Editors>,
+    /// The person's editors here, where they are at this computer.
+    pub editors: Option<Arc<dyn Editors>>,
     /// The way out of the runtime they have, which the person's connections share: one keychain, one pool of connections.
     pub outside: connections::Outside,
     /// Where it starts the processes it owns, runs' too: one identity of this runtime's for all they start.
@@ -142,13 +143,15 @@ impl Sealer for AppSealer {
     }
 }
 
-/// What the agents' services are made on: what the runtime is over as it starts, and the app's keychain.
+/// What the agents' services are made on: what the runtime is over as it starts, and what its host keeps for it.
 pub struct Standing {
     pub ledger: Ledger,
     pub reads: Reads,
     pub launch: Launch,
     pub after_open: AfterOpen,
-    pub sealer: Arc<dyn Sealer>,
+    pub secrets: Arc<dyn Secrets>,
+    /// Where what agents write to their stderr goes, where its host hears it itself; else the app's log of it.
+    pub stderr: Option<AgentStderr>,
     pub failures: Failures,
 }
 
@@ -201,10 +204,7 @@ pub async fn begin(
         clock: background.clock().clone(),
     });
     let sources = Sources::new(background, &web, &processes, spawner.clone());
-    let theirs = given.theirs(environment, &registry, &installs, sources, || {
-        let folder = environment.profile.join("secrets");
-        Sealed::new(folder, standing.sealer, background.clock().clone())
-    })?;
+    let theirs = given.theirs(environment, &registry, &installs, sources, standing.secrets)?;
     let scope = Arc::new(scope.child());
     let clients = Clients {
         usual: (given.copilot_client_id.clone()).filter(|_| real),
@@ -233,7 +233,10 @@ pub async fn begin(
         folder: environment.profile.join("agent-sync"),
         skills: environment.profile.join("skills"),
     };
-    let editors = Arc::new(EditorsHere::new(computer.clone(), spawner.clone(), device));
+    let editors = environment.has_app().then(|| {
+        let here = EditorsHere::new(computer.clone(), spawner.clone(), device);
+        Arc::new(here) as Arc<dyn Editors>
+    });
     let base = Base {
         ledger: standing.ledger,
         reads: standing.reads,
@@ -250,7 +253,8 @@ pub async fn begin(
         failures: standing.failures,
     };
     // Nothing of the person's opens while a harness drives the runtime.
-    let open_page = real.then(|| in_browser(background, &scope, spawner.clone()));
+    let open_page =
+        (real && environment.has_app()).then(|| in_browser(background, &scope, spawner.clone()));
     let services = AgentServices::begin(Given {
         base,
         registry,
@@ -265,14 +269,15 @@ pub async fn begin(
             cache: Some(within("model-facts.json")),
         }),
         open_page: open_page.clone(),
-        stderr: agents_log(given.logs.as_deref(), background, &scope),
+        stderr: (standing.stderr).or_else(|| agents_log(given.logs.as_deref(), background, &scope)),
     });
     let (services, computer_name) = tokio::join!(services, given.computer_name(&*spawner));
     Ok(Begun {
         services: services?,
         computer_name,
         open_page,
-        open_terminal: (real && cfg!(target_os = "macos")).then(|| in_terminal(spawner)),
+        open_terminal: (real && environment.has_app() && cfg!(target_os = "macos"))
+            .then(|| in_terminal(spawner)),
         editors,
         outside,
         processes,
@@ -350,7 +355,7 @@ impl AgentsGiven {
         registry: &Registry,
         installs: &Installs,
         sources: Sources,
-        sealed: impl FnOnce() -> Sealed,
+        secrets: Arc<dyn Secrets>,
     ) -> Result<Theirs, ReadError> {
         #[cfg(feature = "testing")]
         if let Some(fakes) = &self.fakes {
@@ -365,7 +370,7 @@ impl AgentsGiven {
         }
         Ok(Theirs {
             agents: here(registry, installs),
-            secrets: Arc::new(sealed()),
+            secrets,
             usage: Arc::new(sources),
         })
     }

@@ -279,7 +279,7 @@ pub struct Services {
     /// Where the app can open one here.
     pub open_terminal: Option<OpenTerminal>,
     /// What a task's files open in.
-    pub editors: Arc<dyn Editors>,
+    pub editors: Option<Arc<dyn Editors>>,
     /// What happens now, told as it does, to whoever listens.
     pub live: Live,
     /// Who is here, and what each looks at.

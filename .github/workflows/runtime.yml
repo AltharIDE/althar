@@ -24,6 +24,8 @@ on:
   pull_request:
     paths:
       - 'apps/runtime/**'
+      - 'apps/host/src/**'
+      - 'apps/host/tests/**/*Vectors.test.ts'
       - 'packages/contracts/**'
       - 'packages/domain/**'
       - 'packages/connectors/src/**'

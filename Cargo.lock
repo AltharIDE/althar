@@ -299,6 +299,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "althar-rt-host"
+version = "0.0.0"
+dependencies = [
+ "althar-git",
+ "althar-kit",
+ "althar-protocol",
+ "althar-rt-place",
+ "althar-web",
+ "althar-wire",
+ "base64 0.22.1",
+ "futures-util",
+ "getrandom 0.4.3",
+ "ring",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "althar-rt-place"
 version = "0.0.0"
 dependencies = [
@@ -568,6 +591,7 @@ dependencies = [
  "althar-record",
  "althar-rt-api",
  "althar-rt-coordinator",
+ "althar-rt-host",
  "althar-rt-place",
  "althar-rt-reach",
  "althar-rt-read",
@@ -591,6 +615,7 @@ dependencies = [
  "tempfile",
  "thiserror",
  "tokio",
+ "tokio-util",
  "tracing",
  "tracing-subscriber",
  "windows-sys 0.61.2",
