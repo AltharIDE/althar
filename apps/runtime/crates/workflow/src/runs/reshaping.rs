@@ -6,6 +6,7 @@ use althar_domain::AggregateType;
 use althar_kit::errors::{ErrorCode, TaskRefusal};
 use althar_record::json::Json;
 use althar_record::{Envelope, Fact, Writing, fields};
+use althar_rt_read::thread::after_merge_now;
 use althar_rt_store::ActError;
 use althar_rt_store::cards::touch_card;
 use althar_rt_store::reads::first;
@@ -218,16 +219,16 @@ impl Runs {
     }
 
     /// The person's own word on whether a task is reviewed after it merges, `review` or `none`, or as its project's rule says.
-    /// Reviewed after, its plan's review waits for the merge from now, and one under way before it stops.
+    /// Reviewed after, its plan's review waits for the merge from now, and one under way before it stops. What holds for it now.
     pub async fn review_after_merge(
         &self,
         task_id: &str,
         review: Option<&str>,
-        said: Envelope,
-    ) -> Result<(), ActError> {
+        actor_id: &str,
+    ) -> Result<String, ActError> {
         let (task, actor, asked) = (
             task_id.to_owned(),
-            said.actor_id.clone(),
+            actor_id.to_owned(),
             review == Some("review"),
         );
         let prepares = move |writing: &Writing<'_>| {
@@ -256,14 +257,31 @@ impl Runs {
             };
             reshapes(writing, (&task, &actor), &change).map(drop)
         };
-        let choice = (review.map(str::to_owned), said.actor_id.clone());
+        let choice = (review.map(str::to_owned), actor_id.to_owned());
         (self.0.merge_reviews)
             .choose(task_id, choice, prepares)
             .await?;
+        let task = task_id.to_owned();
+        let holds = self.0.read(move |connection| {
+            let of = "SELECT project_id FROM tasks WHERE id = ?1";
+            let project: Option<String> = first(connection, of, [&task], |row| row.get(0))?;
+            after_merge_now(connection, (&project.unwrap_or_default(), &task))
+        });
+        let holds = holds.await?;
         if asked {
+            // A command of its own, which no part of the person's is.
+            let said = Envelope {
+                command_id: self.0.ledger.making().id_as("cmd")?,
+                command_type: "task.skip_review",
+                actor_id: actor_id.to_owned(),
+                on_behalf_of: None,
+                device_id: self.0.instance.device_id.clone(),
+                aggregate_id: None,
+                payload: fields! { "taskId" => task_id },
+            };
             self.skip_review(task_id, said).await?;
         }
-        Ok(())
+        Ok(holds)
     }
 
     /// Turns down the review a task was offered: kept once, so it isn't offered again.

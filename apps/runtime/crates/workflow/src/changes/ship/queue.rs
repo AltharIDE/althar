@@ -1,12 +1,9 @@
 //! The changes of a task that ship after one of them, each in a Ship of its own (`shipNext`, `nextGivenUp`, `shipLeft`,
 //! packages/runtime/src/workflow/runs/runShipping.ts): begun once the Ship before is over, taken up again at a launch where a
-//! stop came between the two, and said in the task's thread where they are given up. And a review put on a task once its work
-//! went up (`reviewHead`, planChanges.ts there), which is one more that follows what is under way.
+//! stop came between the two, and said in the task's thread where they are given up.
 
 use std::sync::Arc;
 
-use althar_kit::background::Loop;
-use althar_kit::errors::ErrorCode;
 use althar_record::ledger::Cause;
 use althar_record::rusqlite::Connection;
 use althar_record::{Writing, sql};
@@ -17,7 +14,6 @@ use althar_rt_store::reads::rows;
 use althar_rt_store::{ActError, ReadError, content};
 
 use super::is_working;
-use super::kept::AFTER_TURN_WAIT;
 use super::parameters::{Ship, plan_of};
 use super::pressing::{Asked, NEXT_SHIP_EVERY, NEXT_SHIP_TRIES};
 use crate::changes::Inner;
@@ -119,56 +115,6 @@ impl Inner {
                     return;
                 }
             });
-    }
-
-    /// A review put on a task whose work is up in an open pull request: once its lead's turn is over, and the run that was ending
-    /// is, a round of the review's own reads the task's branch, from the last review or, with none, all of it, with whatever
-    /// waits for Ship there too, which stays held. Where it can't start, or there is nothing to read, Ship reviews it as the plan
-    /// says.
-    pub(super) fn reviews_head(self: &Arc<Self>, (task, actor): (String, String)) {
-        let inner = self.clone();
-        let listening = &self.listening;
-        let asked = Asked {
-            review_only: true,
-            ..Asked::default()
-        };
-        let reviewing = move |turns: Loop| async move {
-            let its = task.clone();
-            let thread = inner
-                .listening
-                .read(move |connection| thread_of(connection, &its));
-            if let Ok(Some(thread)) = turns.round(thread).await {
-                let over = async {
-                    let idle = inner.listening.lead.until_idle(thread, AFTER_TURN_WAIT);
-                    idle.await;
-                };
-                turns.round(turns.outside(over)).await;
-            }
-            for tries in 0.. {
-                let cause = Cause {
-                    actor_id: actor.clone(),
-                    command_id: None,
-                };
-                let shipping = inner.presses(cause, task.clone(), asked.clone());
-                let Err(failed) = turns.round(shipping).await else {
-                    return;
-                };
-                if inner.cut().is_err() {
-                    return;
-                }
-                if is_working(&failed) && tries < NEXT_SHIP_TRIES {
-                    turns.sleep(NEXT_SHIP_EVERY).await;
-                    continue;
-                }
-                let refused = matches!(&failed, Failed::Act(ActError::Refused(code))
-                    if matches!(**code, ErrorCode::ShipRefused { .. }));
-                if !refused {
-                    tracing::warn!(error = %failed, "Could not start the review added to the task");
-                }
-                return;
-            }
-        };
-        (listening.background).run("Ship.reviewHead", &listening.scope, reviewing);
     }
 
     /// The changes still to ship aren't: their task's thread says which still wait, once, and no launch takes them up again.

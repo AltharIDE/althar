@@ -936,6 +936,7 @@ impl Runtime {
             drafting: drafting.clone(),
             picks,
             runs: runs.clone(),
+            merge_reviews: merge_reviews.clone(),
             reviews: reviews.clone(),
             goals: Default::default(),
             helpers: helpers.clone(),

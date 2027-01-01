@@ -234,6 +234,7 @@ impl Written {
                 lead: None,
                 tells,
                 review: None,
+                reads_head: false,
                 refuses: Some(why.into()),
             })),
         }
@@ -409,8 +410,8 @@ impl Inner {
         };
         // Put on where its run is over, or at its ending, it has no round to come in it: where its work is up in an open pull
         // request, it reads that now.
-        let puts_on = review_changes && reviews && !reviewed && when == Reviews::Now;
-        let reads_head = puts_on
+        let put_on = review_changes && reviews && !reviewed && when == Reviews::Now;
+        let reads_head = put_on
             && !asked.at_ship
             && is_open
             && writing
@@ -546,10 +547,11 @@ impl Runs {
             return Ok(TeamChanged::default());
         }
         let lead = (written.lead).map(|(lead, was)| LeadChanged { lead, was, when });
-        let task = asked.task_id.clone();
-        (inner.write(move |writing| touch_card(writing, &task))).await?;
+        let task = asked.task_id;
+        let of = task.clone();
+        (inner.write(move |writing| touch_card(writing, &of))).await?;
         if written.reads_head {
-            (inner.changes).review_head(&asked.task_id, &asked.actor_id);
+            inner.changes.reads_head(&task, &asked.actor_id);
         }
         Ok(TeamChanged {
             lead,

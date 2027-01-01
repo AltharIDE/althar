@@ -58,7 +58,7 @@ pub(super) struct Asked {
     pub seen: Option<Heads>,
     /// A new pull request opens a draft, whatever the task's ending.
     pub open_draft: bool,
-    /// A review put on once the work went up: it reads what is on the branch now, whatever waits there, and sends nothing.
+    /// A review put on after the work went up: it reads the branches as they stand, and sends nothing.
     pub review_only: bool,
     /// What each change was at as the person pressed, by folder, read before the press waited for its turn.
     pub at: Heads,
@@ -375,7 +375,7 @@ impl Listening {
         if task.unbranched {
             return Err(nothing());
         }
-        // What its lead did on its worker comes back first, but where nothing is to go up.
+        // What its lead did on its worker comes back first; a review put on after reads only.
         if !asked.review_only {
             self.back_first(task_id).await?;
         }
@@ -425,8 +425,8 @@ impl Listening {
             self.send_base_only(task_id, asked.claim.as_ref()).await?;
             return Ok(Pressed::Sent(route.far.clone()));
         }
-        let several = task.changes > 1 && !asked.review_only;
-        let (groups, left) = self.groups_of(task_id, asked, several).await?;
+        let apart = task.changes > 1 && !asked.review_only;
+        let (groups, left) = self.groups_of(task_id, asked, apart).await?;
         let (only, next) = match groups.split_first() {
             None => (None, Vec::new()),
             Some((only, rest)) => {

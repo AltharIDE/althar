@@ -11,6 +11,7 @@ mod marks;
 pub(crate) mod parameters;
 pub mod pressing;
 mod queue;
+mod reading_head;
 mod records;
 pub mod recovery;
 pub mod rerouting;
@@ -172,12 +173,6 @@ impl Changes {
             ..cause
         };
         self.0.presses(cause, task_id, asked).await
-    }
-
-    /// Has the reviewer just put on a task read its work as it is up, by whoever put it on.
-    pub(crate) fn review_head(&self, task_id: &str, actor_id: &str) {
-        let of = (task_id.to_owned(), actor_id.to_owned());
-        self.0.reviews_head(of);
     }
 
     /// Carries a Ship a stop cut short to its end: what it sent already is found where it went.
