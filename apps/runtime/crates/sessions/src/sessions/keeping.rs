@@ -28,6 +28,8 @@ pub struct Starting<'a> {
     /// The model asked for, so it is named by it from the first.
     pub model: Option<&'a str>,
     /// Who it stands in for, where a usage limit handed it the thread.
+    /// The effort asked for, so a start that fails is made again on it: the one it takes is kept as it starts.
+    pub effort: Option<&'a str>,
     pub stands_in: Option<&'a StandIn>,
 }
 
@@ -86,6 +88,7 @@ impl Keeper {
             "state" => "starting".to_owned(),
             "model" if starting.model.map(str::to_owned),
             "started_at" => writing.timestamp()?,
+            "effort" if starting.effort.map(str::to_owned),
         ))?;
         // On the given lead's own agent, a lead given no model of its own has none to go back to: it doesn't stand in.
         let stands_in = (starting.stands_in)

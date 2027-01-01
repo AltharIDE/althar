@@ -44,6 +44,26 @@ const records = (sessionId: string) =>
     return { session: session?.state, processes }
   })
 
+describe('a start that fails', () => {
+  it.live('is made again at the effort the person picked', () =>
+    Effect.gen(function* () {
+      const sessions = yield* Sessions
+      const { task: created } = yield* task()
+      const threadId = created.threadId
+      yield* Effect.flip(sessions.start({ threadId, agentId: 'missing', model: 'large', effort: 'high' }))
+      yield* Effect.flip(sessions.startLast(threadId))
+      const sql = yield* SqlClient.SqlClient
+      const tried = yield* sql<{ model: string; effort: string }>`
+        SELECT json_extract(content, '$.startFailed.model') AS model, json_extract(content, '$.startFailed.effort') AS effort
+        FROM thread_items WHERE thread_id = ${threadId} AND kind = 'notice' AND json_extract(content, '$.startFailed') IS NOT NULL`
+      assert.deepStrictEqual(tried, [
+        { model: 'large', effort: 'high' },
+        { model: 'large', effort: 'high' },
+      ])
+    }).pipe(Effect.provide(runtime())),
+  )
+})
+
 describe('agents as processes', () => {
   it.live('records the process an agent runs as, and how it was stopped', () =>
     Effect.gen(function* () {

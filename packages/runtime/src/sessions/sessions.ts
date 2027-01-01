@@ -940,7 +940,17 @@ export class Sessions extends Context.Service<
       /** Records a new session, still starting, on the account it runs on. */
       /** A session, starting; on the model asked for, so it is named by it from the first. */
       /** `standsIn`: who it stands in for, where a usage limit handed it the thread (standIn.ts). */
-      const createSession = (thread: ThreadContext, agentId: string, account: Account, model?: string, standsIn?: StandIn) =>
+      /** `effort`: as it was asked for, so a start that fails is made again on it; the one it takes is kept as it starts. */
+      const createSession = (
+        thread: ThreadContext,
+        agentId: string,
+        account: Account,
+        {
+          model,
+          effort,
+          standsIn,
+        }: { readonly model?: string | undefined; readonly effort?: string | undefined; readonly standsIn?: StandIn | undefined },
+      ) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           const sessionId = yield* newId(Ids.providerSession)
@@ -958,6 +968,7 @@ export class Sessions extends Context.Service<
                 controllerGeneration: 1,
                 state: 'starting',
                 ...(model === undefined ? {} : { model }),
+                ...(effort === undefined ? {} : { effort }),
                 startedAt: yield* timestamp,
               })}`
               yield* sessionFact(thread, sessionId, 1, 'provider_session.starting', {
@@ -1653,7 +1664,7 @@ export class Sessions extends Context.Service<
               // the agent starts, which takes longer, so the person's first words to it wait for neither twice.
               const briefing =
                 thread.role === 'coordinator' ? yield* Effect.forkChild(openingBrief(thread, { kind: 'start' }, false)) : undefined
-              const sessionId = yield* createSession(thread, entry.definition.id, account, input.model, input.standsIn).pipe(
+              const sessionId = yield* createSession(thread, entry.definition.id, account, input).pipe(
                 Effect.onError(() => (briefing === undefined ? Effect.void : Fiber.interrupt(briefing))),
               )
               if (created !== undefined) yield* Deferred.succeed(created, sessionId)
@@ -2353,7 +2364,11 @@ export class Sessions extends Context.Service<
             // What the person said with it, once that waits in the thread.
             let saidInput: string | undefined
             return yield* Effect.gen(function* () {
-              const sessionId = yield* createSession(thread, entry.definition.id, account, input.model, standsIn)
+              const sessionId = yield* createSession(thread, entry.definition.id, account, {
+                model: input.model,
+                effort: input.effort,
+                standsIn,
+              })
               const connected = yield* connectSession(thread, sessionId, entry, account, input.model, input.effort, call).pipe(
                 Effect.catchTag('WorkerTaken', takenWords),
               )
@@ -2512,7 +2527,11 @@ export class Sessions extends Context.Service<
               previous.nextLead,
             )
             holder = to
-            const sessionId = yield* createSession(thread, fresh.entry.definition.id, fresh.account, fresh.model, standsIn)
+            const sessionId = yield* createSession(thread, fresh.entry.definition.id, fresh.account, {
+              model: fresh.model,
+              effort: fresh.effort,
+              standsIn,
+            })
             const connected = yield* connectSession(thread, sessionId, fresh.entry, fresh.account, fresh.model, fresh.effort, call).pipe(
               Effect.catchTag('WorkerTaken', takenWords),
             )
