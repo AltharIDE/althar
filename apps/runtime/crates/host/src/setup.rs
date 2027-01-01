@@ -159,13 +159,16 @@ fn log(root: &Path, said: &[u8]) {
     let _ = write_private(&root.join("setup.log"), last);
 }
 
-/// A command of the system's, over: whether it ended well in its time, and all it said.
-async fn ran(
-    program: &str,
-    args: &[String],
-    env: &[(String, String)],
-    within: Duration,
-) -> (bool, Vec<u8>) {
+/// A command of the system's, over: whether it ended well in its time, and what it said.
+#[derive(Default)]
+struct Ran {
+    ok: bool,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+}
+
+/// Runs one of the system's commands.
+async fn ran(program: &str, args: &[String], env: &[(String, String)], within: Duration) -> Ran {
     let command = tokio::process::Command::new(program)
         .args(args)
         .envs(env.iter().map(|(name, value)| (name, value)))
@@ -173,11 +176,12 @@ async fn ran(
         .kill_on_drop(true)
         .output();
     match tokio::time::timeout(within, command).await {
-        Ok(Ok(ended)) => {
-            let said = [ended.stdout, ended.stderr].concat();
-            (ended.status.success(), said)
-        }
-        _ => (false, Vec::new()),
+        Ok(Ok(ended)) => Ran {
+            ok: ended.status.success(),
+            stdout: ended.stdout,
+            stderr: ended.stderr,
+        },
+        _ => Ran::default(),
     }
 }
 
@@ -187,7 +191,9 @@ fn words(all: &[&str]) -> Vec<String> {
 
 async fn is_active() -> bool {
     let args = words(&["--user", "is-active", "--quiet", UNIT]);
-    ran("systemctl", &args, &[], Duration::from_secs(5)).await.0
+    ran("systemctl", &args, &[], Duration::from_secs(5))
+        .await
+        .ok
 }
 
 /// Where a setup stands, as the window reads it.
@@ -276,7 +282,7 @@ impl Host<'_> {
         let shown = words(&["--user", "show-environment"]);
         if !ran("systemctl", &shown, &[], Duration::from_secs(5))
             .await
-            .0
+            .ok
         {
             return Err(failure(
                 "NoUserManager",
@@ -339,7 +345,7 @@ impl Host<'_> {
         ]));
         if ran("systemd-run", &args, &[], Duration::from_secs(10))
             .await
-            .0
+            .ok
         {
             return Ok(());
         }
@@ -381,10 +387,12 @@ fn logged(
     env: Vec<(String, String)>,
 ) -> BoxFuture<'static, Hosted<()>> {
     Box::pin(async move {
-        let (ok, said) = ran(program, &args, &env, Duration::from_secs(125)).await;
-        log(&root, &said);
-        ok.then_some(()).ok_or_else(|| {
-            let words = format!("Command failed: {program} {}", args.join(" "));
+        let ran = ran(program, &args, &env, Duration::from_secs(125)).await;
+        log(&root, &[&ran.stdout[..], &ran.stderr].concat());
+        ran.ok.then_some(()).ok_or_else(|| {
+            // As Node words it, with what it wrote of why.
+            let why = String::from_utf8_lossy(&ran.stderr);
+            let words = format!("Command failed: {program} {}\n{why}", args.join(" "));
             HostError::new(Code::ServiceUnavailable, words)
         })
     })
