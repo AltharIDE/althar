@@ -363,6 +363,21 @@ describe('what follows a turn’s end', () => {
     }),
   )
 
+  it.effect('gives a turn’s end again after a restart with all it said, the refusal that ended it too', () =>
+    Effect.gen(function* () {
+      const file = profile()
+      const refused: TurnEnd = { ...ended('t1', 'interrupted'), stopReason: 'refusal', stoppedBy: 'agent', refused: 'I won’t do that.' }
+      yield* Effect.flatMap(project, (projectId) => owe(projectId, refused)).pipe(Effect.scoped, Effect.provide(launch(file)))
+      yield* Effect.gen(function* () {
+        const heard: Array<End> = []
+        yield* (yield* FollowUps).after('Test.again', ['TurnEnded'], (turn) => Effect.sync(() => void heard.push(turn)))
+        yield* (yield* FollowUps).resume
+        yield* settle()
+        assert.deepStrictEqual(heard, [refused])
+      }).pipe(Effect.scoped, Effect.provide(launch(file)))
+    }),
+  )
+
   it.effect('gives a session’s end again after a restart, in the order owed among turns’ ends, only to what takes it', () =>
     Effect.gen(function* () {
       const file = profile()
