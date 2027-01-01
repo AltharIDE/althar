@@ -16,12 +16,13 @@ on:
   # itself into the packaged native one (docs/plans/native/shell.md, "The move, tried whole"), on a runner, which has nobody's:
   #   gh api -X POST repos/{owner}/{repo}/actions/workflows/native-package.yml/dispatches -f ref=<branch> \
   #     -f 'inputs[move]=["windows-2025"]' -f 'inputs[built]=<a run of native.yml that built the specs' app>'
-  # and -f 'inputs[packages]=<an earlier run's id>' for packages made already. Or, given -f 'inputs[installer]=true', Windows'
+  # and -f 'inputs[packages]=<an earlier run's id>' for packages made already; the specs' app is
+  # from a run of native.yml on the same runtime, the one in Rust or, with -f 'inputs[runtime]=node' of both, the TypeScript's. Or, given -f 'inputs[installer]=true', Windows'
   # installer cut short alone.
-  # Or -f 'inputs[runtime]=both' or rust, for packages that carry the runtime in Rust beside the TypeScript's or in its place
+  # Or -f 'inputs[runtime]=node' or both, for packages that carry the TypeScript's runtime in place of the one in Rust or beside it
   # (apps/native/scripts/package/runtimes.ts), and -f 'inputs[systems]=["ubuntu-24.04"]' for some of the systems alone: neither
   # is what a release goes by.
-  # Or -f 'inputs[launch]=<the run that made packages with rust>', which times their app from its start to its first screen, on
+  # Or -f 'inputs[launch]=<the run that made packages>', which times their app from its start to its first screen, on
   # that runtime and on the TypeScript's (apps/native/scripts/package/launchTimes.ts), and makes no package; -f 'inputs[against]=thin'
   # builds the runtime with that LTO too, and times it beside. Or -f 'inputs[rehearse]=<such a run>', which rehearses the switch
   # to that runtime on them alone (apps/runtime/compare/rehearsal.test.ts), as every run that makes them does after.
@@ -48,10 +49,10 @@ on:
         type: boolean
         default: false
       runtime:
-        description: Which runtime the packages carry, the TypeScript's (node), the one in Rust (rust) or both.
+        description: Which runtime the packages carry, the one in Rust (rust), the TypeScript's (node) or both.
         type: choice
-        options: [node, both, rust]
-        default: node
+        options: [rust, node, both]
+        default: rust
       systems:
         description: The systems to package for alone, as a JSON list.
         type: string
@@ -81,7 +82,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: native-package-${{ github.ref }}${{ (inputs.move || inputs.installer || inputs.launch || inputs.rehearse) && github.run_id || '' }}
+  group: native-package-${{ github.ref }}${{ (inputs.move || inputs.installer || inputs.launch || inputs.rehearse || inputs.systems) && github.run_id || '' }}
   cancel-in-progress: true
 
 jobs:
@@ -91,7 +92,7 @@ jobs:
   order:
     name: The functions' order
     # A try of another runtime, or of some systems, takes the repository's.
-    if: ${{ !inputs.move && !inputs.installer && !inputs.launch && !inputs.rehearse && !inputs.systems && (inputs.runtime || 'node') == 'node' }}
+    if: ${{ !inputs.move && !inputs.installer && !inputs.launch && !inputs.rehearse && !inputs.systems && (inputs.runtime || 'rust') == 'rust' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     continue-on-error: true
@@ -151,9 +152,65 @@ jobs:
           # As long as a release may be tagged on a commit whose packages were tried.
           retention-days: 90
 
+  # The runtime in Rust for a Mac's two processors, each on a runner of its own (scripts/package/runtimeApart.ts). Where there is none
+  # to build it passes at once on a cheaper one, as a job that needs one left out would be left out too.
+  runtimes:
+    name: A Mac's runtime (${{ matrix.arch }})
+    if: ${{ !inputs.move && !inputs.installer && !inputs.launch && !inputs.rehearse }}
+    runs-on: ${{ contains(inputs.systems || 'macos-15', 'macos-15') && (inputs.runtime || 'rust') != 'node' && 'macos-15' || 'ubuntu-24.04' }}
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x64]
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_INCREMENTAL: '0'
+      ALTHAR_PACKAGE_RUNTIME: ${{ inputs.runtime || 'rust' }}
+    steps:
+      - uses: actions/checkout@v5
+        if: runner.os == 'macOS'
+      - uses: oven-sh/setup-bun@v2
+        if: runner.os == 'macOS'
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@v5
+        if: runner.os == 'macOS'
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/electron
+        if: runner.os == 'macOS'
+        with:
+          binary: 'false'
+      - uses: ./.github/actions/native
+        if: runner.os == 'macOS'
+        with:
+          targets: ${{ matrix.arch == 'x64' && 'x86_64-apple-darwin' || '' }}
+      # The public ids of Althar's own apps, which it keeps from its build (scripts/package/runtimes.ts).
+      - if: runner.os == 'macOS'
+        working-directory: apps/native
+        env:
+          ALTHAR_GITHUB_CLIENT_ID: ${{ vars.ALTHAR_GITHUB_CLIENT_ID }}
+          ALTHAR_GITHUB_APP: ${{ vars.ALTHAR_GITHUB_APP }}
+          ALTHAR_GITLAB_CLIENT_ID: ${{ vars.ALTHAR_GITLAB_CLIENT_ID }}
+          ALTHAR_LINEAR_CLIENT_ID: ${{ vars.ALTHAR_LINEAR_CLIENT_ID }}
+          ALTHAR_TRELLO_CLIENT_ID: ${{ vars.ALTHAR_TRELLO_CLIENT_ID }}
+          ALTHAR_COPILOT_CLIENT_ID: ${{ vars.ALTHAR_COPILOT_CLIENT_ID }}
+        run: node scripts/package/runtimeApart.ts --arch=${{ matrix.arch }}
+      - uses: actions/upload-artifact@v6
+        if: runner.os == 'macOS'
+        with:
+          name: native-mac-runtime-${{ matrix.arch }}
+          path: apps/native/out/runtimes/*.tar.gz
+          # None where the package carries the TypeScript's; where it carries the Rust, the package asks for it.
+          if-no-files-found: ignore
+          retention-days: 7
+
   package:
     name: Native package (${{ matrix.os }})
-    needs: order
+    needs: [order, runtimes]
     # Whatever became of the order.
     if: ${{ !cancelled() && !inputs.move && !inputs.installer && !inputs.launch && !inputs.rehearse }}
     strategy:
@@ -161,16 +218,16 @@ jobs:
       matrix:
         os: ${{ fromJSON(inputs.systems || '["ubuntu-24.04", "macos-15", "windows-2025"]') }}
     runs-on: ${{ matrix.os }}
-    # A Mac's are two builds, for Apple silicon and for Intel; the runtime in Rust is one more for each,
-    # kept by no cache.
-    timeout-minutes: ${{ (inputs.runtime || 'node') == 'node' && (matrix.os == 'macos-15' && 150 || 75) || (matrix.os == 'macos-15' && 300 || 150) }}
+    # A Mac's are two builds, for Apple silicon and for Intel, its runtimes in Rust built apart; elsewhere the runtime in Rust is one
+    # more, kept by no cache.
+    timeout-minutes: ${{ inputs.runtime == 'node' && matrix.os != 'macos-15' && 75 || 150 }}
     defaults:
       run:
         working-directory: apps/native
         shell: bash
     env:
       CARGO_INCREMENTAL: '0'
-      ALTHAR_PACKAGE_RUNTIME: ${{ inputs.runtime || 'node' }}
+      ALTHAR_PACKAGE_RUNTIME: ${{ inputs.runtime || 'rust' }}
     steps:
       # With its history, by which the package says how old its functions' order is (scripts/order/age.ts).
       - uses: actions/checkout@v5
@@ -208,10 +265,20 @@ jobs:
         with:
           name: native-functions-order
           path: apps/native/scripts/order
+      - name: The runtime in Rust for each of its processors, built apart
+        if: runner.os == 'macOS'
+        continue-on-error: true
+        uses: actions/download-artifact@v6
+        with:
+          pattern: native-mac-runtime-*
+          merge-multiple: true
+          # Not in the package's `out`, which it empties as it starts.
+          path: ${{ runner.temp }}/runtimes-apart
       # The public ids of Althar's own apps, which the runtime in Rust keeps from its build as the bundle does (runtimes.ts), as
       # release.yml gives them: repository variables, and a build says which it lacks.
       - id: package
         env:
+          ALTHAR_RUNTIMES: ${{ runner.os == 'macOS' && format('{0}/runtimes-apart', runner.temp) || '' }}
           ALTHAR_GITHUB_CLIENT_ID: ${{ vars.ALTHAR_GITHUB_CLIENT_ID }}
           ALTHAR_GITHUB_APP: ${{ vars.ALTHAR_GITHUB_APP }}
           ALTHAR_GITLAB_CLIENT_ID: ${{ vars.ALTHAR_GITLAB_CLIENT_ID }}
@@ -285,7 +352,7 @@ jobs:
       - if: ${{ !cancelled() && steps.package.outputs.made == 'true' }}
         uses: actions/upload-artifact@v6
         with:
-          name: native-${{ matrix.os }}${{ (inputs.runtime || 'node') != 'node' && format('-{0}', inputs.runtime) || '' }}
+          name: native-${{ matrix.os }}${{ (inputs.runtime || 'rust') != 'rust' && format('-{0}', inputs.runtime) || '' }}
           path: |
             apps/native/out/dist/*.dmg
             apps/native/out/dist/*-setup.exe
@@ -298,7 +365,7 @@ jobs:
   # no Althar, so with nothing to build.
   installer:
     name: Windows' installer, cut short
-    if: ${{ !inputs.move && !inputs.launch && !inputs.rehearse && !inputs.systems && (inputs.runtime || 'node') == 'node' }}
+    if: ${{ !inputs.move && !inputs.launch && !inputs.rehearse && !inputs.systems && (inputs.runtime || 'rust') == 'rust' }}
     runs-on: windows-2025
     timeout-minutes: 45
     defaults:
@@ -325,7 +392,7 @@ jobs:
   whole:
     name: The native packages, whole
     needs: [package, installer]
-    if: ${{ !inputs.move && !inputs.installer && !inputs.launch && !inputs.rehearse && !inputs.systems && (inputs.runtime || 'node') == 'node' }}
+    if: ${{ !inputs.move && !inputs.installer && !inputs.launch && !inputs.rehearse && !inputs.systems && (inputs.runtime || 'rust') == 'rust' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -371,7 +438,7 @@ jobs:
       - uses: ./.github/actions/native
       - uses: actions/download-artifact@v6
         with:
-          name: native-${{ matrix.os }}-rust
+          name: native-${{ matrix.os }}
           path: ${{ runner.temp }}/packages
           run-id: ${{ inputs.launch }}
           github-token: ${{ github.token }}
@@ -408,7 +475,7 @@ jobs:
   rehearsal:
     name: The switch rehearsed (${{ matrix.os }})
     needs: package
-    if: ${{ !cancelled() && (inputs.rehearse || inputs.runtime == 'rust' && !inputs.move && !inputs.installer && !inputs.launch) }}
+    if: ${{ !cancelled() && (inputs.rehearse || (inputs.runtime || 'rust') == 'rust' && !inputs.move && !inputs.installer && !inputs.launch) }}
     strategy:
       fail-fast: false
       matrix:
@@ -432,7 +499,7 @@ jobs:
       - uses: ./.github/actions/native
       - uses: actions/download-artifact@v6
         with:
-          name: native-${{ matrix.os }}-rust
+          name: native-${{ matrix.os }}
           path: ${{ runner.temp }}/packages
           run-id: ${{ inputs.rehearse || github.run_id }}
           github-token: ${{ github.token }}
@@ -450,12 +517,14 @@ jobs:
       matrix:
         os: ${{ fromJSON(inputs.move || '[]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 150
+    timeout-minutes: ${{ inputs.runtime == 'node' && 150 || 240 }}
     defaults:
       run:
         shell: bash
     env:
       CARGO_INCREMENTAL: '0'
+      # Which runtime the native app goes on with there.
+      ALTHAR_PACKAGE_RUNTIME: ${{ inputs.runtime || 'rust' }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -601,6 +670,17 @@ jobs:
           run-id: ${{ inputs.built }}
           github-token: ${{ github.token }}
       - run: tar -xzf native-specs.tgz && rm native-specs.tgz
+      # The app as the specs drive it runs what its package does: the runtime in Rust, built with the specs' hooks by native.yml.
+      - if: ${{ (inputs.runtime || 'rust') == 'rust' }}
+        run: |
+          program="${GITHUB_WORKSPACE//\\//}/target/debug/althar-runtime$EXE"
+          test -f "$program" || { echo '::error::That run of native.yml built no runtime in Rust: it was of `node`.'; exit 1; }
+          {
+            echo "ALTHAR_RUNTIME_PROGRAM=$program"
+            echo "ALTHAR_FAKE_AGENT=${GITHUB_WORKSPACE//\\//}/packages/runtime-conformance/dist/fakeAgent.js"
+          } >> "$GITHUB_ENV"
+        env:
+          EXE: ${{ runner.os == 'Windows' && '.exe' || '' }}
       - uses: actions/download-artifact@v6
         with:
           name: native-moving-${{ matrix.os }}

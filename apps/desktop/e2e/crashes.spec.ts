@@ -13,6 +13,10 @@ import { posthog } from './fakePosthog'
  * masked, and their switch are crashReports.spec.ts's.
  */
 
+// Its stand-in's failure is the TypeScript runtime's own: in Rust a status command that isn't there reads as unknown, and nothing fails
+// to be reported (apps/runtime/specs.json). A check that does fail is held there by crates/runtime/tests/agent_checks.rs.
+test.skip(process.env.ALTHAR_RUNTIME_PROGRAM !== undefined, 'the runtime in Rust takes a status command that isn’t there as unknown')
+
 test('keeps an agent it couldn’t check to that agent, shows the others as they are, and reports it as handled', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   mkdirSync(join(home, 'Projects'))

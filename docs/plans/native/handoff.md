@@ -39,19 +39,25 @@ changed only in rare faults of its updater, and in how it hears the runtime star
 
 ### Memory
 
-On GitHub's runners, 27 December, in MB. The limit, 45% of Electron's, is on what was rewritten: the app without its runtime.
+On GitHub's runners, 1 January, in MiB, the median of three samples ([run 53110733691](https://github.com/AltharIDE/althar/actions/runs/53110733691)). Native is on the
+runtime in Rust as it ships, Electron on the TypeScript's. The limit, 45% of Electron's, is on what was rewritten: the app without its runtime.
 
 | | Electron | Native | | With the runtime: Electron | Native |
 | --- | --- | --- | --- | --- | --- |
-| Ten tasks open, macOS | 199 | 67 | 34% | 312 | 200 |
-| Ten tasks open, Windows | 161 | 60 | 37% | 264 | 200 |
-| Ten tasks open, Linux | 354 | 139 | 39% | 496 | 415 |
-| A conversation of 282 items, Linux | 341 | 136 | 40% | 455 | 399 |
+| Ten tasks open, macOS | 202 | 71 | 35% | 312 | 89 |
+| Ten tasks open, Windows | 162 | 62 | 38% | 264 | 81 |
+| Ten tasks open, Linux | 352 | 146 | 42% | 469 | 290 |
+| A conversation of 282 items, Linux | 348 | 138 | 40% | 486 | 280 |
+| The same, scrolled through, Linux | 383 | 159 | 41% | 508 | 299 |
 
-- **The runtime is now the larger part.** So the whole app's saving is smaller than the window's: about a third on a Mac, a quarter on Windows.
+- **The runtime is now the smaller part.** With ten tasks it holds 18 on a Mac, 19 on Windows and 72 on Linux, against Electron's 111, 102 and 142. On the TypeScript's, on
+  27 December, native with its runtime held 200, 200 and 415.
 - **Each system counts its own way,** so compare across a row, never down a column. Linux leaves out the software graphics driver, which only a
-  computer with no graphics card needs. With it native holds 211 with ten tasks, and the figures with the runtime have it in.
+  computer with no graphics card needs; the figures with the runtime have it in.
 - **With a web page open native is the heavier,** by a Chromium of its own, which goes 30 seconds after the page is closed.
+- **Over a day** (`longDay.spec.ts`), that run's step failed: native's window seemed to hold 979 and then 1,451 after one and two hours, as the spec took the Rust
+  and the agents it starts for the window's. It knows them now. Played for two hours on a Linux container, without its web pages, the window alone held 219 as the day began, and 277 and
+  286 at rest after each hour; the runtime and its 23 stand-in agents, a process of some 100 each, made up the rest. Not run again on GitHub's runners yet, nor for more than two hours.
 
 ### How it feels
 
