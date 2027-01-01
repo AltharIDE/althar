@@ -8,8 +8,8 @@ import { APP_IDS, carriedIn, idsIn, lacking, reached } from '../../../native/scr
 
 /* Which runtime the native app's packages carry, and what the one in Rust is built with (apps/native/scripts/package/runtimes.ts). */
 
-test('a package carries the TypeScript runtime unless its build is asked for another, by a name it knows', () => {
-  expect([{}, { ALTHAR_PACKAGE_RUNTIME: '' }].map(carriedIn)).toEqual(['node', 'node'])
+test('a package carries the runtime in Rust unless its build is asked for another, by a name it knows', () => {
+  expect([{}, { ALTHAR_PACKAGE_RUNTIME: '' }].map(carriedIn)).toEqual(['rust', 'rust'])
   expect(['node', 'both', 'rust'].map((asked) => carriedIn({ ALTHAR_PACKAGE_RUNTIME: asked }))).toEqual(['node', 'both', 'rust'])
   expect(() => carriedIn({ ALTHAR_PACKAGE_RUNTIME: 'Rust' })).toThrow('ALTHAR_PACKAGE_RUNTIME is one of node, both, rust, not Rust.')
 })

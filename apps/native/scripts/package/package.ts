@@ -31,7 +31,7 @@ import { windowsHelper } from './windowsHelper.ts'
  * The app's folder is laid out here (stage.ts, mac.ts) and handed to electron-builder prepackaged, which makes the installers and the
  * feeds and puts no Electron in them. CEF is in none: the app fetches it the first time a page opens.
  *
- * It carries the TypeScript runtime, unless ALTHAR_PACKAGE_RUNTIME says `both` or `rust` (runtimes.ts).
+ * It carries the runtime in Rust, unless ALTHAR_PACKAGE_RUNTIME says `node`, the TypeScript's, or `both` (runtimes.ts).
  *
  * Signing on macOS: ALTHAR_MAC_IDENTITY, a Developer ID Application's name or hash in the keychain, or the one in the keychain that
  * CSC_KEYCHAIN names; without either the app is signed ad hoc, still hardened, and opens only on the Mac that built it. Notarizing: notarytool's

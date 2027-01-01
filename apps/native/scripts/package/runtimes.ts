@@ -4,11 +4,10 @@ import { dirname, join, relative } from 'node:path'
 /*
  * Which runtime a package carries, by one input of its build, `ALTHAR_PACKAGE_RUNTIME`:
  *
- * - `node`, or nothing: the TypeScript's bundle, on the package's Node, as every release does until the switch
- *   (docs/plans/native/runtime.md, R6);
- * - `both`: the runtime in Rust beside it, which nothing runs yet;
- * - `rust`: the runtime in Rust in its place, which the app then runs, with Node for the agents' adapters, dictation and the
- *   computer alone.
+ * - `rust`, or nothing: the runtime in Rust, which the app runs, with Node for the agents' adapters, dictation and the computer
+ *   alone. What every release carries (docs/plans/native/runtime.md, R6);
+ * - `node`: the TypeScript's bundle in its place, on the package's Node. The way back is a release made so;
+ * - `both`: the two, of which the app runs the bundle.
  */
 
 const CARRIED = ['node', 'both', 'rust'] as const
@@ -16,7 +15,7 @@ export type Carried = (typeof CARRIED)[number]
 
 export const carriedIn = (env: Readonly<Record<string, string | undefined>>): Carried => {
   const asked = env.ALTHAR_PACKAGE_RUNTIME ?? ''
-  const carried = CARRIED.find((one) => one === (asked === '' ? 'node' : asked))
+  const carried = CARRIED.find((one) => one === (asked === '' ? 'rust' : asked))
   if (carried === undefined) throw new Error(`ALTHAR_PACKAGE_RUNTIME is one of ${CARRIED.join(', ')}, not ${asked}.`)
   return carried
 }
