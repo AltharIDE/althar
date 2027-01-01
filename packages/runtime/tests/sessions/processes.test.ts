@@ -1,10 +1,10 @@
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { assert, describe, it } from '@effect/vitest'
 import { scenarios, script } from '@althar/provider-adapters/testing'
-import { Effect, Layer, Stream } from 'effect'
+import { Effect, Exit, Layer, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { thisDevice } from '../../src/store/words/device'
@@ -85,6 +85,23 @@ describe('a start that fails', () => {
       ])
     }).pipe(Effect.provide(runtime())),
   )
+
+  it.live.skipIf(process.platform === 'win32')('leaves no agent running where what it started as can’t be recorded', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'althar-pid-')), 'pid')
+    return Effect.gen(function* () {
+      const sessions = yield* Sessions
+      const sql = yield* SqlClient.SqlClient
+      const { task: created } = yield* task()
+      yield* sql.unsafe(`CREATE TRIGGER held BEFORE UPDATE ON processes WHEN NEW.state = 'running' BEGIN SELECT RAISE(ABORT, 'held'); END`)
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(sessions.start({ threadId: created.threadId, agentId: 'process' }))))
+      const pid = Number(readFileSync(file, 'utf8'))
+      assert.isAbove(pid, 0)
+      yield* until(
+        Effect.sync(() => alive(pid)),
+        (still) => !still,
+      )
+    }).pipe(Effect.provide(runtime(':memory:', {}, { agents: saysItsPid(file) })))
+  })
 })
 
 describe('agents as processes', () => {

@@ -1199,89 +1199,101 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           ...(model !== undefined && !signInEnded && modelRefused(started.cause, entry.definition) ? { modelRefused: model } : {}),
         })
       }
-      const { connection, agent, unavailableMcp } = started.value
-      yield* Effect.logInfo('Agent started').pipe(
-        Effect.annotateLogs({
-          agent: definition.id,
-          session: sessionId,
-          thread: thread.threadId,
-          ...(connection.process === undefined ? {} : { pid: connection.process.pid }),
-          adapter: `${connection.info.name} ${connection.info.version ?? ''}`.trim(),
-        }),
-      )
-      if (processId !== undefined && connection.process !== undefined) {
-        yield* change('processes', processId, {
-          pid: connection.process.pid,
-          processGroupId: connection.process.pid,
-          osStartedAt: connection.process.osStartedAt ?? null,
-          environmentDigest: connection.process.environmentDigest,
-          state: 'running',
-        })
-      }
-      // What went to the worker, and how much: only what's new to the history it keeps, or the history too.
-      const sent = remote?.sent
-      if (selectedWorker !== null && sent !== undefined) {
-        yield* addItem({ projectId: thread.projectId, threadId: thread.threadId, sessionId }, 'notice', {
-          source: 'runtime',
-          severity: 'info',
-          title: sentWords(sent, placedOn === undefined ? workerNameOf(selectedWorker) : workerName(placedOn)),
-        })
-      }
-      // Servers the worker lacks are said as a quiet line, each with why, once: again only where the worker, the set or a why
-      // changes.
-      yield* sayMissingMcp(
-        { projectId: thread.projectId, threadId: thread.threadId, sessionId },
-        selectedWorker,
-        selectedWorker === null ? '' : placedOn === undefined ? workerNameOf(selectedWorker) : workerName(placedOn),
-        unavailableMcp,
-      )
-      const skillsUnable = selectedWorker !== null && !workerCanLoadSkills && (skills?.given.length ?? 0) > 0
-      if (setUp.failed !== undefined || skillsUnable) {
-        yield* addItem({ projectId: thread.projectId, threadId: thread.threadId, sessionId }, 'notice', {
-          source: 'runtime',
-          severity: 'warning',
-          title: `${definition.name} started without its skills.`,
-          // On a worker, an agent that takes its skills from an environment variable has none, whatever the worker's version.
-          description:
-            setUp.failed ?? 'It can’t load skills on a worker. To give it its skills, run it on the workspace, or choose another lead.',
-        })
-      }
-      // A skill this agent can't use is shown as a difference from the others, not hidden.
-      if (skills !== undefined && skills.omitted.length > 0) {
-        yield* addItem({ projectId: thread.projectId, threadId: thread.threadId, sessionId }, 'notice', {
-          source: 'runtime',
-          severity: 'info',
-          title: `${definition.name} wasn't given ${skills.omitted.length === 1 ? 'a skill' : `${skills.omitted.length} skills`} it can't use.`,
-          description: skills.omitted.map(({ id, missing }) => `${id} needs ${missing.join(', ')}`).join('; '),
-        })
-      }
-      // Where its launch made it a temp folder of its own, the rules read `$TMPDIR` in its commands as that.
-      const temp = connection.process?.temp
-      if (temp !== undefined && held.rules.role === 'task')
-        held = { ...held, rules: { ...held.rules, context: { ...held.rules.context, temp } } }
-      // Where its agent records where its shell is, the rules read a relative path from there, not from where it started.
-      if (definition.shellFolder !== undefined && held.rules.role === 'task')
-        held = {
-          ...held,
-          shell: definition.shellFolder(
-            accounts.env(account)[definition.home.variable] ?? definition.home.usual(process.env, homedir()),
-            cwdOf(thread),
-            agent.sessionId,
-          ),
+      // Started, it runs until something holds it: where what comes of it can't be recorded, nothing would, so it is stopped.
+      return yield* Effect.gen(function* () {
+        const { connection, agent, unavailableMcp } = started.value
+        yield* Effect.logInfo('Agent started').pipe(
+          Effect.annotateLogs({
+            agent: definition.id,
+            session: sessionId,
+            thread: thread.threadId,
+            ...(connection.process === undefined ? {} : { pid: connection.process.pid }),
+            adapter: `${connection.info.name} ${connection.info.version ?? ''}`.trim(),
+          }),
+        )
+        if (processId !== undefined && connection.process !== undefined) {
+          yield* change('processes', processId, {
+            pid: connection.process.pid,
+            processGroupId: connection.process.pid,
+            osStartedAt: connection.process.osStartedAt ?? null,
+            environmentDigest: connection.process.environmentDigest,
+            state: 'running',
+          })
         }
-      return {
-        sessionId,
-        entry,
-        account,
-        thread,
-        connection,
-        agent,
-        scope,
-        revokeTools: tools.revoke,
-        requestContext: held,
-        skills: skillsUnable ? undefined : skills,
-        upFront,
-      }
+        // What went to the worker, and how much: only what's new to the history it keeps, or the history too.
+        const sent = remote?.sent
+        if (selectedWorker !== null && sent !== undefined) {
+          yield* addItem({ projectId: thread.projectId, threadId: thread.threadId, sessionId }, 'notice', {
+            source: 'runtime',
+            severity: 'info',
+            title: sentWords(sent, placedOn === undefined ? workerNameOf(selectedWorker) : workerName(placedOn)),
+          })
+        }
+        // Servers the worker lacks are said as a quiet line, each with why, once: again only where the worker, the set or a why
+        // changes.
+        yield* sayMissingMcp(
+          { projectId: thread.projectId, threadId: thread.threadId, sessionId },
+          selectedWorker,
+          selectedWorker === null ? '' : placedOn === undefined ? workerNameOf(selectedWorker) : workerName(placedOn),
+          unavailableMcp,
+        )
+        const skillsUnable = selectedWorker !== null && !workerCanLoadSkills && (skills?.given.length ?? 0) > 0
+        if (setUp.failed !== undefined || skillsUnable) {
+          yield* addItem({ projectId: thread.projectId, threadId: thread.threadId, sessionId }, 'notice', {
+            source: 'runtime',
+            severity: 'warning',
+            title: `${definition.name} started without its skills.`,
+            // On a worker, an agent that takes its skills from an environment variable has none, whatever the worker's version.
+            description:
+              setUp.failed ?? 'It can’t load skills on a worker. To give it its skills, run it on the workspace, or choose another lead.',
+          })
+        }
+        // A skill this agent can't use is shown as a difference from the others, not hidden.
+        if (skills !== undefined && skills.omitted.length > 0) {
+          yield* addItem({ projectId: thread.projectId, threadId: thread.threadId, sessionId }, 'notice', {
+            source: 'runtime',
+            severity: 'info',
+            title: `${definition.name} wasn't given ${skills.omitted.length === 1 ? 'a skill' : `${skills.omitted.length} skills`} it can't use.`,
+            description: skills.omitted.map(({ id, missing }) => `${id} needs ${missing.join(', ')}`).join('; '),
+          })
+        }
+        // Where its launch made it a temp folder of its own, the rules read `$TMPDIR` in its commands as that.
+        const temp = connection.process?.temp
+        if (temp !== undefined && held.rules.role === 'task')
+          held = { ...held, rules: { ...held.rules, context: { ...held.rules.context, temp } } }
+        // Where its agent records where its shell is, the rules read a relative path from there, not from where it started.
+        if (definition.shellFolder !== undefined && held.rules.role === 'task')
+          held = {
+            ...held,
+            shell: definition.shellFolder(
+              accounts.env(account)[definition.home.variable] ?? definition.home.usual(process.env, homedir()),
+              cwdOf(thread),
+              agent.sessionId,
+            ),
+          }
+        return {
+          sessionId,
+          entry,
+          account,
+          thread,
+          connection,
+          agent,
+          scope,
+          revokeTools: tools.revoke,
+          requestContext: held,
+          skills: skillsUnable ? undefined : skills,
+          upFront,
+        }
+      }).pipe(
+        Effect.onError(() =>
+          Effect.gen(function* () {
+            yield* Scope.close(scope, Exit.void)
+            yield* tools.revoke
+            if (processId !== undefined)
+              yield* Effect.ignore(Effect.flatMap(timestamp, (endedAt) => change('processes', processId, { state: 'unknown', endedAt })))
+          }),
+        ),
+      )
     })
 
   /**
