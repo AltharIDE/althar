@@ -48,13 +48,18 @@ const part = () => {
   return ours.filter((scenario, index) => index % of === at - 1 || firsts.has(scenario))
 }
 
-/** What a step is, by what it is given: a call is one kind, whichever it is, and a knock with a proof another than one without. */
+/** What of a call the harness acts on itself, rather than what is asked. */
+const ASKING = ['approval', 'by', 'over', 'unanswered', 'until'] as const
+
+/** What a step is, by what it is given: a call is one kind, whichever it is, but for how it is asked, and a knock with a proof another than one without. */
 const kindsOf = (step: Scenario['steps'][number]): ReadonlyArray<string> =>
   'call' in step
-    ? ['call']
+    ? ['call', ...ASKING.filter((name) => name in step)]
     : Object.entries(step).flatMap(([name, given]) =>
-        typeof given === 'object' && given !== null && !Array.isArray(given)
-          ? Object.keys(given).map((key) => `${name}.${key}`)
+        typeof given === 'object' && given !== null
+          ? (Array.isArray(given) ? given : [given]).flatMap((one: unknown) =>
+              typeof one === 'object' && one !== null ? Object.keys(one).map((key) => `${name}.${key}`) : [name],
+            )
           : [name, ...(name === 'does' ? [`does ${String(given)}`] : [])],
       )
 

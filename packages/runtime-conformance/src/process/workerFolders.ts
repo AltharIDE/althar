@@ -250,7 +250,7 @@ export const workerFolders = (script: string) => {
 
   /** Does what one stream is told, `next` called as it takes work, for another to wait beside it. */
   const serves = (say: Say, asks: Asks, next: () => void) => {
-    let coming: Arriving | undefined
+    let sources: Arriving | undefined
     let others: Arriving | undefined
     let copying: Arriving | undefined
     let putting: Arriving | undefined
@@ -319,20 +319,29 @@ export const workerFolders = (script: string) => {
       switch (said.case) {
         case 'start': {
           const start = said.value
-          const sources = [start.source, ...start.repositories.map((one) => one.source)]
-          const size = sources.reduce((sum, one) => sum + (one?.size ?? 0), 0)
-          // Its setup and its skills follow its checkouts: it opens once they are here too.
+          const all = [start.source, ...start.repositories.map((one) => one.source)]
+          const size = all.reduce((sum, one) => sum + (one?.size ?? 0), 0)
+          // Its setup and its skills come beside its checkouts: it opens once all of it is here.
           const beside = (start.setup?.size ?? 0) + (start.skills?.size ?? 0)
-          coming = {
+          const coming = new Set(beside === 0 ? ['checkouts'] : ['checkouts', 'beside'])
+          let checkouts: Buffer = Buffer.alloc(0)
+          const here = (what: string) => {
+            coming.delete(what)
+            if (coming.size === 0) opens(start, checkouts)
+          }
+          sources = {
             size,
             bytes: [],
-            whole: (bytes) => (beside === 0 ? opens(start, bytes) : (others = { ...waits, whole: () => opens(start, bytes) })),
+            whole: (bytes) => {
+              checkouts = bytes
+              here('checkouts')
+            },
           }
-          const waits = { size: beside, bytes: [] }
+          others = { size: beside, bytes: [], whole: () => here('beside') }
           return next()
         }
         case 'checkout':
-          coming = arrived(coming, said.value.data)
+          sources = arrived(sources, said.value.data)
           return
         case 'setupChunk':
         case 'skillsChunk':
