@@ -40,6 +40,8 @@ export type WorkerAct =
   | 'holds'
   /** Commits files in the one task folder open there, as the task's lead does: by their paths, and in what words. */
   | { readonly commits: Readonly<Record<string, string>>; readonly words: string }
+  /** What git keeps of the one task folder open there can't be read (false), or can again. */
+  | { readonly reads: boolean }
 
 /** What its hello says of the harness's worker unless a scenario has it otherwise: one of now, set up by its workspace. */
 const HELLO = {
@@ -273,6 +275,7 @@ export const workersHere = (script: string) => {
       }
       if (act === 'holds') return folders.get(name)?.holds() ?? []
       if (typeof act === 'object' && 'commits' in act) return folders.get(name)?.commits(act.commits, act.words)
+      if (typeof act === 'object' && 'reads' in act) return folders.get(name)?.reads(act.reads)
       if (act === 'heard') {
         const one = open.get(name)
         const said = (one?.heard.splice(0) ?? []).map(saidOf)

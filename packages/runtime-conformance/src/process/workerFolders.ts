@@ -1,7 +1,18 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createServer, type AddressInfo, type Server, type Socket } from 'node:net'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  renameSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import type { Writable } from 'node:stream'
@@ -469,6 +480,12 @@ export const workerFolders = (script: string) => {
     }
   }
 
+  const oneCheckout = () => {
+    const [run, ...others] = runs.values()
+    if (run === undefined || others.length > 0) throw new Error('More than one task folder is open there, or none')
+    return join(run.folder, [...run.repositories.values()][0] ?? '')
+  }
+
   return {
     serves,
     /** The runs it kept going, for its next hello to name. */
@@ -495,12 +512,17 @@ export const workerFolders = (script: string) => {
     },
     /** Commits files in the one folder open there, of a date of its own, so the same work makes the same commit. */
     commits: (files: Readonly<Record<string, string>>, words: string) => {
-      const [run, ...others] = runs.values()
-      if (run === undefined || others.length > 0) throw new Error('A worker commits in the one task folder open there')
-      const at = join(run.folder, [...run.repositories.values()][0] ?? '')
+      const at = oneCheckout()
       for (const [path, text] of Object.entries(files)) writeFileSync(join(at, path), text)
       git(at, 'add', '-A')
       git(at, 'commit', '--quiet', '-m', words, `--date=${DATED}`)
+    },
+    /** What git keeps of the one folder open there can't be read, or can again: its work can't be sent meanwhile. */
+    reads: (readable: boolean) => {
+      const at = oneCheckout()
+      const [kept, away] = [join(at, '.git'), join(at, 'git-away')]
+      if (readable) renameSync(away, kept)
+      else renameSync(kept, away)
     },
     close: () => {
       for (const one of [...runs.values()].flatMap((run) => [...run.running.values()])) kills(one.pid)
