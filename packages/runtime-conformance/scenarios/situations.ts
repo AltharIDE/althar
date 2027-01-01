@@ -74,4 +74,32 @@ export const situations: ReadonlyArray<Scenario> = [
       during({ call: 'GetThread', with: { threadId: '$other.threadId' } }),
     ],
   },
+  {
+    name: 'a lead that couldn’t be told of a task it started that the person stopped: it is told once it can be, and only once',
+    seed: 'opened',
+    folders: MADE,
+    turns: {
+      lead: [
+        [child('Name the months'), { say: 'One started.' }, atWork],
+        [{ say: 'Months it is.' }, atWork],
+      ],
+    },
+    leftAtWork: true,
+    steps: [
+      ...open,
+      models,
+      starts('Split the ledger', 'task'),
+      during(aWhile),
+      during(aWhile),
+      during({ call: 'GetBoard', with: { projectId: '$books.id' }, keep: 'board' }),
+      during({ beside: [{ refuses: 'INSERT', of: 'user_inputs', when: "NEW.body LIKE 'News from Althar%'" }] }),
+      during({ call: 'AbandonTask', with: { taskId: '$board.tasks.1.taskId' } }),
+      during(aWhile),
+      during({ call: 'GetThread', with: { threadId: '$task.threadId' } }),
+      during({ beside: [{ takes: 'user_inputs' }] }),
+      during(aWhile),
+      during(aWhile),
+      during({ call: 'GetThread', with: { threadId: '$task.threadId' } }),
+    ],
+  },
 ]
