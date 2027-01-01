@@ -2650,6 +2650,515 @@
     "packages/runtime/tests/read/usage/storageSizes.test.ts": {
       "rust": ["apps/runtime/crates/read/src/storage_sizes.rs", "apps/runtime/crates/kit/src/files/usage.rs"],
       "scenarios": ["packages/runtime-conformance/scenarios/handedBack.ts"]
+    },
+    "packages/runtime/tests/coordinator/forkPullRequests.test.ts": {
+      "rust": [
+        "apps/runtime/crates/workflow/tests/changes/line.rs",
+        "apps/runtime/crates/workflow/tests/changes/attaching.rs",
+        "apps/runtime/crates/workflow/tests/changes/upstream.rs"
+      ],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/onTheHost.ts",
+        "packages/runtime-conformance/scenarios/agentMerges.ts",
+        "packages/runtime-conformance/scenarios/pullRequestReads.ts"
+      ],
+      "owed": "A merge by number and by link on the repository a fork came from, through its queue, has no test beside the fork’s own: the code asks both by the one address (`workflow/src/pull_requests/places.rs`)."
+    },
+    "packages/runtime/tests/coordinator/issueDraftRefusals.test.ts": {
+      "scenarios": ["packages/runtime-conformance/scenarios/issues.ts", "packages/runtime-conformance/scenarios/drafts.ts"],
+      "owed": "A tracker that is gone or signed out, naming another where there is one, is said by the same words and isn’t played."
+    },
+    "packages/runtime/tests/coordinator/partsToolsEdges.test.ts": {
+      "rust": [
+        "apps/runtime/crates/workflow/tests/changes/holds.rs",
+        "apps/runtime/crates/workflow/tests/changes/moving.rs",
+        "apps/runtime/crates/workflow/tests/changes/joining.rs",
+        "apps/runtime/crates/workflow/tests/changes/attaching.rs"
+      ],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/taskParts.ts",
+        "packages/runtime-conformance/scenarios/team.ts",
+        "packages/runtime-conformance/scenarios/stacks.ts",
+        "packages/runtime-conformance/scenarios/towards.ts",
+        "packages/runtime-conformance/scenarios/coordinatorsMoves.ts"
+      ]
+    },
+    "packages/runtime/tests/coordinator/sanityQueue.test.ts": {
+      "scenarios": ["packages/runtime-conformance/scenarios/helpers.ts", "packages/runtime-conformance/scenarios/recovering.ts"]
+    },
+    "packages/runtime/tests/coordinator/taskMerges.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/line.rs", "apps/runtime/crates/workflow/tests/changes/line_waits.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/agentMerges.ts", "packages/runtime-conformance/scenarios/mergeLine.ts"],
+      "owed": "A merge of several pull requests is held for both green, one refused, one sent back and Don’t merge: one still a draft, one its host doesn’t answer for, one that replaces a closed one, and a way one repository doesn’t allow are only in the code."
+    },
+    "packages/runtime/tests/coordinator/tools/integrationHostTools.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/integrations.rs", "apps/runtime/crates/workflow/tests/changes/pull_tools.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/integrations.ts", "packages/runtime-conformance/scenarios/pullRequestActs.ts"],
+      "owed": "Held on GitHub’s fake: GitLab’s paging, its reviewers asked one at a time and its discussion reopened are its adapter’s (`crates/connectors`), not played through the tools."
+    },
+    "packages/runtime/tests/coordinator/tools/integrationHosts.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/integrations.rs", "apps/runtime/crates/workflow/tests/changes/pull_tools.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/integrations.ts"],
+      "owed": "As integrationHostTools.test.ts: each host’s own way is its adapter’s, and only GitHub’s is played through the tools."
+    },
+    "packages/runtime/tests/coordinator/tools/integrationProviders.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/integrations.rs", "apps/runtime/crates/workflow/src/integrations/files.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/integrations.ts"],
+      "owed": "An attachment put on each service, and a GitLab discussion’s id kept for a threaded reply, aren’t played."
+    },
+    "packages/runtime/tests/coordinator/tools/integrationSupport.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/integrations.rs", "apps/runtime/crates/workflow/src/integrations/sending.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/integrations.ts"]
+    },
+    "packages/runtime/tests/coordinator/tools/integrationSupportEdges.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/integrations.rs", "apps/runtime/crates/workflow/src/integrations/sending.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/integrations.ts"]
+    },
+    "packages/runtime/tests/coordinator/tools/integrationTools.test.ts": {
+      "rust": [
+        "apps/runtime/crates/workflow/tests/integrations.rs",
+        "apps/runtime/crates/workflow/src/integrations/files.rs",
+        "apps/runtime/crates/workflow/src/integrations/cleaning.rs",
+        "apps/runtime/crates/workflow/src/integrations/sending.rs"
+      ],
+      "scenarios": ["packages/runtime-conformance/scenarios/integrations.ts"]
+    },
+    "packages/runtime/tests/coordinator/tools/mcpAdd.test.ts": {
+      "rust": [
+        "apps/runtime/crates/place/tests/agents/tool_commands.rs",
+        "apps/runtime/crates/place/tests/agents/tool_sync.rs",
+        "apps/runtime/crates/place/tests/agents/tool_faults.rs",
+        "apps/runtime/crates/place/tests/agents/tool_reads.rs",
+        "apps/runtime/crates/agents/tests/agents/vectors/servers.rs"
+      ],
+      "scenarios": ["packages/runtime-conformance/scenarios/tools.ts"]
+    },
+    "packages/runtime/tests/workflow/busy/busyWorkerSideBySide.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/busy/on_workers.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/workerRuns.ts"],
+      "owed": "Any free worker, for a task left to whichever, chosen as the one with room rather than the one with more memory, isn’t played."
+    },
+    "packages/runtime/tests/workflow/busy/busyWorkerUpdate.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/busy/on_workers.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/workers.ts", "packages/runtime-conformance/scenarios/workerRuns.ts"]
+    },
+    "packages/runtime/tests/workflow/busy/laterRounds.test.ts": {
+      "scenarios": ["packages/runtime-conformance/scenarios/reviewing.ts"],
+      "owed": "A lead’s server left running as a later round starts isn’t played."
+    },
+    "packages/runtime/tests/workflow/changes/attachTools.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/attaching.rs", "apps/runtime/crates/workflow/tests/changes/attached_own.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/attaching.ts", "packages/runtime-conformance/scenarios/pullRequestReads.ts"]
+    },
+    "packages/runtime/tests/workflow/changes/changes.test.ts": {
+      "rust": [
+        "apps/runtime/crates/workflow/tests/changes/opening.rs",
+        "apps/runtime/crates/workflow/tests/changes/merging.rs",
+        "apps/runtime/crates/workflow/tests/changes/describing.rs",
+        "apps/runtime/crates/workflow/tests/changes/closing.rs",
+        "apps/runtime/crates/workflow/tests/changes/listening.rs",
+        "apps/runtime/crates/workflow/tests/changes/line.rs",
+        "apps/runtime/crates/place/tests/code_hosts/main.rs"
+      ],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/finishing.ts",
+        "packages/runtime-conformance/scenarios/pullRequests.ts",
+        "packages/runtime-conformance/scenarios/mergeLine.ts",
+        "packages/runtime-conformance/scenarios/shipping.ts"
+      ],
+      "owed": "A merge queue’s failed build, its jobs’ ends told to the lead and the coordinator, is held in its words (`crates/place/tests/code_hosts`) and not from a host’s answers on."
+    },
+    "packages/runtime/tests/workflow/changes/changesBots.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/listening.rs", "apps/runtime/crates/workflow/tests/listening.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/judging.ts"]
+    },
+    "packages/runtime/tests/workflow/changes/changesChecks.test.ts": {
+      "rust": [
+        "apps/runtime/crates/workflow/tests/changes/listening.rs",
+        "apps/runtime/crates/workflow/tests/changes/ends.rs",
+        "apps/runtime/crates/workflow/tests/changes/resolving_checks.rs",
+        "apps/runtime/crates/workflow/tests/listening.rs"
+      ],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/pullRequests.ts",
+        "packages/runtime-conformance/scenarios/resolving.ts",
+        "packages/runtime-conformance/scenarios/leadPushes.ts"
+      ]
+    },
+    "packages/runtime/tests/workflow/changes/changesEdges.test.ts": {
+      "rust": [
+        "apps/runtime/crates/workflow/tests/changes/joining.rs",
+        "apps/runtime/crates/workflow/tests/changes/moving.rs",
+        "apps/runtime/crates/workflow/tests/changes/ends.rs",
+        "apps/runtime/crates/workflow/tests/changes/merging_home.rs",
+        "apps/runtime/crates/workflow/tests/changes/waiting.rs",
+        "apps/runtime/crates/workflow/tests/changes/holds.rs",
+        "apps/runtime/crates/workflow/tests/changes/leaving_out.rs"
+      ],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/stacks.ts",
+        "packages/runtime-conformance/scenarios/taskParts.ts",
+        "packages/runtime-conformance/scenarios/towards.ts",
+        "packages/runtime-conformance/scenarios/pushes.ts",
+        "packages/runtime-conformance/scenarios/made.ts"
+      ],
+      "owed": "A folder git won’t let go for a reason of its own, and a worktree git would half remove, are held by `crates/workflow/tests/folders.rs`, as a folder goes however it is asked to."
+    },
+    "packages/runtime/tests/workflow/changes/changesEndings.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/opening.rs", "apps/runtime/crates/workflow/tests/changes/describing.rs"],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/finishing.ts",
+        "packages/runtime-conformance/scenarios/rounds.ts",
+        "packages/runtime-conformance/scenarios/reviewing.ts"
+      ]
+    },
+    "packages/runtime/tests/workflow/changes/changesPullRequests.test.ts": {
+      "rust": [
+        "apps/runtime/crates/workflow/tests/changes/closing.rs",
+        "apps/runtime/crates/workflow/tests/changes/settled.rs",
+        "apps/runtime/crates/workflow/tests/changes/shipping_several.rs",
+        "apps/runtime/crates/workflow/tests/changes/conflicting.rs",
+        "apps/runtime/crates/workflow/tests/changes/listening.rs",
+        "apps/runtime/crates/git/tests/git/same_content.rs"
+      ],
+      "scenarios": ["packages/runtime-conformance/scenarios/pullRequests.ts", "packages/runtime-conformance/scenarios/pushes.ts"]
+    },
+    "packages/runtime/tests/workflow/changes/checksAppear.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/shipping_far.rs"]
+    },
+    "packages/runtime/tests/workflow/changes/editPullRequest.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/pull_tools.rs", "apps/runtime/crates/workflow/tests/changes/describing.rs"],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/onTheHost.ts",
+        "packages/runtime-conformance/scenarios/pullRequestActs.ts",
+        "packages/runtime-conformance/scenarios/coordinatorsLeads.ts"
+      ]
+    },
+    "packages/runtime/tests/workflow/changes/followUpPullRequest.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/describing.rs", "apps/runtime/crates/workflow/tests/changes/opening.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/pushes.ts", "packages/runtime-conformance/scenarios/shipping.ts"]
+    },
+    "packages/runtime/tests/workflow/changes/followedHere.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/attaching.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/attaching.ts"]
+    },
+    "packages/runtime/tests/workflow/changes/heldChecks.test.ts": {
+      "rust": [
+        "apps/runtime/crates/workflow/tests/changes/listening.rs",
+        "apps/runtime/crates/workflow/tests/changes/resolving_checks.rs",
+        "apps/runtime/crates/workflow/tests/listening.rs"
+      ],
+      "scenarios": ["packages/runtime-conformance/scenarios/pullRequests.ts"]
+    },
+    "packages/runtime/tests/workflow/changes/leadTools.test.ts": {
+      "rust": [
+        "apps/runtime/crates/workflow/tests/changes/lead_sends.rs",
+        "apps/runtime/crates/workflow/tests/changes/pull_tools.rs",
+        "apps/runtime/crates/workflow/tests/changes/listening.rs",
+        "apps/runtime/crates/workflow/tests/changes/settled.rs",
+        "apps/runtime/crates/workflow/tests/changes/settling.rs"
+      ],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/pullRequestActs.ts",
+        "packages/runtime-conformance/scenarios/pullRequestReads.ts",
+        "packages/runtime-conformance/scenarios/leadPushes.ts"
+      ]
+    },
+    "packages/runtime/tests/workflow/changes/leaveOutAcross.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/leaving_out.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/pushes.ts", "packages/runtime-conformance/scenarios/coordinatorsMoves.ts"]
+    },
+    "packages/runtime/tests/workflow/changes/othersAtWork.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/listening.rs", "apps/runtime/crates/workflow/tests/listening.rs"]
+    },
+    "packages/runtime/tests/workflow/changes/publicationSerialization.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/moving.rs", "apps/runtime/crates/workflow/tests/changes/opening.rs"]
+    },
+    "packages/runtime/tests/workflow/changes/publicationStopped.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/opening.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/stopping.ts", "packages/runtime-conformance/scenarios/resuming.ts"]
+    },
+    "packages/runtime/tests/workflow/changes/publishEdges.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/opening.rs", "apps/runtime/crates/workflow/tests/changes/moving.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/finishing.ts", "packages/runtime-conformance/scenarios/resuming.ts"]
+    },
+    "packages/runtime/tests/workflow/changes/pushTag.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/lead_sends.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/leadPushes.ts"]
+    },
+    "packages/runtime/tests/workflow/changes/sanityPullRequests.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/holds.rs", "apps/runtime/crates/workflow/tests/changes/pushing.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/coordinatorsTools.ts", "packages/runtime-conformance/scenarios/shipping.ts"]
+    },
+    "packages/runtime/tests/workflow/changes/severalHosted.test.ts": {
+      "rust": [
+        "apps/runtime/crates/workflow/tests/changes/opening.rs",
+        "apps/runtime/crates/workflow/tests/changes/attaching.rs",
+        "apps/runtime/crates/workflow/tests/changes/shipping_several.rs"
+      ],
+      "scenarios": ["packages/runtime-conformance/scenarios/finishing.ts"],
+      "owed": "Two repositories of one host listed each under its name, and a pull request named by its number alone in them, aren’t played."
+    },
+    "packages/runtime/tests/workflow/changes/workOnWorker.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/from_worker.rs", "apps/runtime/crates/workflow/tests/changes/workers.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/workerRuns.ts"]
+    },
+    "packages/runtime/tests/workflow/conflicts/backToWork.test.ts": {
+      "rust": [
+        "apps/runtime/crates/workflow/tests/changes/listening.rs",
+        "apps/runtime/crates/workflow/tests/changes/ends.rs",
+        "apps/runtime/crates/workflow/tests/changes/resolving.rs",
+        "apps/runtime/crates/workflow/tests/changes/resolving_checks.rs",
+        "apps/runtime/crates/workflow/tests/changes/conflicting.rs"
+      ],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/resolving.ts",
+        "packages/runtime-conformance/scenarios/conflicts.ts",
+        "packages/runtime-conformance/scenarios/pullRequests.ts",
+        "packages/runtime-conformance/scenarios/stopping.ts"
+      ]
+    },
+    "packages/runtime/tests/workflow/conflicts/conflictLooks.test.ts": {
+      "rust": [
+        "apps/runtime/crates/workflow/tests/changes/conflict_looks.rs",
+        "apps/runtime/crates/workflow/tests/changes/conflicting.rs",
+        "apps/runtime/crates/workflow/src/changes/bases.rs"
+      ]
+    },
+    "packages/runtime/tests/workflow/conflicts/conflictResolution.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/resolving.rs", "apps/runtime/crates/workflow/tests/changes/base_only.rs"]
+    },
+    "packages/runtime/tests/workflow/conflicts/conflictRoundsEdges.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/resolving.rs"],
+      "owed": "A round of an earlier launch whose worktrees have gone since isn’t held by a test of its own."
+    },
+    "packages/runtime/tests/workflow/conflicts/conflictWordsVectors.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/resolving_words.rs"],
+      "vectors": ["apps/runtime/crates/workflow/tests/vectors/conflicts.json"]
+    },
+    "packages/runtime/tests/workflow/conflicts/conflictsHeld.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/resolving.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/resolving.ts"]
+    },
+    "packages/runtime/tests/workflow/conflicts/conflictsOnFork.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/upstream.rs", "apps/runtime/crates/workflow/tests/changes/resolving.rs"],
+      "owed": "Which remote a fork’s conflict is resolved from is held as its branch is found again (`upstream.rs`); the whole round from upstream’s own branch isn’t played."
+    },
+    "packages/runtime/tests/workflow/conflicts/conflictsOnHost.test.ts": {
+      "rust": [
+        "apps/runtime/crates/workflow/tests/changes/resolving.rs",
+        "apps/runtime/crates/workflow/tests/changes/resolving_checks.rs",
+        "apps/runtime/crates/workflow/tests/changes/lead_sends.rs"
+      ],
+      "scenarios": ["packages/runtime-conformance/scenarios/resolving.ts"]
+    },
+    "packages/runtime/tests/workflow/conflicts/conflictsOnHostChecks.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/resolving_checks.rs", "apps/runtime/crates/workflow/tests/changes/resolving.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/resolving.ts"]
+    },
+    "packages/runtime/tests/workflow/conflicts/conflictsOnHostWaiting.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/resolving.rs", "apps/runtime/crates/workflow/tests/changes/resolving_waits.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/resolving.ts"]
+    },
+    "packages/runtime/tests/workflow/conflicts/conflictsOnWorker.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/resolving_waits.rs", "apps/runtime/crates/workflow/tests/changes/workers.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/workerRuns.ts"]
+    },
+    "packages/runtime/tests/workflow/conflicts/conflictsWaitingForAPlace.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/resolving_waits.rs"]
+    },
+    "packages/runtime/tests/workflow/plans/plansAndQueriesEdges.test.ts": {
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/team.ts",
+        "packages/runtime-conformance/scenarios/plans.ts",
+        "packages/runtime-conformance/scenarios/helpers.ts",
+        "packages/runtime-conformance/scenarios/presets.ts",
+        "packages/runtime-conformance/scenarios/shipReviews.ts"
+      ],
+      "owed": "A thread with a turn whose times can’t be read isn’t played."
+    },
+    "packages/runtime/tests/workflow/pullRequests/coordinatorPullRequestRefusals.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/pull_tools.rs"],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/pullRequestActs.ts",
+        "packages/runtime-conformance/scenarios/pullRequestReads.ts"
+      ]
+    },
+    "packages/runtime/tests/workflow/pullRequests/coordinatorPullRequests.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/pull_tools.rs", "apps/runtime/crates/workflow/tests/changes/bringing.rs"],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/pullRequestActs.ts",
+        "packages/runtime-conformance/scenarios/pullRequestReads.ts"
+      ]
+    },
+    "packages/runtime/tests/workflow/pullRequests/coordinatorReleases.test.ts": {
+      "rust": [
+        "apps/runtime/crates/workflow/tests/changes/releases.rs",
+        "apps/runtime/crates/workflow/tests/changes/release_acts.rs",
+        "apps/runtime/crates/workflow/tests/changes/release_watch.rs",
+        "apps/runtime/crates/workflow/tests/errands.rs"
+      ],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/releases.ts",
+        "packages/runtime-conformance/scenarios/releaseActs.ts",
+        "packages/runtime-conformance/scenarios/errands.ts"
+      ]
+    },
+    "packages/runtime/tests/workflow/pullRequests/errandOutcome.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/release_watch.rs", "apps/runtime/crates/workflow/src/errands/watched.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/errands.ts"]
+    },
+    "packages/runtime/tests/workflow/pullRequests/followBudget.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/follow.rs"],
+      "vectors": ["apps/runtime/crates/workflow/tests/vectors/follow.json"],
+      "scenarios": ["packages/runtime-conformance/scenarios/onTheHost.ts", "packages/runtime-conformance/scenarios/pullRequests.ts"]
+    },
+    "packages/runtime/tests/workflow/pullRequests/followedPulls.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/follow.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/pullRequests.ts"]
+    },
+    "packages/runtime/tests/workflow/reviews/reviewInstructions.test.ts": {
+      "rust": ["apps/runtime/crates/place/src/policy/review_instructions.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/reviewing.ts", "packages/runtime-conformance/scenarios/reviewsRun.ts"]
+    },
+    "packages/runtime/tests/workflow/reviews/reviewLeadTools.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/drafts.rs"],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/coordinatorsMoves.ts",
+        "packages/runtime-conformance/scenarios/reviewsOfOthers.ts",
+        "packages/runtime-conformance/scenarios/drafts.ts"
+      ]
+    },
+    "packages/runtime/tests/workflow/reviews/smallReviewTiming.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/src/busy/quick_lane.rs"],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/askedReviews.ts",
+        "packages/runtime-conformance/scenarios/reviewsAfterMerge.ts",
+        "packages/runtime-conformance/scenarios/presets.ts"
+      ]
+    },
+    "packages/runtime/tests/workflow/runs/fixChecks.test.ts": {
+      "scenarios": ["packages/runtime-conformance/scenarios/reviewing.ts", "packages/runtime-conformance/scenarios/reviewsCut.ts"]
+    },
+    "packages/runtime/tests/workflow/runs/reviewEdges.test.ts": {
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/reviewsCut.ts",
+        "packages/runtime-conformance/scenarios/reviewing.ts",
+        "packages/runtime-conformance/scenarios/answers.ts"
+      ]
+    },
+    "packages/runtime/tests/workflow/runs/runsCalls.test.ts": {
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/questions.ts",
+        "packages/runtime-conformance/scenarios/reviewsCut.ts",
+        "packages/runtime-conformance/scenarios/approvals.ts",
+        "packages/runtime-conformance/scenarios/openings.ts"
+      ]
+    },
+    "packages/runtime/tests/workflow/runs/severalRepos.test.ts": {
+      "rust": [
+        "apps/runtime/crates/workflow/tests/changes/opening.rs",
+        "apps/runtime/crates/workflow/tests/changes/shipping_several.rs",
+        "apps/runtime/crates/workflow/tests/changes/lead_sends.rs"
+      ],
+      "scenarios": ["packages/runtime-conformance/scenarios/finishing.ts", "packages/runtime-conformance/scenarios/shipReviews.ts"],
+      "owed": "A Ship reviewed by what changed in each of several repositories since the last review is played with one."
+    },
+    "packages/runtime/tests/workflow/runs/shipSeveral.test.ts": {
+      "rust": [
+        "apps/runtime/crates/workflow/tests/changes/shipping_several.rs",
+        "apps/runtime/crates/workflow/tests/changes/shipping_theirs.rs",
+        "apps/runtime/crates/workflow/tests/changes/shipping_refused.rs"
+      ],
+      "scenarios": ["packages/runtime-conformance/scenarios/shipping.ts", "packages/runtime-conformance/scenarios/shipReviews.ts"]
+    },
+    "packages/runtime/tests/workflow/runs/stoppedShip.test.ts": {
+      "rust": [
+        "apps/runtime/crates/workflow/tests/changes/shipping.rs",
+        "apps/runtime/crates/workflow/tests/changes/shipping_far.rs",
+        "apps/runtime/crates/workflow/tests/changes/shipping_refused.rs"
+      ],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/stopping.ts",
+        "packages/runtime-conformance/scenarios/resuming.ts",
+        "packages/runtime-conformance/scenarios/shipping.ts"
+      ]
+    },
+    "packages/runtime/tests/workflow/runs/stuckAnswers.test.ts": {
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/answers.ts",
+        "packages/runtime-conformance/scenarios/holds.ts",
+        "packages/runtime-conformance/scenarios/questions.ts",
+        "packages/runtime-conformance/scenarios/reviewsCut.ts",
+        "packages/runtime-conformance/scenarios/ends.ts",
+        "packages/runtime-conformance/scenarios/resuming.ts"
+      ]
+    },
+    "packages/runtime/tests/workflow/tasks/automationCall.test.ts": {
+      "scenarios": ["packages/runtime-conformance/scenarios/automationRuns.ts"]
+    },
+    "packages/runtime/tests/workflow/tasks/automationsPlanLeadEdges.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/automations.rs", "apps/runtime/crates/workflow/tests/changes/pull_tools.rs"],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/automations.ts",
+        "packages/runtime-conformance/scenarios/automationRuns.ts",
+        "packages/runtime-conformance/scenarios/automationEvents.ts",
+        "packages/runtime-conformance/scenarios/pullRequestReads.ts",
+        "packages/runtime-conformance/scenarios/team.ts",
+        "packages/runtime-conformance/scenarios/askedReviews.ts"
+      ]
+    },
+    "packages/runtime/tests/workflow/tasks/computerChats.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/src/chats.rs", "apps/runtime/crates/sessions/tests/live/chats.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/chats.ts"]
+    },
+    "packages/runtime/tests/workflow/tasks/sanityTaskLife.test.ts": {
+      "rust": [
+        "apps/runtime/crates/workflow/tests/changes/describing.rs",
+        "apps/runtime/crates/workflow/tests/changes/merging.rs",
+        "apps/runtime/crates/workflow/tests/changes/lead_sends.rs"
+      ],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/shipReviews.ts",
+        "packages/runtime-conformance/scenarios/reviewsAfterMerge.ts",
+        "packages/runtime-conformance/scenarios/taskWork.ts",
+        "packages/runtime-conformance/scenarios/plans.ts"
+      ]
+    },
+    "packages/runtime/tests/workflow/tasks/settled.test.ts": {
+      "rust": ["apps/runtime/crates/read/src/host.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/around.ts"]
+    },
+    "packages/runtime/tests/workflow/tasks/situations.test.ts": {
+      "rust": [
+        "apps/runtime/crates/coordinator/src/situations.rs",
+        "apps/runtime/crates/place/tests/permissions.rs",
+        "apps/runtime/crates/place/tests/permission_edges.rs"
+      ],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/around.ts",
+        "packages/runtime-conformance/scenarios/approvals.ts",
+        "packages/runtime-conformance/scenarios/attention.ts"
+      ],
+      "owed": "A lead let go on once a request that reached a device has waited long enough: nothing tells the store that one reached a device, in the TypeScript either (`permissions.reached` is called by its tests alone)."
+    },
+    "packages/runtime/tests/workflow/tasks/leftBehind.test.ts": {
+      "rust": [
+        "apps/runtime/crates/runtime/tests/left_behind.rs",
+        "apps/runtime/crates/runtime/src/left_behind/mod.rs",
+        "apps/runtime/crates/runtime/src/left_behind/marked.rs",
+        "apps/runtime/crates/sessions/tests/live/left_commands.rs"
+      ],
+      "scenarios": ["packages/runtime-conformance/scenarios/rounds.ts", "packages/runtime-conformance/scenarios/stopping.ts"],
+      "owed": "A task merged on its host, and one opened again while its lead’s last turn ends, take the way one settled by hand does and aren’t played with something left running."
+    },
+    "packages/runtime/tests/workflow/tasks/tasksEdges.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/leaving_out.rs"],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/made.ts",
+        "packages/runtime-conformance/scenarios/rounds.ts",
+        "packages/runtime-conformance/scenarios/coordinatorsMoves.ts"
+      ]
     }
   }
 }
