@@ -151,9 +151,65 @@ jobs:
           # As long as a release may be tagged on a commit whose packages were tried.
           retention-days: 90
 
+  # The runtime in Rust for a Mac's two processors, each on a runner of its own (scripts/package/runtimeApart.ts). Where there is none
+  # to build it passes at once on a cheaper one, as a job that needs one left out would be left out too.
+  runtimes:
+    name: A Mac's runtime (${{ matrix.arch }})
+    if: ${{ !inputs.move && !inputs.installer && !inputs.launch && !inputs.rehearse }}
+    runs-on: ${{ contains(inputs.systems || 'macos-15', 'macos-15') && (inputs.runtime || 'node') != 'node' && 'macos-15' || 'ubuntu-24.04' }}
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x64]
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_INCREMENTAL: '0'
+      ALTHAR_PACKAGE_RUNTIME: ${{ inputs.runtime || 'node' }}
+    steps:
+      - uses: actions/checkout@v5
+        if: runner.os == 'macOS'
+      - uses: oven-sh/setup-bun@v2
+        if: runner.os == 'macOS'
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@v5
+        if: runner.os == 'macOS'
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/electron
+        if: runner.os == 'macOS'
+        with:
+          binary: 'false'
+      - uses: ./.github/actions/native
+        if: runner.os == 'macOS'
+        with:
+          targets: ${{ matrix.arch == 'x64' && 'x86_64-apple-darwin' || '' }}
+      # The public ids of Althar's own apps, which it keeps from its build (scripts/package/runtimes.ts).
+      - if: runner.os == 'macOS'
+        working-directory: apps/native
+        env:
+          ALTHAR_GITHUB_CLIENT_ID: ${{ vars.ALTHAR_GITHUB_CLIENT_ID }}
+          ALTHAR_GITHUB_APP: ${{ vars.ALTHAR_GITHUB_APP }}
+          ALTHAR_GITLAB_CLIENT_ID: ${{ vars.ALTHAR_GITLAB_CLIENT_ID }}
+          ALTHAR_LINEAR_CLIENT_ID: ${{ vars.ALTHAR_LINEAR_CLIENT_ID }}
+          ALTHAR_TRELLO_CLIENT_ID: ${{ vars.ALTHAR_TRELLO_CLIENT_ID }}
+          ALTHAR_COPILOT_CLIENT_ID: ${{ vars.ALTHAR_COPILOT_CLIENT_ID }}
+        run: node scripts/package/runtimeApart.ts --arch=${{ matrix.arch }}
+      - uses: actions/upload-artifact@v6
+        if: runner.os == 'macOS'
+        with:
+          name: native-mac-runtime-${{ matrix.arch }}
+          path: apps/native/out/runtimes/*.tar.gz
+          # None where the package carries the TypeScript's; where it carries the Rust, the package asks for it.
+          if-no-files-found: ignore
+          retention-days: 7
+
   package:
     name: Native package (${{ matrix.os }})
-    needs: order
+    needs: [order, runtimes]
     # Whatever became of the order.
     if: ${{ !cancelled() && !inputs.move && !inputs.installer && !inputs.launch && !inputs.rehearse }}
     strategy:
@@ -161,9 +217,9 @@ jobs:
       matrix:
         os: ${{ fromJSON(inputs.systems || '["ubuntu-24.04", "macos-15", "windows-2025"]') }}
     runs-on: ${{ matrix.os }}
-    # A Mac's are two builds, for Apple silicon and for Intel; the runtime in Rust is one more for each,
-    # kept by no cache.
-    timeout-minutes: ${{ (inputs.runtime || 'node') == 'node' && (matrix.os == 'macos-15' && 150 || 75) || (matrix.os == 'macos-15' && 300 || 150) }}
+    # A Mac's are two builds, for Apple silicon and for Intel, its runtimes in Rust built apart; elsewhere the runtime in Rust is one
+    # more, kept by no cache.
+    timeout-minutes: ${{ (inputs.runtime || 'node') == 'node' && (matrix.os == 'macos-15' && 150 || 75) || 150 }}
     defaults:
       run:
         working-directory: apps/native
@@ -208,10 +264,19 @@ jobs:
         with:
           name: native-functions-order
           path: apps/native/scripts/order
+      - name: The runtime in Rust for each of its processors, built apart
+        if: runner.os == 'macOS'
+        continue-on-error: true
+        uses: actions/download-artifact@v6
+        with:
+          pattern: native-mac-runtime-*
+          merge-multiple: true
+          path: apps/native/out/runtimes-apart
       # The public ids of Althar's own apps, which the runtime in Rust keeps from its build as the bundle does (runtimes.ts), as
       # release.yml gives them: repository variables, and a build says which it lacks.
       - id: package
         env:
+          ALTHAR_RUNTIMES: ${{ runner.os == 'macOS' && format('{0}/apps/native/out/runtimes-apart', github.workspace) || '' }}
           ALTHAR_GITHUB_CLIENT_ID: ${{ vars.ALTHAR_GITHUB_CLIENT_ID }}
           ALTHAR_GITHUB_APP: ${{ vars.ALTHAR_GITHUB_APP }}
           ALTHAR_GITLAB_CLIENT_ID: ${{ vars.ALTHAR_GITLAB_CLIENT_ID }}

@@ -2,8 +2,6 @@ import { execFileSync } from 'node:child_process'
 import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { loadEnv } from 'vite-plus'
-
 import { macBuild, wrongArchs } from '../../../desktop/scripts/archs.ts'
 import { joinFeeds, refresh, withNeeds } from '../../../desktop/scripts/feed.ts'
 import { NOT_NOTARIZING, notarize, notaryAuth } from '../../../desktop/scripts/notarize.ts'
@@ -12,11 +10,12 @@ import { beforeAppImage } from './beforeAppImage.ts'
 import { layOut, signApp, signDmg, signer } from './mac.ts'
 import { assertGlibc, needsOn } from './needs.ts'
 import { electronBuilder, nsisOf } from './nsis.ts'
-import { buildProgram, buildRuntime, PROFILE, RUNTIME_PROGRAM } from './program.ts'
-import { carriedIn, idsIn, lacking } from './runtimes.ts'
+import { buildProgram, PROFILE, RUNTIME_PROGRAM } from './program.ts'
+import { runtimeEnv, runtimeIn, tripleFor } from './runtimeApart.ts'
+import { carriedIn, lacking } from './runtimes.ts'
 import { assertStoreKnown } from './storeKnown.ts'
 import { assertResources, buildBundles, description, desktop, productName, stageResources, version } from './stage.ts'
-import { assertNames, keepSymbols, stripped, SYMBOLS_ENV } from './symbols.ts'
+import { assertNames, keepSymbols, stripped } from './symbols.ts'
 import { windowsHelper } from './windowsHelper.ts'
 
 /*
@@ -67,14 +66,10 @@ if (ci && !unsigned && process.env.ALTHAR_MAC_NO_TEAM !== undefined)
 // Before the hour a release takes: a person must be able to go back to the Electron app.
 const lastElectron = ci && !unsigned ? assertStoreKnown() : undefined
 
-const RUST: Readonly<Record<string, string>> = { arm64: 'aarch64-apple-darwin', x64: 'x86_64-apple-darwin' }
 const target = process.env.CARGO_TARGET_DIR ?? join(native, 'target')
 
 const env = {
-  ...process.env,
-  // From apps/desktop/.env too, as the bundle's build reads them.
-  ...idsIn(loadEnv('package', desktop, 'ALTHAR_')),
-  ...SYMBOLS_ENV,
+  ...runtimeEnv(),
   ALTHAR_APP_VERSION: version,
   // Where the app sends whoever it can't open a window for (crates/app/src/unopened.rs).
   ...(lastElectron === undefined ? {} : { ALTHAR_LAST_ELECTRON: lastElectron }),
@@ -82,10 +77,8 @@ const env = {
 
 /** Builds the app and its web helper for a processor; the folder they are in. Windows' helper is put together after (windowsHelper.ts). */
 const buildPrograms = (arch: string) => {
-  const cross = arch !== process.arch
-  const triple = RUST[arch]
-  if (cross && triple === undefined) throw new Error(`A Mac's build is for arm64 or x64, not ${arch}.`)
-  const processor = cross ? ['--target', triple ?? ''] : []
+  const triple = tripleFor(arch)
+  const processor = triple === undefined ? [] : ['--target', triple]
   buildProgram(processor, env)
   if (!windows)
     execFileSync('cargo', ['build', '--locked', '--profile', PROFILE, '-p', 'althar-web-helper', ...processor], {
@@ -93,7 +86,7 @@ const buildPrograms = (arch: string) => {
       stdio: 'inherit',
       env,
     })
-  return join(target, ...(cross ? [triple ?? ''] : []), PROFILE)
+  return join(target, ...(triple === undefined ? [] : [triple]), PROFILE)
 }
 
 /** Which runtime it carries. */
@@ -104,7 +97,7 @@ if (carried !== 'node') for (const line of lacking(env)) warn(line)
 /** The runtime in Rust built for a processor, as it ships, its symbols kept beside the app's; none where the package has none. */
 const runtimeFor = (arch: string, symbols: string, build: string) => {
   if (carried === 'node') return undefined
-  const programs = buildRuntime(arch === process.arch ? undefined : RUST[arch], env)
+  const programs = runtimeIn(arch, env)
   named.push({ symbols: keepSymbols(programs, symbols, `${build}-runtime`, 'althar-runtime'), program: join(programs, RUNTIME_PROGRAM) })
   if (process.platform !== 'linux') return join(programs, RUNTIME_PROGRAM)
   // Apart from what cargo built, which it would find changed.
