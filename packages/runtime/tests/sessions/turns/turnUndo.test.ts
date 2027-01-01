@@ -119,6 +119,38 @@ describe('undo from a task message', () => {
     },
   )
 
+  it.live('a thread undone while it is read never says what was undone is of the conversation as it is after', () =>
+    Effect.gen(function* () {
+      const sessions = yield* Sessions
+      const sql = yield* SqlClient.SqlClient
+      const queries = yield* Queries
+      const { task: created } = yield* task()
+      yield* sessions.start({ threadId: created.threadId, agentId: 'codex' })
+      yield* idle(created.threadId, 1)
+      const input = yield* say(created.threadId, 'Raise the retry limit to twenty.')
+      yield* idle(created.threadId, 2)
+      const [message] = yield* sql<{ id: string }>`SELECT id FROM thread_items WHERE user_input_id = ${input.inputId}`
+      const itemId = message?.id ?? ''
+      const envelope = yield* Runtime.envelope('thread.undo_turn', { itemId })
+      // The undo lands between what the read asks first and last, where it asks where its lead is placed.
+      const open = sessions as { placement: (typeof sessions)['placement'] }
+      const placement = open.placement
+      let undone = false
+      open.placement = (threadId) =>
+        Effect.suspend(() => {
+          if (undone) return placement(threadId)
+          undone = true
+          return Effect.andThen(Effect.orDie(sessions.undoTurn({ envelope, itemId })), placement(threadId))
+        })
+      const during = yield* queries.thread(created.threadId)
+      const after = yield* queries.thread(created.threadId)
+      assert.isTrue(during.items.some((item) => item.id === itemId))
+      assert.isFalse(after.items.some((item) => item.id === itemId))
+      // What was read before it is of the version before it, so who holds that reads the thread whole again.
+      assert.strictEqual(after.conversationVersion, (during.conversationVersion ?? 1) + 1)
+    }).pipe(Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime())))),
+  )
+
   it.live('refuses a running turn without stopping it or removing its message', () => {
     const going = holds()
     return Effect.gen(function* () {

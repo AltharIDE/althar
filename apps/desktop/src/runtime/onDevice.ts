@@ -6,7 +6,7 @@ import { type LaunchSpec, usualDirs } from '@althar/provider-adapters'
 import type { OnDevice } from '@althar/runtime'
 import { Effect, Exit } from 'effect'
 
-import { start } from './editors'
+import { EDITOR_COMMANDS, start } from './editors'
 
 /*
  * The device outside a Flatpak (docs/architecture/02): a Flatpak's workspace is a
@@ -158,8 +158,8 @@ export const relayOut = (
 }
 
 /**
- * The commands whose places are looked up on the device: the agents the
- * person may have installed themselves. Claude's status and sign-in run the
+ * The agents the person may have installed themselves, whose places are
+ * looked up on the device, as their editors' are (`EDITOR_COMMANDS`). Claude's status and sign-in run the
  * host's own CLI where there is one; its usual account keeps a home under the
  * app's profile (`accounts/accounts.ts`), so the host CLI and its bundled sessions
  * read the same sign-in.
@@ -233,7 +233,7 @@ export const deviceHere = (env: NodeJS.ProcessEnv = process.env, uid = process.g
     const reached = yield* Effect.exit(ask(['--host', 'true']))
     if (Exit.isFailure(reached)) return unreachable
     const facts = { env: envFound(yield* ask(['--host', 'env'])), uid, ambient: env }
-    const here = whereFound(yield* ask(['--host', 'sh', '-c', whereScript(HOST_COMMANDS)]))
+    const here = whereFound(yield* ask(['--host', 'sh', '-c', whereScript([...HOST_COMMANDS, ...EDITOR_COMMANDS])]))
     return {
       onDevice: { reachable: true, where: (name) => here.get(name) ?? null, run: (spec, at) => relayOut(spec, at, facts) },
       start: startThere,

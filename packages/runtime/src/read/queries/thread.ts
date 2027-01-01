@@ -741,8 +741,9 @@ export const threadReads = (
         allowEverything: number
         projectAllows: number | null
         madeChangeAt: string | null
+        conversationVersion: number
       }>`
-        SELECT t.id AS thread_id, p.id AS project_id, p.name AS project_name, k.id AS task_id, k.title, k.description, k.request, k.slug, k.state,
+        SELECT t.id AS thread_id, t.conversation_version, p.id AS project_id, p.name AS project_name, k.id AS task_id, k.title, k.description, k.request, k.slug, k.state,
           k.settled_at, ${sql.unsafe(SHOWN_BRANCH)}, w.path AS worktree, w.base_ref, w.base_commit, k.resolve_conflicts,
           (SELECT e.occurred_at FROM record_events e WHERE e.aggregate_type = 'task' AND e.aggregate_id = k.id AND e.type = 'task.made_change'
             ORDER BY e.sequence DESC LIMIT 1) AS made_change_at,
@@ -1056,8 +1057,9 @@ export const threadReads = (
         },
         session: session === null ? null : { ...session, accepting },
         retryable: yield* (yield* Sessions).retryable(threadId),
-        conversationVersion:
-          (yield* sql<{ version: number }>`SELECT conversation_version AS version FROM threads WHERE id = ${threadId}`)[0]?.version ?? 1,
+        // Read before the items: of one rewritten meanwhile this says the version before, so who holds it reads it whole again.
+        // Read after them, it would say that items undone since are of the conversation as it is now, and they'd be kept.
+        conversationVersion: head.conversationVersion,
         undoable: (yield* sql<{ id: string }>`
           SELECT i.id FROM thread_items i
           WHERE i.thread_id = ${threadId} AND i.kind = 'user_message' AND i.undone_at IS NULL
