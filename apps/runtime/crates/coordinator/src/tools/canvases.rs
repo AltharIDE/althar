@@ -28,7 +28,7 @@ use althar_tools::failure::Failure;
 use althar_tools::registry::{Answer, Call, Handlers};
 use bytes::Bytes;
 
-use super::planner::{Planner, Planning};
+use super::planner::{Planner, Planning, there};
 use crate::canvases::boards::{BOARDS_ENTRY, read_boards};
 use crate::canvases::changed;
 use crate::canvases::files::{
@@ -931,6 +931,10 @@ async fn publish(planning: Planning, call: Call) -> Result<Answer, Failure> {
 /// `canvas_look`: a version published, from the store; else the copy in the caller's folder, as it stands, published or not.
 async fn look(planning: Planning, call: Call) -> Result<Answer, Failure> {
     let planner = planning.get()?;
+    let draws = there(
+        &planner.draws,
+        "This Althar can’t draw a canvas: only the desktop app draws pages.",
+    )?;
     let (input, access) = (&call.input, &call.access);
     let name = name(input, "name")?;
     let asked = number(input, "version")?;
@@ -987,7 +991,7 @@ async fn look(planning: Planning, call: Call) -> Result<Answer, Failure> {
         full_page: flag(input, "full_page", false)?,
     };
     let drawn = drawn_of(&files, entry.as_deref(), &asked).map_err(refuse)?;
-    let taken = look::look(planner.draws.as_ref(), files, entry, &drawn).await;
+    let taken = look::look(draws, files, entry, &drawn).await;
     let taken = taken.map_err(|why| refuse(format!("Althar couldn’t draw it: {why}")))?;
     let what = match &drawn.board {
         None => drawn.file.clone(),

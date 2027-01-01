@@ -171,6 +171,7 @@ pub async fn serve(
         &IntegrationTools,
     ),
     agents: &AgentServices,
+    has_app: bool,
     background: &Background,
     scope: &Scope,
 ) -> Result<ToolServer, NoTools> {
@@ -185,6 +186,11 @@ pub async fn serve(
     let owed = registry::owed()?;
     let owed = owed.into_iter().flat_map(|area| area.tools).collect();
     let tools = Registry::new(Catalog::althar()?, done, &owed)?;
+    // With no app, nothing drives this computer's apps, so no session is offered them.
+    let tools = match has_app {
+        true => tools,
+        false => tools.without("computer"),
+    };
     let host = Served {
         queries: queries.clone(),
         ledger: parts.ledger.clone(),

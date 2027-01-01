@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use url::Url;
 
 use super::app::{PageAnswer, Screenshot};
-use super::planner::{Planning, text};
+use super::planner::{Planning, text, there};
 
 /// The tools of the page, by name.
 pub(super) const PAGE_TOOLS: [&str; 16] = [
@@ -62,6 +62,10 @@ fn owner_of(access: &Access) -> Result<&str, Failure> {
 pub(super) async fn page(planning: Planning, call: Call) -> Result<Answer, Failure> {
     let planner = planning.get()?;
     let owner = owner_of(&call.access)?.to_owned();
+    let app = there(
+        &planner.app,
+        "This Althar can’t drive pages: only the desktop app has them.",
+    )?;
     let asked = [owner.clone()];
     // Done with, a task's page is closed with it, and a removed project's too.
     let over = planner.read(move |connection| settled_among(connection, &asked));
@@ -72,7 +76,7 @@ pub(super) async fn page(planning: Planning, call: Call) -> Result<Answer, Failu
         };
         return Err(Failure::Refused(why.to_owned()));
     }
-    let answered = planner.app.page(&owner, sent(call.input.as_ref())).await;
+    let answered = app.page(&owner, sent(call.input.as_ref())).await;
     let PageAnswer { text, picture } = answered.map_err(Failure::Refused)?;
     Ok(match picture {
         None => Answer::Text(text),
@@ -118,12 +122,16 @@ fn origins_of(running: &[String]) -> Vec<String> {
 /// `screenshot`: of a page the app draws itself, headless, outside the agent's sandbox.
 pub(super) async fn screenshot(planning: Planning, call: Call) -> Result<Answer, Failure> {
     let planner = planning.get()?;
+    let app = there(
+        &planner.app,
+        "This Althar can’t take screenshots: only the desktop app draws pages.",
+    )?;
     let shot = call.input.unwrap_or_default();
     // What Althar runs for the project answers where it says, which may be by this computer's name rather than localhost.
     let running = planner.launches.answering(&call.access.project_id);
     let mut asked = sent(Some(&shot));
     asked["origins"] = json!(origins_of(&running));
-    let taken = planner.app.screenshot(asked).await;
+    let taken = app.screenshot(asked).await;
     let taken = taken.map_err(|why| Failure::Refused(format!("Althar couldn’t take it: {why}")))?;
     Ok(Answer::Picture {
         text: shot_words(&shot, &taken),

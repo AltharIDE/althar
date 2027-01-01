@@ -157,10 +157,10 @@ pub enum StartError {
 pub struct App {
     /// Its keychain.
     pub sealer: Arc<dyn Sealer>,
-    /// Its window for screenshots.
-    pub draws: Arc<dyn Draws>,
+    /// Its window for screenshots: none where no app hosts the runtime.
+    pub draws: Option<Arc<dyn Draws>>,
     /// What agents' tools ask of it: pages, and this computer's apps.
-    pub agents: Arc<dyn AgentsApp>,
+    pub agents: Option<Arc<dyn AgentsApp>>,
 }
 
 /// A runtime over an open profile: what its clients are served from. Dropped, the profile is let go of.
@@ -475,6 +475,7 @@ impl Runtime {
                 &integration_tools,
             ),
             &agents.services,
+            asks.agents.is_some(),
             background,
             scope,
         )

@@ -93,8 +93,8 @@ pub async fn run(environment: Environment, ground: Ground, pipe: Pipe, began: In
             sealing: sealing.clone(),
             control: control.clone(),
         }),
-        draws: Arc::new(asking.clone()),
-        agents: Arc::new(asking.clone()),
+        draws: Some(Arc::new(asking.clone())),
+        agents: Some(Arc::new(asking.clone())),
     };
     let mut host = Host {
         asking: asking.clone(),
