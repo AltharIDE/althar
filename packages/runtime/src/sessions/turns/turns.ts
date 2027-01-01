@@ -1494,6 +1494,8 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         running.handover = 'under_way'
         yield* Effect.forkIn(run(dependencies.handOver(running, { lost: typeof said === 'string' ? said : '' })), sessionsScope)
       }
+      // Out of usage, its queue is looked at once more, so its card says it waits for the reset whoever wakes it next.
+      if (running.deliveryHeld === 'usage_limit' && !running.stopping) yield* Queue.offer(running.wake, undefined)
       // Out of usage, or out of reach, nothing more goes to it until what carries the work on says so.
       return (!prevented || autoCompact) && (!refused || autoCompact) && !held && !lost && running.deliveryHeld !== 'recovery'
     }).pipe(

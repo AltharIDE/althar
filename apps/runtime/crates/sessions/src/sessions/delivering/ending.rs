@@ -141,6 +141,10 @@ impl Core {
         }
         let again = chosen.idle || !(outcome.went.prevented || outcome.is_refused());
         let held = running.now().held == Some(Held::Recovery) || outcome.held.is_some();
+        // Out of usage, its queue is looked at once more, so its card says it waits for the reset whoever wakes it next.
+        if outcome.held == Some(Held::UsageLimit) && !running.now().stopping {
+            running.wake.offer(());
+        }
         Ok(again && !held)
     }
 
