@@ -117,6 +117,12 @@ pub(crate) fn pressed() {
     });
 }
 
+/// Whether what comes next begins so.
+#[cfg(test)]
+pub(crate) fn waits_to_show() -> bool {
+    HELD.get().pressed
+}
+
 impl FrameTime {
     /// A frame shown at `at`, as each is for `every`, begun at `now`.
     pub(crate) fn begin(at: Instant, every: Duration, now: Instant) -> Self {
