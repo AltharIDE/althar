@@ -341,6 +341,8 @@ pub struct Inline {
     hosts: Vec<(usize, AnyElement, Vec<TextStyleRefinement>)>,
     /// Where each host was placed this frame.
     hosted: Vec<bool>,
+    /// Whether a box in it was wider than it, and laid out again in its width.
+    fitted: bool,
 }
 
 thread_local! {
@@ -1284,6 +1286,10 @@ impl Element for Measured {
         let row = window.request_layout(row, [strut, child], cx);
         *self.strut.borrow_mut() = Some((strut, row, child));
         (row, ())
+    }
+
+    fn again(&mut self, _: &mut Self::RequestLayoutState, _: Self::PrepaintState) -> bool {
+        self.child.again()
     }
 
     fn prepaint(
@@ -3267,6 +3273,13 @@ impl Element for Inline {
         (id, ())
     }
 
+    fn again(&mut self, _: &mut Self::RequestLayoutState, _: Self::PrepaintState) -> bool {
+        // A box in it that was fitted to its width is as wide as it would be no more; and what stands for a span is laid out
+        // by it, as it is drawn.
+        let whole = !self.fitted && self.hosts.is_empty();
+        whole && self.drawn.iter_mut().all(|drawn| drawn.element.again())
+    }
+
     fn prepaint(
         &mut self,
         _: Option<&GlobalElementId>,
@@ -3290,6 +3303,7 @@ impl Element for Inline {
                     .collect()
             })
         };
+        self.fitted = !wide.is_empty();
         let fitted: Vec<_> = (wide.into_iter())
             .map(|(index, capped)| {
                 let atom = &mut self.drawn[index];

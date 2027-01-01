@@ -36,6 +36,10 @@ impl Element for Unsaid {
         (self.0.request_layout(window, cx), ())
     }
 
+    fn again(&mut self, _: &mut Self::RequestLayoutState, _: Self::PrepaintState) -> bool {
+        self.0.again()
+    }
+
     fn prepaint(
         &mut self,
         _: Option<&GlobalElementId>,

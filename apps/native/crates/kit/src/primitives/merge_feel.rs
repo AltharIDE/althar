@@ -35,8 +35,8 @@ use std::{
 use althar_tokens::{self as tokens, motion::spring_easing};
 use gpui_kit::{
     AnyElement, App, AvailableSpace, BorderStyle, Bounds, ElementId, Entity, Global, Hsla,
-    IntoElement, ParentElement, Pixels, Point, RenderOnce, Styled, Window, canvas, div, point, px,
-    quad, size,
+    IntoElement, ParentElement, Pixels, Point, RenderOnce, Styled, Window, canvas, canvas_again,
+    div, point, px, quad, size,
 };
 use serde::Deserialize;
 
@@ -551,7 +551,7 @@ impl MergeFeel {
             .max_w_full()
             .child(merge)
             .child(
-                canvas(
+                canvas_again(
                     move |bounds, _, cx| {
                         kept.update(cx, |kept, _| kept.merge = Some((bounds, look)))
                     },
@@ -582,7 +582,7 @@ impl MergeFeel {
             window.request_animation_frame();
         }
         let measured = div().relative().flex().child(target).child(
-            canvas(
+            canvas_again(
                 move |bounds, _, cx| kept.update(cx, |kept, _| kept.target = Some((bounds, kind))),
                 |_, _, _, _| {},
             )
@@ -659,7 +659,7 @@ impl RenderOnce for MergeFeel {
             colour(theme.ok),
         ];
         let ring_ink = colour(theme.signal);
-        canvas(
+        canvas_again(
             move |bounds, window, cx| {
                 let (reduce, now) = (motion::reduced_motion(cx), motion::now(cx));
                 let merge = merge_in(bounds, cx);

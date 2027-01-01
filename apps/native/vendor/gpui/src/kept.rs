@@ -20,12 +20,15 @@ use crate::{
     EntityId, FocusId, GlobalElementId, HitboxId, InspectorElementId, InteractiveElementState,
     IntoElement, LayoutId, PaintScale, Pixels, Point, Render, ScaledPixels, Task, TextStyle,
     TextStyleRefinement, Window,
+    arena::Arena,
     elements::scrollbars::DrawnScrollbars,
     key_dispatch::{DispatchNodeId, ReusedSubtree},
     looped::Carried,
     px,
     scene::Rounding,
-    window::{ElementStateBox, Frame, InputModality, PaintIndex, PrepaintStateIndex},
+    window::{
+        ElementArenaScope, ElementStateBox, Frame, InputModality, PaintIndex, PrepaintStateIndex,
+    },
 };
 use gpui_util::collections::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
@@ -311,10 +314,30 @@ pub(crate) struct Facts {
     unfit: Cell<bool>,
     /// Draws it, where it can be drawn with nothing around it drawn.
     draw: RefCell<Option<Draw>>,
+    /// What it was built of, while it is sized ([`Built`]).
+    built: RefCell<Option<Built>>,
     /// What of a box that scrolls it is, where it is no part anyone asked for.
     of_a_box: RefCell<Option<OfABox>>,
     last: RefCell<Last>,
 }
+
+/// What a part was built of, held from frame to frame while it is sized: each of them lays it out otherwise, and has it
+/// prepainted and painted on that from the same elements ([`crate::Element::again`]), as building them takes longer than all
+/// the rest. It is built again once what sizes it rests ([`Window::holds`]).
+struct Built {
+    /// None while it is drawn, or where it can't be drawn again.
+    element: Option<AnyElement>,
+    layout: LayoutId,
+    /// How much of what it read it read as it was built: what it was hovered by, asked and watched.
+    reads: [usize; 3],
+    /// Whether it was drawn again of these since.
+    again: bool,
+    /// Where they are, and so dropped last.
+    _arena: Rc<RefCell<Arena>>,
+}
+
+/// How much is taken at a time for what a part is built of ([`Built`]).
+const ROOM: usize = 32 * 1024;
 
 /// What a box that scrolls is made of, as far as it moves ([`crate::StatefulInteractiveElement::slides`]).
 enum OfABox {
@@ -465,6 +488,18 @@ struct Reads {
     asked: Vec<(Asked, bool)>,
     /// Whether each of the rest is still what it was: how far a box is scrolled, which whoever holds its handle can change.
     still: Vec<Rc<dyn Fn() -> bool>>,
+}
+
+impl Reads {
+    fn len(&self) -> [usize; 3] {
+        [self.hovers.len(), self.asked.len(), self.still.len()]
+    }
+
+    fn truncate(&mut self, [hovers, asked, still]: [usize; 3]) {
+        self.hovers.truncate(hovers);
+        self.asked.truncate(asked);
+        self.still.truncate(still);
+    }
 }
 
 /// What is asked of a window as something is drawn, whose answer changes with no word to who asked.
@@ -654,6 +689,8 @@ pub(crate) struct Keeping {
     lit: SmallVec<[EntityId; 2]>,
     /// How many parts were drawn anew, and how many from the last frame, since the window opened.
     counts: (usize, usize),
+    /// How many were drawn again of what they were built of ([`Built`]).
+    drawn_again: usize,
     /// Which were drawn anew in this frame, and why, where the frame's phases are said ([`Phases`]).
     why: Vec<String>,
     /// Why what a box holds didn't go with it, where it didn't.
@@ -691,6 +728,8 @@ pub(crate) struct Keeping {
     pub(crate) asked: Cell<usize>,
     /// When one of them was last laid out as large as it wasn't.
     sized_at: Option<Instant>,
+    /// Whether what is painted is held, to be drawn again ([`Built`]); and where its phases are said, what couldn't be.
+    holds: bool,
     /// Whether all of them are being drawn as they are laid out, what is in them too.
     catches_all: bool,
     /// How large the window was in the last frame.
@@ -832,6 +871,7 @@ impl Facts {
             hidden: Cell::default(),
             unfit: Cell::default(),
             draw: RefCell::default(),
+            built: RefCell::default(),
             of_a_box: RefCell::default(),
             last: RefCell::default(),
         })
@@ -846,6 +886,7 @@ impl Facts {
     fn begin(&self, window: &Window) {
         self.owes.set(false);
         self.stands.set(false);
+        *self.built.borrow_mut() = None;
         self.sticks.set(false);
         self.hidden.set(false);
         self.unfit.set(false);
@@ -987,6 +1028,12 @@ impl Window {
     /// How many kept parts ([`kept`]) this window has drawn anew, and how many from the last frame.
     pub fn kept_counts(&self) -> (usize, usize) {
         self.keeping.counts
+    }
+
+    /// How many parts were drawn again of what they were built of, laid out otherwise, since the window opened.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn drawn_again(&self) -> usize {
+        self.keeping.drawn_again
     }
 
     /// Whether the frame is drawn whole: nothing in it from the last one.
@@ -1277,6 +1324,16 @@ impl Window {
 
     /// Draws a part anew, and asks for its layout.
     fn lay_out_part(&mut self, facts: &Rc<Facts>, cx: &mut App) -> (AnyElement, LayoutId) {
+        self.lay_out_part_in(facts, None, cx)
+    }
+
+    /// [`Self::lay_out_part`], with what it is built of in `arena`.
+    fn lay_out_part_in(
+        &mut self,
+        facts: &Rc<Facts>,
+        arena: Option<&Rc<RefCell<Arena>>>,
+        cx: &mut App,
+    ) -> (AnyElement, LayoutId) {
         self.keeping.counts.0 += 1;
         if self.keeping.is_alone(facts.record) {
             // Drawn already, alone, and not as it has to be.
@@ -1293,9 +1350,11 @@ impl Window {
         let parts = self.keeping.states.len();
         let draw = facts.draw.borrow().clone().expect("a part has its drawing");
         let (element, layout) = self.drawing_inside(facts, cx, |window, cx| {
-            let mut element = draw(window, cx);
-            let layout = element.request_layout(window, cx);
-            (element, layout)
+            within_arena(arena, || {
+                let mut element = draw(window, cx);
+                let layout = element.request_layout(window, cx);
+                (element, layout)
+            })
         });
         let mut last = facts.last.borrow_mut();
         last.layout = Some(layout);
@@ -1312,6 +1371,100 @@ impl Window {
         (self.keeping.states).push(states..self.next_frame.accessed_element_states.len());
         drop(last);
         (element, layout)
+    }
+
+    /// Builds a part anew that is laid out otherwise than it was drawn, in place of its layout `was`. Where it is being sized,
+    /// what it is built of is held for the next frame to draw it of again ([`Built`]).
+    fn build_in_place(
+        &mut self,
+        facts: &Rc<Facts>,
+        was: LayoutId,
+        sizes: bool,
+        cx: &mut App,
+    ) -> AnyElement {
+        let engine = self.layout_engine.as_ref();
+        let input = engine.and_then(|engine| engine.laid_out_with(was));
+        let stood = engine.and_then(|engine| engine.stood(was));
+        self.let_go_around(facts);
+        let arena = sizes.then(|| Rc::new(RefCell::new(Arena::new(ROOM))));
+        let (element, layout) = self.lay_out_part_in(facts, arena.as_ref(), cx);
+        if let Some(arena) = arena {
+            let reads = facts.last.borrow().reads.len();
+            *facts.built.borrow_mut() = Some(Built {
+                element: None,
+                layout,
+                reads,
+                again: false,
+                _arena: arena,
+            });
+            self.catches_up_with(facts, cx);
+        }
+        self.lay_out_in_place(was, layout, stood, input, cx);
+        if layout != was {
+            // What it is in keeps the nodes it asked for, which aren't what holds this one now.
+            for around in self.keeping.open.get_mut() {
+                around.spoil();
+            }
+        }
+        element
+    }
+
+    /// What the part `facts` was built of in an earlier frame, ready to be drawn where it is laid out now, as `layout`: none
+    /// where it isn't held, or can't be.
+    fn take_built(
+        &mut self,
+        facts: &Rc<Facts>,
+        layout: LayoutId,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        let mut built = facts.built.borrow_mut();
+        let held = built.as_mut()?;
+        let element = held.element.take().filter(|_| held.layout == layout);
+        let mut alone = false;
+        facts.each(&|_| false, &mut |part| {
+            alone |= self.keeping.is_alone(part.record)
+        });
+        SAID.set(false);
+        let element = element
+            .filter(|_| !alone)
+            .and_then(|mut element| element.again().then_some(element));
+        let Some(element) = element else {
+            *built = None;
+            return None;
+        };
+        held.again = true;
+        self.keeping.drawn_again += 1;
+        let mut last = facts.last.borrow_mut();
+        let with = last.with;
+        last.frame = self.keeping.frame;
+        last.inside.truncate(with);
+        last.reads.truncate(held.reads);
+        drop(last);
+        facts.hidden.set(false);
+        facts.unfit.set(false);
+        self.catches_up_with(facts, cx);
+        Some(element)
+    }
+
+    /// Whether something is being sized: the window, or a part in it a moment ago, or `facts` now, to `size`.
+    fn is_sizing(&mut self, facts: &Facts, size: crate::Size<Pixels>, cx: &App) -> bool {
+        let now = cx.background_executor().clock_now();
+        let was = facts
+            .last
+            .borrow()
+            .place
+            .as_ref()
+            .map(|was| was.bounds.size);
+        if was.is_some_and(|was| was != size) {
+            self.keeping.sized_at = Some(now);
+        }
+        self.keeping.drawn_in != self.viewport_size
+            || (self.keeping.sized_at).is_some_and(|at| now.saturating_duration_since(at) < RESTS)
+    }
+
+    /// Whether what is painted is held to be drawn again, by the part it is in.
+    pub(crate) fn holds_what_it_paints(&self) -> bool {
+        self.keeping.holds
     }
 
     /// Prepaints a part drawn anew, in `bounds`.
@@ -1377,9 +1530,12 @@ impl Window {
 
     /// Paints a part drawn anew.
     pub(crate) fn paint_part(&mut self, facts: &Rc<Facts>, element: &mut AnyElement, cx: &mut App) {
+        let holds = facts.built.borrow().is_some();
+        let around = mem::replace(&mut self.keeping.holds, holds);
         self.paint_recorded(facts, Some(REACH), cx, |window, cx| {
             window.drawing_inside(facts, cx, |window, cx| element.paint(window, cx));
         });
+        self.keeping.holds = around;
     }
 
     /// Paints a part anew by `paint`, `reach` past what shows of it where it was drawn past that, with its record in the
@@ -1802,11 +1958,7 @@ impl Window {
 
     /// Where the scene moves something once, as a dialog that opens, runs `then` as that ends, and says so; else runs nothing.
     /// For what comes in the midst of it and takes longer to draw than one of its frames: nothing waits where nothing moves.
-    pub fn once_moved(
-        &self,
-        cx: &App,
-        then: impl FnOnce(&mut Window, &mut App) + 'static,
-    ) -> bool {
+    pub fn once_moved(&self, cx: &App, then: impl FnOnce(&mut Window, &mut App) + 'static) -> bool {
         let now = cx.background_executor().now();
         let Some(mut wait) = self.rendered_frame.scene.moves_for(now) else {
             return false;
@@ -2133,10 +2285,25 @@ impl Window {
     fn hides(&mut self, facts: &Rc<Facts>, cx: &mut App) {
         // Drawn past what showed of it, it was as it was laid out then.
         facts.last.borrow_mut().drawn_in = None;
-        self.keeping.hidden_at = Some(cx.background_executor().clock_now());
         if !facts.hidden.replace(true) {
             self.keeping.behind.push(Rc::downgrade(facts));
         }
+        self.catches_up_later(cx);
+    }
+
+    /// The part `facts` is drawn of what it was built of for another size, or is to be: it is built again, or what it was built of
+    /// let go, once what sizes it rests.
+    fn catches_up_with(&mut self, facts: &Rc<Facts>, cx: &mut App) {
+        let part = Rc::downgrade(facts);
+        if !self.keeping.behind.iter().any(|there| there.ptr_eq(&part)) {
+            self.keeping.behind.push(part);
+        }
+        self.catches_up_later(cx);
+    }
+
+    /// Has the parts behind drawn as they are to be, a few at a time, once what put them there rests.
+    fn catches_up_later(&mut self, cx: &mut App) {
+        self.keeping.hidden_at = Some(cx.background_executor().clock_now());
         if self.keeping.catching_up.is_some() {
             return;
         }
@@ -2174,19 +2341,40 @@ impl Window {
         }));
     }
 
-    /// Has as many as `most` of the parts out of sight that aren't drawn as they are laid out drawn so in the next frame:
-    /// whether there is any.
+    /// Has as many as `most` of the parts behind drawn as they are to be in the next frame: whether there is any.
     fn catches_up(&mut self, most: usize) -> bool {
         let mut drawn = 0;
         while drawn < most
             && let Some(part) = self.keeping.behind.pop()
         {
-            if let Some(part) = part.upgrade().filter(|part| part.hidden.get()) {
+            let Some(part) = part.upgrade() else {
+                continue;
+            };
+            let built = part.built.borrow_mut().take();
+            if part.hidden.get() || built.is_some_and(|built| built.again) {
                 part.spoil();
                 drawn += 1;
             }
         }
         drawn > 0
+    }
+
+    /// Has all those out of sight that aren't drawn as they are laid out drawn so in the next frame: whether there is any. One
+    /// drawn of what it was built of before is.
+    fn catches_up_hidden(&mut self) -> bool {
+        let mut any = false;
+        self.keeping.behind.retain(|part| {
+            let Some(part) = part.upgrade() else {
+                return false;
+            };
+            let hidden = part.hidden.get();
+            if hidden {
+                part.spoil();
+                any = true;
+            }
+            !hidden
+        });
+        any
     }
 
     /// Prepaints the part `facts` as the last frame has it, at `place`.
@@ -2321,7 +2509,7 @@ impl Window {
     /// Draws what was put where it wasn't drawn ([`Kept::travels`]) there now, for what reads where things are. The window
     /// does before anything but the wheel is heard.
     pub fn settle(&mut self, cx: &mut App) {
-        let caught_up = self.catches_up(usize::MAX);
+        let caught_up = self.catches_up_hidden();
         if self.lands() || caught_up {
             self.draw_what_changed();
             self.keeping.catches_all = true;
@@ -3101,20 +3289,13 @@ impl<K: PartialEq + 'static> Element for Kept<K> {
                 }
                 // Moved, or cut otherwise: drawn anew, on the layout it has.
                 facts.moved_from.set(true);
-                window.says_why(id, |_| "it moved");
-                let engine = window.layout_engine.as_ref();
-                let input = engine.and_then(|engine| engine.laid_out_with(laid.layout));
-                let stood = engine.and_then(|engine| engine.stood(laid.layout));
-                window.let_go_around(&facts);
-                let (drawn, layout) = window.lay_out_part(&facts, cx);
-                window.lay_out_in_place(laid.layout, layout, stood, input, cx);
-                if layout != laid.layout {
-                    // What it is in keeps the nodes it asked for, which aren't what holds this one now.
-                    for around in window.keeping.open.get_mut() {
-                        around.spoil();
-                    }
+                let sizes = window.is_sizing(&facts, bounds.size, cx);
+                element = window.take_built(&facts, laid.layout, cx);
+                let again = element.is_some();
+                window.says_why(id, |_| if again { "again" } else { "it moved" });
+                if !again {
+                    element = Some(window.build_in_place(&facts, laid.layout, sizes, cx));
                 }
-                element = Some(drawn);
             }
             let mut element = element.expect("it is drawn anew");
             window.prepaint_part(&facts, &mut element, bounds, cx);
@@ -3136,11 +3317,45 @@ impl<K: PartialEq + 'static> Element for Kept<K> {
         window.with_element_state(id, |held: Option<Held<K>>, window| {
             let held = held.expect("it was prepainted");
             match element {
-                Some(element) => window.paint_part(&held.facts, element, cx),
+                Some(drawn) => {
+                    window.paint_part(&held.facts, drawn, cx);
+                    if let Some(built) = held.facts.built.borrow_mut().as_mut() {
+                        built.element = element.take();
+                    }
+                }
                 None => window.paint_from_record(&held.facts, cx),
             }
             ((), held)
         })
+    }
+
+    fn again(&mut self, laid: &mut Laid, _: Option<AnyElement>) -> bool {
+        // Where it is then, it is drawn as the last frame has it, or as it can be, whoever draws it ([`Self::prepaint`]).
+        laid.element = None;
+        true
+    }
+}
+
+/// Runs `build`, with the elements it makes in `arena`, where there is one.
+fn within_arena<R>(arena: Option<&Rc<RefCell<Arena>>>, build: impl FnOnce() -> R) -> R {
+    let Some(arena) = arena else {
+        return build();
+    };
+    let scope = ElementArenaScope::enter(arena);
+    let built = build();
+    scope.leave();
+    built
+}
+
+thread_local! {
+    /// Whether the element a part is built anew for was said: each around it is asked too.
+    static SAID: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Says which element had a part built anew that could have been drawn again, where a frame's phases are said.
+pub(crate) fn cant_go_again(element: &'static str) {
+    if Phases::said() && !SAID.replace(true) {
+        eprintln!("built anew for {element}");
     }
 }
 
@@ -3389,6 +3604,13 @@ mod tests {
         deferred, div, point, px, rgb, size,
     };
     use std::cell::Cell;
+
+    /// Says each time what it is in is drawn, of what it was built of before or anew.
+    fn says_drawn(says: impl Fn() + 'static) -> impl IntoElement {
+        crate::canvas_again(move |_, _, _| says(), |_, (), _, _| {})
+            .absolute()
+            .size_0()
+    }
 
     /// A screen whose parts count, each in a state of its element's.
     struct Counts {
@@ -4906,9 +5128,11 @@ mod tests {
         let since = cx.executor().now();
         let ms = Duration::from_millis;
         let (_, cx) = cx.add_window_view(|_, _| {
-            Opens(crate::LoopMotion::once(ms(200), since, |at| crate::LoopPose {
-                opacity: at,
-                ..Default::default()
+            Opens(crate::LoopMotion::once(ms(200), since, |at| {
+                crate::LoopPose {
+                    opacity: at,
+                    ..Default::default()
+                }
             }))
         });
         cx.run_until_parked();
@@ -4926,7 +5150,10 @@ mod tests {
         cx.executor().advance_clock(ms(20));
         cx.run_until_parked();
         assert!(ran.take(), "it is over");
-        assert!(crate::executor::waits_to_show(), "what it starts begins as it shows");
+        assert!(
+            crate::executor::waits_to_show(),
+            "what it starts begins as it shows"
+        );
         assert!(!asks(cx), "nothing moves");
         cx.executor().advance_clock(ms(500));
         cx.run_until_parked();
@@ -4944,12 +5171,14 @@ mod tests {
                     window.request_animation_frame();
                 }
                 let drawn = self.1.clone();
-                div().size_full().child(kept("list", (), move |_, _: &mut App| {
-                    drawn.set(drawn.get() + 1);
-                    let rows = (0..40).map(|_| div().flex_none().h(px(30.)).child("row"));
-                    let list = div().id("scrolls").size_full().overflow_y_scroll();
-                    list.slides().flex().flex_col().children(rows)
-                }))
+                div()
+                    .size_full()
+                    .child(kept("list", (), move |_, _: &mut App| {
+                        drawn.set(drawn.get() + 1);
+                        let rows = (0..40).map(|_| div().flex_none().h(px(30.)).child("row"));
+                        let list = div().id("scrolls").size_full().overflow_y_scroll();
+                        list.slides().flex().flex_col().children(rows)
+                    }))
             }
         }
         for (moves, waits) in [
@@ -5072,9 +5301,10 @@ mod tests {
                     let rows = (0..20usize).map(|at| {
                         let drawn = drawn.clone();
                         kept(("row", at), (), move |_, _: &mut App| {
-                            drawn.set(drawn.get() + 1);
+                            let drawn = drawn.clone();
                             let row = div().id("inside").h(px(30.)).w_full().bg(rgb(0x00ff00));
-                            row.flex_none().on_click(|_, _, _| {}).child("row")
+                            (row.flex_none().on_click(|_, _, _| {}).child("row"))
+                                .child(says_drawn(move || drawn.set(drawn.get() + 1)))
                         })
                     });
                     let list = div().id("list").w(px(100.)).h(px(200.));
@@ -5082,7 +5312,11 @@ mod tests {
                     list.flex().flex_col().children(rows)
                 });
                 // In a box with round corners, which aren't near the rows that show in its middle.
-                let holds = div().overflow_hidden().rounded(px(8.)).py(px(80.)).child(list);
+                let holds = div()
+                    .overflow_hidden()
+                    .rounded(px(8.))
+                    .py(px(80.))
+                    .child(list);
                 div().size_full().flex().justify_center().child(holds)
             }
         }
@@ -5125,6 +5359,114 @@ mod tests {
         assert!(drawn.get() > 0, "drawn where they are, at rest");
         assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
         assert_eq!(row(cx), Some(115. * scale));
+    }
+
+    /// Sized a step at a time, a part is built at the first, and drawn of the same elements at the rest: what was laid out for
+    /// one width is for the next, what is pressed hears it, and a part in it that changes is built alone. At rest it is built
+    /// once more, and then no more.
+    #[gpui::test]
+    fn a_part_that_is_sized_is_built_once_for_all_its_steps(cx: &mut TestAppContext) {
+        struct Sized {
+            wide: f32,
+            built: Rc<Cell<usize>>,
+            pressed: Rc<Cell<usize>>,
+            given: bool,
+        }
+        impl Render for Sized {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let (built, pressed, given) =
+                    (self.built.clone(), self.pressed.clone(), self.given);
+                let part = kept("part", (), move |_, _: &mut App| {
+                    built.set(built.get() + 1);
+                    let pressed = pressed.clone();
+                    let words = "as many words as take two lines or three, by how wide it is";
+                    // One that gives away what it was made with as it is drawn can't be drawn of it again.
+                    let gives = crate::canvas(|_, _, _| (), |_, (), _, _| {});
+                    div()
+                        .id("inside")
+                        .w_full()
+                        .bg(rgb(0x00ff00))
+                        .on_click(move |_, _, _| pressed.set(pressed.get() + 1))
+                        .tooltip(|_, cx| cx.new(|_| crate::EmptyView).into())
+                        .child(words)
+                        .child(div().w_1_2().h(px(20.)).bg(rgb(0xff0000)))
+                        .child(kept("in it", (), |_, _: &mut App| {
+                            div().w_full().h(px(10.)).bg(rgb(0x0000ff)).child("in it")
+                        }))
+                        .when(given, |part| part.child(gives.size(px(4.))))
+                });
+                div().child(div().w(px(self.wide)).child(part))
+            }
+        }
+        for given in [false, true] {
+            let (built, pressed) = (Rc::<Cell<usize>>::default(), Rc::<Cell<usize>>::default());
+            let (view, cx) = cx.add_window_view(|_, _| Sized {
+                wide: 400.,
+                built: built.clone(),
+                pressed: pressed.clone(),
+                given,
+            });
+            let draws = |wide: f32, cx: &mut VisualTestContext| {
+                view.update(cx, |view, cx| {
+                    view.wide = wide;
+                    cx.notify();
+                });
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+            };
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            built.set(0);
+            for wide in [390., 380., 300., 160., 150., 320.] {
+                draws(wide, cx);
+                // Nothing of it is as it was at another width.
+                let (drawn, frame) = (built.get(), cx.update(|window, _| window.seen()));
+                let whole = cx.update(|window, cx| {
+                    window.refresh_whole();
+                    window.draw(cx).clear(cx);
+                    window.seen()
+                });
+                for ((what, drawn), (_, whole)) in frame.0.iter().zip(&whole.0) {
+                    let same = drawn.iter().zip(whole);
+                    let differs = same
+                        .clone()
+                        .find(|(one, other)| !alike(Some(one), Some(other)));
+                    assert!(
+                        drawn.len() == whole.len() && differs.is_none(),
+                        "{what} at {wide}: {differs:?}"
+                    );
+                }
+                // The frame drawn whole built it again: the next step is a first one.
+                built.set(drawn);
+                draws(wide - 1., cx);
+            }
+            built.set(0);
+            for step in 0..10 {
+                draws(300. - step as f32, cx);
+            }
+            // The step before was one already, so none of them builds it, but where it can't be drawn again.
+            assert_eq!(built.get(), if given { 10 } else { 0 });
+            cx.simulate_click(point(px(200.), px(5.)), Modifiers::default());
+            assert_eq!(pressed.get(), 1, "what is pressed hears it once");
+            // Pressed, it was built for that.
+            for wide in [280., 270., 260.] {
+                draws(wide, cx);
+            }
+            let rests = |cx: &mut VisualTestContext| {
+                for _ in 0..5 {
+                    cx.executor().advance_clock(RESTS);
+                    cx.run_until_parked();
+                    cx.update(|window, cx| {
+                        window.simulate_next_frame(cx);
+                        window.draw(cx).clear(cx);
+                    });
+                }
+            };
+            built.set(0);
+            rests(cx);
+            assert_eq!(built.get(), usize::from(!given), "built once as it rests");
+            rests(cx);
+            assert_eq!(built.get(), usize::from(!given), "and then no more");
+            assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
+        }
     }
 
     /// The same as it is made less wide too: a card that wasn't drawn as wide as it is by then is, before a scroll shows it.
@@ -5927,7 +6269,7 @@ lines"
             let row = |at: usize| {
                 let drawn = self.drawn.clone();
                 kept(("row", at), (), move |window, _| {
-                    drawn.borrow_mut().push(at);
+                    let drawn = drawn.clone();
                     let wide = match at {
                         1 => window.viewport_size().width / 4.,
                         _ => px(100.),
@@ -5937,6 +6279,7 @@ lines"
                         .when(at != 2, |row| row.w(px(200.)))
                         .h(px(80.))
                         .child(div().w(wide).h(px(20.)).bg(crate::red()))
+                        .child(says_drawn(move || drawn.borrow_mut().push(at)))
                 })
             };
             // Its round corners are the window's.
@@ -6036,7 +6379,7 @@ lines"
             let rows = (0..30).map(|row| {
                 let drawn = self.drawn.clone();
                 kept(row, (), move |_, _| {
-                    drawn.borrow_mut().push(row);
+                    let drawn = drawn.clone();
                     let words = kept("words", (), |_, _| {
                         let words = "words that take more lines the less wide it is ".repeat(2);
                         div().w_full().child(words)
@@ -6044,6 +6387,7 @@ lines"
                     (div().id("row").w_full().p_2().border_1())
                         .hover(|style| style.bg(rgb(0x0000ff)))
                         .child(words)
+                        .child(says_drawn(move || drawn.borrow_mut().push(row)))
                 })
             });
             div().size_full().relative().overflow_hidden().child(

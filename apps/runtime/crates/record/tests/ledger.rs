@@ -387,6 +387,53 @@ async fn answers_a_retry_from_its_receipt_and_refuses_its_id_with_another_comman
     );
 }
 
+/// One actor's id says nothing of another's, and a command that answers nothing is done once like any other.
+#[tokio::test]
+async fn keeps_a_receipt_for_each_actor_and_of_a_command_that_answers_nothing() {
+    let home = home(MovePolicy::refusing()).await;
+    let theirs = whole("act_2");
+    let other = theirs.clone();
+    let made = home.ledger.write(None, move |writing| {
+        writing.insert(&set!("actors"; "id" => other, "kind" => "person".to_owned(), "display_name" => "Lin".to_owned(), "created_at" => writing.timestamp()?))
+    });
+    made.await.unwrap();
+    let says = |envelope: Envelope, answer: &'static str| {
+        home.ledger.write(None, move |writing| {
+            writing.once(&envelope, Some(PROJECT), || {
+                Ok::<_, WriteError>(answer.to_owned())
+            })
+        })
+    };
+    let mine = says(envelope("task.create", "1"), "mine").await;
+    assert_eq!(mine.unwrap(), "mine");
+    let of_theirs = Envelope {
+        actor_id: theirs,
+        ..envelope("task.create", "1")
+    };
+    assert_eq!(says(of_theirs, "theirs").await.unwrap(), "theirs");
+
+    let done = Arc::new(AtomicUsize::new(0));
+    for _ in 0..2 {
+        let done = done.clone();
+        let quiet = home.ledger.write(None, move |writing| {
+            writing.once(&envelope("task.touch", "2"), Some(PROJECT), || {
+                done.fetch_add(1, Ordering::SeqCst);
+                Ok::<_, WriteError>(())
+            })
+        });
+        quiet.await.unwrap();
+    }
+    assert_eq!(done.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        asked(
+            &home,
+            "SELECT actor_id, result FROM command_receipts ORDER BY command_id, actor_id"
+        )
+        .await,
+        [r#"act_1 "mine""#, r#"act_2 "theirs""#, "act_1 null"]
+    );
+}
+
 #[tokio::test]
 async fn moves_along_the_lifecycle_and_refuses_an_edge_it_does_not_draw() {
     let heard = Heard::new();

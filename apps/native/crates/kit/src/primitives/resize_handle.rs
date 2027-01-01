@@ -9,7 +9,7 @@ use std::rc::Rc;
 use gpui_kit::{
     App, DispatchPhase, ElementId, Entity, InteractiveElement, IntoElement, KeyDownEvent,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Window, canvas, div,
+    SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Window, canvas_again, div,
     prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
@@ -234,9 +234,10 @@ impl RenderOnce for ResizeHandle {
                 }
                 window.refresh();
             });
-            canvas(
+            canvas_again(
                 |_, _, _| {},
                 move |_, _, window, _| {
+                    let (moving, end) = (moving.clone(), end.clone());
                     let (on_change, ended) = (on_change.clone(), end.clone());
                     window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                         if phase != DispatchPhase::Capture {

@@ -307,6 +307,10 @@ impl gpui_kit::Element for Unpainted {
         (self.0.request_layout(window, cx), ())
     }
 
+    fn again(&mut self, _: &mut (), _: ()) -> bool {
+        true
+    }
+
     fn prepaint(
         &mut self,
         _: Option<&gpui_kit::GlobalElementId>,
