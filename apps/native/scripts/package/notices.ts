@@ -118,10 +118,17 @@ const linked = (triple: string, workspace: string) => {
 /** An author as a manifest writes one, `Name <mail> (site)`, by name alone. */
 const nameOf = (author: string) => author.split(/[<(]/, 1)[0]!.trim()
 
-/** The crates in a package's programs for a system, with the runtime in Rust's where it carries it; one both have, once. */
-export const crateNotices = (triple: string, runtime = false): readonly Notice[] => {
-  const all = [...linked(triple, native), ...(runtime ? linked(triple, root) : [])]
-  return [...new Map(all.map((crate) => [`${crate.name} ${crate.version}`, crate])).values()].map((crate) => {
+const STANDARD_LIBRARY: Notice = {
+  name: 'Rust’s standard library',
+  version: '',
+  license: 'Apache-2.0',
+  text: text('Apache-2.0'),
+  source: 'https://github.com/rust-lang/rust',
+}
+
+/** Crates' notices, one that several programs have, once. */
+const noticesOf = (all: readonly Crate[]): readonly Notice[] =>
+  [...new Map(all.map((crate) => [`${crate.name} ${crate.version}`, crate])).values()].map((crate) => {
     const licences = licencesOf(crate.license ?? '')
     if (licences === undefined)
       throw new Error(`The crate ${crate.name} ${crate.version} is licensed ${crate.license ?? 'under nothing it says'}`)
@@ -138,7 +145,12 @@ export const crateNotices = (triple: string, runtime = false): readonly Notice[]
       ...(by.includes('MPL-2.0') || crate.source === null ? { source: sourceOf(crate) } : {}),
     }
   })
-}
+/** The crates in a package's programs for a system, with the runtime in Rust's where it carries it. */
+export const crateNotices = (triple: string, runtime = false): readonly Notice[] =>
+  noticesOf([...linked(triple, native), ...(runtime ? linked(triple, root) : [])])
+
+/** Those in the runtime in Rust alone, as a workspace's own release has it (apps/host/scripts/runtimeRelease.ts). */
+export const runtimeNotices = (triple: string): readonly Notice[] => [...noticesOf(linked(triple, root)), STANDARD_LIBRARY]
 
 /* ---- What comes another way ---- */
 
@@ -161,13 +173,7 @@ const nativeOthers = (): readonly Notice[] => [
     text: text('icu'),
     source: 'https://github.com/unicode-org/icu',
   },
-  {
-    name: 'Rust’s standard library',
-    version: '',
-    license: 'Apache-2.0',
-    text: text('Apache-2.0'),
-    source: 'https://github.com/rust-lang/rust',
-  },
+  STANDARD_LIBRARY,
   {
     name: 'The Chromium Embedded Framework, and Chromium (fetched the first time a page opens)',
     version: '',

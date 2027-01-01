@@ -228,7 +228,7 @@ const archives: ReadonlyArray<{ readonly entries: ReadonlyArray<Entry>; readonly
     ...x,
   },
   { entries: [{ path: 'others', text: 'x', mode: 0o611 }], ...x },
-  // Read-only, not with no mode at all, which only the computer's administrator can read back.
+  // One its owner may read: whether another could be opened again depends on the account the tests run as.
   { entries: [{ ...a, mode: 0o400 }], ...x },
   { entries: [{ path: 'empty' }, a], files: 2, unpackedBytes: 1 },
   { entries: [a], files: 2, unpackedBytes: 1 },

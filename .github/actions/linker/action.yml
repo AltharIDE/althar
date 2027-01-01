@@ -1,0 +1,15 @@
+name: linker
+description: >-
+  Links Rust's programs on Linux for arm64 as rustc does for x64, by the LLD of its own toolchain. GNU ld asks for the C library
+  each optional function came with as one the program can't start without, so one built here refused to start on Debian 12,
+  Ubuntu 22.04 and RHEL 9 (apps/host/scripts/glibc.ts).
+runs:
+  using: composite
+  steps:
+    - if: runner.os == 'Linux' && runner.arch == 'ARM64'
+      shell: bash
+      run: |
+        rustup show
+        lld="$(rustc --print sysroot)/lib/rustlib/aarch64-unknown-linux-gnu/bin/gcc-ld"
+        [ -x "$lld/ld.lld" ]
+        echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-Clink-arg=-B$lld -Clink-arg=-fuse-ld=lld" >> "$GITHUB_ENV"

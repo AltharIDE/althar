@@ -9,6 +9,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
+use althar_rt_workers::addresses::is_reached;
 use futures_util::future::join_all;
 use rustls::pki_types::pem::PemObject as _;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
@@ -262,10 +263,7 @@ fn is_tailnet(address: &str) -> bool {
 /// This computer's addresses another could reach it at, and whether one is Tailscale's.
 pub fn own_network() -> OwnNetwork {
     let found = if_addrs::get_if_addrs().unwrap_or_default();
-    // One set up but not running, as Docker's with nothing in it, is reached by nobody, and Node doesn't name it.
-    let found = found
-        .into_iter()
-        .filter(|one| one.is_oper_up() && !one.is_loopback());
+    let found = found.into_iter().filter(is_reached);
     let found: Vec<(String, IpAddr)> = found.map(|one| (one.name.clone(), one.ip())).collect();
     let of_a_link = |ip: &IpAddr| matches!(ip, IpAddr::V6(ip) if ip.is_unicast_link_local());
     let (four, six): (Vec<_>, Vec<_>) = found.iter().partition(|(_, ip)| ip.is_ipv4());
