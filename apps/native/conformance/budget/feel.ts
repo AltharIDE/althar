@@ -170,6 +170,12 @@ const evenness = (all: ReadonlyArray<Seen>, ms = Number.POSITIVE_INFINITY): Figu
   }
 }
 
+/**
+ * How long 30 notches of a wheel take, in ms: what is drawn after the last moves nothing that shows. The native app brings what
+ * is out of sight up to date then, a few rows a frame, which read as its gaps.
+ */
+const TURNS = 30 * 16
+
 /** How evenly it moved, over all the times it was done: the middle of them, and the worst of any. */
 const evenly = (all: ReadonlyArray<Judder>, unit: 'px' | 'ms', seen: ReadonlyArray<Seen>): Figures => {
   const worked = seen.flatMap(({ showed = [] }) => showed.flatMap((one) => one.worked ?? []))
@@ -597,7 +603,7 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
     const wheeled: Seen[] = []
     begins()
     for (let n = 0; n < rounds; n++) wheeled.push(await act(`wheel ${n % 2 === 0 ? 30 : -30} 16 ${Math.round(over.x)} ${middleOf}`))
-    row('scrolling a board', evenness(wheeled))
+    row('scrolling a board', evenness(wheeled, TURNS))
     const pulled: Seen[] = []
     begins()
     for (let n = 0; n < rounds * 2; n++) {
@@ -624,7 +630,7 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
     const [x, y] = [Math.round(width * 0.6), Math.round(height / 2)]
     begins()
     for (let n = 0; n < rounds; n++) over.push(await act(`wheel ${n % 2 === 0 ? 30 : -30} 16 ${x} ${y}`))
-    row('scrolling a diff', evenness(over))
+    row('scrolling a diff', evenness(over, TURNS))
     // Within its least size: the window's edge moves by itself, whether or not the app has laid itself out to it.
     row('resizing over a diff', await sized())
     await rest()

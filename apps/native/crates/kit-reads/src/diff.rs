@@ -35,7 +35,7 @@ use althar_words::{types::DiffText, words};
 use gpui_kit::{
     AnyElement, App, ElementId, Entity, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
     RenderOnce, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _, StyleRefinement,
-    Styled, Window, canvas, div, prelude::FluentBuilder as _, px,
+    Styled, Window, canvas, canvas_again, div, prelude::FluentBuilder as _, px,
 };
 use regex::Regex;
 use serde::Deserialize;
@@ -1011,7 +1011,7 @@ impl Drawing {
         el(&STYLES, "chunk")
             .children(self.rows(rows, under, window, cx))
             .element(
-                canvas(
+                canvas_again(
                     move |bounds, _, _| {
                         let height = f32::from(bounds.size.height);
                         strips.heights.borrow_mut().insert(first, height);
@@ -1377,12 +1377,12 @@ impl RenderOnce for Diff {
         root = root.children(room(&mut away, window));
         let scroller = drawing.scroller.clone();
         root = root.element(
-            canvas(
+            canvas_again(
                 move |diff, window, _| {
                     let at = f32::from(diff.top());
                     let mask = window.content_mask().bounds;
                     let view = (f32::from(mask.top()), f32::from(mask.bottom()));
-                    let scrolled = scroller.map(|scroller| f32::from(scroller.offset().y));
+                    let scrolled = (scroller.as_ref()).map(|scroller| f32::from(scroller.offset().y));
                     strips
                         .seen
                         .set(scrolled.map(|scrolled| (at - scrolled, view)));

@@ -3204,7 +3204,7 @@ impl Build {
             if look.is_some() {
                 crate::observe::unsay();
             }
-        } else if crate::observe::READS
+        } else if crate::observe::reads()
             && self.parts[at].sampled.is_none()
             && let Some(look) = look.filter(|look| look.ran)
             && let Some(name) = part_name(&self.tree, self.parts[at].node)
@@ -3221,7 +3221,7 @@ impl Build {
                 look.moves(),
             ));
         }
-        if let (true, Some((name, kept))) = (crate::observe::READS, self.parts[at].sampled) {
+        if let (true, Some((name, kept))) = (crate::observe::reads(), self.parts[at].sampled) {
             span = span.host(crate::observe::styled_part(
                 div().size_full().into_any_element(),
                 name,
