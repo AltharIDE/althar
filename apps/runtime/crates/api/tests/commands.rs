@@ -302,3 +302,36 @@ async fn answers_the_next_launch_as_the_last_one_did_and_never_does_again_what_i
     let unknown = reason(&next, request("Merge", left, never)).await;
     assert_eq!(unknown, "CommandOutcomeUnknown");
 }
+
+/// What it did before it broke nobody knows, so its receipt says so: sent again, it isn't done again, after a restart either.
+#[tokio::test]
+async fn one_that_panics_is_answered_as_unknown_and_never_done_again() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("a.sqlite");
+    let first = home(&file, 1).await;
+    let payload = json!({ "commandId": id(1) });
+    let broken = request("Publish", payload.clone(), || {
+        Box::pin(async { panic!("a made-up panic") })
+    });
+    assert_eq!(reason(&first, broken).await, "CommandOutcomeUnknown");
+    let again = request("Publish", payload.clone(), never);
+    assert_eq!(reason(&first, again).await, "CommandOutcomeUnknown");
+    // One that panics before it has anything to wait for is no different.
+    let sooner = request("Publish", json!({ "commandId": id(2) }), || {
+        panic!("a made-up panic")
+    });
+    assert_eq!(reason(&first, sooner).await, "CommandOutcomeUnknown");
+    // The next is taken as ever.
+    let next = request(
+        "Publish",
+        json!({ "commandId": id(3) }),
+        says(json!({ "id": "published" })),
+    );
+    let next = first.commands.execute(next).await;
+    assert_eq!(next.ok(), Some(json!({ "id": "published" })));
+    first.scope.close().await;
+    drop(first);
+    let second = home(&file, 2).await;
+    let again = request("Publish", payload, never);
+    assert_eq!(reason(&second, again).await, "CommandOutcomeUnknown");
+}

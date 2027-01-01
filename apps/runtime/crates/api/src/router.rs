@@ -6,9 +6,10 @@ use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 
 use althar_kit::background::slow_call;
+use althar_kit::clock::SharedClock;
 use althar_protocol::Caller;
 use althar_record::ledger::pressed;
-use althar_rt_store::failures::Failure as Unexpected;
+use althar_rt_store::failures::{Failure as Unexpected, Failures};
 use althar_wire::generated::ApiError;
 use althar_wire::generated::areas;
 use althar_wire::generated::calls::{self, CALLS};
@@ -529,23 +530,39 @@ async fn plainly(answering: impl Future<Output = Answered<Value>>) -> Answered<V
     answered.unwrap_or_else(|_| Err(panicked()))
 }
 
+/// What a call is watched for: where one that failed for no reason anybody expected is told, and the clock one is late by,
+/// where the app asks for the log of it.
+struct Watching {
+    failures: Failures,
+    late: Option<SharedClock>,
+}
+
+impl Watching {
+    fn by(services: &Services) -> Self {
+        Self {
+            failures: services.failures.clone(),
+            late: (services.says_late).then(|| services.background.clock().clone()),
+        }
+    }
+}
+
 /// A call as the window hears of it (`api`, packages/runtime/src/api/kit.ts): one whose handler panics is answered in the same
 /// plain words as any failure nobody expected, and one of those is told the app by the call's name, beside its line in the log.
 /// Where the app asks for the log of what is late, one that took long says so.
 async fn watched(
-    services: Arc<Services>,
+    watching: Watching,
     call: &'static str,
     answering: impl Future<Output = Answered<Value>>,
 ) -> Answered<Value> {
     let answering = plainly(answering);
-    let answered = match services.says_late {
-        true => slow_call(services.background.clock(), call, answering).await,
-        false => answering.await,
+    let answered = match &watching.late {
+        Some(clock) => slow_call(clock, call, answering).await,
+        None => answering.await,
     };
     if let Err(failure) = &answered
         && let Some(reason) = unexpected(failure)
     {
-        services.failures.report(Unexpected {
+        watching.failures.report(Unexpected {
             place: call,
             agent: None,
             name: "CallFailed",
@@ -559,13 +576,13 @@ impl Router<Caller> for Api {
     fn route(&self, caller: &Arc<Caller>, tag: &str, payload: Value) -> Option<Routed> {
         let rules = rules(tag)?;
         if SERVED.contains(&tag) {
-            let (services, call) = (self.0.clone(), rules.tag);
+            let (watching, call) = (Watching::by(&self.0), rules.tag);
             return Some(match handled(&self.0, caller, tag, payload)? {
                 Routed::Answer(answering) => {
-                    Routed::Answer(Box::pin(watched(services, call, answering)))
+                    Routed::Answer(Box::pin(watched(watching, call, answering)))
                 }
                 Routed::Command(command) => Routed::Command(Box::new(move |refused| {
-                    Box::pin(watched(services, call, command(refused)))
+                    Box::pin(watched(watching, call, command(refused)))
                 })),
                 routed => routed,
             });
@@ -592,7 +609,12 @@ pub fn owed() -> Vec<&'static str> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use althar_kit::clock::SteppedClock;
+
     use super::*;
+    use crate::errors::UNSAID;
 
     #[tokio::test]
     async fn a_handler_that_panics_answers_in_plain_words() {
@@ -615,5 +637,90 @@ mod tests {
         assert_eq!(plainly(async { Ok(Value::from(1)) }).await, Ok(1.into()));
         let refused = plainly(async { Err(not_yet_served("MoveTaskTo")) }).await;
         assert_eq!(unexpected(&refused.unwrap_err()), None);
+    }
+
+    /// The app is told of it by its call and its kind, as the TypeScript tells it, and of no other failure.
+    #[tokio::test]
+    async fn a_failure_nobody_expected_is_told_to_the_app_by_its_kind() {
+        let failures = Failures::default();
+        let watching = || Watching {
+            failures: failures.clone(),
+            late: None,
+        };
+        let refused = watched(watching(), "MoveTaskTo", async {
+            Err(not_yet_served("MoveTaskTo"))
+        });
+        assert!(refused.await.is_err());
+        let answered = watched(watching(), "GetBoard", async { Ok(1.into()) });
+        assert_eq!(answered.await, Ok(1.into()));
+        assert!(failures.told().is_empty());
+
+        let broken = watched(watching(), "GetBoard", async { panic!("the log's alone") });
+        assert!(broken.await.is_err());
+        let failed = Err(ApiError::new("StorageFailed", UNSAID).into());
+        let kept = watched(watching(), "ListTasks", async move { failed });
+        assert!(kept.await.is_err());
+        let told = |place, kind: &str| Unexpected {
+            place,
+            agent: None,
+            name: "CallFailed",
+            message: format!("{place} failed: {kind}"),
+        };
+        assert_eq!(failures.told().len(), 2);
+        assert_eq!(
+            failures.told().take().await,
+            Ok(told("GetBoard", "Unknown"))
+        );
+        assert_eq!(
+            failures.told().take().await,
+            Ok(told("ListTasks", "StorageFailed"))
+        );
+    }
+
+    /// The log, as a thread's lines.
+    #[derive(Clone, Default)]
+    struct Log(Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Log {
+        fn write(&mut self, said: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().write(said)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Late by the clock its background work runs on, and only where the app asks.
+    #[tokio::test]
+    async fn a_call_that_took_long_says_so_where_the_app_asks() {
+        for asks in [true, false] {
+            let log = Log::default();
+            let writes = log.clone();
+            let lines = tracing_subscriber::fmt()
+                .with_ansi(false)
+                .with_writer(move || writes.clone())
+                .finish();
+            let _heard = tracing::subscriber::set_default(lines);
+            let clock = SteppedClock::new();
+            for (call, takes) in [("GetBoard", 2), ("ListTasks", 0)] {
+                let watching = Watching {
+                    failures: Failures::default(),
+                    late: asks.then(|| clock.shared()),
+                };
+                let answer = watched(watching, call, async {
+                    clock.advance(Duration::from_secs(takes)).await;
+                    Ok(Value::Null)
+                });
+                assert_eq!(answer.await, Ok(Value::Null));
+            }
+            let said = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+            assert_eq!(
+                said.matches("Slow call").count(),
+                usize::from(asks),
+                "{said}"
+            );
+            assert_eq!(said.contains("GetBoard"), asks, "{said}");
+        }
     }
 }

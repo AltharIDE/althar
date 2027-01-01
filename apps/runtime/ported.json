@@ -1413,6 +1413,10 @@
       "scenarios": ["packages/runtime-conformance/scenarios/resuming.ts"],
       "owed": "The checkout taken, asked about, given back and moved to and from is held, with a task stopped as it waits for one and carried on; a Local plan's waits on its card, the coordinator's word and a task made come with tasks and sessions (R2, R3)."
     },
+    "packages/runtime/tests/api/clients/ownerEnrollment.test.ts": {
+      "rust": ["apps/runtime/crates/reach/tests/owner.rs"],
+      "owed": "The calls a window enrolled so may make, and those its computer keeps, are held by its role alone; the host that enrolls it is still the TypeScript's."
+    },
     "packages/runtime/tests/api/clients/workspaceFolders.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/projects.rs"],
       "scenarios": ["packages/runtime-conformance/scenarios/folders.ts"],

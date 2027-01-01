@@ -166,7 +166,7 @@ fn role_text(role: &RegisteredClientRole) -> &'static str {
 }
 
 /// A device's name and key as given, checked: a key said the one way it can be, and the name without what is around it.
-fn checked(given: &Registration) -> Result<Registration, ReachError> {
+pub(crate) fn checked(given: &Registration) -> Result<Registration, ReachError> {
     let name = js::trim(&given.name);
     let length = js::length(name);
     let whole = (1..=LONGEST_NAME).contains(&length) && exactly::<32>(&given.public_key).is_some();
@@ -464,7 +464,7 @@ pub(crate) fn changed(device_id: &str, revision: i64) -> Change<'_> {
 }
 
 /// A device the person's, written and said in the transaction its caller holds.
-fn added(
+pub(crate) fn added(
     writing: &Writing<'_>,
     actor_id: &str,
     given: Registration,
