@@ -251,7 +251,12 @@ impl Tools {
             return Ok("Althar has your review. The change passes.".to_owned());
         }
         let settling: BoxFuture<'_, _> = Box::pin(self.runs.settle(&run, round, &recorded));
-        settling.await?;
+        if let Err(error) = settling.await {
+            self.runs
+                .asks_where_none(&run, (round, recorded.len()), error)
+                .await?;
+            return Ok("Althar has your review. What follows it couldn’t start, so the person decides what comes next.".to_owned());
+        }
         Ok("Althar has your review. The lead settles your findings; you may be asked to look again.".to_owned())
     }
 

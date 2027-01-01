@@ -521,26 +521,46 @@ impl Tools {
             );
             return Ok((said, anew));
         }
-        if let Some(changed) = changed {
-            let summary = &its.finished.summary;
-            let on = (&step.run, &step.now);
-            let goes_on: BoxFuture<'_, _> =
-                Box::pin(self.goes_on_from_settling(on, summary, changed));
-            return Ok((goes_on.await?.to_owned(), anew));
-        }
-        if nothing {
-            let runs = Runs(self.runs.clone());
-            let concluding: BoxFuture<'_, _> = Box::pin(runs.conclude(&step.run));
-            concluding.await?;
-            let said = "Althar has your summary. Nothing was built, so there is nothing to review; the task is ready for the person.";
-            return Ok((its.reply(said), anew));
-        }
-        let review = self.runs.reviews(&step.run, 0, Reviewing::default());
-        let said = match review.await? {
-            None => "Althar has your summary. The task is ready for the person.",
-            Some(_) => "Althar has your summary. A review starts now; wait for its findings.",
+        let round = changed.map_or(0, |_| step.now.iteration + 1);
+        let goes_on = self.goes_on(&its, &step, (changed, nothing));
+        let said = match goes_on.await {
+            Ok(said) => said,
+            Err(error) => {
+                let asked = self.runs.asks_where_none(&step.run, (round, 0), error);
+                asked.await?;
+                "Althar has your summary. What follows it couldn’t start, so the person decides what comes next."
+                    .to_owned()
+            }
         };
-        Ok((its.reply(said), anew))
+        Ok((said, anew))
+    }
+
+    /// Where a run goes from its lead's report, in the record by now: what the lead is told of it.
+    fn goes_on<'a>(
+        &'a self,
+        its: &'a Finishing,
+        step: &'a Step,
+        (changed, nothing): (Option<bool>, bool),
+    ) -> BoxFuture<'a, Result<String, ActError>> {
+        Box::pin(async move {
+            if let Some(changed) = changed {
+                let summary = &its.finished.summary;
+                let on = (&step.run, &step.now);
+                let goes_on = self.goes_on_from_settling(on, summary, changed);
+                return Ok(goes_on.await?.to_owned());
+            }
+            if nothing {
+                Runs(self.runs.clone()).conclude(&step.run).await?;
+                let said = "Althar has your summary. Nothing was built, so there is nothing to review; the task is ready for the person.";
+                return Ok(its.reply(said));
+            }
+            let review = self.runs.reviews(&step.run, 0, Reviewing::default());
+            let said = match review.await? {
+                None => "Althar has your summary. The task is ready for the person.",
+                Some(_) => "Althar has your summary. A review starts now; wait for its findings.",
+            };
+            Ok(its.reply(said))
+        })
     }
 
     /// Refuses a step whose task ends on its host with files its lead left uncommitted, or a pull request it hasn't described.
