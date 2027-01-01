@@ -10,6 +10,7 @@ use super::Credential;
 use crate::encoded::is_id;
 
 /// How long the file may be.
+#[cfg(unix)]
 const MOST: u64 = 384 * 1024;
 
 /// It isn't a file an administrator installed for this workspace's address.
