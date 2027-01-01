@@ -1,5 +1,6 @@
 import { Effect, Schema } from 'effect'
 
+import { onceDone } from '../../http/errors'
 import type { Http } from '../../http/http'
 import type { Repository } from '../../model/model'
 import { type Gate, type HostReleases, noDraft, notApprovable, type Release, type Run, tagTaken } from '../releases'
@@ -223,7 +224,8 @@ export const makeGitHubReleases = (input: { readonly http: Http; readonly repo: 
               () => Effect.fail(notApprovable(product, gate)),
             ),
           )
-        return yield* runOf(repository, yield* http.json(RunAnswer, 'GET', `${repo(repository)}/actions/runs/${run.id}`))
+        const now = http.json(RunAnswer, 'GET', `${repo(repository)}/actions/runs/${run.id}`)
+        return yield* onceDone(Effect.flatMap(now, (read) => runOf(repository, read)))
       }),
     rerunFailed: (repository, run) =>
       http.json(Schema.Unknown, 'POST', `${repo(repository)}/actions/runs/${run.id}/rerun-failed-jobs`).pipe(Effect.as(true)),

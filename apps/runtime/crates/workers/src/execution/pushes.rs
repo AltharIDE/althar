@@ -171,14 +171,17 @@ fn read_of(said: &str) -> Option<Result<Read, ()>> {
     }))
 }
 
-fn bundled(bytes: &[u8]) -> std::io::Result<Bundled> {
-    let folder = tempfile::Builder::new().prefix("althar-sent-").tempdir()?;
-    let path = folder.path().join("work.bundle");
-    std::fs::write(&path, bytes)?;
-    Ok(Bundled {
-        path,
-        _folder: folder,
-    })
+impl Bundled {
+    /// Those bytes, in a private file.
+    pub fn of(bytes: &[u8]) -> std::io::Result<Self> {
+        let folder = tempfile::Builder::new().prefix("althar-sent-").tempdir()?;
+        let path = folder.path().join("work.bundle");
+        std::fs::write(&path, bytes)?;
+        Ok(Self {
+            path,
+            _folder: folder,
+        })
+    }
 }
 
 impl Execution {
@@ -241,7 +244,7 @@ impl Execution {
             let read = read_of(&said).filter(|_| exit.code == Some(0));
             let read = read.ok_or_else(|| git_said(&slice_to(&said, SAID_MOST)))?;
             Ok::<_, String>(read.map(|read| {
-                let bundle = read.bundle.map(|bytes| bundled(&bytes)).transpose();
+                let bundle = read.bundle.map(|bytes| Bundled::of(&bytes)).transpose();
                 (read.commit, read.is_dirty, bundle)
             }))
         });

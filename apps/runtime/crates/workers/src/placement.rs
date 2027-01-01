@@ -16,11 +16,17 @@ pub fn name_of(worker_id: &str, platform: Option<Platform>) -> String {
     format!("{system} worker {}", slice_last(worker_id, 6))
 }
 
+/// A worker connected to a project as the person named it, else by its system and the end of its id; none where it isn't.
+pub fn listed_as(workers: &dyn WorkersHere, project_id: &str, worker_id: &str) -> Option<String> {
+    let mut listed = workers.list(project_id).into_iter();
+    let its = listed.find(|one| one.live.worker_id == worker_id);
+    its.map(|one| one.called())
+}
+
 /// A worker as the person named it, connected or not; else by its system and the end of its id.
 pub fn called(workers: &dyn WorkersHere, project_id: &str, worker_id: &str) -> String {
-    let mut listed = workers.list(project_id).into_iter();
-    if let Some(one) = listed.find(|one| one.live.worker_id == worker_id) {
-        return one.called();
+    if let Some(name) = listed_as(workers, project_id, worker_id) {
+        return name;
     }
     let mut enrolled = workers.enrolled().unwrap_or_default().into_iter();
     let named = enrolled.find(|one| one.worker_id == worker_id);

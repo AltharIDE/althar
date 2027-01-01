@@ -68,7 +68,8 @@ impl Takes for Merging<'_> {
                     .await;
             };
             let merging = async {
-                line.changes.is_here(task_id).await?;
+                // Its lead's work on its worker comes back first, so the pull request has all of it.
+                line.changes.work_is_back(task_id).await?;
                 if !entry.pressed {
                     let left = line.changes.left_out_now(task_id, &entry.target).await?;
                     if let Some(why) = left_out(left, &seen) {

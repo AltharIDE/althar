@@ -777,7 +777,11 @@ impl Listening {
             onto: None,
             lease: None,
         };
-        if let Err(failed) = git.push_to(path, &going.to, &row.branch, push).await {
+        let pushed = self
+            .work_back
+            .push_to(task_id, path, &going.to, &row.branch, push)
+            .await;
+        if let Err(failed) = pushed {
             return Err(self.refused_with(going, &row.branch, failed).await);
         }
         credited.settle().await;

@@ -50,6 +50,9 @@ pub struct Fakes {
     program: String,
     /// They take what they say from a harness's socket (`ALTHAR_FAKE_SCRIPT`), and are nothing a spec sets.
     harness: bool,
+    /// They run in the background, as real agents do (`ALTHAR_FAKE_BACKGROUND`): a spec that keeps every core busy would
+    /// otherwise starve them, where the TypeScript's play within the runtime itself.
+    background: bool,
     /// Agents whose sign-in can't be checked, as where their status command isn't there (`ALTHAR_FAKE_UNCHECKED`).
     unchecked: Vec<String>,
     /// Agents whose sign-in reads as signed out (`ALTHAR_FAKE_SIGNED_OUT`).
@@ -81,6 +84,7 @@ impl Fakes {
             // Named or not, never the person's own agents: one that isn't there fails as it starts, by its name.
             program: text("ALTHAR_FAKE_AGENT").unwrap_or_else(|| "ALTHAR_FAKE_AGENT".to_owned()),
             harness: text("ALTHAR_FAKE_SCRIPT").is_some(),
+            background: text("ALTHAR_FAKE_BACKGROUND").as_deref() == Some("1"),
             unchecked: listed("ALTHAR_FAKE_UNCHECKED"),
             signed_out: listed("ALTHAR_FAKE_SIGNED_OUT"),
             service: text("ALTHAR_FAKE_SERVICE"),
@@ -105,6 +109,11 @@ impl Fakes {
     /// The registry's others, where a spec shows every agent.
     pub fn is_another(&self, id: &str) -> bool {
         self.every && id != "claude-code" && id != "codex"
+    }
+
+    /// Whether they run at the runtime's own priority: a spec's, unless it says otherwise.
+    pub fn in_front(&self) -> bool {
+        !self.harness && !self.background
     }
 
     fn program_given(&self, inherit: &[&str]) -> Program {
@@ -255,7 +264,11 @@ mod tests {
             ("ALTHAR_FAKE_SIGNED_OUT", "codex"),
             ("ALTHAR_FAKE_SERVICE", "http://127.0.0.1:1"),
         ]);
-        let [claude, codex] = &entries(&fakes.unwrap())[..] else {
+        let fakes = fakes.unwrap();
+        assert!(fakes.in_front());
+        let behind = [("ALTHAR_FAKE_AGENTS", "1"), ("ALTHAR_FAKE_BACKGROUND", "1")];
+        assert!(!read(&behind).unwrap().in_front());
+        let [claude, codex] = &entries(&fakes)[..] else {
             panic!("Claude Code and Codex, and no other")
         };
         assert_eq!(claude["signIn"]["status"]["command"], NOT_THERE);
@@ -274,7 +287,9 @@ mod tests {
             ("ALTHAR_FAKE_AGENT", "/fake.js"),
             ("ALTHAR_FAKE_SCRIPT", "/s"),
         ]);
-        for entry in entries(&fakes.unwrap()) {
+        let fakes = fakes.unwrap();
+        assert!(!fakes.in_front());
+        for entry in entries(&fakes) {
             assert_eq!(entry["launch"]["inheritEnv"], json!(HARNESS_GIVES));
             assert_eq!(entry["launch"]["env"].get("ALTHAR_FAKE_ID"), None);
             assert_eq!(entry.get("service"), None);

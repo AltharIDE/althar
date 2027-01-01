@@ -16,7 +16,7 @@ use althar_protocol::Ended;
 use althar_protocol::frames::{Incoming, Outgoing};
 use althar_protocol::pipe::Role;
 use althar_record::{Ledger, Making, OpenError, Options, Store};
-use althar_rt_api::errors::change_said;
+use althar_rt_api::errors::{change_said, code_said};
 use althar_rt_api::{ApiCommands, GrantedFolders, PreviewSockets, Services};
 use althar_rt_coordinator::canvases::look::Draws;
 use althar_rt_coordinator::canvases::saves::{self, CanvasSaves};
@@ -44,8 +44,10 @@ use althar_rt_place::projects::Projects;
 use althar_rt_place::projects::tasks::{self, Tasks};
 use althar_rt_place::secrets::Sealer;
 use althar_rt_place::setups::{self, Setups};
+use althar_rt_place::workers::back::{self, WorkBack};
 use althar_rt_place::workers::fetching::{Sources, WorkerFetches};
 use althar_rt_place::workers::opening::Openings;
+use althar_rt_place::workers::snapshots::{self, Snapshots};
 use althar_rt_place::workers::tells::{self, Tells};
 use althar_rt_place::worktrees::bring_back::{self, Folders};
 use althar_rt_place::worktrees::copies::Copies;
@@ -302,6 +304,16 @@ impl Runtime {
             scope,
         );
         reading.minding.workers_are(Arc::new(workers.clone()));
+        let work_back = WorkBack::new(back::Parts {
+            sends: Arc::new(workers.clone()),
+            ledger: ledger.clone(),
+            reads: reads.clone(),
+            instance: launch.instance.clone(),
+            git: git.clone(),
+            clock: reading.clock.clone(),
+            not_back: reading.not_back.clone(),
+            says: code_said,
+        });
         let busy = Busy::new(busy::Parts {
             ledger: ledger.clone(),
             machine,
@@ -609,6 +621,7 @@ impl Runtime {
             setups: setups.clone(),
             going: going.clone(),
             course: course.clone(),
+            work_back: work_back.clone(),
         });
         checkouts.begin(background, scope);
         let cleanup = Cleanup::new(folders::Parts {
@@ -623,6 +636,7 @@ impl Runtime {
             disks: Disks::default(),
             background: background.clone(),
             scope: scope.child(),
+            work_back: work_back.clone(),
         });
         cleanup.begin();
         let chats = Chats::begin(chats::Parts {
@@ -694,6 +708,7 @@ impl Runtime {
             says: Arc::new(change_said),
             busy: busy.clone(),
             kept_ships,
+            work_back: work_back.clone(),
         });
         let merge_reviews = MergeReviews::new(after_merge::Parts {
             ledger: ledger.clone(),
@@ -922,6 +937,7 @@ impl Runtime {
             setups: setups.clone(),
             launches: launches.clone(),
             fetches: fetches.clone(),
+            work_back: work_back.clone(),
             computer: Holding::begin(asks.agents.clone(), reads.clone(), background, scope),
             app: asks.agents,
             saves: canvas_saves.clone(),
@@ -996,6 +1012,15 @@ impl Runtime {
             background,
             scope,
         );
+        let snapshots = Snapshots::new(snapshots::Parts {
+            git: git.clone(),
+            reads: reads.clone(),
+            instance: launch.instance.clone(),
+            workers: workers.clone(),
+            work_back: work_back.clone(),
+            background: background.clone(),
+            scope: scope.child(),
+        });
         let worker_lists = WorkerLists::new(queries.clone(), worker_fetches, background, scope);
         workers.listen().await;
         let (named, installs) = (
@@ -1011,6 +1036,7 @@ impl Runtime {
             queries,
             workers: workers.clone(),
             worker_lists,
+            snapshots,
             projects,
             tasks,
             busy,

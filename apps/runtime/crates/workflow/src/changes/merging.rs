@@ -20,7 +20,7 @@ use super::holding::kept_open;
 use super::lead::led;
 use super::push_left::{Goes, held_at, is_publishing};
 use super::pushed::sent_to;
-use super::reaching::{Reached, on_worker};
+use super::reaching::Reached;
 use super::records::{Link, links_of};
 use super::shipping::{Heads, head_of};
 use super::turns::Listening;
@@ -89,7 +89,7 @@ impl Listening {
         if !on.seen.is_open() {
             return Ok(());
         }
-        self.is_here(task_id).await?;
+        self.back_first(task_id).await?;
         let stack = self.stack_of(task_id, on.seen.url()).await?;
         let mut heads = vec![(on.seen.url().to_owned(), head.to_owned())];
         for url in &stack[1..] {
@@ -130,7 +130,7 @@ impl Listening {
         if !on.seen.is_open() {
             return Ok(());
         }
-        self.is_here(task_id).await?;
+        self.back_first(task_id).await?;
         let stack = self.stack_of(task_id, on.seen.url()).await?;
         self.merge_stack((task_id, heads), stack, false, (stands, after))
             .await
@@ -286,14 +286,13 @@ impl Listening {
     }
 
     /// Whether Althar would send what the task's lead left on its branch: its project's rules say so, and neither its lead, at a
-    /// turn, nor its plan or its Ship, publishing, nor a conflict's round is to; nor one that works elsewhere.
+    /// turn, nor its plan or its Ship, publishing, nor a conflict's round is to.
     async fn sends(&self, task_id: &str, project_id: &str) -> Result<bool, Failed> {
         let task = task_id.to_owned();
         let read = self.read(move |connection| {
             let waits = kept_open(connection, &task)?
                 || is_publishing(connection, &task)?
-                || is_under_way(connection, &task, None)?
-                || on_worker(connection, &task)?;
+                || is_under_way(connection, &task, None)?;
             Ok((led(connection, &task)?, waits))
         });
         let (Some((thread_id, state)), false) = read.await? else {

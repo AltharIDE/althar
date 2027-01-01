@@ -348,8 +348,11 @@ impl GitLab {
             }
         })?;
         let now = format!("{project}/pipelines/{}", run.id);
-        let now: PipelineAnswer = self.http.get(&now).await?;
-        self.run_of(repository, now).await
+        let reading = async {
+            let now: PipelineAnswer = self.http.get(&now).await?;
+            self.run_of(repository, now).await
+        };
+        reading.await.map_err(ConnectorFailed::once_done)
     }
 
     /// Every failed or cancelled job of the pipeline, again, as new jobs on the same commit.

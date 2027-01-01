@@ -31,6 +31,7 @@ use althar_record::{Ledger, Writing, sql};
 use althar_rt_place::going::Going;
 use althar_rt_place::settings;
 use althar_rt_place::setups::Setups;
+use althar_rt_place::workers::back::{NotInWorkspace, WorkBack};
 use althar_rt_place::worktrees::bring_back::{Folders, task_thread_of};
 use althar_rt_place::worktrees::on_disk;
 use althar_rt_place::worktrees::removal::{Stayed, aside_of, erase, finish_asides};
@@ -99,6 +100,7 @@ pub struct Parts {
     pub going: Arc<dyn Going>,
     /// What tears a folder down before it goes.
     pub setups: Setups,
+    pub work_back: WorkBack,
     pub disks: Disks,
     pub background: Background,
     pub scope: Scope,
@@ -240,8 +242,10 @@ impl Cleanup {
         let mut folders = Vec::new();
         for candidate in all {
             let known = known.get(&candidate.task_id);
-            // More of its work to come: not finished after all.
-            if known.is_some_and(|known| known.unshipped) {
+            // Its work still on its worker, or more of it to come: not finished after all.
+            if known.is_some_and(|known| known.unshipped)
+                || self.0.still_there(&candidate).is_some()
+            {
                 continue;
             }
             let lost = known.and_then(|known| known.lost.clone());
@@ -351,6 +355,13 @@ impl Inner {
         on_disk(move || disk(&root)).await.flatten()
     }
 
+    /// Its lead's work on a worker that its worker still has, as things stand.
+    fn still_there(&self, candidate: &Candidate) -> Option<NotInWorkspace> {
+        let written = candidate.folders.iter().filter(|one| one.writes);
+        let paths = written.map(|one| one.path.as_path());
+        self.of.work_back.still_there(&candidate.project_id, paths)
+    }
+
     /// Something runs from a task's folder that the person started since it settled; an agent works in it; or it is coming
     /// back, not set up again yet.
     fn running_from(&self, candidate: &Candidate) -> bool {
@@ -452,6 +463,7 @@ impl Inner {
     /// Whether a folder stays by itself as things stand: something holds it, or it isn't finished after all.
     async fn stays_by(&self, candidate: &Candidate) -> bool {
         self.running_from(candidate)
+            || self.still_there(candidate).is_some()
             || self.opened_lately(candidate)
             || self.lost(candidate).await.is_some()
             || self.unshipped(candidate).await != Some(false)
@@ -500,6 +512,13 @@ impl Inner {
             if now.removed && matches!(chosen.why, Why::Wait | Why::Low) {
                 return Ok(Went::Not);
             }
+            // Its lead's work still on its worker, or coming back from it as its idle lead stops: it comes into this folder.
+            if let Some(there) = self.still_there(&now) {
+                return Ok(match chosen.why {
+                    Why::Hand => Went::Refused(there.code().into()),
+                    _ => Went::Not,
+                });
+            }
             if self.running_from(&now) {
                 return Ok(in_use());
             }
@@ -517,18 +536,6 @@ impl Inner {
                 || self.unshipped(&now).await != Some(false)
             {
                 return Ok(Went::Not);
-            }
-            if now.on_worker {
-                return match chosen.why {
-                    Why::Hand => Ok(Went::Refused(ActError::owed(
-                        "removing the folder of a task on a worker",
-                    ))),
-                    // Counted as one that couldn't go, where the person is told; the sweep leaves it until it can.
-                    Why::Clean => {
-                        Err(ActError::owed("removing the folder of a task on a worker").into())
-                    }
-                    Why::Wait | Why::Low => Ok(Went::Not),
-                };
             }
             // What still runs from them, from before it settled, stops first, and the person's terminals in them close.
             let stops = self
