@@ -346,7 +346,11 @@ mod system {
         }
 
         pub fn address(&self) -> String {
-            self.0.path().join("api.sock").to_string_lossy().into_owned()
+            self.0
+                .path()
+                .join("api.sock")
+                .to_string_lossy()
+                .into_owned()
         }
     }
 

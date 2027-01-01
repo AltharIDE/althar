@@ -19,8 +19,8 @@ pub use disk::{Disk, device_of, disk_of};
 pub use fit_picture::fit_picture;
 pub use owned::owned_bytes;
 pub use private::{
-    PrivateFileError, create_private, is_alone, private_directory, private_temp, read_alone,
-    read_private, write_private,
+    PrivateFileError, create_private, is_alone, private_directory, private_temp, private_temp_in,
+    read_alone, read_private, write_private,
 };
 pub use task_root::{TASK_FOLDERS_MARK, TaskRoot, usable_root};
 pub use usage::{Measured, Size, is_beneath, measure};

@@ -85,9 +85,7 @@ pub async fn qualify(
     on_process: Option<OnProcess>,
 ) -> Result<String, CheckFailed> {
     std::fs::create_dir_all(root)?;
-    let made = tempfile::Builder::new()
-        .prefix("althar-acp-check-")
-        .tempdir_in(root)?;
+    let made = althar_kit::files::private_temp_in(root, "althar-acp-check-")?;
     let folder = Folder(made.keep());
     // Of its own, so what a check cut short let go of is closed before its folder goes.
     let connector = Connector::new(processes);

@@ -108,11 +108,16 @@ pub fn private_directory(path: &Path) -> Result<PathBuf, PrivateFileError> {
 /// A temporary folder that is this person's alone, as Node's `mkdtemp` makes one, named from `prefix` and gone with what is
 /// returned. Made so, never tightened after: by itself `tempfile` leaves a folder to everyone on the computer to read.
 pub fn private_temp(prefix: &str) -> io::Result<tempfile::TempDir> {
+    private_temp_in(&std::env::temp_dir(), prefix)
+}
+
+/// As [`private_temp`], in `within`.
+pub fn private_temp_in(within: &Path, prefix: &str) -> io::Result<tempfile::TempDir> {
     let mut made = tempfile::Builder::new();
     made.prefix(prefix);
     #[cfg(unix)]
     made.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
-    made.tempdir()
+    made.tempdir_in(within)
 }
 
 /// Whether what is at a path is a file of this person's alone, by that one name; none where there is nothing.
