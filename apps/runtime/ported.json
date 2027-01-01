@@ -4232,6 +4232,418 @@
     },
     "packages/runtime/tests/kit/time/wallWait.test.ts": {
       "rust": ["apps/runtime/crates/kit/src/background/until.rs"]
+    },
+    "packages/provider-adapters/tests/vectors/answerVectors.test.ts": {
+      "none": "It writes the vectors the Rust's reading of agents' answers is held to (crates/agents/tests/agents)."
+    },
+    "packages/provider-adapters/tests/vectors/eventVectors.test.ts": {
+      "none": "It writes the vectors the Rust's events are held to (crates/agents/tests/agents)."
+    },
+    "packages/provider-adapters/tests/vectors/failureVectors.test.ts": {
+      "none": "It writes the vectors the Rust's failures are held to (crates/agents/tests/agents)."
+    },
+    "packages/provider-adapters/tests/vectors/heardVectors.test.ts": {
+      "none": "It writes the vectors the Rust's connection is held to (crates/agents/tests/agents)."
+    },
+    "packages/provider-adapters/tests/vectors/nativeVectors.test.ts": {
+      "none": "It writes the vectors the Rust's own agent is held to (crates/agents/tests/agents)."
+    },
+    "packages/provider-adapters/tests/vectors/programVectors.test.ts": {
+      "none": "It writes the vectors the Rust's programs are held to (crates/agents/tests/agents)."
+    },
+    "packages/provider-adapters/tests/vectors/registryVectors.test.ts": {
+      "none": "It writes the vectors the Rust's registry is held to (crates/agents/tests/agents)."
+    },
+    "packages/provider-adapters/tests/vectors/serverVectors.test.ts": {
+      "none": "It writes the vectors the Rust's servers are held to (crates/agents/tests/agents)."
+    },
+    "packages/provider-adapters/tests/vectors/signInVectors.test.ts": {
+      "none": "It writes the vectors the Rust's sign-ins are held to (crates/agents/tests/agents)."
+    },
+    "packages/provider-adapters/tests/vectors/usageVectors.test.ts": {
+      "none": "It writes the vectors the Rust's plan usage is held to (crates/agents/tests/agents)."
+    },
+    "packages/provider-adapters/tests/vectors/registryData.test.ts": {
+      "none": "It writes the registry the Rust reads its agents from (crates/agents/src/registry/registry.json), and fails where that isn't what the TypeScript's says."
+    },
+    "packages/provider-adapters/tests/vectors/heardLive.test.ts": {
+      "none": "It plays the Rust's client and the TypeScript's against the same program and compares them: the Rust's own side of it."
+    },
+    "packages/provider-adapters/tests/vectors/nativeLive.test.ts": {
+      "none": "It plays the Rust's client and the TypeScript's against the same program and compares them: the Rust's own side of it."
+    },
+    "packages/provider-adapters/tests/vectors/signInLive.test.ts": {
+      "none": "It plays the Rust's client and the TypeScript's against the same program and compares them: the Rust's own side of it."
+    },
+    "packages/provider-adapters/tests/vectors/usageLive.test.ts": {
+      "none": "It plays the Rust's client and the TypeScript's against the same program and compares them: the Rust's own side of it."
+    },
+    "packages/provider-adapters/tests/vectors/scriptedLive.test.ts": {
+      "none": "It plays the Rust's client and the TypeScript's with the scripted agent and compares them: the Rust's own side of it."
+    },
+    "packages/connectors/tests/codeHosts/onceDone.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/main.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/onceDone.json"]
+    },
+    "packages/connectors/tests/testing/fakePushes.test.ts": {
+      "rust": ["apps/runtime/crates/runtime/src/testing/connectors.rs"]
+    },
+    "packages/persistence-sqlite/tests/database/backupCopies.test.ts": {
+      "rust": ["apps/runtime/crates/record/src/backups.rs", "apps/runtime/crates/record/tests/open.rs"]
+    },
+    "packages/persistence-sqlite/tests/database/backups.test.ts": {
+      "rust": ["apps/runtime/crates/record/src/backups.rs", "apps/runtime/crates/record/tests/open.rs"]
+    },
+    "packages/persistence-sqlite/tests/database/checkpoints.test.ts": {
+      "none": "It holds a worker thread of Node's; the Rust's writer is on a thread of its own, off those that answer."
+    },
+    "packages/persistence-sqlite/tests/database/heldStore.test.ts": {
+      "rust": ["apps/runtime/crates/record/tests/open.rs", "apps/runtime/crates/record/tests/lanes.rs"],
+      "owed": "That a commit syncs nothing and a checkpoint does is not asserted: the pragmas are set as the TypeScript sets them."
+    },
+    "packages/persistence-sqlite/tests/database/inMemory.test.ts": {
+      "rust": ["apps/runtime/crates/record/tests/schema.rs"],
+      "none": "Its copy of a migrated store for the next test of a process is the TypeScript tests' own."
+    },
+    "packages/persistence-sqlite/tests/database/maintenance.test.ts": {
+      "rust": ["apps/runtime/crates/record/src/maintenance.rs", "apps/runtime/crates/record/tests/open.rs"]
+    },
+    "packages/persistence-sqlite/tests/database/readLane.test.ts": {
+      "rust": [
+        "apps/runtime/crates/record/tests/lanes.rs",
+        "apps/runtime/crates/record/tests/ledger.rs",
+        "apps/runtime/crates/record/tests/open.rs"
+      ],
+      "owed": "A read given up while it waits or runs, and a long wait for room said in the log, have no case."
+    },
+    "packages/persistence-sqlite/tests/database/rustMade.test.ts": {
+      "none": "It opens in each what the other made: the Rust's own side of it."
+    },
+    "packages/persistence-sqlite/tests/database/writerGivenUp.test.ts": {
+      "rust": ["apps/runtime/crates/record/tests/lanes.rs"],
+      "owed": "A transaction given up as it takes the writer has no case of its own."
+    },
+    "packages/persistence-sqlite/tests/migrations/constraints.test.ts": {
+      "rust": ["apps/runtime/crates/record/tests/schema.rs"],
+      "none": "Its cases are of the schema, which the Rust makes from the same SQL."
+    },
+    "packages/persistence-sqlite/tests/migrations/outsideProjects.test.ts": {
+      "rust": ["apps/runtime/crates/record/tests/ledger.rs"]
+    },
+    "packages/persistence-sqlite/tests/migrations/schema.test.ts": {
+      "rust": [
+        "apps/runtime/crates/record/tests/schema.rs",
+        "apps/runtime/crates/record/src/migrations.rs",
+        "apps/runtime/crates/record/src/dump.rs",
+        "apps/runtime/compare/rehearsal.test.ts",
+        "apps/runtime/compare/switch.test.ts"
+      ],
+      "none": "What each migration did to what was there is its SQL's, which both run."
+    },
+    "packages/persistence-sqlite/tests/migrations/taskSearch.test.ts": {
+      "none": "Its triggers are the schema's, which the Rust makes from the same SQL."
+    },
+    "packages/persistence-sqlite/tests/real/commits.test.ts": {
+      "none": "It times commits on this computer's disk, run by hand."
+    },
+    "packages/persistence-sqlite/tests/writes/revisions.test.ts": {
+      "rust": ["apps/runtime/crates/record/tests/ledger.rs"],
+      "owed": "That a stale credential's revision is refused is held where a device signs in (crates/reach/tests/devices.rs), not here."
+    },
+    "packages/runtime/tests/agents/installs/startFailures.test.ts": {
+      "rust": [
+        "apps/runtime/crates/place/tests/agents/start_cause.rs",
+        "apps/runtime/crates/sessions/tests/starts.rs",
+        "apps/runtime/crates/sessions/tests/live/life.rs",
+        "apps/runtime/crates/agents/tests/agents/failures.rs"
+      ],
+      "vectors": [
+        "apps/runtime/crates/place/tests/vectors/start-cause.json",
+        "apps/runtime/crates/sessions/tests/vectors/starts.json",
+        "apps/runtime/crates/agents/tests/vectors/failures.json"
+      ],
+      "owed": "A start that waits for an agent's program on its way, and the screens' readings kept while an agent is asked again, have no case."
+    },
+    "packages/runtime/tests/agents/models/presetsAndApiEdges.test.ts": {
+      "rust": [
+        "apps/runtime/crates/read/tests/presets.rs",
+        "apps/runtime/crates/place/tests/projects.rs",
+        "apps/runtime/crates/runtime/tests/plans.rs"
+      ],
+      "vectors": ["apps/runtime/crates/read/tests/vectors/planPresets.json"],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/presets.ts",
+        "packages/runtime-conformance/scenarios/asides.ts",
+        "packages/runtime-conformance/scenarios/shipping.ts",
+        "packages/runtime-conformance/scenarios/shipReviews.ts",
+        "packages/runtime-conformance/scenarios/reviewsOfOthers.ts",
+        "packages/runtime-conformance/scenarios/made.ts",
+        "packages/runtime-conformance/scenarios/helpers.ts",
+        "packages/runtime-conformance/scenarios/coordinatorsTools.ts",
+        "packages/runtime-conformance/scenarios/missing.ts"
+      ]
+    },
+    "packages/runtime/tests/agents/tools/inPlaceVectors.test.ts": {
+      "none": "It writes the vectors the Rust's edits in place are held to (crates/agents/tests/agents/vectors/in_place.rs)."
+    },
+    "packages/runtime/tests/agents/tools/toolCatalog.test.ts": {
+      "none": "It writes the catalog the Rust serves its tools from, and fails where that isn't what the TypeScript's tools say."
+    },
+    "packages/runtime/tests/agents/tools/toolClients.test.ts": {
+      "none": "It plays real clients against each runtime's server and compares them: the Rust's own side of it."
+    },
+    "packages/runtime/tests/agents/tools/toolVectors.test.ts": {
+      "none": "It writes the vectors the Rust's tools are held to (crates/tools/tests)."
+    },
+    "packages/runtime/tests/agents/tools/toolWire.test.ts": {
+      "none": "It writes what the Rust's server is held to (crates/tools/tests/wire.rs)."
+    },
+    "packages/runtime/tests/connections/cloudAccount.test.ts": {
+      "rust": ["apps/runtime/crates/place/src/cloud/tests.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/cloudKey.json"],
+      "scenarios": ["packages/runtime-conformance/scenarios/cloud.ts"]
+    },
+    "packages/runtime/tests/connections/cloudAccountChanges.test.ts": {
+      "rust": ["apps/runtime/crates/place/src/cloud/tests.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/cloud.ts"]
+    },
+    "packages/runtime/tests/connections/codeHosts/fetchRefusals.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/fetches.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/worktreeTools.ts"]
+    },
+    "packages/runtime/tests/connections/codeHosts/mergeNeeds.test.ts": {
+      "rust": ["apps/runtime/crates/read/src/standing/vectors.rs"],
+      "vectors": ["apps/runtime/crates/read/tests/vectors/mergeNeeds.json"]
+    },
+    "packages/runtime/tests/connections/codeHosts/pullRequestEdits.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/describing.rs", "apps/runtime/crates/workflow/src/changes/retitling.rs"],
+      "vectors": ["apps/runtime/crates/workflow/tests/vectors/describing.json"],
+      "scenarios": ["packages/runtime-conformance/scenarios/pullRequestActs.ts"]
+    },
+    "packages/runtime/tests/connections/codeHosts/readChecks.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/code_hosts/reading.rs", "apps/runtime/crates/place/src/code_hosts/read_checks.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/pullRequestReads.json"],
+      "scenarios": ["packages/runtime-conformance/scenarios/pullRequestReads.ts"],
+      "owed": "A search of more than 500 characters has no case."
+    },
+    "packages/runtime/tests/connections/codeHosts/recordedRemotes.test.ts": {
+      "rust": ["apps/runtime/crates/git/tests/git/ssh_hosts.rs", "apps/runtime/crates/place/src/code_hosts/recorded_remotes.rs"],
+      "vectors": ["apps/runtime/crates/git/tests/vectors/parsers.json"],
+      "scenarios": ["packages/runtime-conformance/scenarios/windows.ts"]
+    },
+    "packages/runtime/tests/connections/issues/issueFields.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/issue_fields.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/issueFields.json"],
+      "scenarios": ["packages/runtime-conformance/scenarios/issues.ts"]
+    },
+    "packages/runtime/tests/connections/issues/issueKeysAndLines.test.ts": {
+      "rust": [
+        "apps/runtime/crates/place/src/issues/keys.rs",
+        "apps/runtime/crates/place/tests/agents/connections_issues.rs",
+        "apps/runtime/crates/place/tests/issue_fields.rs"
+      ],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/issueWords.json"],
+      "scenarios": ["packages/runtime-conformance/scenarios/issues.ts"]
+    },
+    "packages/runtime/tests/connections/issues/issueWords.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/issue_fields.rs", "apps/runtime/crates/place/src/issues/keys.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/issueWords.json"],
+      "scenarios": ["packages/runtime-conformance/scenarios/issues.ts"]
+    },
+    "packages/runtime/tests/connections/issues/issuesInBulk.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/connections_issues.rs", "apps/runtime/crates/workflow/tests/issue_pace.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/issues.ts"]
+    },
+    "packages/runtime/tests/connections/issues/issuesReviewsConflictsEdges.test.ts": {
+      "rust": [
+        "apps/runtime/crates/place/tests/agents/connections_issues.rs",
+        "apps/runtime/crates/place/tests/issue_fields.rs",
+        "apps/runtime/crates/workflow/tests/issue_pace.rs",
+        "apps/runtime/crates/workflow/tests/changes/issues_follow.rs",
+        "apps/runtime/crates/workflow/tests/changes/merged.rs",
+        "apps/runtime/crates/workflow/tests/changes/line.rs",
+        "apps/runtime/crates/place/tests/agents/usage.rs",
+        "apps/runtime/crates/place/tests/worktrees/stays.rs"
+      ],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/plan-usage.json"],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/issues.ts",
+        "packages/runtime-conformance/scenarios/issuesFollow.ts",
+        "packages/runtime-conformance/scenarios/resolving.ts",
+        "packages/runtime-conformance/scenarios/steps.ts",
+        "packages/runtime-conformance/scenarios/answers.ts"
+      ],
+      "owed": "Where a merged change's diff starts after a fast-forward with no base to say has no case."
+    },
+    "packages/runtime/tests/connections/outside.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/connections_issues.rs"],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/issues.ts",
+        "packages/runtime-conformance/scenarios/pushes.ts",
+        "packages/runtime-conformance/scenarios/finishing.ts",
+        "packages/runtime-conformance/scenarios/leadPushes.ts",
+        "packages/runtime-conformance/scenarios/integrations.ts"
+      ],
+      "owed": "A task stopped before its pull request, opened once its host is connected, has no case."
+    },
+    "packages/runtime/tests/host.test.ts": {
+      "rust": ["apps/runtime/crates/runtime/tests/program.rs", "apps/runtime/crates/runtime/src/host_answers.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/app.ts"]
+    },
+    "packages/runtime/tests/real/agents/asideToTask.test.ts": {
+      "owed": "It runs the person's real agents, where they are installed and signed in: the Rust has no such run of its own yet."
+    },
+    "packages/runtime/tests/real/agents/boundary.test.ts": {
+      "owed": "It runs the person's real agents, where they are installed and signed in: the Rust has no such run of its own yet."
+    },
+    "packages/runtime/tests/real/agents/codexModels.test.ts": {
+      "owed": "It runs the person's real agents, where they are installed and signed in: the Rust has no such run of its own yet."
+    },
+    "packages/runtime/tests/real/agents/drafting.test.ts": {
+      "owed": "It runs the person's real agents, where they are installed and signed in: the Rust has no such run of its own yet."
+    },
+    "packages/runtime/tests/real/agents/loop.test.ts": {
+      "owed": "It runs the person's real agents, where they are installed and signed in: the Rust has no such run of its own yet."
+    },
+    "packages/runtime/tests/real/agents/modelChange.test.ts": {
+      "owed": "It runs the person's real agents, where they are installed and signed in: the Rust has no such run of its own yet."
+    },
+    "packages/runtime/tests/real/agents/prototypeToChange.test.ts": {
+      "owed": "It runs the person's real agents, where they are installed and signed in: the Rust has no such run of its own yet."
+    },
+    "packages/runtime/tests/real/agents/reader.test.ts": {
+      "owed": "It runs the person's real agents, where they are installed and signed in: the Rust has no such run of its own yet."
+    },
+    "packages/runtime/tests/real/agents/review.test.ts": {
+      "owed": "It runs the person's real agents, where they are installed and signed in: the Rust has no such run of its own yet."
+    },
+    "packages/runtime/tests/real/agents/reviewPullRequest.test.ts": {
+      "owed": "It runs the person's real agents, where they are installed and signed in: the Rust has no such run of its own yet."
+    },
+    "packages/runtime/tests/real/bigStore.test.ts": {
+      "none": "It times the TypeScript on this computer, run by hand; the two are timed side by side by apps/runtime/compare/measure.test.ts."
+    },
+    "packages/runtime/tests/real/gitStatus.test.ts": {
+      "none": "It times the TypeScript on this computer, run by hand; the two are timed side by side by apps/runtime/compare/measure.test.ts."
+    },
+    "packages/runtime/tests/real/interactiveReads.test.ts": {
+      "none": "It times the TypeScript on this computer, run by hand; the two are timed side by side by apps/runtime/compare/measure.test.ts."
+    },
+    "packages/runtime/tests/real/priority.test.ts": {
+      "none": "It times the TypeScript on this computer, run by hand; the two are timed side by side by apps/runtime/compare/measure.test.ts."
+    },
+    "packages/runtime/tests/real/responsiveness.test.ts": {
+      "none": "It times the TypeScript on this computer, run by hand; the two are timed side by side by apps/runtime/compare/measure.test.ts."
+    },
+    "packages/runtime/tests/relay/interop.test.ts": {
+      "rust": ["apps/runtime/crates/reach/tests/relay.rs"]
+    },
+    "packages/runtime/tests/structure.test.ts": {
+      "none": "It holds the TypeScript runtime's own layers and lint."
+    },
+    "packages/runtime/tests/sessions/commands.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/state.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/state.json"]
+    },
+    "packages/runtime/tests/sessions/leadsSeeTasks.test.ts": {
+      "rust": [
+        "apps/runtime/crates/sessions/tests/news.rs",
+        "apps/runtime/crates/sessions/tests/briefs.rs",
+        "apps/runtime/compare/tools.test.ts"
+      ],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/news.json", "apps/runtime/crates/sessions/tests/vectors/briefs.json"],
+      "scenarios": ["packages/runtime-conformance/scenarios/coordinatorsTools.ts"]
+    },
+    "packages/runtime/tests/sessions/readsAndIndex.test.ts": {
+      "rust": ["apps/runtime/crates/runtime/tests/runs.rs", "apps/runtime/compare/reads.test.ts"],
+      "scenarios": ["packages/runtime-conformance/scenarios/missing.ts", "packages/runtime-conformance/scenarios/steps.ts"]
+    },
+    "packages/runtime/tests/sessions/reviewOnWorker.test.ts": {
+      "scenarios": ["packages/runtime-conformance/scenarios/workerRuns.ts", "packages/runtime-conformance/scenarios/workerCrews.ts"],
+      "owed": "A review that runs on the workspace because its agent can't run on the task's worker, and says why, has no case."
+    },
+    "packages/runtime/tests/sessions/sessionWorkerStartEdges.test.ts": {
+      "rust": ["apps/runtime/crates/workers/src/runs/tests/runs.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/workerRuns.ts"],
+      "owed": "How long a start waits on a worker's fetches, and a race for its place lost, have no case."
+    },
+    "packages/runtime/tests/sessions/stalls/realAgentProcess.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/stalls.rs", "apps/runtime/crates/sessions/tests/live/stalls.rs"]
+    },
+    "packages/runtime/tests/sessions/turns/asks.test.ts": {
+      "rust": ["apps/runtime/compare/threads.test.ts"],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/rounds.ts",
+        "packages/runtime-conformance/scenarios/questions.ts",
+        "packages/runtime-conformance/scenarios/turns.ts"
+      ],
+      "owed": "Where a page starts in one enormous round has no case of its own."
+    },
+    "packages/runtime/tests/sessions/turns/copiesAfterMerge.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/worktrees/coordinator.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/canvases.ts"],
+      "owed": "A copy made again where its host moved while it was made, and one whose host never answered, have no case of a turn's."
+    },
+    "packages/runtime/tests/sessions/waitingAnswered.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/queued_answers.rs"],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/questions.ts",
+        "packages/runtime-conformance/scenarios/recovering.ts",
+        "packages/runtime-conformance/scenarios/answers.ts"
+      ]
+    },
+    "packages/runtime/tests/store/artifacts/evidenceVectors.test.ts": {
+      "none": "It writes the vectors the Rust's evidence is held to (crates/store/tests/vectors/evidence.json)."
+    },
+    "packages/runtime/tests/store/instance/cliTokens.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/connecting.rs", "apps/runtime/crates/runtime/src/agents_log.rs"]
+    },
+    "packages/runtime/tests/store/instance/failureNames.test.ts": {
+      "none": "It names Node's errors for a report; the Rust's log says each error's own words."
+    },
+    "packages/runtime/tests/store/instance/failures.test.ts": {
+      "rust": ["apps/runtime/crates/store/src/backoff.rs", "apps/runtime/crates/kit/tests/background.rs"],
+      "owed": "A failure reported to the app as it is logged has no case."
+    },
+    "packages/runtime/tests/store/instance/preparedStatements.test.ts": {
+      "none": "It counts the TypeScript's statements against its driver's cache."
+    },
+    "packages/runtime/tests/store/plans/workerLookupVectors.test.ts": {
+      "none": "It writes the vectors the Rust's finding of a worker is held to (crates/coordinator/tests/vectors/whereabouts.json)."
+    },
+    "packages/runtime/tests/store/plans/workerWait.test.ts": {
+      "rust": ["apps/runtime/crates/place/src/workers/waiting.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/workerRuns.ts", "packages/runtime-conformance/scenarios/workerMoves.ts"]
+    },
+    "packages/runtime/tests/store/records/edges.test.ts": {
+      "rust": [
+        "apps/runtime/crates/workflow/tests/changes/outward.rs",
+        "apps/runtime/crates/workflow/tests/changes/listening.rs",
+        "apps/runtime/crates/workflow/tests/changes/turns.rs"
+      ],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/outside.ts",
+        "packages/runtime-conformance/scenarios/leadPushes.ts",
+        "packages/runtime-conformance/scenarios/pullRequestActs.ts"
+      ]
+    },
+    "packages/runtime/tests/store/threads/itemVectors.test.ts": {
+      "none": "It writes the vectors the Rust's items are held to (crates/store/tests/vectors/items.json)."
+    },
+    "packages/runtime/tests/store/threads/recorderVectors.test.ts": {
+      "none": "It writes the vectors the Rust's recorder is held to (crates/store/tests/vectors/recorder.json)."
+    },
+    "packages/runtime/tests/store/threads/threadStoreVectors.test.ts": {
+      "none": "It writes the vectors the Rust's thread store is held to (crates/store/tests/vectors/threadStore.json)."
+    },
+    "packages/runtime/tests/store/threads/threadWordVectors.test.ts": {
+      "none": "It writes the vectors the Rust's words of a thread are held to (crates/store/tests/vectors/threadWords.json)."
+    },
+    "packages/runtime/tests/store/tools/toolWordVectors.test.ts": {
+      "none": "It writes the vectors the Rust's words of a tool are held to (crates/store/tests/vectors/toolWords.json)."
+    },
+    "packages/runtime/tests/store/words/gitWordVectors.test.ts": {
+      "none": "It writes the vectors the Rust's words for git are held to (crates/api/src/git_words.rs)."
     }
   }
 }
