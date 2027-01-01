@@ -450,9 +450,12 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
         const current = yield* currentRun(call.taskId)
         if (current === undefined) return
         const info = JSON.parse(call.payload) as StuckInfo
-        if (answer.kind === 'wait') return yield* waitForReset(current, call.attemptId, info, input.envelope)
-        // Not half applied: where carrying on fails before the step is under way, the call is open again, to answer anew.
-        yield* carryOnPlaced(current, call.attemptId, info, answer, input.envelope, input.sender).pipe(
+        // Not half applied: where carrying on, or waiting, fails before the step does either, the call is open again, to answer anew.
+        yield* (
+          answer.kind === 'wait'
+            ? waitForReset(current, call.attemptId, info, input.envelope)
+            : carryOnPlaced(current, call.attemptId, info, answer, input.envelope, input.sender)
+        ).pipe(
           Effect.tapCause(() =>
             reopenStuck(current, call.attemptId, input.attentionId, info).pipe(
               Effect.catchCause((cause) => refusedOr(cause, Effect.logWarning('Could not reopen a stuck call whose answer failed', cause))),
