@@ -2,15 +2,17 @@
 
 mod attachment;
 mod failure;
+mod here;
 mod lines;
 mod local;
 mod terminal;
+mod workers;
 
 use std::io::Write as _;
 use std::process::ExitCode;
 
-use failure::Failure;
 use terminal::Output;
+use tokio::sync::watch;
 
 /// Over once the person, or what runs this, asks it to stop: Ctrl-C, and on Unix a request to end.
 async fn told_to_stop() {
@@ -61,14 +63,40 @@ async fn attached(args: &[String]) -> u8 {
     }
 }
 
+/// What a workspace's workers are asked through it. Told to stop, it ends as a program stopped by the terminal does.
+async fn on_workers(args: &[String]) -> u8 {
+    let asked = match workers::options::parse(args, &local::options::Places::here()) {
+        Ok(asked) => asked,
+        Err(failure) => {
+            let usage = workers::options::WORKER_USAGE;
+            return fails(&format!("{}\n\n{usage}", failure.words()), 2);
+        }
+    };
+    let (stop, stopped) = watch::channel(false);
+    let out = Output::default();
+    let telling = async {
+        told_to_stop().await;
+        let _ = stop.send(true);
+        std::future::pending().await
+    };
+    let ran = tokio::select! {
+        ran = Box::pin(workers::run(asked, &out, stopped.clone())) => ran,
+        never = telling => never,
+    };
+    match ran {
+        Ok(Some(said)) => match out.write(&format!("{said}\n")).await {
+            Ok(()) => 0,
+            Err(failure) => fails(&failure.words(), 1),
+        },
+        Ok(None) => 130,
+        Err(failure) => fails(&failure.words(), 1),
+    }
+}
+
 async fn run(args: &[String]) -> u8 {
     match args.first().map(String::as_str) {
         Some("attach" | "inspect") => attached(args).await,
-        // The workers' commands come next (docs/plans/native/runtime.md).
-        Some("workers") => fails(
-            &Failure::said("This Althar command isn’t in Rust yet.").words(),
-            1,
-        ),
+        Some("workers") => on_workers(&args[1..]).await,
         _ => match local::run(args).await {
             Ok(()) => 0,
             Err((words, code)) => fails(&words, code),

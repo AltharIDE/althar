@@ -26,32 +26,25 @@ use tokio_util::compat::{TokioAsyncReadCompatExt as _, TokioAsyncWriteCompatExt 
 use super::options::{Options, Places, USAGE, parse};
 use super::{Opens, session};
 use crate::failure::Failure;
+use crate::here::{over, resolved, variable};
 use crate::terminal::Output;
 
 /// What the stream between this client and its runtime holds before whoever writes waits.
 const HELD: usize = 256 * 1024;
 
-fn variable(name: &str) -> Option<String> {
-    std::env::var(name).ok()
-}
-
 /// What to say on stderr and what to end with, where it isn't all well.
 type Ended = Result<(), (String, u8)>;
 
 pub async fn run(args: &[String]) -> Ended {
-    let places = Places {
-        home: std::env::home_dir().unwrap_or_default(),
-        is_mac: cfg!(target_os = "macos"),
-        variable,
-    };
+    let places = Places::here();
     let profile = || places.profile().to_string_lossy().into_owned();
     let options = parse(args, profile).map_err(|said| (format!("{said}\n\n{USAGE}"), 2))?;
-    let profile = whole(&options.profile);
+    let profile = resolved(&options.profile);
     let made = std::fs::create_dir_all(&profile);
     made.map_err(|error| (format!("{}: {error}", profile.display()), 1))?;
     logs(&profile);
     let worktrees =
-        (options.worktrees.as_deref()).map_or_else(|| places.worktrees(&profile), whole);
+        (options.worktrees.as_deref()).map_or_else(|| places.worktrees(&profile), resolved);
 
     let (stop, stopped) = watch::channel(false);
     let out = Output::default();
@@ -68,18 +61,6 @@ pub async fn run(args: &[String]) -> Ended {
         code = told => std::process::exit(code),
     };
     ran.map_err(|failure| (failure.words(), 1))
-}
-
-/// A path as the person gave it, from here.
-fn whole(path: &str) -> PathBuf {
-    std::path::absolute(path).unwrap_or_else(|_| PathBuf::from(path))
-}
-
-/// Over once the person asked it to stop.
-async fn over(mut stopped: watch::Receiver<bool>) {
-    if stopped.wait_for(|stopped| *stopped).await.is_err() {
-        std::future::pending().await
-    }
 }
 
 /// The task on its runtime, which is stopped whatever came of it.
@@ -140,7 +121,7 @@ async fn talks(
     let driving = driver.run_on_thread("althar-connection");
     driving.map_err(|error| Failure::said(error.to_string()))?;
     let client = Client::unchecked(connection);
-    let folder = whole(&options.folder);
+    let folder = resolved(&options.folder);
     let grant = within.allow_folder(&folder.to_string_lossy()).await;
     let opens = Opens {
         grant: grant.map_err(|error| Failure::said(error.to_string()))?,

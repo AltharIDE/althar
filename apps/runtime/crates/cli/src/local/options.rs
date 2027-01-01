@@ -89,6 +89,17 @@ fn either(path: PathBuf, former: PathBuf) -> PathBuf {
     }
 }
 
+impl Places<fn(&str) -> Option<String>> {
+    /// This computer's.
+    pub fn here() -> Self {
+        Self {
+            home: std::env::home_dir().unwrap_or_default(),
+            is_mac: cfg!(target_os = "macos"),
+            variable: crate::here::variable,
+        }
+    }
+}
+
 impl<V: Fn(&str) -> Option<String>> Places<V> {
     fn given(&self, name: &str) -> Option<PathBuf> {
         let said = (self.variable)(name).filter(|said| !said.is_empty());
