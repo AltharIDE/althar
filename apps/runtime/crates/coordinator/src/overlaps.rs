@@ -186,6 +186,11 @@ impl Overlaps {
         });
     }
 
+    /// Hears no more, as the runtime quits: before its agents stop, so no turn the quit ends is looked at as one of theirs.
+    pub async fn close(&self) {
+        self.0.parts.scope.close().await;
+    }
+
     fn kept(&self) -> MutexGuard<'_, Kept> {
         self.0.kept.lock().unwrap_or_else(PoisonError::into_inner)
     }

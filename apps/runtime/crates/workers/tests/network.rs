@@ -192,7 +192,7 @@ async fn it_opens_when_asked_signs_a_workers_own_key_and_takes_it_and_is_open_ag
 
 /// Holds a port as another program does that takes it on IPv6 and IPv4 both, on IPv4 alone where there is no IPv6.
 fn held(port: u16) -> std::io::Result<Socket> {
-    let on = |domain, address: SocketAddr| {
+    let on = |domain, address: SocketAddr| -> std::io::Result<Socket> {
         let socket = Socket::new(domain, Type::STREAM, None)?;
         if domain == Domain::IPV6 {
             socket.set_only_v6(false)?;

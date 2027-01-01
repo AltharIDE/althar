@@ -207,6 +207,8 @@ pub struct Runtime {
     launch: Launch,
     ledger: Ledger,
     follow_ups: FollowUps,
+    /// What looks at whether leads' work meets, which goes before its leads do.
+    overlaps: Overlaps,
     sessions: Sessions,
     failures: Failures,
     /// The network its own requests go over.
@@ -1243,6 +1245,7 @@ impl Runtime {
             launch,
             ledger,
             follow_ups,
+            overlaps,
             sessions,
             failures,
             web,
@@ -1335,7 +1338,7 @@ impl Runtime {
         tokio::join!(self.phones.end(), self.relay.end());
         // First, so what they free starts nothing, and nothing takes their end for one of its own: it is the next launch's.
         self.serving.api.0.busy.closes();
-        self.follow_ups.close().await;
+        tokio::join!(self.follow_ups.close(), self.overlaps.close());
         self.sessions.stop_all().await;
         self.services().workers.close().await;
     }
