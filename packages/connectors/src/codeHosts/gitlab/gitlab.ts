@@ -5,7 +5,7 @@ import { Clock, Duration, Effect, Schedule, Schema } from 'effect'
 import { type Access, type AccessLine, type AccessReason, line } from '../../checks/access'
 import { type AdapterOptions, authorizationOf } from '../../credentials/credential'
 import { updateInCopy } from '../branchUpdate'
-import { ConnectorFailed, nothingDone } from '../../http/errors'
+import { ConnectorFailed, nothingDone, onceDone } from '../../http/errors'
 import { ApprovalsAnswer, ApprovalStateAnswer, gitlabRulesOf, ProjectRules, RequestRules, ReviewersAnswer } from './gitlabRules'
 import { makeHttp, paged, withoutTrailingSlashes } from '../../http/http'
 import { makeGitLabReleases } from './gitlabReleases'
@@ -1353,7 +1353,7 @@ export const makeGitLab = (options: AdapterOptions): CodeHost & Tracker => {
             when_pipeline_succeeds: true,
           }),
         )
-        return { ...changeOf(yield* read(repository, change.number)), queued: true }
+        return { ...changeOf(yield* onceDone(read(repository, change.number))), queued: true }
       }),
     // Cancelling auto-merge takes it off its merge train too.
     leaveQueue: (repository, change) =>

@@ -1,13 +1,14 @@
 //! An answer's body: a text whole, or server-sent events, each message as its request is answered, with a comment now
 //! and then so nothing between the two takes a long call for a dead connection.
 
-use std::convert::Infallible;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
 use bytes::Bytes;
+use futures_util::StreamExt;
+use futures_util::stream::BoxStream;
 use hyper::body::{Body, Frame, SizeHint};
 use tokio::sync::mpsc;
 use tokio::time::{Instant, Interval, MissedTickBehavior, interval_at};
@@ -24,6 +25,11 @@ fn alive() -> Interval {
     alive
 }
 
+/// An answer passed on whose own server left it unfinished: its connection is cut, so nobody takes it for the whole.
+#[derive(Clone, Copy, Debug, thiserror::Error)]
+#[error("The answer was cut off.")]
+pub(super) struct Cut;
+
 pub(super) enum Answered {
     /// All of it, or nothing.
     Whole(Option<Bytes>),
@@ -36,6 +42,8 @@ pub(super) enum Answered {
         /// On a stream nothing is ever said on, what keeps it open.
         _open: Option<mpsc::UnboundedSender<String>>,
     },
+    /// Another server's, as it comes.
+    Passed(BoxStream<'static, Result<Bytes, Cut>>),
 }
 
 impl Answered {
@@ -66,15 +74,19 @@ impl Answered {
 
 impl Body for Answered {
     type Data = Bytes;
-    type Error = Infallible;
+    type Error = Cut;
 
     fn poll_frame(
         self: Pin<&mut Self>,
         context: &mut Context<'_>,
-    ) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
+    ) -> Poll<Option<Result<Frame<Bytes>, Cut>>> {
         let said = |text: String| Poll::Ready(Some(Ok(Frame::data(Bytes::from(text)))));
         match self.get_mut() {
             Self::Whole(body) => Poll::Ready(body.take().map(|body| Ok(Frame::data(body)))),
+            Self::Passed(body) => {
+                let next = body.poll_next_unpin(context);
+                next.map(|next| next.map(|next| next.map(Frame::data)))
+            }
             Self::Events {
                 messages, alive, ..
             } => match messages.poll_recv(context) {
@@ -97,7 +109,7 @@ impl Body for Answered {
             Self::Whole(body) => {
                 SizeHint::with_exact(body.as_ref().map_or(0, |body| body.len() as u64))
             }
-            Self::Events { .. } => SizeHint::default(),
+            Self::Events { .. } | Self::Passed(_) => SizeHint::default(),
         }
     }
 }

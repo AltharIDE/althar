@@ -89,16 +89,24 @@ impl AgentsGiven {
             program.parent().map(PathBuf::from).unwrap_or_default()
         };
         let built = option_env!("ALTHAR_COPILOT_CLIENT_ID").filter(|id| !id.is_empty());
+        let copilot = || built.map(str::to_owned).or_else(bundled_copilot);
         Self {
             node: text("ALTHAR_NODE").unwrap_or_else(|| "node".to_owned()),
             packages: set("ALTHAR_PACKAGES").map_or_else(beside, PathBuf::from),
-            copilot_client_id: text("ALTHAR_COPILOT_CLIENT_ID").or(built.map(str::to_owned)),
+            copilot_client_id: text("ALTHAR_COPILOT_CLIENT_ID").or_else(copilot),
             logs: set("ALTHAR_LOGS").map(PathBuf::from),
             home: text("ALTHAR_AGENT_HOME"),
             #[cfg(feature = "testing")]
             fakes: Fakes::read(&text),
         }
     }
+}
+
+/// Althar's own app at GitHub for Copilot, whose public id is in the repository, as the TypeScript's builds have it.
+fn bundled_copilot() -> Option<String> {
+    let bundled = include_str!("../../../../../packages/runtime/bundledApps.json");
+    let bundled: serde_json::Value = serde_json::from_str(bundled).ok()?;
+    Some(bundled["copilot"].as_str()?.to_owned())
 }
 
 /// The app's keychain, asked over the control channel.
@@ -174,6 +182,11 @@ pub async fn begin(
     let computer = Arc::new(computer);
     let web = Web::new(environment.proxies.clone());
     let processes = Processes::new(background, computer.env.clone());
+    #[cfg(feature = "testing")]
+    let processes = match &given.fakes {
+        Some(fakes) if fakes.in_front() => processes.with_agents_in_front(),
+        _ => processes,
+    };
     let adapters = Adapters::new(given.node.as_str(), given.packages.clone());
     let registry = Registry::new((*computer).clone(), adapters);
     let registry = Arc::new(registry.map_err(|error| ReadError::unreadable("the agents", error))?);
@@ -464,6 +477,11 @@ mod tests {
         assert_eq!(read.copilot_client_id.as_deref(), Some("a-developer's"));
         let none = AgentsGiven::read(|_| None);
         assert_eq!(none.node, "node");
+        // The id the repository has, where neither the build nor the environment gives another.
+        assert!(
+            none.copilot_client_id
+                .is_some_and(|id| id.starts_with("Ov23"))
+        );
         // Beside the program itself, where nothing says.
         assert!(!none.packages.as_os_str().is_empty());
     }

@@ -83,6 +83,17 @@ impl ConnectorFailed {
         }
     }
 
+    /// The same, of what is read once something was done, for how it came out: whatever its service says of the read, it was
+    /// done all the same, and only its answer is lost. A read turned down (a rate limit, a sign-in that ran out) is no refusal
+    /// of it.
+    pub fn once_done(self) -> Self {
+        let reason = match self.reason {
+            Reason::InvalidResponse => Reason::InvalidResponse,
+            _ => Reason::Unreachable,
+        };
+        Self::new(self.product, reason, self.message)
+    }
+
     /// The same, with the status it was answered with.
     pub fn with_status(mut self, status: u16) -> Self {
         self.status = Some(status);

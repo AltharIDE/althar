@@ -2,6 +2,8 @@ import { execFileSync } from 'node:child_process'
 import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { loadEnv } from 'vite-plus'
+
 import { macBuild, wrongArchs } from '../../../desktop/scripts/archs.ts'
 import { joinFeeds, refresh, withNeeds } from '../../../desktop/scripts/feed.ts'
 import { NOT_NOTARIZING, notarize, notaryAuth } from '../../../desktop/scripts/notarize.ts'
@@ -11,7 +13,7 @@ import { layOut, signApp, signDmg, signer } from './mac.ts'
 import { assertGlibc, needsOn } from './needs.ts'
 import { electronBuilder, nsisOf } from './nsis.ts'
 import { buildProgram, buildRuntime, PROFILE, RUNTIME_PROGRAM } from './program.ts'
-import { carriedIn, lacking } from './runtimes.ts'
+import { carriedIn, idsIn, lacking } from './runtimes.ts'
 import { assertStoreKnown } from './storeKnown.ts'
 import { assertResources, buildBundles, description, desktop, productName, stageResources, version } from './stage.ts'
 import { assertNames, keepSymbols, stripped, SYMBOLS_ENV } from './symbols.ts'
@@ -70,6 +72,8 @@ const target = process.env.CARGO_TARGET_DIR ?? join(native, 'target')
 
 const env = {
   ...process.env,
+  // From apps/desktop/.env too, as the bundle's build reads them.
+  ...idsIn(loadEnv('package', desktop, 'ALTHAR_')),
   ...SYMBOLS_ENV,
   ALTHAR_APP_VERSION: version,
   // Where the app sends whoever it can't open a window for (crates/app/src/unopened.rs).

@@ -239,7 +239,7 @@ async fn on_tree(
         (None, root) => {
             let remote = match (&head, root) {
                 (Some(head), Some(root)) => {
-                    let asked = kept.remote_asked(&tree.path, &tree.branch, head);
+                    let asked = kept.remote_asked(git, &tree.path, &tree.branch, head);
                     branch_remote_of(git, root, tree, (head, asked)).await
                 }
                 _ => None,

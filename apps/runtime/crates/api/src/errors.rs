@@ -157,7 +157,9 @@ fn own_way(what: Gone) -> Option<&'static str> {
         ),
         Gone::Picture => Some("This picture isn’t kept here."),
         Gone::Preview => Some("This worker preview connection is unavailable."),
+        Gone::Snapshot => Some("This folder snapshot is unavailable."),
         Gone::Worker => Some("This workspace has no such worker."),
+        Gone::WorkerFile => Some("This worker file is unavailable."),
         Gone::ProjectHere => Some("That project isn’t in this workspace."),
         _ => None,
     }
@@ -177,6 +179,10 @@ fn code_words(code: &Code) -> Option<String> {
             what: Some(Gone::Terminal),
             name: Some(id),
         } => return Some(errors.general.gone_own_way.terminal(id)),
+        Code::NotFound {
+            what: Some(Gone::TaskFile),
+            name: Some(path),
+        } => return Some(errors.general.gone_own_way.task_file(path)),
         Code::DocumentRefused { why } => {
             let table = &errors.project.document_refused;
             match why {
@@ -623,6 +629,11 @@ pub fn change_said(failed: Failed) -> String {
         Failure::Fail(error) => error.message.clone(),
         _ => UNSAID.to_owned(),
     }
+}
+
+/// A refusal's code in the words its call says, with no secret in them: for a task's card, or an agent's answer.
+pub fn code_said(code: &Code) -> String {
+    redacted(&coded(code).message)
 }
 
 /// A push refused: why, beside its code too, and all git said, for Details.

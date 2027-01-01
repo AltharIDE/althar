@@ -17,6 +17,8 @@ const SNAPSHOT = 'refs/althar/worker-snapshot'
 const HEAD = 'refs/althar/worker-head'
 /** The most one frame carries. */
 const CHUNK = 2_048
+/** When what its leads commit is dated. */
+const DATED = '2026-12-01T10:00:00Z'
 const { EXITED, STOPPED, UNCONFIRMED } = AgentRunOutcome
 
 type Frame<K extends NonNullable<HomeSaid['case']>> = Extract<HomeSaid, { case: K }>['value']
@@ -25,7 +27,7 @@ type Say = (payload: WorkerSays) => void
 type Source = NonNullable<Frame<'start'>['source']>
 
 const git = (at: string, ...args: ReadonlyArray<string>) => {
-  const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' }
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', GIT_COMMITTER_DATE: DATED }
   const ran = spawnSync('git', args, { cwd: at, env, maxBuffer: 256 * 1024 * 1024 })
   if (ran.status !== 0) throw new Error(`git ${args.join(' ')} in ${at}: ${ran.stderr.toString()}`)
   return ran.stdout
@@ -421,6 +423,15 @@ export const workerFolders = () => {
       return folders
         .flatMap((name) => listingOf(undefined, join(root, name)).files ?? [])
         .flatMap(({ path = '' }) => (path.includes('.git/') ? [] : [path]))
+    },
+    /** Commits files in the one folder open there, of a date of its own, so the same work makes the same commit. */
+    commits: (files: Readonly<Record<string, string>>, words: string) => {
+      const [run, ...others] = runs.values()
+      if (run === undefined || others.length > 0) throw new Error('A worker commits in the one task folder open there')
+      const at = join(run.folder, [...run.repositories.values()][0] ?? '')
+      for (const [path, text] of Object.entries(files)) writeFileSync(join(at, path), text)
+      git(at, 'add', '-A')
+      git(at, 'commit', '--quiet', '-m', words, `--date=${DATED}`)
     },
     close: () => {
       for (const one of [...runs.values()].flatMap((run) => [...run.running.values()])) kills(one.pid)
