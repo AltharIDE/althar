@@ -12,9 +12,11 @@ import { RpcClient } from 'effect/rpc'
 
 import { connection, services } from '../../src/api/api'
 import * as Runtime from '../../src/runtime'
+import { Agents } from '../../src/store/instance/config'
 import { Folders } from '../../src/workspace/projects/folders'
 import { Projects } from '../../src/workspace/projects/projects'
 import { Secrets } from '../../src/connections/secrets'
+import { growingScansOf } from '../support/plans'
 import { fakeAgents, fakeConnectors, repository, ROOMY } from '../support/support'
 
 /*
@@ -24,21 +26,8 @@ import { fakeAgents, fakeConnectors, repository, ROOMY } from '../support/suppor
  * project, on the runtime's one thread, and every call behind it waited a minute and a half
  * (tests/real/bigStore.test.ts times them on a store that size). How SQLite would read a statement doesn't depend on
  * how much is in the store, so this asks it of every statement those calls make, on a store with a little in it, and
- * refuses a scan of any of these.
+ * refuses a scan of any of those (`growingScansOf`). The Rust is held to the same (apps/runtime/compare/threadPlans.test.ts).
  */
-const GROWING = new Set([
-  'thread_items',
-  'change_log',
-  'change_log_of',
-  'change_log_history',
-  'change_log_causes',
-  'record_events',
-  'observations',
-  'finder_rows',
-  'turn_deliveries',
-  'tool_call_stops',
-])
-
 interface Ran {
   readonly sql: string
   readonly params: ReadonlyArray<unknown>
@@ -82,13 +71,28 @@ const recorder = () => {
 const scansOf = (ran: Ran): ReadonlyArray<string> => {
   if (!/^\s*(WITH|SELECT)\b/i.test(ran.sql)) return []
   const plan = ran.database.prepare(`EXPLAIN QUERY PLAN ${ran.sql}`).all(...(ran.params as Array<never>)) as Array<{ detail: string }>
-  return plan.flatMap(({ detail }) => {
-    const table = /^SCAN (\w+)/.exec(detail)?.[1]
-    if (table === undefined) return []
-    const named = new RegExp(`\\b(?:FROM|JOIN)\\s+(\\w+)\\s+(?:AS\\s+)?${table}\\b`, 'i').exec(ran.sql)?.[1] ?? table
-    return GROWING.has(named) ? [`${detail} (${named})`] : []
-  })
+  return growingScansOf(ran.sql, plan)
 }
+
+/** The fake agents, OpenCode with a sign-in for each of its providers, whose last turns say whether each works. */
+const providing = Layer.effect(
+  Agents,
+  Effect.map(Agents, ({ list }) =>
+    Agents.from(
+      list.map((entry) =>
+        entry.definition.id === 'opencode'
+          ? {
+              ...entry,
+              definition: {
+                ...entry.definition,
+                signIn: { ...entry.definition.signIn, providers: { read: () => [], of: (model: string) => model.split('/')[0] } },
+              },
+            }
+          : entry,
+      ),
+    ),
+  ),
+).pipe(Layer.provide(fakeAgents()))
 
 const command = () => ({ commandId: `cmd_${randomBytes(16).toString('hex')}` })
 
@@ -114,7 +118,7 @@ describe('what the window asks for as Home opens', () => {
             accountsRoot: join(root, 'accounts'),
             appVersion: '0.0.0-test',
             deviceName: 'Test workspace',
-            agents: fakeAgents(),
+            agents: providing,
             secrets: Secrets.memory(),
             connectors: fakeConnectors({}),
             busy: { machine: ROOMY },
