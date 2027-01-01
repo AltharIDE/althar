@@ -1293,8 +1293,10 @@ describe('saving a canvas to its repository', () => {
   it.live('says what git said where a fetch fails for a reason Althar doesn’t know', () =>
     Effect.scoped(
       Effect.gen(function* () {
-        // Its default branch is gone from a remote that still has others.
+        // Its default branch is gone from a remote that still has others. The checkout kept which it was, as git 2.48 and later
+        // does as it fetches; where it didn't, the remote is asked, and the save goes to what it says.
         const { checkout, bare } = yield* atOrigin
+        yield* git(checkout, 'remote', 'set-head', 'origin', 'main')
         yield* git(bare, 'branch', '-q', 'other', 'main')
         yield* git(bare, 'symbolic-ref', 'HEAD', 'refs/heads/other')
         yield* git(bare, 'branch', '-q', '-D', 'main')
