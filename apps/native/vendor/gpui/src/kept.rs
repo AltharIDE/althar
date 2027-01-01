@@ -1822,6 +1822,8 @@ impl Window {
                         wait = yet;
                         return false;
                     }
+                    // What comes in as it is shown starts as that is: nothing else moves for the time to hold up.
+                    crate::executor::pressed();
                     if let Some(then) = then.take() {
                         then(window, cx);
                     }
@@ -4895,9 +4897,11 @@ mod tests {
         cx.executor().advance_clock(ms(90));
         cx.run_until_parked();
         assert!(!ran.get(), "it moves yet");
+        assert!(!crate::executor::waits_to_show());
         cx.executor().advance_clock(ms(20));
         cx.run_until_parked();
         assert!(ran.take(), "it is over");
+        assert!(crate::executor::waits_to_show(), "what it starts begins as it shows");
         assert!(!asks(cx), "nothing moves");
         cx.executor().advance_clock(ms(500));
         cx.run_until_parked();

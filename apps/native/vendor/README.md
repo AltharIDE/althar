@@ -1111,6 +1111,8 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 257. **A view is told once of what ends one after another** (`gpui`). What moves once tells its view as it ends, to be drawn as it
     rests. Of several as long as each other that start one after another, it hears once the last is over, a quarter of a second
     after the first at most: squares that come in by their columns had their page drawn again for each frame of 200 ms.
+258. **What waits for a motion's end begins as it first shows** (`gpui`). What patch 256 runs as a motion ends starts by the clock of
+    patch 255, as what a press starts does: a diff's lines lost as much of their fade as their first frame took to draw.
 
 ### What the patches don't do yet
 
