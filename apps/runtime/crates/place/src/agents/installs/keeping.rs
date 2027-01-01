@@ -135,6 +135,18 @@ fn unlink(link: &Path) -> std::io::Result<()> {
     }
 }
 
+/// Removes what an install cut short left beside the versions in `home`: where it downloaded, and a link not yet in place.
+pub(super) fn clear_left(home: &Path, what: &str) {
+    for entry in std::fs::read_dir(home).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let left = [".download-", ".adopt-", ".current-"];
+        if left.iter().any(|left| name.starts_with(left)) {
+            clean_up(&entry.path(), what);
+        }
+    }
+}
+
 /// Makes `tag`'s folder in `home` the copy in use: what was unpacked put there, then `current` moved to it in one step, and
 /// the versions before it gone, with what any earlier download left; one an agent still runs from stays.
 pub(super) fn keep(

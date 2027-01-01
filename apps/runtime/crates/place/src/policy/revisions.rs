@@ -265,14 +265,18 @@ pub fn with_remembered(mut rules: ProjectRules, rule: &AlwaysRule) -> ProjectRul
     match rule {
         AlwaysRule::Kind { kind, decision } => {
             let word = kind_word(*kind);
-            let allow = rules.always_allow.get_or_insert_default();
+            let holds =
+                |kinds: &Option<Vec<String>>| kinds.iter().flatten().any(|kind| *kind == word);
             if *decision == AlwaysDecision::Allow {
-                if !allow.contains(&word) {
-                    allow.push(word);
+                // Kept already; or never allowed, which a card can't loosen.
+                if !holds(&rules.always_allow) && !holds(&rules.never) {
+                    rules.always_allow.get_or_insert_default().push(word);
                 }
                 return rules;
             }
-            allow.retain(|kind| *kind != word);
+            if let Some(allow) = rules.always_allow.as_mut() {
+                allow.retain(|kind| *kind != word);
+            }
             let never = rules.never.get_or_insert_default();
             if !never.contains(&word) {
                 never.push(word);
@@ -524,7 +528,8 @@ impl Reviser<'_> {
         })
     }
 
-    /// What the project's rules say of agents' accounts.
+    /// What the project's rules say of agents' accounts: how it picks among them stays as the person chose it, where this
+    /// doesn't say.
     pub fn set_accounts(
         &self,
         writing: &Writing<'_>,
@@ -532,7 +537,12 @@ impl Reviser<'_> {
         accounts: AccountRule,
     ) -> Result<(), ActError> {
         self.revise(writing, project_id, |now| {
-            Ok((now.rules.accounts() != accounts).then(|| ProjectRules {
+            let stood = now.rules.accounts();
+            let accounts = AccountRule {
+                strategy: accounts.strategy.or(stood.strategy),
+                ..accounts
+            };
+            Ok((stood != accounts).then(|| ProjectRules {
                 accounts: Some(accounts),
                 ..now.rules.clone()
             }))

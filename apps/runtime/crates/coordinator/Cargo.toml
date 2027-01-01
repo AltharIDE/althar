@@ -40,6 +40,7 @@ althar-rules = { path = "../rules" }
 althar-skills = { path = "../skills" }
 althar-tools = { path = "../tools" }
 althar-wire = { path = "../../../../packages/contracts/rust" }
+bytes.workspace = true
 futures-util = { workspace = true, features = ["std"] }
 getrandom.workspace = true
 http-body-util.workspace = true

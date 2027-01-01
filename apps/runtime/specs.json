@@ -7,6 +7,7 @@
     "about",
     "account",
     "accounts",
+    "afterMergeQuiet",
     "afterMergeReview",
     "agents",
     "allowAlways",
@@ -139,6 +140,7 @@
     "pushFails",
     "questions",
     "queuedEdit",
+    "quit",
     "readAhead",
     "readAloud",
     "realDesktop",
@@ -146,6 +148,8 @@
     "relay",
     "rename",
     "report",
+    "restarts",
+    "reviewOffer",
     "rounds",
     "rules",
     "run",
@@ -171,6 +175,8 @@
     "stillThread",
     "stillThreadSeen",
     "stopped",
+    "strandedShip",
+    "suspended",
     "switching",
     "tables",
     "taskFolderPlace",
@@ -201,20 +207,8 @@
   ],
   "left": [
     {
-      "specs": ["quit", "restarts", "suspended"],
-      "why": "What a run carries on after a restart isn't in Rust yet (runtime.md, (c) After a restart)."
-    },
-    {
-      "specs": ["strandedShip"],
-      "why": "Quitting puts a review under way to the person as stopped: what follows a turn's end still listens as the sessions stop, where the TypeScript's has gone by then, and leaves the review for the next launch."
-    },
-    {
       "specs": ["commandLine", "movedByOthers"],
       "why": "The command line's socket isn't opened in Rust yet."
-    },
-    {
-      "specs": ["afterMergeQuiet", "reviewOffer"],
-      "why": "A review put on a task whose pull request is open isn't in Rust yet (owedParts.json)."
     },
     {
       "specs": ["computers", "pairing", "workspaces", "workspaceSetup", "workspaceTerminal", "workspaceWork"],

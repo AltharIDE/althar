@@ -23,6 +23,7 @@ use althar_rt_workflow::folders::wait_kept;
 use althar_rt_workflow::places;
 use althar_rules::context::{Decision, Match, Mode, RuleId};
 use althar_rules::reach::with_edits;
+use althar_wire::generated::WorkspaceWorker;
 
 use super::words::Names;
 use crate::canvases;
@@ -51,6 +52,10 @@ pub struct Ready {
     /// The person's own servers in words, and whether their agents are kept the same.
     pub servers: (Vec<String>, bool),
     pub connections: Vec<String>,
+    /// The workspace's workers, by what each is doing in words: none where it takes none.
+    pub workers: Option<Vec<String>>,
+    /// Every worker it enrolled, connected or not, by its id.
+    pub enrolled: Vec<String>,
     /// This computer, which says how many agents work at once where the person doesn't.
     pub machine: Option<Size>,
 }
@@ -120,11 +125,7 @@ pub fn read(
             Ok(fields! { "instructions" => sets.everywhere })
         }
         "althar/code-hosts" => Ok(fields! { "connections" => ready.connections.clone() }),
-        // No worker is taken here yet.
-        "althar/computers" => Ok(fields! {
-            "workersAtOnce" => Json::Fields(Vec::new()),
-            "workers" => "This workspace takes no workers.",
-        }),
+        "althar/computers" => computers(connection, ready),
         "althar/this-mac" => {
             let own = match ready.machine {
                 Some(machine) => places::at_once(connection, machine)?.own,
@@ -140,6 +141,61 @@ pub fn read(
         "althar/pull-requests" => pull_requests(connection),
         _ => Ok(Json::Fields(Vec::new())),
     }
+}
+
+/// Every worker the workspace enrolled, connected or not, with its own number as kept, or null at its default: what a change takes,
+/// so its Undo puts back what it was, across a worker going offline and back too.
+fn computers(connection: &Connection, ready: &Ready) -> Result<Json, ReadError> {
+    let mut at_once = Vec::new();
+    for worker_id in &ready.enrolled {
+        at_once.push((
+            worker_id.clone(),
+            places::worker_own(connection, worker_id)?.into(),
+        ));
+    }
+    Ok(fields! {
+        "workersAtOnce" => Json::Fields(at_once),
+        "workers" => match &ready.workers {
+            Some(workers) => Json::from(workers.clone()),
+            None => "This workspace takes no workers.".into(),
+        },
+    })
+}
+
+/// A worker as an agent reads it: what it is doing, and the projects it may work on.
+pub fn worker_said(worker: &WorkspaceWorker) -> String {
+    let only = worker.task.as_ref().map(std::slice::from_ref);
+    let tasks = (worker.tasks.as_deref()).unwrap_or(only.unwrap_or_default());
+    let state = match (worker.connected, tasks.is_empty(), worker.busy) {
+        (false, ..) => "offline".to_owned(),
+        (true, is_free, busy) => {
+            let now = match (is_free, busy) {
+                (true, _) => "free",
+                (false, true) => "full",
+                (false, false) => "at work",
+            };
+            // One that runs tasks side by side, against its own number; an older release, one at a time.
+            let of = match &worker.at_once {
+                None => "one at a time".to_owned(),
+                Some(at_once) => format!("{} of {} at once", tasks.len(), at_once.count),
+            };
+            let named = tasks.iter();
+            let named = named.map(|task| format!("{} ({})", task.title, task.project));
+            let named = named.collect::<Vec<_>>().join(", ");
+            let colon = if is_free { "" } else { ": " };
+            format!("{now}, {of}{colon}{named}")
+        }
+    };
+    let projects: Vec<&str> = worker
+        .projects
+        .iter()
+        .map(|one| one.name.as_str())
+        .collect();
+    let projects = match projects.is_empty() {
+        true => "no projects".to_owned(),
+        false => projects.join(", "),
+    };
+    format!("{}: {state}; may work on {projects}", worker.worker_id)
 }
 
 fn general(connection: &Connection, project_id: &str) -> Result<Json, ReadError> {

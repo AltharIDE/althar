@@ -3,7 +3,7 @@
 //! earlier one up to date; records its launch and settles what an earlier one left; and serves its clients until it stops.
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use althar_agents::system::Variables;
 use althar_domain::MovePolicy;
@@ -53,7 +53,6 @@ use althar_rt_place::worktrees::bring_back::{self, Folders};
 use althar_rt_place::worktrees::copies::Copies;
 use althar_rt_place::worktrees::cut_short::settle_cut_short;
 use althar_rt_place::worktrees::local::{self, Local};
-use althar_rt_place::worktrees::on_disk;
 use althar_rt_place::worktrees::repair::{self, Mends, WorktreeRepair};
 use althar_rt_place::worktrees::room::Room;
 use althar_rt_reach::approvals::approvers::Approvers;
@@ -153,14 +152,44 @@ pub enum StartError {
     Sessions(ActError),
 }
 
+/// What a start has under way, for one that is stopped before it is done: its launch, and its agents' sessions once they are open.
+#[derive(Default)]
+pub struct UnderWay {
+    launch: OnceLock<(Launch, Ledger)>,
+    sessions: OnceLock<Sessions>,
+}
+
+impl UnderWay {
+    /// Stops what agents it had started. Before its scope closes, as [`Runtime::quit`].
+    pub async fn quit(&self) {
+        if let Some(sessions) = self.sessions.get() {
+            sessions.stop_all().await;
+        }
+    }
+
+    /// Records that its launch ended, as quitting a runtime that is open does: told to stop, it didn't crash.
+    pub async fn stop(&self) {
+        if let Some((launch, ledger)) = self.launch.get() {
+            ends(launch, ledger).await;
+        }
+    }
+}
+
+/// Records that a launch ended, once nothing of it runs any more.
+async fn ends(launch: &Launch, ledger: &Ledger) {
+    if let Err(error) = launch.ended(ledger).await {
+        tracing::warn!(error = %error, "The end of the launch couldn't be recorded");
+    }
+}
+
 /// What only the app can do, which the runtime asks of it.
 pub struct App {
     /// Its keychain.
     pub sealer: Arc<dyn Sealer>,
-    /// Its window for screenshots.
-    pub draws: Arc<dyn Draws>,
+    /// Its window for screenshots: none where no app hosts the runtime.
+    pub draws: Option<Arc<dyn Draws>>,
     /// What agents' tools ask of it: pages, and this computer's apps.
-    pub agents: Arc<dyn AgentsApp>,
+    pub agents: Option<Arc<dyn AgentsApp>>,
 }
 
 /// A runtime over an open profile: what its clients are served from. Dropped, the profile is let go of.
@@ -188,11 +217,12 @@ pub struct Runtime {
 
 impl Runtime {
     /// Opens the profile, records this launch and makes the services over it, on `ground`. Its loops start through
-    /// `background` and go on until `scope` closes, which its host does before it stops it.
+    /// `background` and go on until `scope` closes, which its host does before it stops it. What it has `under_way` is kept there,
+    /// for a host that stops before it is done.
     pub async fn start(
         environment: &Environment,
         ground: Ground,
-        asks: App,
+        (asks, under_way): (App, &UnderWay),
         after_open: AfterOpen,
         background: &Background,
         scope: &Scope,
@@ -260,6 +290,8 @@ impl Runtime {
             }
         });
         let launch = Launch::begin(&ledger, &environment.app_version, &name()).await?;
+        // Each is given once, by the one start there is.
+        let _ = under_way.launch.set((launch.clone(), ledger.clone()));
         let identities = ClientIdentities::new(
             ledger.clone(),
             reads.clone(),
@@ -475,6 +507,7 @@ impl Runtime {
                 &integration_tools,
             ),
             &agents.services,
+            asks.agents.is_some(),
             background,
             scope,
         )
@@ -516,6 +549,7 @@ impl Runtime {
         };
         let sessions = sessions::open(environment, shared, background, scope).await;
         let sessions = sessions.map_err(StartError::Sessions)?;
+        let _ = under_way.sessions.set(sessions.clone());
         let coordinator = Coordinator::new(saying::Parts {
             sessions: sessions.clone(),
             limits: agents.services.limits.clone(),
@@ -936,6 +970,7 @@ impl Runtime {
             drafting: drafting.clone(),
             picks,
             runs: runs.clone(),
+            merge_reviews: merge_reviews.clone(),
             reviews: reviews.clone(),
             goals: Default::default(),
             helpers: helpers.clone(),
@@ -946,6 +981,7 @@ impl Runtime {
             launches: launches.clone(),
             fetches: fetches.clone(),
             work_back: work_back.clone(),
+            workers: workers.clone(),
             computer: Holding::begin(asks.agents.clone(), reads.clone(), background, scope),
             app: asks.agents,
             saves: canvas_saves.clone(),
@@ -1147,17 +1183,6 @@ impl Runtime {
         let relay = RelayHere::begin(relayed).await;
         phones.beside(relay.clone());
         phones.keeps_its_certificate();
-        let size = reads.run(Lane::Interactive, store_size).await;
-        let size = size.map_err(StartError::Feed)?;
-        let database = environment.database();
-        let bytes = on_disk(move || std::fs::metadata(database)).await;
-        tracing::info!(
-            projects = size.projects,
-            tasks = size.tasks,
-            threads = size.threads,
-            database_bytes = bytes.and_then(Result::ok).map(|file| file.len()),
-            "Startup profile"
-        );
         Ok(Self {
             serving,
             phones,
@@ -1264,9 +1289,7 @@ impl Runtime {
 
     /// Records that it ended, once nothing of it runs any more.
     pub async fn stop(&self) {
-        if let Err(error) = self.launch.ended(&self.ledger).await {
-            tracing::warn!(error = %error, "The end of the launch couldn't be recorded");
-        }
+        ends(&self.launch, &self.ledger).await;
     }
 
     /// Who one of the app's connections is: a window's, or the app's own, each the person's.
@@ -1299,17 +1322,16 @@ impl Runtime {
 async fn says_size(reads: &Reads, database: PathBuf) {
     let size = move |connection: &althar_rt_read::Connection| {
         let bytes = std::fs::metadata(&database).map_or(0, |file| file.len());
-        Ok(althar_rt_read::host::size(connection)?.map(|size| (size, bytes)))
+        Ok((store_size(connection)?, bytes))
     };
     match reads.run(Lane::Interactive, size).await {
-        Ok(Some((size, bytes))) => tracing::info!(
+        Ok((size, bytes)) => tracing::info!(
             projects = size.projects,
             tasks = size.tasks,
             threads = size.threads,
             database_bytes = bytes,
             "Startup profile"
         ),
-        Ok(None) => {}
         Err(error) => tracing::warn!(%error, "What the store holds couldn't be counted"),
     }
 }

@@ -257,7 +257,7 @@
   {"code":{"_tag":"NoteRefused","most":3,"why":"full"},"says":"A project keeps at most 3 notes. Remove one first."},
   {"code":{"_tag":"NoteRefused","why":"full"},"says":null},
   {"code":{"_tag":"NotConnected","service":"a service"},"says":"Althar isn't connected to a service. Connect it, then try again."},
-  {"code":{"_tag":"NotConnected"},"says":"Althar isn't connected to The service. Connect it, then try again."},
+  {"code":{"_tag":"NotConnected"},"says":"Althar isn't connected to that service. Connect it, then try again."},
   {"code":{"_tag":"NotAnIssue","what":"a what"},"says":"That link is to a a what, not an issue."},
   {"code":{"_tag":"CliSignedOut"},"says":null},
   {"code":{"_tag":"CliUnanswered","tool":"a tool"},"says":"a tool didn't answer in time. Try again in a moment."},

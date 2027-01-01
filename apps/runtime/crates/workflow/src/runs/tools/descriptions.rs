@@ -106,6 +106,7 @@ fn needs_none(
     since: Option<&str>,
 ) -> Result<bool, ReadError> {
     let open = "SELECT 1 FROM repository_changes c JOIN external_links l ON l.kind = 'change' AND l.url = c.pull_request_url
+          AND l.task_id = (SELECT task_id FROM folders WHERE id = c.folder_id)
         WHERE c.folder_id = ?1 AND l.state = 'open' LIMIT 1";
     if first(connection, open, [folder_id], |_| Ok(()))?.is_some() {
         return Ok(true);

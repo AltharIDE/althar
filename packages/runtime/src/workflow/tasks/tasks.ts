@@ -507,7 +507,7 @@ export class Tasks extends Context.Service<
           const back = yield* bringFoldersBack(input.taskId, input.envelope.actorId)
           // Local, its checkout gone back as it was settled: it carries on in a worktree of its own, on its branch (ADR-091).
           for (const spot of yield* spotsOf(input.taskId)) yield* reopenedSpot(spot)
-          const reopened = yield* sql.withTransaction(
+          yield* sql.withTransaction(
             Effect.gen(function* () {
               // Read again where it is written: reopened meanwhile, the lifecycle refuses it.
               const [task] = yield* sql<{ state: string }>`SELECT state FROM tasks WHERE id = ${input.taskId}`
@@ -535,25 +535,25 @@ export class Tasks extends Context.Service<
                 actorId: input.envelope.actorId,
                 commandId: input.envelope.commandId,
               })
-              return { declined }
+              // Its plan with it: a task open again is never left a draft with none, whatever stops here.
+              if (declined !== undefined) {
+                const plan = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(PlanParameters))(declined.parameters)
+                yield* plans.propose({
+                  projectId: standing.projectId,
+                  taskId: input.taskId,
+                  steps: plan.steps,
+                  reason: plan.reason,
+                  end: plan.end ?? null,
+                  actorId: input.envelope.actorId,
+                  held: true,
+                  // A quick task's stays on this Mac, as it was started.
+                  ...(plan.here === true ? { here: true } : {}),
+                  ...(plan.workspaceOnly === undefined ? {} : { workspaceOnly: plan.workspaceOnly }),
+                  ...(plan.reads === true ? { reads: true } : {}),
+                })
+              }
             }),
           )
-          if (reopened.declined !== undefined) {
-            const plan = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(PlanParameters))(reopened.declined.parameters)
-            yield* plans.propose({
-              projectId: standing.projectId,
-              taskId: input.taskId,
-              steps: plan.steps,
-              reason: plan.reason,
-              end: plan.end ?? null,
-              actorId: input.envelope.actorId,
-              held: true,
-              // A quick task's stays on this Mac, as it was started.
-              ...(plan.here === true ? { here: true } : {}),
-              ...(plan.workspaceOnly === undefined ? {} : { workspaceOnly: plan.workspaceOnly }),
-              ...(plan.reads === true ? { reads: true } : {}),
-            })
-          }
           if (back) yield* setups.begin(input.taskId)
           yield* touchCard(input.taskId)
         })

@@ -154,24 +154,6 @@ pub fn facts(connection: &Connection, thread_id: Option<&str>) -> Result<Facts, 
     })
 }
 
-/// How much the store holds, for the host's log as it starts.
-pub struct Size {
-    pub projects: i64,
-    pub tasks: i64,
-    pub threads: i64,
-}
-
-pub fn size(connection: &Connection) -> Result<Option<Size>, ReadError> {
-    let sizes = "SELECT (SELECT count(*) FROM projects), (SELECT count(*) FROM tasks), (SELECT count(*) FROM threads)";
-    first(connection, sizes, [], |row| {
-        Ok(Size {
-            projects: row.get(0)?,
-            tasks: row.get(1)?,
-            threads: row.get(2)?,
-        })
-    })
-}
-
 /// Whether it is an id of the kind with this prefix.
 fn is_id(id: &str, prefix: &str) -> bool {
     let is_hex = |byte: u8| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte);

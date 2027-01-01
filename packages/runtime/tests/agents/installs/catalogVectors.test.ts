@@ -119,6 +119,9 @@ const CASES: Readonly<Record<string, { readonly seed?: ReadonlyArray<string>; re
   'checked, where its program isn’t there': {
     opened: [[save(), { do: 'check', id: 'acp-example' }, { do: 'check', id: 'acp-example' }, save()]],
   },
+  'checked, with a secret among what its program is given': {
+    opened: [[save({ args: ['--api-key=made-up-for-a-test', '--quiet'] }), { do: 'check', id: 'acp-example' }]],
+  },
   'checked, where the result can’t be kept': {
     opened: [
       [

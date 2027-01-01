@@ -3,7 +3,9 @@ import { accounts } from './accounts'
 import { agentMerges } from './agentMerges'
 import { answers } from './answers'
 import { approvals } from './approvals'
+import { askedReviews } from './askedReviews'
 import { attention } from './attention'
+import { cutHalfWay } from './cutHalfWay'
 import { devices } from './devices'
 import { drafts } from './drafts'
 import { editors } from './editors'
@@ -63,6 +65,7 @@ import { reviewsCut } from './reviewsCut'
 import { shipReviews } from './shipReviews'
 import { reviewsAfterMerge } from './reviewsAfterMerge'
 import { reviewsOfOthers } from './reviewsOfOthers'
+import { reviewsPutOn } from './reviewsPutOn'
 import { reviewsRun } from './reviewsRun'
 import { rounds } from './rounds'
 import { rules } from './rules'
@@ -84,6 +87,7 @@ import { towards } from './towards'
 import { elsewhere } from './elsewhere'
 import { helpers } from './helpers'
 import { waiting } from './waiting'
+import { workerCanvases } from './workerCanvases'
 import { workerRuns } from './workerRuns'
 import { screenshots } from './screenshots'
 import { onTheHost } from './onTheHost'
@@ -143,6 +147,7 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...devices,
   ...workers,
   ...workerRuns,
+  ...workerCanvases,
   ...waiting,
   ...plans,
   ...steps,
@@ -153,6 +158,8 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...finishing,
   ...reviewing,
   ...reviewsCut,
+  ...askedReviews,
+  ...cutHalfWay,
   ...shipReviews,
   ...handing,
   ...outside,
@@ -181,6 +188,7 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...fullTasks,
   ...reviewsAfterMerge,
   ...reviewsOfOthers,
+  ...reviewsPutOn,
   ...reviewsRun,
   ...worktreeTools,
   ...appTools,

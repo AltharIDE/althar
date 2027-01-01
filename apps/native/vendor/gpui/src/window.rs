@@ -2968,7 +2968,8 @@ impl Window {
                 let shows = display.map(|display: DisplayTime| display.after(frame_began));
                 display_time.set(shows);
                 // All that moves in it is drawn for when it is seen.
-                let _frame_time = shows.map(|shows| FrameTime::begin(shows.at, frame_began));
+                let _frame_time =
+                    shows.map(|shows| FrameTime::begin(shows.at, shows.every, frame_began));
                 // What it asked for as it was drawn is for the frame after it.
                 let shows_it = unshown.take() && needs_present.get() && !force_render;
                 let pending_next_frame_callbacks = match shows_it {
@@ -3035,6 +3036,7 @@ impl Window {
                                 arena_clear_needed.clear(cx);
                                 steps.did("elements let go");
                                 steps.say("showing");
+                                FrameTime::ended(Instant::now());
                                 window.frame_took(frame_began);
                                 window.frame_showed(frame_began, timed, true);
                             })
@@ -4506,7 +4508,9 @@ impl Window {
         }
         // For the lines of text a test reads.
         #[cfg(any(test, feature = "test-support"))]
-        self.prepaint_moving(motion, bounds, origin, |window| window.paint_unmasked(paint));
+        self.prepaint_moving(motion, bounds, origin, |window| {
+            window.paint_unmasked(paint)
+        });
         #[cfg(not(any(test, feature = "test-support")))]
         self.paint_unmasked(paint);
         match takes {
@@ -4588,9 +4592,24 @@ impl Window {
         let now = clock.now();
         self.rendered_frame.scene.advance_animations(now - *since);
         self.rendered_frame.scene.advance_loops(now);
-        let over: SmallVec<[_; 2]> = (self.rendered_frame.scene.moving_once())
-            .filter_map(|motion| motion.shows(now))
-            .collect();
+        let scene = &self.rendered_frame.scene;
+        let mut ends = FxHashMap::default();
+        for motion in scene.moving_once() {
+            motion.shows(now);
+            if let Some(alike) = motion.alike() {
+                let last = ends.entry(alike).or_insert_with(|| motion.ends());
+                *last = motion.ends().max(*last);
+            }
+        }
+        let mut over: SmallVec<[_; 2]> = SmallVec::new();
+        for motion in scene.moving_once() {
+            let last = motion.alike().map(|alike| ends[&alike]);
+            if let Some(view) = motion.tells(now, last)
+                && !over.contains(&view)
+            {
+                over.push(view);
+            }
+        }
         for view in over {
             // Shown where it ends: what comes after that is the next frame's.
             self.on_next_frame(move |window, cx| match view {
@@ -9381,6 +9400,16 @@ impl Window {
             PlatformInput::MouseUp(up) => self.settle_moving(up.position, cx),
             PlatformInput::Touch(touch) => self.settle_moving(touch.position, cx),
             _ => {}
+        }
+        if matches!(
+            event,
+            PlatformInput::MouseDown(_)
+                | PlatformInput::MouseUp(_)
+                | PlatformInput::Touch(_)
+                | PlatformInput::KeyDown(_)
+                | PlatformInput::KeyUp(_)
+        ) {
+            crate::executor::pressed();
         }
         self.press_came(&event, cx);
         if self.middle_scroll_hears(&event, cx) {

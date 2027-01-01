@@ -203,6 +203,12 @@ impl LoopMotion {
         (self.0.once.as_ref()).is_some_and(|once| !once.told.get() && !once.settled.get())
     }
 
+    /// How long the scene moves what moves once yet.
+    pub(crate) fn goes_for(&self, now: Instant) -> Option<Duration> {
+        let ran = now.saturating_duration_since(self.0.since);
+        (self.goes() && ran < self.0.round).then(|| self.0.round - ran)
+    }
+
     /// `view` painted it, and is told once it is over.
     pub(crate) fn painted_by(&self, view: EntityId) {
         if let Some(once) = &self.0.once {
@@ -218,11 +224,32 @@ impl LoopMotion {
             .flatten()
     }
 
-    /// The window shows it at `now`: the first time it is over, the view to tell, which what no view paints has none of.
-    pub(crate) fn shows(&self, now: Instant) -> Option<Option<EntityId>> {
+    /// The window shows it at `now`.
+    pub(crate) fn shows(&self, now: Instant) {
+        if let Some(once) = &self.0.once {
+            once.shown.set(self.at(now));
+        }
+    }
+
+    /// The first time one that moves once is over, the view to tell, which what no view paints has none of. Of several of a
+    /// view's as long as each other, which start one after another, the last is waited for, `last` being when that ends:
+    /// told of each, a view of two hundred squares that come in by their columns was drawn again for each frame of it.
+    pub(crate) fn tells(&self, now: Instant, last: Option<Instant>) -> Option<Option<EntityId>> {
+        /// For no longer than this.
+        const WAITS: Duration = Duration::from_millis(250);
         let once = self.0.once.as_ref()?;
-        once.shown.set(self.at(now));
-        (self.is_over(now) && !once.told.replace(true)).then(|| once.view.get().copied())
+        let waits = last.is_some_and(|last| last > now) && now < self.ends() + WAITS;
+        (self.is_over(now) && !waits && !once.told.replace(true)).then(|| once.view.get().copied())
+    }
+
+    pub(crate) fn ends(&self) -> Instant {
+        self.0.since + self.0.round
+    }
+
+    /// Whose it is, and how long: one that moves once is alike those of the same ([`Self::tells`]).
+    pub(crate) fn alike(&self) -> Option<(EntityId, Duration)> {
+        let once = self.0.once.as_ref()?;
+        Some((*once.view.get()?, self.0.round))
     }
 
     /// Nothing of it shows as it rests, where the scene has yet to move it or can't: one of several that show in turn,
@@ -876,6 +903,58 @@ mod tests {
                 assert_eq!(window.advance_scene(cx), None);
             })
             .unwrap();
+    }
+
+    /// Several that start one after another: their view is drawn again once the last is over, not for each.
+    #[crate::test]
+    fn a_view_is_told_once_of_those_that_end_one_after_another(cx: &mut TestAppContext) {
+        struct Rows(Vec<LoopMotion>, Rc<std::cell::Cell<usize>>);
+        impl Render for Rows {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                self.1.set(self.1.get() + 1);
+                let motions = self.0.clone();
+                canvas(
+                    |_, _, _| (),
+                    move |_, _, window, _| {
+                        for (at, motion) in motions.iter().enumerate() {
+                            let corner = point(px(at as f32 * 30.), px(0.));
+                            let bounds = Bounds::new(corner, size(px(20.), px(20.)));
+                            window.paint_moving(motion, bounds, bounds.center(), |window| {
+                                window.paint_quad(fill(bounds, rgb(0x00ff00)));
+                            });
+                        }
+                    },
+                )
+                .size_full()
+            }
+        }
+        let start = cx.executor().now();
+        let ms = Duration::from_millis;
+        let fades = |at: f32| LoopPose {
+            opacity: at,
+            ..LoopPose::default()
+        };
+        // Ten, one each 10 ms, of 100 ms; and one of another length, told of by itself.
+        let mut motions: Vec<_> = (0..10)
+            .map(|at| LoopMotion::once(ms(100), start + ms(at * 10), fades))
+            .collect();
+        motions.push(LoopMotion::once(ms(50), start, fades));
+        let drawn = Rc::<std::cell::Cell<usize>>::default();
+        let told = drawn.clone();
+        let (_, cx) = cx.add_window_view(|_, _| Rows(motions, told));
+        cx.run_until_parked();
+        let mut on = |by: u64| {
+            drawn.set(0);
+            for _ in 0..by / 10 {
+                cx.executor().advance_clock(ms(10));
+                cx.update(|window, cx| window.simulate_next_frame(cx));
+                cx.run_until_parked();
+            }
+            drawn.get()
+        };
+        assert_eq!(on(90), 1, "the short one has ended");
+        assert_eq!(on(90), 0, "the last of the rest hasn't");
+        assert_eq!(on(60), 1, "it has");
     }
 
     /// A small box with round corners is one thing painted, so nothing of what is under it is kept as it fades and grows:

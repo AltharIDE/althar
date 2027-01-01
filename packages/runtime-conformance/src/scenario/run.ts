@@ -114,7 +114,7 @@ const nameOf = (step: Step) =>
                                           ? 'there'
                                           : step.do
 
-/** `value` with each reference in it (`Ref`) what it names among `kept`, and a path after one's, of what is in that folder. */
+/** `value` with each reference in it (`Ref`), a key's too, what it names among `kept`, and a path after one's, of what is in that folder. */
 const resolved = (value: unknown, kept: Readonly<Record<string, unknown>>): unknown => {
   if (typeof value === 'string' && value.startsWith('$')) {
     let at: unknown = kept
@@ -127,7 +127,7 @@ const resolved = (value: unknown, kept: Readonly<Record<string, unknown>>): unkn
   }
   if (Array.isArray(value)) return value.map((one) => resolved(one, kept))
   if (typeof value === 'object' && value !== null)
-    return Object.fromEntries(Object.entries(value).map(([key, one]) => [key, resolved(one, kept)]))
+    return Object.fromEntries(Object.entries(value).map(([key, one]) => [resolved(key, kept), resolved(one, kept)]))
   return value
 }
 
@@ -142,7 +142,9 @@ const asAnswered = (
   kept: Readonly<Record<string, unknown>>,
 ): Scenario['turns'] => {
   const names = (input: unknown): boolean =>
-    typeof input === 'string' ? input.startsWith('$') : typeof input === 'object' && input !== null && Object.values(input).some(names)
+    typeof input === 'string'
+      ? input.startsWith('$')
+      : typeof input === 'object' && input !== null && Object.entries(input).flat().some(names)
   const named = (act: Turn[number]): Turn[number] => {
     if (!('call' in act) || typeof act.input === 'function' || !names(act.input)) return act
     const { input } = act

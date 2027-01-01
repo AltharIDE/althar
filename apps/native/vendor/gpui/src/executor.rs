@@ -20,6 +20,8 @@ pub type DrawnAt = Rc<dyn Fn(Instant) -> Instant>;
 thread_local! {
     /// When the display shows the frame that is made on this thread now, and the last that was ([`FrameTime`]).
     static FRAME_TIME: Cell<(Option<Instant>, Option<Instant>)> = const { Cell::new((None, None)) };
+    /// How far what moves is behind the display, for a press whose frame took long ([`Held`]).
+    static HELD: Cell<Held> = const { Cell::new(Held::NONE) };
     /// Whether what moves reads the clock all the same ([`BackgroundExecutor::draw_by_the_clock`]).
     static BY_THE_CLOCK: Cell<bool> = const { Cell::new(false) };
 }
@@ -31,18 +33,120 @@ pub(crate) struct FrameTime(Option<Instant>);
 /// No frame is drawn for a moment further off than this: a display that rested says its next is as far as its last was long.
 const FURTHEST: Duration = Duration::from_millis(34);
 
+/// What a press starts begins as its first frame shows, as a browser has it: that frame can be a page's first, which takes as
+/// long as several, and what moves would otherwise be that much further on in the next, its first steps never seen. So the time
+/// it reads starts as that frame shows, and goes on as time does from there: a motion that waited longer would creep, and then
+/// run. It comes back to the display's once nothing moves, or little by little where something
+/// always does. What stalls on its way isn't waited for: it ends when it would have.
+#[derive(Clone, Copy)]
+struct Held {
+    by: Duration,
+    /// When the last frame showed, by the display, and when it was done with.
+    shown: Option<Instant>,
+    ended: Option<Instant>,
+    /// Whether something was pressed since the last frame.
+    pressed: bool,
+    /// Whether the last frame was the first after a press.
+    follows: bool,
+    /// Whether the time was read since the last frame, so what is to move goes by it.
+    read: bool,
+    /// When it last waited.
+    since: Option<Instant>,
+}
+
+/// Nothing moves where no frame came for so long; and how long after a wait it is made up for, where something does.
+const RESTED: Duration = Duration::from_millis(100);
+const MADE_UP: Duration = Duration::from_secs(1);
+
+impl Held {
+    const NONE: Held = Held {
+        by: Duration::ZERO,
+        shown: None,
+        ended: None,
+        pressed: false,
+        follows: false,
+        read: false,
+        since: None,
+    };
+
+    /// A frame the display shows at `at`, each of its own for `every`, is begun at `now`.
+    fn frame(&mut self, at: Instant, every: Duration, now: Instant) {
+        if let Some(shown) = self.shown {
+            let gap = at.saturating_duration_since(shown);
+            // The last was asked for this one, which came as soon as it was done with.
+            let next = (self.ended)
+                .filter(|ended| self.follows && now.saturating_duration_since(*ended) <= FURTHEST);
+            // How long after it was drawn for it showed: at the display's first beat once it was handed over.
+            let late = next.map_or(Duration::ZERO, |ended| {
+                ended.saturating_duration_since(shown)
+            });
+            let every_ns = every.as_nanos().max(1);
+            let beats = late.as_nanos().div_ceil(every_ns);
+            if beats > 0 {
+                self.by += every * u32::try_from(beats).unwrap_or(0);
+                self.since = Some(at);
+            } else if gap > RESTED && !self.read {
+                self.by = Duration::ZERO;
+            } else if (self.since)
+                .is_some_and(|since| at.saturating_duration_since(since) > MADE_UP)
+            {
+                self.by = self.by.saturating_sub(gap / 20);
+            }
+        }
+        self.shown = Some(at);
+        self.ended = None;
+        self.follows = std::mem::take(&mut self.pressed);
+        self.read = false;
+    }
+
+    /// The time between two frames, `now` by the clock.
+    fn between(&mut self, now: Instant) -> Instant {
+        if (self.shown).is_none_or(|shown| now.saturating_duration_since(shown) > RESTED) {
+            self.by = Duration::ZERO;
+        }
+        self.read |= !self.by.is_zero();
+        now.checked_sub(self.by).unwrap_or(now)
+    }
+}
+
+/// Something was pressed: what that starts begins as the next frame shows ([`Held`]).
+pub(crate) fn pressed() {
+    HELD.set(Held {
+        pressed: true,
+        ..HELD.get()
+    });
+}
+
+/// Whether what comes next begins so.
+#[cfg(test)]
+pub(crate) fn waits_to_show() -> bool {
+    HELD.get().pressed
+}
+
 impl FrameTime {
-    /// A frame shown at `at`, begun at `now`.
-    pub(crate) fn begin(at: Instant, now: Instant) -> Self {
+    /// A frame shown at `at`, as each is for `every`, begun at `now`.
+    pub(crate) fn begin(at: Instant, every: Duration, now: Instant) -> Self {
         let (around, last) = FRAME_TIME.get();
-        // Nothing that moves goes back.
         let at = at.min(now + FURTHEST);
+        let mut held = HELD.get();
+        held.frame(at, every, now);
+        HELD.set(held);
+        let at = at.checked_sub(held.by).unwrap_or(at);
+        // Nothing that moves goes back.
         let at = last.map_or(at, |last| at.max(last.min(now + FURTHEST)));
         match BY_THE_CLOCK.get() {
             true => FRAME_TIME.set((None, None)),
             false => FRAME_TIME.set((Some(at), Some(at))),
         }
         Self(around)
+    }
+
+    /// The frame was handed over at `now`.
+    pub(crate) fn ended(now: Instant) {
+        HELD.set(Held {
+            ended: Some(now),
+            ..HELD.get()
+        });
     }
 }
 
@@ -242,10 +346,15 @@ impl BackgroundExecutor {
         if let Some(drawn_at) = DRAWN_AT.with_borrow(Clone::clone) {
             return drawn_at(now);
         }
-        match FRAME_TIME.get() {
-            (Some(frame), _) => frame,
+        if let (Some(frame), _) = FRAME_TIME.get() {
+            return frame;
+        }
+        let mut held = HELD.get();
+        let now = held.between(now);
+        HELD.set(held);
+        match FRAME_TIME.get().1 {
             // Of a frame long gone, or of another clock's, it says nothing.
-            (None, Some(last)) if last > now && last - now <= FURTHEST => last,
+            Some(last) if last > now && last - now <= FURTHEST => last,
             _ => now,
         }
     }
@@ -691,7 +800,7 @@ mod test {
         let start = executor.now();
         let ms = Duration::from_millis;
         {
-            let _frame = FrameTime::begin(start + ms(16), start);
+            let _frame = FrameTime::begin(start + ms(16), ms(8), start);
             executor.advance_clock(ms(9));
             assert_eq!(executor.now(), start + ms(16), "however long it takes");
             assert_eq!(executor.clock_now(), start + ms(9));
@@ -706,13 +815,74 @@ mod test {
         );
         executor.advance_clock(ms(11));
         assert_eq!(executor.now(), start + ms(20));
-        drop(FrameTime::begin(start + ms(24), start + ms(20)));
+        drop(FrameTime::begin(start + ms(24), ms(8), start + ms(20)));
         {
-            let _early = FrameTime::begin(start + ms(20), start + ms(20));
+            let _early = FrameTime::begin(start + ms(20), ms(8), start + ms(20));
             assert_eq!(executor.now(), start + ms(24), "it never goes back");
         }
-        let _far = FrameTime::begin(start + ms(900), start + ms(20));
+        let _far = FrameTime::begin(start + ms(900), ms(8), start + ms(20));
         assert_eq!(executor.now(), start + ms(20) + FURTHEST);
+    }
+
+    /// A press that has a page's first frame drawn, which takes 60 ms: what moves goes on from it as it showed, a frame at a
+    /// time, and its time is the display's again once it rests. One that takes long later is not waited for.
+    #[test]
+    fn what_a_press_starts_begins_as_its_first_frame_shows() {
+        let app = crate::TestAppContext::single();
+        let executor = app.executor();
+        let ms = Duration::from_millis;
+        let start = executor.now();
+        // Each frame's time as it is drawn, for one the display shows at `at`, that takes `takes`.
+        let draw = |at: u64, takes: u64| {
+            let now = executor.clock_now() - start;
+            executor.advance_clock(ms(at).saturating_sub(now + ms(8)));
+            let _frame = FrameTime::begin(start + ms(at), ms(8), executor.clock_now());
+            let drawn = executor.now() - start;
+            executor.advance_clock(ms(takes));
+            FrameTime::ended(executor.clock_now());
+            drawn.as_millis() as u64
+        };
+        assert_eq!(draw(1000, 2), 1000);
+        pressed();
+        assert_eq!(draw(1008, 60), 1008);
+        // The display shows the next 64 ms after: it is the next of what moves.
+        assert_eq!(draw(1072, 2), 1016);
+        assert_eq!(draw(1080, 2), 1024);
+        assert!(executor.now() - start <= ms(1024), "between two too");
+        // 40 ms on its way: it goes on where it would have been.
+        assert_eq!(draw(1088, 40), 1032);
+        assert_eq!(draw(1136, 2), 1080);
+        // At rest, it is the time itself, for a frame and for what comes before one.
+        executor.advance_clock(ms(400));
+        assert_eq!(executor.now(), executor.clock_now());
+        assert_eq!(draw(1600, 2), 1600);
+        // Where something always moves, it is made up for little by little, never at once.
+        pressed();
+        assert_eq!(draw(1608, 60), 1608);
+        let mut last = draw(1672, 2);
+        assert_eq!(last, 1616);
+        for frame in 1..600 {
+            let at = 1672 + frame * 8;
+            let drawn = draw(at, 2);
+            assert!((8..=9).contains(&(drawn - last)), "{drawn} after {last}");
+            last = drawn;
+        }
+        assert_eq!(last, 1672 + 599 * 8);
+        // Those after it that take long too go on as time does: 48 ms seen are 48 ms of the motion.
+        pressed();
+        let at = last + 8;
+        // Seen 32 ms late, at the display's first beat once it is done with.
+        let first = draw(at, 40);
+        assert_eq!(draw(at + 48, 40), first + 48 - 32);
+        assert_eq!(draw(at + 96, 40), first + 96 - 32);
+        executor.advance_clock(ms(400));
+        last = at + 800;
+        assert_eq!(draw(last, 2), last);
+        // A press with nothing to wait for has none, nor has one whose next frame comes a while after.
+        pressed();
+        let at = last + 8;
+        assert_eq!(draw(at, 2), at);
+        assert_eq!(draw(at + 90, 2), at + 90);
     }
 
     #[test]

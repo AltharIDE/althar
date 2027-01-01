@@ -89,6 +89,16 @@
       "reason": "What is looked at two seconds after a turn was cut short by the quit itself: the Rust has quit by then and looks as it is back, once more in the count; the TypeScript takes longer to quit and has looked."
     },
     {
+      "at": "database › automation_occurrences › * › ended_at",
+      "scenario": "an automation on each comment, a few a run: those said while all was paused, and those left over",
+      "reason": "A run's end is heard as its turn is over, which may come while the look that started it still starts the others, or at the next: a matter of time in each."
+    },
+    {
+      "at": "database › record_events › * › occurred_at",
+      "scenario": "an automation on each comment, a few a run: those said while all was paused, and those left over",
+      "reason": "A run's end is heard as its turn is over, which may come while the look that started it still starts the others, or at the next: a matter of time in each."
+    },
+    {
       "at": "database › work_items › * › updated_at",
       "scenario": "a merge waiting put in its branch’s queue once green, and taken out of it again as the person says",
       "reason": "What a merge its host was asked for came to once Don't merge took it out again: the Rust settles it then, and the TypeScript as it is next asked for."
@@ -389,6 +399,31 @@
       "at": "database › board_card_views › * › view (the same value, written otherwise)",
       "scenario": "three tasks where memory is short and one agent works at once: what it holds back of the others says why, and one is started anyway",
       "reason": "The order the fields of who holds a place are written in, on the card of one that waits; the values are compared."
+    },
+    {
+      "at": "feed › * advance.logs.home_*",
+      "scenario": "a coordinator that reads the workspace’s workers, and has each take fewer agents, there or away",
+      "reason": "Each of Althar's settings an agent changes is said on the feed by which it is too, as one the person changes is: the TypeScript says only that a setting changed."
+    },
+    {
+      "at": "feed › * UndoSettingChange.logs.home_*",
+      "scenario": "a coordinator that reads the workspace’s workers, and has each take fewer agents, there or away",
+      "reason": "Each of Althar's settings an agent changes is said on the feed by which it is too, as one the person changes is: the TypeScript says only that a setting changed."
+    },
+    {
+      "at": "database › change_log › , *",
+      "scenario": "a coordinator that reads the workspace’s workers, and has each take fewer agents, there or away",
+      "reason": "Each of Althar's settings an agent changes is said on the feed by which it is too, as one the person changes is: the TypeScript says only that a setting changed."
+    },
+    {
+      "at": "agents › answered.coordinator.0.answer",
+      "scenario": "a coordinator that reads the workspace’s workers, and has each take fewer agents, there or away",
+      "reason": "Each setting says when a change to it waits for the person's yes on a card, and more do than the TypeScript lets wait: all else the two say is the same, word for word."
+    },
+    {
+      "at": "agents › answered.coordinator.3.answer",
+      "scenario": "a coordinator that reads the workspace’s workers, and has each take fewer agents, there or away",
+      "reason": "Each setting says when a change to it waits for the person's yes on a card, and more do than the TypeScript lets wait: all else the two say is the same, word for word."
     }
   ]
 }
