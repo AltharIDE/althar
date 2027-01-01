@@ -13,8 +13,8 @@ use serde_json::Value;
 use super::asked::Asked;
 use super::line::minding::Minding;
 use super::looked_for::LookedFor;
-use crate::Reading;
 use crate::json::parse;
+use crate::{Reading, TakesPictures};
 
 pub struct Facts<'a> {
     pub connection: &'a Connection,
@@ -25,6 +25,7 @@ pub struct Facts<'a> {
     pub looked_for: &'a LookedFor,
     /// Which tasks' work on their workers didn't come back.
     pub not_back: &'a NotBack,
+    pub takes_pictures: TakesPictures,
     pub now: i64,
     pub asked: &'a Asked,
     /// Whether git says its part (`WorktreeDetails`).
@@ -47,6 +48,7 @@ impl<'a> Facts<'a> {
             minding: &reading.minding,
             looked_for: &reading.looked_for,
             not_back: &reading.not_back,
+            takes_pictures: reading.takes_pictures,
             now,
             asked,
             details,

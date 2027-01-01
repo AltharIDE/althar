@@ -131,6 +131,8 @@ export const resolving: ReadonlyArray<Scenario> = [
       { call: 'RefreshTask', with: task },
       { do: 'advance', ms: 240_000 },
       { call: 'RefreshTask', with: task },
+      // The host has the fix as it is pushed, and runs its checks afresh on it.
+      { host: [{ act: 'checks', number: 1, checks: [{ name: 'verify', state: 'running' }] }] },
       goesBy,
       { call: 'RefreshTask', with: task },
       { commitAt: worktree, keep: 'fix' },

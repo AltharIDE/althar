@@ -4,6 +4,7 @@
 use althar_kit::js;
 use althar_record::fields;
 use althar_record::json::Json;
+use althar_rt_coordinator::helpers::StoppedBy;
 use althar_rt_place::connections::IssueRead;
 use althar_rt_place::projects::tasks::NewTask;
 use althar_rt_place::projects::waits;
@@ -22,8 +23,8 @@ use althar_wire::generated::{
     AbandonTaskPayload, CreateTaskPayload, DropMovePayload, KeepTaskForLaterPayload,
     MarkTaskDonePayload, MoveOutcome, MoveOutcomeAsks, MoveOutcomeAsksSeen, MoveOutcomeMoved,
     MoveOutcomeWaits, MoveTaskPayload, RenameTaskPayload, ReopenTaskPayload, ResumeTaskPayload,
-    SeeTaskPayload, SettledWithOnePressPayload, ShelveTaskPayload, StopTaskPayload,
-    StopWaitingPayload, TaskSummary, WorkTowardPayload, WorksIn,
+    SeeTaskPayload, SettledWithOnePressPayload, ShelveTaskPayload, StopHelperPayload,
+    StopTaskPayload, StopWaitingPayload, TaskSummary, WorkTowardPayload, WorksIn,
 };
 use althar_wire::server::Answered;
 use futures_util::stream::{self, StreamExt as _, TryStreamExt as _};
@@ -170,10 +171,24 @@ pub async fn abandon_task(asked: Commanded<AbandonTaskPayload>) -> Answered<()> 
     Ok(())
 }
 
+/// `StopHelper`: the person's stop of a helper its lead started.
+pub async fn stop_helper(asked: Commanded<StopHelperPayload>) -> Answered<()> {
+    let given = &asked.payload;
+    let helpers = &asked.services.helpers;
+    let stopped = Box::pin(helpers.stop(&given.task_id, &given.helper, StoppedBy::Person)).await;
+    // What it says is its lead's to read: the person sees it gone.
+    stopped.map(drop).map_err(act_failed("StopHelper"))
+}
+
 /// `MarkTaskDone`. An aside settles as it stands, as its pill's × says.
 pub async fn mark_task_done(asked: Commanded<MarkTaskDonePayload>) -> Answered<()> {
     let task_id = asked.payload.task_id.as_str();
     let said = asked.envelope("task.mark_done", fields! { "taskId" => task_id });
+    // One that hasn't begun, waiting for its checkout, is held rather than cleared or settled.
+    let held = (asked.services.plans).hold_aside(task_id, &said.actor_id);
+    if held.await.map_err(act_failed("MarkTaskDone"))? {
+        return Ok(());
+    }
     let checkouts = &asked.services.checkouts;
     let marked = checkouts.course().mark_done(said, task_id, Done::Clears);
     let marked = marked.await;
@@ -267,9 +282,10 @@ pub async fn drop_move(asked: Commanded<DropMovePayload>) -> Answered<()> {
     dropped.await.map_err(act_failed("DropMove"))
 }
 
-/// `RenameTask`.
+/// `RenameTask`: its open pull requests take the title after, apart, and its thread hears of one that wouldn't.
 pub async fn rename_task(asked: Commanded<RenameTaskPayload>) -> Answered<()> {
-    act(asked, |writing, asked| {
+    let (services, task_id) = (asked.services.clone(), asked.payload.task_id.clone());
+    let renamed = act(asked, |writing, asked| {
         let given = &asked.payload;
         let payload = fields! {
             "taskId" => given.task_id.as_str(),
@@ -277,8 +293,11 @@ pub async fn rename_task(asked: Commanded<RenameTaskPayload>) -> Answered<()> {
         };
         let envelope = asked.envelope("task.rename", payload);
         tasks::rename(writing, &envelope, &given.task_id, &given.title)
-    })
-    .await
+    });
+    if renamed.await? {
+        services.changes.follow_title_later(&task_id);
+    }
+    Ok(())
 }
 
 /// `SeeTask`.

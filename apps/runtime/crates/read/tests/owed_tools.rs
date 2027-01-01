@@ -56,7 +56,7 @@ fn done() -> althar_tools::registry::Handlers<()> {
         coordinator_id: String::new(),
     };
     let config = Config {
-        worktree_root: home.path().to_owned(),
+        worktree_root: home.path().to_owned().into(),
         artifacts: Artifacts::new(home.path().to_owned()),
         app_version: String::new(),
         machine: Size::here(),

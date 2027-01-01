@@ -30,7 +30,7 @@ use super::said::ForLead;
 use super::turns::Listening;
 use crate::conflicts::rounds::is_under_way;
 use crate::failed::Failed;
-use crate::reviews::after_merge;
+use crate::reviews::after_merge::decides;
 
 /// How long what merging a pull request needs is kept before it is read again, where nothing happened on it.
 const RULES_EVERY: i64 = 5 * 60_000;
@@ -165,16 +165,27 @@ impl Listening {
 
 impl Listening {
     /// What follows a merge. What its host can't be asked now fails this, to be taken up by the next look; one still waiting for it
-    /// has it meanwhile.
-    pub(super) async fn merge_follows(&self, link: &Link, merged: &Snapshot) -> Result<(), Failed> {
+    /// has it meanwhile. `landed`, it is heard merged for the first time.
+    pub(super) async fn merge_follows(
+        &self,
+        link: &Link,
+        merged: &Snapshot,
+        landed: bool,
+    ) -> Result<(), Failed> {
         let pointed = self.retarget_above(link, merged).await;
         self.bring_in_waiting(link, merged).await?;
         pointed?;
         let (task, url) = (link.task_id.clone(), merged.url().to_owned());
         let system = self.instance.system_id.clone();
         let deciding =
-            move |writing: &Writing<'_>| after_merge::merged(writing, &system, &task, &url);
-        self.ledger.write(None, deciding).await?;
+            move |writing: &Writing<'_>| decides(writing, &system, (&task, &url, landed));
+        let may_owe = self.ledger.write(None, deciding).await?;
+        // Its review after the merge, where one is owed, reads the change now that it merged, in the task itself.
+        if may_owe && let Some(reviews) = self.merge_reviews.get().cloned() {
+            let (task, url) = (link.task_id.clone(), merged.url().to_owned());
+            let reading = async move { reviews.merged(&task, &url).await };
+            drop((self.background).fork("Changes.reviewMerged", &self.scope, reading));
+        }
         self.settle_if_done(&link.task_id).await
     }
 

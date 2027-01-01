@@ -14,14 +14,16 @@ use futures_util::future::BoxFuture;
 
 use super::finishing::DROPPED;
 use super::{Tools, refuses};
+use crate::reviews::after_merge::Report;
 use crate::runs::record::{Run, current_run};
 use crate::runs::reviewing::Found;
 use crate::runs::service::Runs;
+use crate::runs::steps::Now;
 
 /// How long a finding's title may be, in JavaScript's characters.
 const TITLE_LONGEST: usize = 120;
 
-const NO_REVIEW: &str = "No review is waiting on you.";
+pub(crate) const NO_REVIEW: &str = "No review is waiting on you.";
 
 /// A finding's title as kept: on one line, trimmed, none where the reviewer gave none.
 fn title_of(title: &str) -> Option<String> {
@@ -72,10 +74,21 @@ impl Finding {
             "title" if self.title.clone(),
         }
     }
+
+    /// The same, as a review after a merge keeps it: nowhere said, where it has none.
+    fn json_after(&self) -> Json {
+        let mut json = self.json();
+        for place in ["file", "line"] {
+            if json.get(place).is_none() {
+                json.set_before(place, Json::Null, &[]);
+            }
+        }
+        json
+    }
 }
 
 /// The repository's own instructions its brief gave it, which its report names, so the person sees what it went by.
-fn followed(given: Option<Given>) -> Option<Json> {
+pub(crate) fn followed(given: Option<Given>) -> Option<Json> {
     let files = given.unwrap_or_default().files;
     let each = files.into_iter().map(|file| {
         fields! {
@@ -87,6 +100,15 @@ fn followed(given: Option<Given>) -> Option<Json> {
     });
     let files: Vec<Json> = each.collect();
     (!files.is_empty()).then_some(Json::List(files))
+}
+
+/// Which review a thread's report is of.
+enum Whose {
+    /// A run's, on this attempt.
+    Runs(Box<(Run, Now)>),
+    /// One after a merge.
+    Merged,
+    Nobodys,
 }
 
 /// What a review said.
@@ -116,19 +138,31 @@ impl Tools {
             let key = "SELECT node_key FROM threads WHERE id = ?1";
             let key: Option<Option<String>> = first(connection, key, [&thread], |row| row.get(0))?;
             if key.flatten().as_deref() == Some(MERGE_REVIEW) {
-                return Err(ReadError::Owed("the review after a merge"));
+                return Ok(Whose::Merged);
             }
             let run = match &task {
                 Some(task) => current_run(connection, task)?,
                 None => None,
             };
             let Some(run) = run else {
-                return Ok(None);
+                return Ok(Whose::Nobodys);
             };
-            Ok(run.running(connection, &["review"])?.map(|now| (run, now)))
+            let now = run.running(connection, &["review"])?;
+            Ok(now.map_or(Whose::Nobodys, |now| Whose::Runs(Box::new((run, now)))))
         });
-        let Some((run, now)) = read.await? else {
-            return Err(refuses(NO_REVIEW));
+        let (run, now) = match read.await? {
+            Whose::Runs(its) => *its,
+            Whose::Nobodys => return Err(refuses(NO_REVIEW)),
+            // A review after a merge reports in its own thread, to the person rather than the lead.
+            Whose::Merged => {
+                let report = Report {
+                    verdict: reviewed.verdict,
+                    summary: reviewed.summary,
+                    findings: reviewed.findings.iter().map(Finding::json_after).collect(),
+                };
+                let by = (access.thread_id.as_str(), access.session_id.as_str());
+                return self.runs.merge_reviews.reported(by, report).await;
+            }
         };
         // Read as its brief read them. Where git can't read them the report fails as where the store can't, and the reviewer tries
         // again.

@@ -10,29 +10,6 @@
     },
     {
       "of": [
-        "StopRunning"
-      ],
-      "waits": "A task's lead",
-      "what": "The review's lead isn't told; the log says so."
-    },
-    {
-      "of": [
-        "GetAgentCatalog"
-      ],
-      "waits": "The look out of a Flatpak's sandbox",
-      "what": "An agent installed outside a Flatpak's sandbox reads as not here."
-    },
-    {
-      "of": [
-        "ListEditors",
-        "OpenInEditor",
-        "OpenCode"
-      ],
-      "waits": "The look out of a Flatpak's sandbox",
-      "what": "The person's editors outside a Flatpak's sandbox aren't found, nor opened."
-    },
-    {
-      "of": [
         "StartTask"
       ],
       "waits": "Workers (R5)",
@@ -50,45 +27,6 @@
     },
     {
       "of": [
-        "StartSession",
-        "Send",
-        "SwitchAgent",
-        "SetAgent",
-        "SetModel",
-        "SetEffort",
-        "TryAgain",
-        "Interrupt",
-        "StopSession",
-        "CompactContext"
-      ],
-      "part": "the sessions of a task's helpers and of its review after a merge",
-      "waits": "Helpers, and the review after a merge",
-      "what": "On a thread of a task that neither its lead nor its reviewer is on."
-    },
-    {
-      "of": [
-        "Send"
-      ],
-      "part": "comments on a task's diff",
-      "waits": "A task's lead",
-      "what": "With comments on lines of a task's diff."
-    },
-    {
-      "of": [
-        "StartPlan"
-      ],
-      "part": "the lead of a review of a pull request",
-      "waits": "The reviews of other people's pull requests",
-      "what": "A plan that reviews someone's pull request."
-    },
-    {
-      "of": [],
-      "part": "a task started on an open pull request",
-      "waits": "The code host’s tools (`attach_pull_request`)",
-      "what": "draft_task with a pull request: refused before anything is drafted."
-    },
-    {
-      "of": [
         "ChangeTeam"
       ],
       "part": "a review put on a task whose pull request is open",
@@ -96,89 +34,10 @@
       "what": "Put on once its run is over, or at its ending: refused before anything changes."
     },
     {
-      "of": [
-        "MarkTaskDone"
-      ],
-      "part": "taking back an aside that waits for its checkout",
-      "waits": "The runs",
-      "what": "An aside that still waits for its checkout."
-    },
-    {
-      "of": [
-        "RenameTask"
-      ],
-      "part": "the pull request that takes the task's title",
-      "waits": "Writing a pull request's title on its host",
-      "what": "One with an open pull request, which takes its title."
-    },
-    {
-      "of": [
-        "ReopenTask"
-      ],
-      "part": "a pull request’s copy brought back",
-      "waits": "The reviews of other people's pull requests",
-      "what": "A review whose copy of the pull request was removed."
-    },
-    {
-      "of": [
-        "SetProjectRules"
-      ],
-      "part": "sending to a pull request",
-      "waits": "Posting to a pull request",
-      "what": "Screenshots turned on where a pull request is open."
-    },
-    {
-      "of": [
-        "SetReviewAfterMerge"
-      ],
-      "part": "a merge heard under what was said before",
-      "waits": "The review after a merge",
-      "what": "After a merge already heard."
-    },
-    {
-      "of": [
-        "SetReviewAfterMerge"
-      ],
-      "part": "a plan reviewed after its merge instead",
-      "waits": "The review after a merge",
-      "what": "For a plan reviewed before it merges."
-    },
-    {
-      "of": [
-        "Merge"
-      ],
-      "part": "the review after Merge now",
-      "waits": "The review after a merge",
-      "what": "Merge now, where a review is owed after."
-    },
-    {
       "of": [],
-      "part": "the review after a merge",
-      "waits": "The review after a merge",
-      "what": "Nothing of a call: `report_review` of a reviewer the TypeScript runtime had read what merged, told it isn't done yet."
-    },
-    {
-      "of": [],
-      "part": "telling a task’s lead",
-      "waits": "A task's lead",
-      "what": "Nothing of a call: what stands for a lead where there is none (`NobodyLeads`)."
-    },
-    {
-      "of": [
-        "SetRepository"
-      ],
-      "part": "asking a code host who can push there",
-      "waits": "Asking a code host who can push there",
-      "what": "Branches sent upstream."
-    },
-    {
-      "of": [
-        "RunAutomationNow",
-        "AnswerQuestion"
-      ],
-      "part": "the reviews an automation starts",
-      "waits": "Reviews of other people's pull requests",
-      "what": "One whose work is a review. Its times come, and what it runs on happens, and start nothing, with no run kept."
+      "part": "moving a task that works on a worker",
+      "waits": "Workers (R5)",
+      "what": "Nothing of a call: `place_task` of a task that works on a worker."
     }
   ]
 }

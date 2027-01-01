@@ -15,11 +15,12 @@ mod making;
 mod words;
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use althar_agents::system::System;
 use althar_git::Git;
+use althar_kit::files::TaskRoot;
 use althar_kit::machine::spawner::Spawner;
 use althar_record::Ledger;
 use althar_record::json::Json;
@@ -56,7 +57,7 @@ pub struct Parts {
     /// Where the tools keep their work.
     pub places: Places,
     /// Where Althar makes its tasks' folders.
-    pub worktree_root: PathBuf,
+    pub worktree_root: TaskRoot,
 }
 
 /// Other tools' work, looked at and brought in.
@@ -180,7 +181,7 @@ impl Elsewhere {
             Ok((folders, rows(connection, sessions, [], |row| row.get(0))?))
         });
         let (folders, sessions) = read.await?;
-        let root = self.parts.worktree_root.clone();
+        let root = self.parts.worktree_root.now();
         let ours = on_disk(move || Ours {
             root: real(&root),
             folders: folders.iter().map(|path| real(Path::new(path))).collect(),

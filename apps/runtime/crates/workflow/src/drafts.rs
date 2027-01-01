@@ -18,6 +18,7 @@ mod left;
 pub mod pace;
 mod proposing;
 mod review;
+mod reviewing;
 mod told;
 pub mod tools;
 mod typed;
@@ -26,7 +27,8 @@ use std::sync::Arc;
 
 use althar_connectors::errors::Reason;
 use althar_domain::AggregateType;
-use althar_kit::background::Scope;
+use althar_git::Git;
+use althar_kit::background::{KeyedLock, Scope};
 use althar_kit::clock::SharedClock;
 use althar_record::json::Json;
 use althar_record::{Fact, Ledger, Writing};
@@ -55,6 +57,7 @@ pub struct Parts {
     pub ledger: Ledger,
     pub instance: Instance,
     pub connections: Connections,
+    pub git: Git,
     pub clock: SharedClock,
     /// The agents Althar runs, whose credit nothing sent has.
     pub agents: Agents,
@@ -74,12 +77,15 @@ struct Inner {
     reads: Reads,
     instance: Instance,
     connections: Connections,
+    git: Git,
     clock: SharedClock,
     agents: Agents,
     going: Arc<dyn Going>,
     lead: Arc<dyn Lead>,
     follow_ups: FollowUps,
     outside: Outside,
+    /// One review drafted at a time on a task: two calls at once make one draft, never two that both post.
+    drafting: KeyedLock,
     /// One filing at a time on a tracker's account.
     pace: IssuePace,
 }
@@ -98,6 +104,8 @@ impl Drafts {
             ledger: parts.ledger,
             instance: parts.instance,
             connections: parts.connections,
+            git: parts.git,
+            drafting: KeyedLock::new(),
             clock: parts.clock,
             agents: parts.agents,
             going: parts.going,

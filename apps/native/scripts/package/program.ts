@@ -34,4 +34,22 @@ export const buildProgram = (
     { cwd: native, stdio: 'inherit', env },
   )
 
+/** The runtime in Rust, as cargo names it. */
+export const RUNTIME_PROGRAM = process.platform === 'win32' ? 'althar-runtime.exe' : 'althar-runtime'
+
+/**
+ * Builds the runtime in Rust as it ships, from the repository's own workspace, whose `dist` says how; the folder it is in.
+ * What it signs people in by is given in `env`, as the bundle's is (runtimes.ts).
+ */
+export const buildRuntime = (triple: string | undefined, env: NodeJS.ProcessEnv = process.env): string => {
+  const root = join(native, '..', '..')
+  const processor = triple === undefined ? [] : ['--target', triple]
+  execFileSync('cargo', ['build', '--locked', '--profile', PROFILE, '-p', 'althar-runtime', ...processor], {
+    cwd: root,
+    stdio: 'inherit',
+    env,
+  })
+  return join(env.CARGO_TARGET_DIR ?? join(root, 'target'), ...(triple === undefined ? [] : [triple]), PROFILE)
+}
+
 if (import.meta.main) buildProgram(process.argv.slice(2))

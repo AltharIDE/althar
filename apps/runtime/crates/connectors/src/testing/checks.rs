@@ -141,10 +141,13 @@ impl FakeService {
     /// The checks a change has, by its number, on the head it opened with.
     pub fn set_checks(&self, number: u64, checks: &[FakeCheck]) {
         let mut state = self.lock();
+        self.see_pushes(&mut state);
         let state = &mut *state;
         state.update(number, |change| {
             change.head_sha = Some(format!("head-{number}"));
         });
+        // At what is pushed already, which is no push after these.
+        self.see_pushes(state);
         let checks = checks.iter().enumerate();
         let checks: Vec<Check> = checks
             .map(|(index, check)| keep(state, format!("check-{number}-{index}"), check))

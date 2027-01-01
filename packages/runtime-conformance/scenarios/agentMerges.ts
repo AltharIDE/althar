@@ -51,13 +51,14 @@ export const agentMerges: ReadonlyArray<Scenario> = [
     ],
   },
   {
-    name: 'a coordinator whose merge its checks send back, and which it takes out of the line',
+    name: 'a coordinator whose merge its checks send back, which waits still where the person asks again, and which it takes out of the line',
     seed: 'fresh',
     folders,
     turns: {
       coordinator: [
         [readsTurn, does('merge_pull_request', { pull_request: '#3', head: 'head-3', message })],
         [readsErrands, does('merge_pull_request', step)],
+        [readsTurn, does('merge_pull_request', { pull_request: '#3', head: 'head-3', message })],
         [does('leave_queue', { pull_request: '#3' }), does('leave_queue', { pull_request: '#3' }), readsErrands, { say: 'It is out.' }],
       ],
     },
@@ -72,6 +73,8 @@ export const agentMerges: ReadonlyArray<Scenario> = [
       ...looks(3),
       checks(3, 'running'),
       ...looks(),
+      says(thread, 'Merge it once it is.'),
+      goesBy,
       says(thread, 'Take it out.'),
       goesBy,
     ],

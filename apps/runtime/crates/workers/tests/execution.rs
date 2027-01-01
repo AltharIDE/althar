@@ -81,7 +81,7 @@ struct Home {
 fn execution(profile: &Path, tasks: &Arc<Tasks>, scope: &Scope) -> Execution {
     let opens = network::Opens {
         profile: profile.to_owned(),
-        worktrees: profile.join("worktrees"),
+        worktrees: profile.join("worktrees").into(),
         workspace_id: id("home_", '1'),
         background: Background::new(SystemClock::shared()),
         release: None,

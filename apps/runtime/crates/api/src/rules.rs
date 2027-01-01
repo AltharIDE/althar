@@ -18,7 +18,7 @@ use althar_rt_place::policy::worked_out::{Places, places};
 use althar_rt_place::worktrees::on_disk;
 use althar_rt_store::ReadError;
 use althar_rt_store::reads::{first, rows};
-use althar_rt_workflow::changes::rules_change::{RulesChanged, change_rules};
+use althar_rt_workflow::changes::rules_change::{RulesChanged, change_rules, trust_bot as trusts};
 use althar_rules::context::{Decision, Match, Mode, RuleId};
 use althar_rules::reach::with_edits;
 use althar_rules::system::Machine;
@@ -27,7 +27,7 @@ use althar_wire::generated::{
     GetProjectRulesPayload, KindTally, ProjectRulesView, ProjectRulesViewPermissions,
     RepositoryConventions, RepositoryFilesSetting, RuleKind, SandboxReachView,
     SandboxReachViewEdits, SetProjectAccountsPayload, SetProjectRulesPayload,
-    SetTaskAllowEverythingPayload, SetUsageLimitPayload, TrustedBot,
+    SetTaskAllowEverythingPayload, SetUsageLimitPayload, TrustBotPayload, TrustedBot,
 };
 use althar_wire::server::Answered;
 use althar_wire::wire::Float;
@@ -280,6 +280,30 @@ pub async fn set_project_rules(
         .await;
     let view = rules_view(&services, &caller, project_id, kept);
     view.await.map_err(read_failed("SetProjectRules"))
+}
+
+/// `TrustBot`: the person's word, whichever device it is said on.
+pub async fn trust_bot(asked: Commanded<TrustBotPayload>) -> Answered<()> {
+    let services = asked.services.clone();
+    let trusted = act(asked, |writing, asked| {
+        let instance = asked.instance();
+        let reviser = Reviser {
+            instance,
+            actor_id: &instance.person_id,
+        };
+        trusts(
+            writing,
+            &reviser,
+            &asked.payload.task_id,
+            &asked.payload.login,
+        )
+    });
+    if let Some((project_id, changed)) = trusted.await? {
+        (changed.set_going)
+            .goes(&services.permissions, &services.changes, &project_id)
+            .await;
+    }
+    Ok(())
 }
 
 /// `SetUsageLimit`.

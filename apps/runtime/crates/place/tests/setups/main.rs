@@ -10,6 +10,8 @@ mod copies;
 mod folders;
 #[cfg(unix)]
 mod recording;
+#[cfg(unix)]
+mod safely;
 mod words;
 #[cfg(unix)]
 mod yard;

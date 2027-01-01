@@ -79,6 +79,7 @@ fn request(
     Request {
         identity: identity(ClientRole::Window),
         method,
+        command_id: payload["commandId"].as_str().unwrap_or_default().to_owned(),
         payload,
         gives: Gives::Fields(&["id"]),
         approval: None,

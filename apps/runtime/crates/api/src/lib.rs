@@ -12,6 +12,7 @@ mod changes;
 mod cloud;
 mod commanded;
 pub mod commands;
+pub mod confirmed;
 mod connection_words;
 mod connections;
 mod devices;
@@ -65,6 +66,7 @@ use althar_protocol::Caller;
 use althar_record::Ledger;
 use althar_rt_coordinator::canvases::saves::CanvasSaves;
 use althar_rt_coordinator::drafting::Drafting;
+use althar_rt_coordinator::helpers::Helpers;
 use althar_rt_coordinator::moving::Moves;
 use althar_rt_coordinator::saying::Coordinator;
 use althar_rt_coordinator::settings::Settings;
@@ -107,6 +109,8 @@ use althar_rt_workflow::elsewhere::Elsewhere;
 use althar_rt_workflow::folders::Cleanup;
 use althar_rt_workflow::line::MergeLine;
 use althar_rt_workflow::plans::Plans;
+use althar_rt_workflow::reviews::after_merge::MergeReviews;
+use althar_rt_workflow::reviews::of_others::Reviews;
 use althar_rt_workflow::runs::Runs;
 use althar_rt_workflow::runs::checkouts::Checkouts;
 use althar_wire::server::Answered;
@@ -197,6 +201,8 @@ pub struct Services {
     /// The tasks' plans, until each begins.
     pub plans: Plans,
     /// What other tools left on this computer, looked at and brought in.
+    /// The agents tasks' leads start beside them.
+    pub helpers: Helpers,
     pub elsewhere: Elsewhere,
     /// The automations, as they start work by themselves.
     pub automations: Automations,
@@ -220,6 +226,10 @@ pub struct Services {
     pub chats: Chats,
     /// The tasks' changes on their code hosts, listened to.
     pub changes: Changes,
+    /// The reviews of what merged with none.
+    pub merge_reviews: MergeReviews,
+    /// The reviews of others' pull requests.
+    pub reviews: Reviews,
     /// What agents drafted that goes outside on the person's word.
     pub drafts: Drafts,
     /// Merges the person asked for, each waiting for its checks and its turn.

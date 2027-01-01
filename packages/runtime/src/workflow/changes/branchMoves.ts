@@ -10,7 +10,7 @@ import type { Store } from './changeRecords'
 import { onItsBranch } from './itsBranch'
 import { NoChangeToOpen } from '../../kit/errors/errors'
 import { ALTHAR, type Committer } from '../../kit/git/commitIdentity'
-import { commitOf, currentBranch, git, gitOutcome, gitOutcomeWith, gitWith, isUnder } from '../../kit/git/git'
+import { commitOf, currentBranch, git, gitOutcome, gitOutcomeWith, gitWith, isUnder, namesOf } from '../../kit/git/git'
 import { there } from '../../kit/git/standsOn'
 import type { InstanceInfo } from '../../store/instance/instance'
 import { change, fact } from '../../store/records/records'
@@ -38,7 +38,7 @@ export const pickOnto = (path: string, commits: ReadonlyArray<string>, as: Commi
         Effect.match({ onFailure: (failed) => failed, onSuccess: () => null }),
       )
       if (failed === null) continue
-      const conflicted = lines((yield* gitOutcome(path, 'diff', '--name-only', '--diff-filter=U')).stdout)
+      const conflicted = namesOf((yield* gitOutcome(path, 'diff', '--name-only', '--diff-filter=U', '-z')).stdout)
       if (conflicted.length === 0) {
         // Picked with nothing of it left to commit: its change is there already. Anything it still holds isn't.
         const picked = (yield* gitOutcome(path, 'rev-parse', '--verify', '-q', 'CHERRY_PICK_HEAD')).code === 0

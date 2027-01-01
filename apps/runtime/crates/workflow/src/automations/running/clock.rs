@@ -15,7 +15,7 @@ use super::Inner;
 use super::hearing::Heard;
 use super::limits::Placed;
 use super::occurrences::{self, Cause, Went};
-use super::starting::LATE;
+use super::starting::{LATE, Run};
 use super::watching::Slept;
 
 /// How long at most between two looks.
@@ -40,12 +40,14 @@ struct Left {
     id: String,
     automation_id: String,
     cause: Cause,
+    slot: String,
     due: i64,
     has_subject: bool,
 }
 
 fn left(connection: &Connection) -> Result<Vec<Left>, ReadError> {
-    let sql = "SELECT id, automation_id, cause, due_at, subject <> '' FROM automation_occurrences
+    let sql =
+        "SELECT id, automation_id, cause, due_at, subject <> '', slot FROM automation_occurrences
         WHERE state = 'starting' AND task_id IS NULL";
     rows(connection, sql, [], |row| {
         let due: String = row.get(3)?;
@@ -55,6 +57,7 @@ fn left(connection: &Connection) -> Result<Vec<Left>, ReadError> {
             cause: Cause::of(&row.get::<_, String>(2)?),
             due: althar_kit::js::date_parse(&due).unwrap_or_default(),
             has_subject: row.get(4)?,
+            slot: row.get(5)?,
         })
     })
 }
@@ -126,7 +129,7 @@ impl Inner {
         let settled = looked.settled;
         let again = at + TICK;
         let definition = row.definition().and_then(|kept| Definition::of(&kept));
-        let Some(definition) = definition.filter(|one| one.runs_here().is_ok()) else {
+        let Some(definition) = definition else {
             return Ok(again);
         };
         if let (Some(event), Some(since)) = (definition.event(), &row.since) {
@@ -165,8 +168,9 @@ impl Inner {
             return Ok(settled);
         }
         let slot = Some(came.slot.as_str());
-        self.fire(row, &definition, (Cause::Schedule, slot), came.time, None)
-            .await?;
+        let of = (Cause::Schedule, slot);
+        let found = Box::pin(self.reads_first(row, &definition, Cause::Schedule)).await?;
+        self.fire(row, &definition, of, came.time, found).await?;
         Ok(coming)
     }
 
@@ -193,7 +197,7 @@ impl Inner {
         };
         let definition = super::super::defined(&row)?;
         // One on an event hadn't kept what its look found as seen: its next look finds it again.
-        if !definition.is_timed() {
+        if definition.hears() {
             let why = "Althar stopped before it started; its next look finds the same again.";
             return self.end(&one.id, Went::Skipped, Some(why)).await;
         }
@@ -201,8 +205,6 @@ impl Inner {
             let why = "Every automation was paused.";
             return self.end(&one.id, Went::Skipped, Some(why)).await;
         }
-        definition.runs_here()?;
-        let _one = self.admitting.lock().await;
         // Where its agent can't take it now, it starts on another plan, or is skipped, as when it fired.
         let instead = match self.placed(&row.project_id, &definition).await? {
             Placed::AsPlanned => None,
@@ -213,9 +215,16 @@ impl Inner {
             }
         };
         let runs = instead.as_deref().unwrap_or(&definition);
-        let starting = (one.id.as_str(), one.due);
-        self.start_or_fail((&row.project_id, runs), starting, None)
-            .await
+        // Read before it takes its turn to start, as a host may be slow and every other run waits for that turn.
+        let found = Box::pin(self.runs_on(&row, runs, one.cause)).await?;
+        let _one = self.admitting.lock().await;
+        let run = Run {
+            id: &one.id,
+            cause: one.cause,
+            slot: &one.slot,
+            due: one.due,
+        };
+        self.work(&row, runs, run, found).await
     }
 
     /// Keeps the line saying a run went to another plan.

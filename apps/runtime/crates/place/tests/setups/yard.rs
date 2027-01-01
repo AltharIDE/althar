@@ -90,6 +90,11 @@ impl Yard {
 
     /// Setups and teardowns that may each take this long.
     pub async fn launch_within(&self, within: Option<Duration>) -> Launch {
+        self.launch_in("/bin/sh", within).await
+    }
+
+    /// Setups whose lines the person's shell at this path runs.
+    pub async fn launch_in(&self, shell: &str, within: Option<Duration>) -> Launch {
         let scope = Scope::new();
         let setups = Setups::open(Parts {
             ledger: self.home.ledger.clone(),
@@ -97,7 +102,7 @@ impl Yard {
             workers: Arc::new(NoWorkers),
             launch: LAUNCH.into(),
             processes: Processes::new(&self.home.background, Variables::of_this_process()),
-            shell: Some("/bin/sh".to_owned()),
+            shell: Some(shell.to_owned()),
             within,
             teardown_within: within,
             background: self.home.background.clone(),

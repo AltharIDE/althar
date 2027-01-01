@@ -1,6 +1,6 @@
 import { Duration, Effect, Schema } from 'effect'
 
-import { commitOf, git, gitOutcome } from '../../kit/git/git'
+import { commitOf, git, gitOutcome, namesOf } from '../../kit/git/git'
 
 /*
  * A lead resolving a conflict with its default branch on its own, where the
@@ -191,8 +191,7 @@ export const unresolved = (worktree: string, conflict: Conflict) =>
   Effect.gen(function* () {
     // Half merged: git still has the merge under way, or files it couldn't merge.
     const merging = (yield* gitOutcome(worktree, 'rev-parse', '-q', '--verify', 'MERGE_HEAD')).code === 0
-    const stillConflicted = (yield* git(worktree, '-c', 'core.quotePath=false', 'diff', '--name-only', '--diff-filter=U')).split('\n')
-    const unmerged = stillConflicted.filter((file) => file !== '')
+    const unmerged = namesOf(yield* git(worktree, 'diff', '--name-only', '--diff-filter=U', '-z'))
     if (unmerged.length > 0)
       return { why: `${counted(unmerged)} still ${unmerged.length === 1 ? 'conflicts' : 'conflict'}.`, uncommitted: false }
     // Every file is settled; the merge only needs committing.
@@ -201,11 +200,11 @@ export const unresolved = (worktree: string, conflict: Conflict) =>
     if (head === '' || (yield* gitOutcome(worktree, 'merge-base', '--is-ancestor', conflict.target, head)).code !== 0)
       return { why: `${conflict.ref} isn't merged into the branch.`, uncommitted: false }
     // Committed with its markers left in: the conflict is in the commit, not settled.
-    const marked = yield* gitOutcome(worktree, 'grep', '-l', '-E', '^(<<<<<<<|>>>>>>>)( |$)', head, '--', ...conflict.files)
-    const markers = marked.stdout
-      .split('\n')
-      .filter((line) => line !== '')
-      .map((line) => line.slice(line.indexOf(':') + 1))
+    const looking = ['--literal-pathspecs', 'grep', '-l', '-z', '-E', '^(<<<<<<<|>>>>>>>)( |$)', head, '--', ...conflict.files]
+    const marked = yield* gitOutcome(worktree, ...looking)
+    // 1 is git's word for none; anything else, that it couldn't look, which says nothing of them.
+    if (marked.code !== 0 && marked.code !== 1) yield* git(worktree, ...looking)
+    const markers = namesOf(marked.stdout).map((name) => name.slice(name.indexOf(':') + 1))
     if (markers.length > 0)
       return {
         why: `${counted(markers)} still ${markers.length === 1 ? 'has' : 'have'} conflict markers in ${markers.length === 1 ? 'it' : 'them'}.`,

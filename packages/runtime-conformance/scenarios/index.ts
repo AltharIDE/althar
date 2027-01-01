@@ -59,6 +59,9 @@ import { resuming } from './resuming'
 import { reviewing } from './reviewing'
 import { reviewsCut } from './reviewsCut'
 import { shipReviews } from './shipReviews'
+import { reviewsAfterMerge } from './reviewsAfterMerge'
+import { reviewsOfOthers } from './reviewsOfOthers'
+import { reviewsRun } from './reviewsRun'
 import { rounds } from './rounds'
 import { rules } from './rules'
 import { runs } from './runs'
@@ -69,14 +72,20 @@ import { stacks } from './stacks'
 import { steps } from './steps'
 import { stopping } from './stopping'
 import { tasks } from './tasks'
+import { taskParts } from './taskParts'
+import { taskWork } from './taskWork'
 import { teams } from './team'
 import { terminals } from './terminals'
 import { tools } from './tools'
 import { turns } from './turns'
 import { towards } from './towards'
 import { elsewhere } from './elsewhere'
+import { helpers } from './helpers'
 import { waiting } from './waiting'
 import { workerRuns } from './workerRuns'
+import { screenshots } from './screenshots'
+import { onTheHost } from './onTheHost'
+import { judging } from './judging'
 import { workers } from './workers'
 import { worktreeTools } from './worktreeTools'
 
@@ -90,6 +99,7 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...hosting,
   ...towards,
   ...elsewhere,
+  ...helpers,
   ...settings,
   ...rules,
   ...folders,
@@ -124,6 +134,9 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...cloud,
   ...commands,
   ...approvals,
+  ...screenshots,
+  ...onTheHost,
+  ...judging,
   ...attention,
   ...devices,
   ...workers,
@@ -152,6 +165,8 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...setups,
   ...terminals,
   ...tasks,
+  ...taskParts,
+  ...taskWork,
   ...asked,
   ...coordinatorsTools,
   ...coordinatorsLeads,
@@ -160,6 +175,9 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...automations,
   ...automationEvents,
   ...automationRuns,
+  ...reviewsAfterMerge,
+  ...reviewsOfOthers,
+  ...reviewsRun,
   ...worktreeTools,
   ...appTools,
 ]

@@ -95,6 +95,9 @@ rmcp = { version = "=3.17.0", default-features = false }
 # The events `rmcp`'s HTTP client reads, by the crate it names them from.
 sse-stream = "=0.2.6"
 
+# Pictures made to fit what a code host takes: read, turned as they were taken, made smaller, written as JPEG.
+image = { version = "=0.25.10", default-features = false }
+
 # An agent's pinned archive, unpacked a file at a time (Antigravity's server), on the zlib written in Rust.
 zip = { version = "=9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
@@ -125,6 +128,55 @@ tempfile = "=3.27.0"
 # SQLite optimized even in a debug build: unoptimized, migrating a store takes seconds, and every store test migrates one.
 [profile.dev.package.libsqlite3-sys]
 opt-level = 3
+
+# The runtime as people have it (apps/native/scripts/package/program.ts): half the size of a plain release, for the same
+# answers in the same time (docs/plans/native/runtime.md, "The build people have"). It unwinds: a call that panics is
+# caught, and answered as failed. What carries out commands is most of the program and runs once a call at most, so it is
+# built for size; what reads, writes and encodes stays built for speed.
+[profile.dist]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+strip = true
+
+[profile.dist.package.althar-agents]
+opt-level = "s"
+
+[profile.dist.package.althar-connectors]
+opt-level = "s"
+
+[profile.dist.package.althar-git]
+opt-level = "s"
+
+[profile.dist.package.althar-rt-api]
+opt-level = "s"
+
+[profile.dist.package.althar-rt-coordinator]
+opt-level = "s"
+
+[profile.dist.package.althar-rt-place]
+opt-level = "s"
+
+[profile.dist.package.althar-rt-reach]
+opt-level = "s"
+
+[profile.dist.package.althar-rt-sessions]
+opt-level = "s"
+
+[profile.dist.package.althar-rt-workers]
+opt-level = "s"
+
+[profile.dist.package.althar-rt-workflow]
+opt-level = "s"
+
+[profile.dist.package.althar-runtime]
+opt-level = "s"
+
+[profile.dist.package.althar-skills]
+opt-level = "s"
+
+[profile.dist.package.althar-tools]
+opt-level = "s"
 
 # The access rules as WebAssembly for the workspaces' TypeScript (packages/access/scripts/build.ts): small, and no unwinding
 # to carry, since nothing there catches a panic.

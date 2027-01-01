@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use althar_kit::background::{Background, Scope};
 use althar_kit::clock::SharedClock;
-use althar_kit::files::{PrivateFileError, read_alone, write_private};
+use althar_kit::files::{PrivateFileError, TaskRoot, read_alone, write_private};
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncWrite};
 
@@ -93,7 +93,7 @@ impl From<LedgerError> for WorkersError {
 #[derive(Clone)]
 pub struct Opens {
     pub profile: PathBuf,
-    pub worktrees: PathBuf,
+    pub worktrees: TaskRoot,
     pub workspace_id: String,
     pub background: Background,
     /// The release it brings its workers to: its own.
@@ -170,9 +170,10 @@ impl Read {
             || Ledger::open(&on.profile, &on.workspace_id, clock.clone()).map_err(unopened);
         match configuration {
             Configuration::Operator(named) => {
+                let worktrees = on.worktrees.now();
                 let kept = Kept {
                     profile: &on.profile,
-                    worktrees: &on.worktrees,
+                    worktrees: &worktrees,
                 };
                 let relay = named.relay(&kept)?;
                 let files = named.files(&kept)?;

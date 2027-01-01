@@ -15,6 +15,7 @@ fancy-regex.workspace = true
 futures-util = { workspace = true, features = ["std"] }
 getrandom.workspace = true
 icu_collator.workspace = true
+image = { workspace = true, features = ["gif", "jpeg", "png", "webp"] }
 jiff.workspace = true
 regex.workspace = true
 serde = { workspace = true, features = ["derive"] }

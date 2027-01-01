@@ -16,6 +16,7 @@ use althar_rt_store::{ActError, ReadError, content};
 
 use super::Runs;
 use super::record::Run;
+use crate::changes::ship::rerouting::Rerouting;
 use crate::changes::ship::skipping;
 use crate::failed::Failed;
 
@@ -134,17 +135,18 @@ impl Skipping<'_> {
 }
 
 impl Runs {
-    /// Has the task's Ship under way go as far as `route` from where it stands. Taken out of the route, its review stops behind
-    /// the press, as `said`, as Skip review stops it, and the Ship goes on to its push.
+    /// Has the task's Ship under way go as `wanted` from where it stands: how it goes now. Taken out of the route, its review
+    /// stops behind the press, as `said`, as Skip review stops it, and the Ship goes on to its push.
     pub async fn route_ship(
         &self,
         cause: Cause,
         task_id: String,
-        (route, said): (Route, Envelope),
-    ) -> Result<(), Failed> {
+        (wanted, said): (Rerouting, Envelope),
+    ) -> Result<Route, Failed> {
         let inner = &self.0;
-        let rerouted = (inner.changes).route_ship(cause.clone(), task_id.clone(), route);
-        if rerouted.await? {
+        let rerouted = (inner.changes).route_ship(cause.clone(), task_id.clone(), wanted);
+        let (route, skips) = rerouted.await?;
+        if skips {
             let runs = self.clone();
             let skips = async move {
                 if let Err(error) = Box::pin(runs.skip_review(&task_id, said)).await {
@@ -153,7 +155,7 @@ impl Runs {
             };
             drop((inner.background).fork("Runs.skipReview", &inner.scope, cause.over(skips)));
         }
-        Ok(())
+        Ok(route)
     }
 
     /// Skips the review a task's run is to have, or stops the one it is on, as `said`. Nothing where it has none.

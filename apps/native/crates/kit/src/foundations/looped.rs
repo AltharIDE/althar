@@ -10,8 +10,8 @@ use std::{
 };
 
 use gpui_kit::{
-    AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
-    LayoutId, LoopMotion, LoopPose, Pixels, Point, Style, Window, point, relative,
+    AnyElement, App, Bounds, Element, ElementId, GlobalElementId, Hsla, InspectorElementId,
+    IntoElement, LayoutId, LoopMotion, LoopPose, Pixels, Point, Style, Window, point, relative,
 };
 
 use super::picture::Picture;
@@ -156,6 +156,37 @@ impl Moving {
     /// `child`, moved so about its middle, or [`MovedByScene::origin`].
     pub fn draw(self, child: impl IntoElement) -> MovedByScene {
         MovedByScene::new(child, self.motion, self.by)
+    }
+}
+
+/// Words whose inks ease in once, each from another to its own, coloured by the scene as they were painted. Kept by who draws
+/// them for as long as that takes.
+#[derive(Clone)]
+pub struct Inking {
+    motion: LoopMotion,
+    by: ByScene,
+}
+
+impl Inking {
+    /// `ink` gives the ink of a letter by its own, at each share of `length` from `since`.
+    pub fn new(
+        length: Duration,
+        since: Instant,
+        ink: impl Fn(Hsla, f32) -> Hsla + 'static,
+    ) -> Self {
+        Self {
+            motion: LoopMotion::once(length, since, |_| LoopPose::default()).inked(ink),
+            by: ByScene::once(),
+        }
+    }
+
+    /// Whether the scene does it: else they are drawn anew for each frame, in the ink each has by then.
+    pub fn moves(&self) -> bool {
+        self.by.moves() && !self.motion.is_settled()
+    }
+
+    pub fn draw(&self, words: impl IntoElement) -> MovedByScene {
+        MovedByScene::new(words, self.motion.clone(), self.by.clone())
     }
 }
 

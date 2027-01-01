@@ -24,6 +24,7 @@ use super::heard::{line, show, thread_of};
 use super::holding::Holdable;
 use super::pushed::sent_to;
 use super::records::{Link, Snapshot, links_of, seen_of};
+use super::ship::kept::Claim;
 use super::turns::Listening;
 use crate::conflicts::base_only::only_base;
 use crate::failed::{Failed, PushRefused};
@@ -605,8 +606,13 @@ impl Listening {
         only_base(&self.git, &open.folder.path, from, head, &refs).await
     }
 
-    /// Sends what only brings the base branch in, as it is: where something else came to wait meanwhile, nothing goes.
-    pub(super) async fn send_base_only(&self, task_id: &str) -> Result<(), Failed> {
+    /// Sends what only brings the base branch in, as it is: where something else came to wait meanwhile, or a Ship kept for after
+    /// its lead's turn was let go of, nothing goes.
+    pub(super) async fn send_base_only(
+        &self,
+        task_id: &str,
+        claim: Option<&Claim>,
+    ) -> Result<(), Failed> {
         let folders = self.holdables(task_id).await?;
         let theirs = self.theirs_of(task_id, None).await?;
         let (open, mut heads) = (self.open_here(task_id).await?, Vec::new());
@@ -627,6 +633,9 @@ impl Listening {
                 return Err(refused(ShipRefusal::Working));
             }
             heads.push((open.folder.id.clone(), head));
+        }
+        if let Some(claim) = claim {
+            claim.claims()?;
         }
         let sending = Sending {
             only: None,

@@ -3,18 +3,43 @@
 //! what an agent left running in the background, stopped, cleared and read the same way.
 
 use althar_rt_place::launches::{self, Ref, RefKind, wire_of};
+use althar_rt_place::reviewing::Trust;
+use althar_rt_workflow::reviews::of_others::RunIt;
 use althar_rt_workflow::reviews::stop_running::Stops;
 use althar_wire::generated::{
     ClearBackgroundPayload, ClearLaunchPayload, GetRunnableRefsPayload, Launch,
     ListLaunchesPayload, OfferedRefs, OutputText, ReadBackgroundOutputPayload,
-    ReadLaunchOutputPayload, RunProjectPayload, StopBackgroundPayload, StopLaunchPayload,
-    StopRunningPayload,
+    ReadLaunchOutputPayload, ReviewBriefTrust, RunItPayload, RunItSuccess, RunItSuccessRan,
+    RunProjectPayload, StopBackgroundPayload, StopLaunchPayload, StopRunningPayload,
 };
 use althar_wire::server::Answered;
 
 use crate::Asked;
 use crate::commanded::Commanded;
 use crate::errors::{act_failed, read_failed};
+
+/// `RunIt`: a reviewed pull request's code run, as far as the person says to trust it.
+pub async fn run_it(asked: Commanded<RunItPayload>) -> Answered<RunItSuccess> {
+    let services = &asked.services;
+    let how = asked.payload.how.map(|how| match how {
+        ReviewBriefTrust::Safe => Trust::Safe,
+        ReviewBriefTrust::Full => Trust::Full,
+    });
+    let of = (asked.payload.task_id.as_str(), how);
+    let ran = (services.reviews).run_it(&services.setups, Some(asked.cause()), of);
+    Ok(match ran.await.map_err(asked.failed())? {
+        RunIt::Asks => RunItSuccess::Asks(Default::default()),
+        RunIt::Ran { trust, said } => RunItSuccess::Ran(RunItSuccessRan {
+            kind: Default::default(),
+            said,
+            trust: match trust {
+                Trust::Safe => ReviewBriefTrust::Safe,
+                Trust::Full => ReviewBriefTrust::Full,
+            },
+            extra: Default::default(),
+        }),
+    })
+}
 
 /// `StopRunning`: a reviewed pull request's code, and the trust it was given.
 pub async fn stop_running(asked: Commanded<StopRunningPayload>) -> Answered<String> {

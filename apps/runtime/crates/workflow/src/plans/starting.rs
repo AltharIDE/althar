@@ -8,7 +8,7 @@ use althar_record::{Writing, set};
 use althar_rt_place::agents::models::presets::offer::{Starts, offer_preset};
 use althar_rt_store::cards::touch_card;
 use althar_rt_store::reads::first;
-use althar_rt_store::{ActError, Instance, Lane, ReadError};
+use althar_rt_store::{ActError, Instance, ReadError};
 
 use super::holding::hold_unstarted;
 use super::placing::{On, begun, placement};
@@ -165,12 +165,6 @@ impl Inner {
         word: Word<'_>,
     ) -> Result<Result<Option<Begun>, Theirs>, ActError> {
         let due = matches!(word, Word::Due);
-        // A review's lead starts in its thread: refused before anything of it is, where nothing leads one.
-        let id = plan_id.to_owned();
-        let reads = move |connection: &Connection| Ok(Plan::load(connection, &id)?.says("reads"));
-        if self.reads.run(Lane::Interactive, reads).await? {
-            self.reviews.ready()?;
-        }
         let worker = match word {
             Word::Person(On::Worker(worker)) => Some(worker.to_owned()),
             _ => None,

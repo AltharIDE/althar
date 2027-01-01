@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use althar_domain::{AggregateType, ChangeTarget, TaskState, kinds};
 use althar_git::Git;
 use althar_kit::errors::{ErrorCode, TaskRefusal};
+use althar_kit::files::TaskRoot;
 use althar_kit::js;
 use althar_record::json::Json;
 use althar_record::states::tasks::new_task;
@@ -37,14 +38,14 @@ pub struct Parts {
     pub ledger: Ledger,
     pub instance: Instance,
     /// Where Althar keeps its worktrees.
-    pub worktree_root: PathBuf,
+    pub worktree_root: TaskRoot,
     pub room: Room,
     pub setups: Setups,
 }
 
 /// What makes the tasks of a workspace's projects.
 pub struct Tasks {
-    parts: Parts,
+    pub(super) parts: Parts,
     reads: Reads,
 }
 
@@ -256,7 +257,7 @@ impl Tasks {
         }
     }
 
-    async fn read<T: Send + 'static>(
+    pub(super) async fn read<T: Send + 'static>(
         &self,
         read: impl FnOnce(&Connection, &str) -> Result<T, ReadError> + Send + 'static,
     ) -> Result<T, ReadError> {

@@ -182,13 +182,13 @@ impl Listening {
 
     /// Pushes the task's branch to its open pull request, up to `seen`, as the person says: it takes the change into their hands,
     /// so from here its lead's fixes wait for them (ADR-040). Held for Ship, it isn't theirs to take: Ship sends what waits, after
-    /// its review.
+    /// its review. The pull request's address.
     pub(super) async fn push(
         &self,
         task_id: &str,
         seen: &str,
         url: Option<&str>,
-    ) -> Result<(), Failed> {
+    ) -> Result<String, Failed> {
         let (task, device) = (task_id.to_owned(), self.instance.device_id.clone());
         let (kept_open, held) = self
             .read(move |connection| {
@@ -223,7 +223,7 @@ impl Listening {
             .into());
         }
         self.push_up(task_id, &of, seen, Sent::Asked).await?;
-        Ok(())
+        Ok(of.on.seen.url().to_owned())
     }
 
     async fn is_theirs(&self, task_id: &str, url: Option<&str>) -> bool {

@@ -168,9 +168,8 @@ pub(in crate::automations) fn misses_what_came(
     writing: &Writing<'_>,
     row: &Automation,
 ) -> Result<(), ActError> {
-    let runs = |definition: &Definition| definition.runs_here().is_ok();
     let definition = row.definition().and_then(|kept| Definition::of(&kept));
-    let schedule = definition.filter(runs).and_then(|one| one.timed());
+    let schedule = definition.and_then(|one| one.timed());
     let zone = Zone::local();
     let came = |schedule| came(row, &schedule, writing.millis(), &zone);
     let Some(came) = schedule.filter(|_| row.state == "on").and_then(came) else {

@@ -47,6 +47,7 @@ use althar_rt_workflow::busy::agents::OnTask;
 use althar_rt_workflow::busy::{self, Busy};
 use althar_rt_workflow::changes::lead::{Idle, Lead, Leave, Told};
 use althar_rt_workflow::changes::merging::LANDING_EVERY;
+use althar_rt_workflow::changes::ship::kept::KeptShips;
 use althar_rt_workflow::changes::{self, Changes};
 use althar_rt_workflow::drafts::{self, Drafts};
 use althar_rt_workflow::errands::Errands;
@@ -252,12 +253,12 @@ impl busy::agents::Agents for Others {
 
     fn wake(&self, _: &str) {}
 
-    fn start_last<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<bool, SessionError>> {
-        Box::pin(async { Ok(false) })
-    }
-
     fn retire_idle<'a>(&'a self, _: &'a str, _: &'a str) -> BoxFuture<'a, bool> {
         Box::pin(async { false })
+    }
+
+    fn start_last<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<bool, SessionError>> {
+        Box::pin(async { Ok(false) })
     }
 }
 
@@ -303,6 +304,8 @@ pub struct Stage {
     /// The places among the agents at work.
     pub busy: Busy,
     pub changes: Changes,
+    /// The Ships kept for after its lead's turn, which its stop lets go of.
+    pub kept: KeptShips,
     /// The merge line, which a test of it begins.
     pub line: MergeLine,
     pub queries: Queries,
@@ -356,7 +359,8 @@ impl Stage {
         let open = Arc::new(home.scope.child());
         let others = Arc::new(Others::default());
         let workers = Arc::new(FakeWorkers::default());
-        let begun = begin((&home, 1), &open, &host, (&lead, &others, &workers)).await;
+        let kept = KeptShips::default();
+        let begun = begin((&home, 1), &open, &host, (&lead, &others, &workers, &kept)).await;
         let (busy, (changes, line, queries, follow_ups, tools, errands)) = begun;
         follow_ups.resume().await;
         Self {
@@ -369,12 +373,19 @@ impl Stage {
             workers,
             busy,
             changes,
+            kept,
             line,
             queries,
             follow_ups,
             tools,
             errands,
         }
+    }
+
+    /// Keeps a file in the store, as what an agent hands back is.
+    pub async fn artifact(&self, bytes: Vec<u8>) -> althar_rt_store::artifacts::Put {
+        let artifacts = &self.queries.reading.config.artifacts;
+        artifacts.put(bytes).await.expect("it is kept")
     }
 
     /// Althar stops, and starts again, giving what an earlier launch owed.
@@ -393,7 +404,7 @@ impl Stage {
             (&self.home, self.launches),
             &self.open,
             &self.host,
-            (&self.lead, &self.others, &self.workers),
+            (&self.lead, &self.others, &self.workers, &self.kept),
         );
         (
             self.busy,
@@ -577,7 +588,7 @@ async fn begin(
     (home, launch): (&Home, u32),
     open: &Arc<Scope>,
     host: &Arc<FakeService>,
-    (lead, others, workers): (&Arc<Recorder>, &Arc<Others>, &Arc<FakeWorkers>),
+    (lead, others, workers, kept): (&Arc<Recorder>, &Arc<Others>, &Arc<FakeWorkers>, &KeptShips),
 ) -> (Busy, Begun) {
     let reads = Reads::new(home.ledger.store().clone());
     let instance = Instance {
@@ -592,7 +603,7 @@ async fn begin(
         git: git.clone(),
         ledger: home.ledger.clone(),
         instance: instance.clone(),
-        worktree_root: home.root().join("trees"),
+        worktree_root: home.root().join("trees").into(),
         room: Room::default(),
     }));
     let setups = Setups::new(setups::Parts {
@@ -611,13 +622,13 @@ async fn begin(
         git: git.clone(),
         ledger: home.ledger.clone(),
         instance: instance.clone(),
-        worktree_root: home.root().join("trees"),
+        worktree_root: home.root().join("trees").into(),
         room: Room::default(),
         folders,
         setups,
     });
     let config = Config {
-        worktree_root: home.root().join("trees"),
+        worktree_root: home.root().join("trees").into(),
         artifacts: Artifacts::new(home.root().join("artifacts")),
         app_version: String::new(),
         machine: Size::here(),
@@ -714,6 +725,7 @@ async fn begin(
         says: Arc::new(|failed| failed.says()),
         busy: busy.clone(),
         work_back,
+        kept_ships: kept.clone(),
     });
     changes.reconcile().await;
     changes.begin();
@@ -747,6 +759,7 @@ async fn begin(
             ledger: home.ledger.clone(),
             instance: instance.clone(),
             connections: connections.clone(),
+            git: git.clone(),
             clock: home.clock.shared(),
             agents: Agents::new([]),
             going: Arc::new(NothingGoes),
@@ -762,7 +775,7 @@ async fn begin(
         clock: home.clock.shared(),
         line: line.clone(),
         errands: errands.clone(),
-        worktree_root: home.root().join("trees"),
+        worktree_root: home.root().join("trees").into(),
         says: |failed| Fault::of("Failed", &failed.says()),
     });
     home.background.settled().await;

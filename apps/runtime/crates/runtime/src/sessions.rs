@@ -305,7 +305,7 @@ pub async fn open(
         files: SentFiles {
             reads: reads.clone(),
             device_id,
-            coordinator_folder: Arc::new(move |slug| coordinator_folder_at(&under, slug)),
+            coordinator_folder: Arc::new(move |slug| coordinator_folder_at(&under.now(), slug)),
             granted: Arc::new(move |grant| grants.path_blocking(grant)),
         },
         zone: Arc::new(Zone::local),

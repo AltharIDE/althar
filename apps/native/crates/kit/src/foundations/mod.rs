@@ -33,7 +33,7 @@ pub use icon::{Icon, IconName, IconProps};
 pub use keys::{Keys, chord, command_down, is_mac, keys, mod_key, primary_down};
 pub use light::{Light, LightFrame, LightMotion, LightProps};
 pub use logo::{LOGO_BORE, LOGO_SECTION, Logo, LogoProps};
-pub use looped::{ByScene, Flipped, MovedByScene, Moving};
+pub use looped::{ByScene, Flipped, Inking, MovedByScene, Moving};
 pub use marks::{BrandChip, BrandChipProps, BrandMark, BrandMarkProps};
 pub use project_mark::{ProjectInk, ProjectMark, ProjectMarkProps};
 pub use turning::Turning;

@@ -73,13 +73,15 @@ impl Cause {
     /// The same `work`, caused as what the task asking for it now is, where that answers a command: for a part of the
     /// answer done by work of its own. It is from the same device too ([`pressed`]).
     pub fn carried<F: Future>(work: F) -> impl Future<Output = F::Output> {
-        let answering = Self::answered();
-        pressed::carried(async move {
-            match answering {
-                Some(cause) => cause.over(work).await,
-                None => work.await,
-            }
-        })
+        pressed::carried(Self::over_where(Self::answered(), work))
+    }
+
+    /// Does `work` as [`Cause::over`] does, where a command was answered as it was asked for ([`Cause::answered`]).
+    pub async fn over_where<F: Future>(answering: Option<Self>, work: F) -> F::Output {
+        match answering {
+            Some(cause) => cause.over(work).await,
+            None => work.await,
+        }
     }
 
     /// The same, for a part of the answer that goes on once it was given: what it writes once `still` says it is no longer
