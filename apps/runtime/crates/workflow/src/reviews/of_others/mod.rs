@@ -87,6 +87,14 @@ impl Reviews {
             one_at_a_time: KeyedLock::new(),
         }))
     }
+
+    pub(super) fn reads(&self) -> &Reads {
+        &self.0.reads
+    }
+
+    pub(super) fn instance(&self) -> &Instance {
+        &self.0.instance
+    }
 }
 
 /// Why a review couldn't be started, as the person or an agent is told.
