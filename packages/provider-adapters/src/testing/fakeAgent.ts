@@ -1248,6 +1248,12 @@ const playTurn = async (
           { optionId: 'cancel', name: 'No, and tell Codex what to do differently', kind: 'reject_once' },
         ])
         const allowed = chosen.startsWith('allow') || chosen.startsWith('accept')
+        for (const data of allowed ? (act.prints?.match(/[^\n]*\n|[^\n]+$/g) ?? []) : [])
+          await aloud.update({
+            sessionUpdate: 'tool_call_update',
+            toolCallId: toolCall.toolCallId,
+            _meta: { terminal_output_delta: { terminal_id: toolCall.toolCallId, data } },
+          })
         await aloud.update({ sessionUpdate: 'tool_call_update', toolCallId: toolCall.toolCallId, status: allowed ? 'completed' : 'failed' })
         script.answered.push({ role, call: act.run, answer: chosen, refused: !allowed })
         if (allowed === (act.refused === true))

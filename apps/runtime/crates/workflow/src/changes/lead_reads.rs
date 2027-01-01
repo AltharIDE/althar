@@ -298,7 +298,8 @@ impl Listening {
         adapters.host.ok_or_else(gone)
     }
 
-    /// One of the task's pull requests, as the lead names it, or its only one; refused where the name is none of them.
+    /// One of the task's pull requests, as the lead names it, or its only one; refused where the name is none of them,
+    /// and said where it has none yet.
     pub(super) async fn named_in(
         &self,
         task_id: &str,
@@ -309,6 +310,9 @@ impl Listening {
         };
         let asked = althar_kit::js::trim(named).to_lowercase();
         let seen = self.all_seen(task_id).await?;
+        if seen.is_empty() {
+            return self.current(task_id, None).await;
+        }
         let Some(chosen) = seen.iter().find(|one| is_named(one, &asked)) else {
             let names: Vec<_> = seen.iter().map(short_name_of).collect();
             let names = names.join(", ");

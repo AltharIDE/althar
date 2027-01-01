@@ -206,8 +206,8 @@ fn stopped_output(output: Option<&str>) -> Result<String, ActError> {
     Ok(kept.text())
 }
 
-/// Lets go of the task's holds for Ship, left on its branches as it settled, or of `only` one folder's (`releaseHolds`,
-/// workflow/changes/shipping.ts).
+/// Lets go of the task's holds for Ship, left on its branches as it settled (`leaveHolds`, workflow/changes/shipping.ts), or
+/// of `only` one folder's (`releaseHolds`). One that settles has its card read again though it held nothing.
 pub(crate) fn release_holds(
     writing: &Writing<'_>,
     instance: &Instance,
@@ -237,7 +237,7 @@ pub(crate) fn release_holds(
             command_id: None,
         })?;
     }
-    if !folders.is_empty() {
+    if only.is_none() || !folders.is_empty() {
         touch_card(writing, task_id)?;
     }
     Ok(())

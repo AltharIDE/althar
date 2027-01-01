@@ -84,6 +84,10 @@ impl Element for Watched {
         (self.child.request_layout(window, cx), ())
     }
 
+    fn again(&mut self, _: &mut Self::RequestLayoutState, _: Self::PrepaintState) -> bool {
+        self.child.again()
+    }
+
     fn prepaint(
         &mut self,
         _id: Option<&GlobalElementId>,

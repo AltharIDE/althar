@@ -1,6 +1,7 @@
 //! How long a finished task's folder waits, and what its thread says as it goes (`waitDays`, `goneWords`, `sizeWords`,
 //! packages/runtime/src/workflow/tasks/folderCleanup.ts).
 
+use althar_kit::js::to_tenth;
 use althar_wire::generated::{FolderKind, FolderWait};
 
 /// Why a folder went.
@@ -55,8 +56,7 @@ pub fn size_words(bytes: u64) -> String {
         return format!("{} MB", (size / MB + 0.5).floor());
     }
     if gb < 10.0 {
-        // `toFixed(1)`, which gives the nearest tenth to what the number is.
-        return format!("{gb:.1} GB");
+        return format!("{} GB", to_tenth(gb));
     }
     format!("{} GB", (gb + 0.5).floor())
 }
@@ -143,6 +143,7 @@ mod tests {
             assert_eq!(gone_words(why, Some(days), bytes), words);
         }
         assert_eq!(size_words(10 * 1024 * 1024 * 1024), "10 GB");
+        assert_eq!(size_words(9 * 256 * 1024 * 1024), "2.3 GB");
         assert_eq!(size_words(0), "0 MB");
     }
 }

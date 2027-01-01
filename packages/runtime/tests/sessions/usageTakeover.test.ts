@@ -327,14 +327,27 @@ describe('automatic usage takeover by model', () => {
             yield* until(sql<{ state: string }>`SELECT state FROM provider_sessions WHERE thread_id = ${task.threadId}`, (rows) =>
               rows.some((row) => row.state === 'failed'),
             )
+            // Tried again, and refused the same way each time, it says so once for the one wait.
+            for (const [times, after] of [
+              [2, 30_000],
+              [3, 90_000],
+            ] as const) {
+              yield* atReset(reset + after)
+              yield* until(
+                sql<{ state: string }>`SELECT state FROM provider_sessions WHERE thread_id = ${task.threadId}`,
+                (rows) => rows.length >= times && rows.every((row) => row.state === 'failed'),
+              )
+            }
+            const said = (yield* items(task.threadId)).filter((item) => item.kind === 'notice' && item.content.startFailed !== undefined)
+            assert.lengthOf(said, 1)
             refuseReset = false
-            yield* atReset(reset + 30_000)
+            yield* atReset(reset + 240_000)
             const live = yield* Sessions
             yield* until(live.running(task.threadId), Option.isSome)
             const sessions = yield* agentsOn(task.threadId)
             assert.deepStrictEqual(
               sessions.map((one) => one.agentId),
-              ['claude-code', 'claude-code'],
+              sessions.map(() => 'claude-code'),
             )
             assert.deepStrictEqual(sessions.at(-1), { agentId: 'claude-code', model: large.id })
           }

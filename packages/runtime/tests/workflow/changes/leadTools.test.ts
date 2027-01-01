@@ -192,7 +192,7 @@ describe('a lead’s pull request tools, at their edges', () => {
       github.failNext('reply', 'unreachable')
       assert.strictEqual(
         yield* callTool(lead, 'reply_on_pull_request', { body: 'Seconds, as charges.' }),
-        'The code host said: The fake reply failed (unreachable)',
+        "Althar couldn't tell whether the reply went on PR #1: The fake reply failed (unreachable). Read it with read_pull_request before you do it again.",
       )
       // It may be on the pull request already: the same reply isn't posted again, and the agent hears why.
       assert.strictEqual(

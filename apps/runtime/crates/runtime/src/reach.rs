@@ -20,12 +20,20 @@ use althar_rt_reach::approvals::challenges::ApprovalChallenges;
 use althar_rt_reach::door::{ServesApi, SocketIn, SocketOut};
 use althar_rt_reach::identities::ClientIdentities;
 use althar_rt_reach::local::{LocalIn, LocalOut, ServesLocal};
-use althar_rt_reach::phones::PhonesGiven;
-use althar_rt_reach::relay::here::{CloudAnswer, CloudRefused, RelayCloud};
+use althar_rt_reach::network::{Listens, NetworkListener, NetworkOptions, NotListening};
+use althar_rt_reach::phones::{Phones, PhonesGiven, PhonesTls};
+use althar_rt_reach::relay::here::{
+    CloudAnswer, CloudRefused, Parts as RelayParts, RelayCloud, RelayHere,
+};
+use althar_rt_reach::relay::link::LinkError;
+use althar_rt_reach::relay::reaches::RelayReaches;
+use althar_rt_reach::relay::{RelayOptions, ServedRelay};
+use althar_rt_workers::execution::Execution;
 use althar_web::Web;
 use althar_wire::generated::{ApiError, ClientIdentity};
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
+use tokio::sync::Mutex;
 
 use crate::environment::Environment;
 
@@ -98,12 +106,33 @@ impl Serving {
         }
     }
 
+    /// The API over the command line's own task's connection, in the program that hosts the runtime: the person's, as a window's
+    /// is, and said to be there where an answer is kept.
+    pub fn serve_command_line<I: Incoming, O: Outgoing>(
+        &self,
+        identity: ClientIdentity,
+        incoming: I,
+        outgoing: O,
+    ) -> impl Future<Output = Ended> + use<I, O> {
+        self.served((identity, true), incoming, outgoing, true)
+    }
+
     /// The API over a connection, as `identity` may use it, until it closes or its device's leave to come in is taken: then it
     /// is cut, and nothing more of it is said. `admin_listener` is whether it came in where the person's own clients may make
     /// the calls that are theirs alone.
     pub fn serve<I: Incoming, O: Outgoing>(
         &self,
         identity: ClientIdentity,
+        incoming: I,
+        outgoing: O,
+        admin_listener: bool,
+    ) -> impl Future<Output = Ended> + use<I, O> {
+        self.served((identity, false), incoming, outgoing, admin_listener)
+    }
+
+    fn served<I: Incoming, O: Outgoing>(
+        &self,
+        (identity, command_line): (ClientIdentity, bool),
         incoming: I,
         outgoing: O,
         admin_listener: bool,
@@ -123,6 +152,7 @@ impl Serving {
                 device_id: instance.device_id.clone(),
             },
             admin_listener,
+            command_line,
             behind: self.behind.clone(),
             authority: Some(Arc::new(StillMay {
                 identities: services.identities.clone(),
@@ -163,12 +193,12 @@ impl ServesLocal for Serving {
         identity: ClientIdentity,
         incoming: LocalIn,
         outgoing: LocalOut,
+        admin: bool,
     ) -> BoxFuture<'static, ()> {
-        // Anything running as the person reaches this socket: what is theirs alone stays in the window (ADR-048).
-        let served = Serving::serve(self, identity, incoming, outgoing, false);
+        let served = Serving::serve(self, identity, incoming, outgoing, admin);
         Box::pin(async move {
             if let Ended::Broken(why) = served.await {
-                tracing::warn!(why, "The command line's connection broke the protocol");
+                tracing::warn!(why, "A connection on the private socket broke the protocol");
             }
         })
     }
@@ -220,6 +250,77 @@ impl RelayCloud for Signed {
     fn changes(&self) -> Listening<()> {
         self.0.changes()
     }
+}
+
+/// The listener and the relay a workspace's own service serves its devices by, as its operator set them up: closed before
+/// its agents stop, so no device asks anything of it then.
+pub struct OwnNetwork {
+    on: Listens,
+    scope: Scope,
+    open: Mutex<(Option<NetworkListener>, Option<ServedRelay>)>,
+}
+
+impl OwnNetwork {
+    pub fn new(on: Listens, scope: Scope) -> Self {
+        Self {
+            on,
+            scope,
+            open: Mutex::default(),
+        }
+    }
+
+    pub async fn listen(&self, options: NetworkOptions) -> Result<(), NotListening> {
+        let listener = NetworkListener::open(&self.on, &self.scope, options).await?;
+        self.open.lock().await.0 = Some(listener);
+        Ok(())
+    }
+
+    pub async fn relay(&self, options: RelayOptions) -> Result<(), LinkError> {
+        let relay = ServedRelay::open(&self.on, &self.scope, options).await?;
+        self.open.lock().await.1 = Some(relay);
+        Ok(())
+    }
+
+    /// What was opened first closes last.
+    pub async fn close(&self) {
+        let (listener, relay) = std::mem::take(&mut *self.open.lock().await);
+        if let Some(relay) = relay {
+            relay.close().await;
+        }
+        if let Some(listener) = listener {
+            listener.close().await;
+        }
+    }
+}
+
+/// What the person switches from a window of the app's: letting phones in, and reaching this computer from anywhere.
+pub async fn switched(
+    environment: &Environment,
+    on: Listens,
+    cloud: Arc<Signed>,
+    (workers, reaches): (Execution, RelayReaches),
+    scope: &Scope,
+) -> (Arc<Phones>, RelayHere) {
+    let given = environment.phones.clone();
+    let clock = on.background.clock().clone();
+    let tls = Arc::new(PhonesTls::new(&environment.profile, given, clock));
+    let version = environment.app_version.clone();
+    let relayed = RelayParts {
+        profile: environment.profile.clone(),
+        on: on.clone(),
+        cloud,
+        tls: tls.clone(),
+        software: format!("Althar {version}"),
+        workers: Some(Arc::new(workers)),
+        reaches,
+        over: Default::default(),
+        scope: scope.child(),
+    };
+    let phones = Phones::begin(on, tls, version, scope.child()).await;
+    let relay = RelayHere::begin(relayed).await;
+    phones.beside(relay.clone());
+    phones.keeps_its_certificate();
+    (phones, relay)
 }
 
 /// What checks a phone's approval key as it is enrolled: Althar's app, a development build's only where this one is too, and

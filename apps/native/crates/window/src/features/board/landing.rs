@@ -11,7 +11,7 @@ use althar_kit::theme::colour;
 use althar_tokens as tokens;
 use gpui_kit::{
     AnyElement, App, Bounds, BoxShadow, IntoElement, ParentElement as _, Pixels, RenderOnce,
-    Styled as _, Window, canvas, div, point, px,
+    Styled as _, Window, canvas_again, div, point, px,
 };
 
 /// The ring round a card just arrived at, going (`arrived 1.4s var(--ease-out)`).
@@ -94,7 +94,7 @@ impl RenderOnce for Landed {
             .relative()
             .child(self.card)
             .child(
-                canvas(
+                canvas_again(
                     move |bounds, _, _| at.card.set(Some(bounds)),
                     |_, (), _, _| {},
                 )

@@ -4,7 +4,7 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use althar_agents::connection::{PermissionDecision, PermissionRequest};
-use althar_kit::background::{Exit, Loop, Scope};
+use althar_kit::background::{Exit, Loop, Over, Scope};
 use althar_kit::errors::ErrorCode;
 use althar_record::{Cause, Envelope};
 use althar_rt_place::policy::questions::Questions;
@@ -464,8 +464,9 @@ impl Sessions {
     }
 
     /// Stops every session as quitting does, the way `stop` does: each start is called off, each turn ends, each process
-    /// stops, and all of it is recorded, for the next launch to carry on. Nothing starts from here on.
-    pub async fn stop_all(&self) {
+    /// stops, and all of it is recorded, for the next launch to carry on. Nothing starts from here on. Only once the scope of what
+    /// stands on the sessions is over: anything there still would take their stop for an end of theirs, and act on it.
+    pub async fn stop_all(&self, _what_stands_on_them: Over) {
         let core = &self.0;
         core.reserve.leaving();
         let quit = async {

@@ -72,6 +72,8 @@ pub struct Connection {
     pub identity: ClientIdentity,
     pub workspace: Workspace,
     pub admin_listener: bool,
+    /// Whether it is the command line's own task's, which has a window's powers: what it answers says where it was answered.
+    pub command_line: bool,
     pub behind: Behind,
     /// What says, before each call, that its client may still make it; none where no client's leave is ever taken.
     pub authority: Option<Arc<dyn Authority>>,
@@ -89,6 +91,8 @@ pub struct Caller {
     pub headers: Headers,
     /// Whether its listener takes the calls only the person's own clients may make.
     pub admin_listener: bool,
+    /// Whether the command line's own task makes it.
+    pub command_line: bool,
     /// Whether it runs in the background lane, so its reads go to the store's background reader.
     pub background: bool,
     /// What its connection began and it alone may follow and end, by id: a socket's sign-ins. Kept as long as it lasts.
@@ -568,6 +572,7 @@ fn start<H: Router<Caller>>(
         rules,
         headers,
         admin_listener: connection.admin_listener,
+        command_line: connection.command_line,
         background,
         began: shared.began.clone(),
         approval: OnceLock::new(),

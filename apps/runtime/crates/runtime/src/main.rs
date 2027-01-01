@@ -1,5 +1,6 @@
 //! The runtime as the app starts it: `althar-runtime`, with its end of a socket pair on fd 3 and the profile in its
-//! environment (docs/plans/native/runtime.md, 1.3). It stops when the app says so, or is gone.
+//! environment (docs/plans/native/runtime.md, 1.3). It stops when the app says so, or is gone. Started with a command, it is
+//! the workspace on a server instead (`althar_runtime::standalone`).
 
 use std::panic::AssertUnwindSafe;
 use std::process::ExitCode;
@@ -17,6 +18,13 @@ use futures_util::FutureExt as _;
 
 fn main() -> ExitCode {
     let began = Instant::now();
+    // Started with a command, it is a workspace's own, on a server.
+    let asked: Vec<String> = (std::env::args_os().skip(1))
+        .map(|word| word.to_string_lossy().into_owned())
+        .collect();
+    if !asked.is_empty() {
+        return althar_runtime::standalone::main(asked);
+    }
     match started(began) {
         Ok(Ending::Stopped) => ExitCode::SUCCESS,
         Ok(Ending::Failed(error)) => failed(&error),

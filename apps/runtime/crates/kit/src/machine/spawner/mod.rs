@@ -27,6 +27,8 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 
 use tokio::sync::oneshot;
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod unforked;
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]

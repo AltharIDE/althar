@@ -240,6 +240,38 @@ export const workerRuns: ReadonlyArray<Scenario> = [
     ],
   },
   {
+    name: 'a task’s folder on a worker set up as its repository says, whose run ends while the worker is away',
+    seed: 'opened',
+    // When its worker's end of it is heard, and so the step it is heard in, is a matter of time.
+    compared: ['answers', 'agents', 'database', 'disk'],
+    folders: books,
+    steps: [
+      ...onWorker,
+      { call: 'GetRepositories', with: { projectId: BOOKS }, keep: 'listed' },
+      {
+        call: 'SetRepository',
+        with: {
+          projectId: BOOKS,
+          repositoryId: '$listed.0.id',
+          setup: { copy: [], commands: ['echo up'], teardown: ['echo down'] },
+        },
+      },
+      { call: 'RunProject', with: RUN, keep: 'run' },
+      { ...LAUNCHES, until: 'althar-preview' },
+      THREAD,
+      { worker: 'box', does: 'leaves' },
+      { call: 'GetWorkers', until: '"connected":false' },
+      { worker: 'box', does: { commits: { go: '', 'amount.txt': 'rounded\n' }, words: 'Round each amount' } },
+      { worker: 'box', does: { connects: {}, works: true } },
+      // Told to end while nobody heard: how it ended is said as its worker is back.
+      { ...LAUNCHES, until: '"code":3' },
+      { call: 'ReadLaunchOutput', with: { id: '$run.id' }, until: 'told to end' },
+      THREAD,
+      { call: 'AbandonTask', with: { taskId: '$task.id' } },
+      THREAD,
+    ],
+  },
+  {
     name: 'a terminal in a task’s folder on its worker',
     seed: 'opened',
     folders: books,
@@ -543,6 +575,41 @@ export const workerRuns: ReadonlyArray<Scenario> = [
       // Its agent there speaks in a time of its own, so the clock moves once alone.
       { do: 'advance', ms: 30_000, during: true },
       { ...THREAD, until: 'Rounding.', during: true },
+      ...lookedAt,
+    ],
+  },
+  {
+    name: 'a task started on a worker whose one agent has next to nothing of its plan left: its step waits for the reset, saying why there',
+    seed: 'opened',
+    compared: ['answers', 'agents', 'database', 'disk'],
+    folders: books,
+    turns: { lead: [[{ say: 'Rounding.' }, { steered: 'takes' }]] },
+    leftAtWork: true,
+    steps: [
+      { call: 'Status', with: {}, keep: 'status' },
+      {
+        beside: [
+          {
+            into: 'plan_usage_readings',
+            row: {
+              account_id: '$status.agents.1.accounts.0.id',
+              agent_id: 'codex',
+              source: 'agent',
+              windows: [{ kind: 'weekly', usedPercent: 98, resetsAt: '2026-12-01T10:00:00.000Z' }],
+              observed_at: '2026-12-01T09:00:00.000Z',
+            },
+          },
+        ],
+      },
+      // Read as Althar opens.
+      { relaunch: 'quit' },
+      ...withWorker(),
+      startedThere('codex'),
+      { do: 'advance', ms: 5_000, during: true },
+      ...lookedAt,
+      { do: 'advance', ms: 61 * 60_000, during: true },
+      // Its agent there speaks in a time of its own, so the clock moves once alone.
+      { do: 'advance', ms: 30_000, during: true },
       ...lookedAt,
     ],
   },

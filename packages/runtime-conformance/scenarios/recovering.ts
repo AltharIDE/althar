@@ -324,6 +324,37 @@ export const recovering: ReadonlyArray<Scenario> = [
   },
   {
     ...books,
+    // How often the card of what waits is read again is a matter of how long starting the other takes.
+    compared: ['answers ›', 'disk ›'],
+    name: 'a task that waits for its place as Althar is quit, another at work: what that frees as it stops is nobody’s, and both go on',
+    turns: { lead: [at('Rounding.'), at('Going on with it.'), at('Sorting.')] },
+    leftAtWork: true,
+    steps: [
+      { call: 'SetAgentsAtOnce', with: { count: 1 } },
+      ...under(['ledger']),
+      ...reads('Rounding.'),
+      {
+        call: 'StartTask',
+        with: {
+          projectId: '$project.id',
+          title: 'Sort the entries',
+          steps: [{ key: 'implement', agentId: 'claude-code', model: null, skipped: false }],
+          repositories: ['ledger'],
+        },
+        keep: 'waits',
+        during: true,
+      },
+      ...goesOn(1),
+      { call: 'GetPlaces', during: true },
+      quit,
+      ...reads('Going on with it.'),
+      { call: 'GetPlaces', during: true },
+      { call: 'SetAgentsAtOnce', with: { count: 2 }, during: true },
+      { call: 'GetThread', with: { threadId: '$waits.threadId' }, until: 'Sorting.', during: true },
+    ],
+  },
+  {
+    ...books,
     name: 'a lead carried on whose first turn did nothing: it is told to carry on a minute after',
     turns: { lead: [at('Rounding.'), [{ blank: true }], ends] },
     steps: [

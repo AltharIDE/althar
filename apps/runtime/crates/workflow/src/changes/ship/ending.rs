@@ -200,6 +200,16 @@ impl Inner {
         Ok(seen)
     }
 
+    /// Whether a pull request of the task's stands open, whether or not what was heard of it last reads.
+    async fn stands_open(&self, run: &Run) -> Result<bool, Failed> {
+        let task = run.task.clone();
+        let read = self.listening.read(move |connection| {
+            let open = "SELECT 1 FROM external_links WHERE task_id = ?1 AND kind = 'change' AND state = 'open' LIMIT 1";
+            first(connection, open, [task], |_| Ok(()))
+        });
+        Ok(read.await?.is_some())
+    }
+
     /// Whether a review of it was read to its end: taken off as it waited, or stopped, it wasn't.
     async fn is_read(&self, run: &Run) -> Result<bool, Failed> {
         let execution = run.execution.clone();
@@ -217,7 +227,7 @@ impl Inner {
         attempt: &Attempt,
         end: Option<TaskEnd>,
     ) -> Result<(), Failed> {
-        let ship = self.ship_of(run).await?;
+        let mut ship = self.ship_of(run).await?;
         // Already waiting to merge before Althar stopped: it carries on waiting, with nothing said again.
         let resumed = ship.at.as_deref() == Some("merge");
         let task = run.task.clone();
@@ -226,10 +236,15 @@ impl Inner {
             .read(move |connection| kept_open(connection, &task));
         // One that ends with its branch while its pull request stands open (a change stepped back to prototyping) waits on the
         // branch: pushing it would send its work there.
-        let kept = match end == Some(TaskEnd::None) && left_open.await? {
+        let keeps_open = end == Some(TaskEnd::None) && left_open.await?;
+        let kept = match keeps_open {
             true => self.open_of(run).await?,
             false => Vec::new(),
         };
+        // One that stands open and can't be read, as a newer Althar kept it, can't be named, but is no reason to push to it.
+        if keeps_open && self.stands_open(run).await? {
+            ship.stays = true;
+        }
         // Nor does one send whose task came to stay here as it shipped, or that only reads.
         let sends = !ship.review_only && !ship.stays && kept.is_empty();
         // A new pull request opens as far as its route goes: a draft for a push, ready for review beyond.

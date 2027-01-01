@@ -66,6 +66,10 @@ impl Element for Marker {
         (window.request_layout(style, [], cx), ())
     }
 
+    fn again(&mut self, _: &mut Self::RequestLayoutState, _: Self::PrepaintState) -> bool {
+        true
+    }
+
     fn prepaint(
         &mut self,
         _: Option<&GlobalElementId>,

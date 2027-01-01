@@ -33,7 +33,7 @@ use althar_words::words;
 use gpui_kit::StyledImage as _;
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement as _, Styled, Window, canvas, div,
+    SharedString, StatefulInteractiveElement as _, Styled, Window, canvas_again, div,
     prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
@@ -606,7 +606,7 @@ impl RenderOnce for FactLine {
                     })
                     .element(fact)
                     .element(
-                        canvas(
+                        canvas_again(
                             move |bounds, _, _| {
                                 right.set(right.get().max(f32::from(bounds.right())));
                             },
@@ -628,7 +628,7 @@ impl RenderOnce for FactLine {
             .children(parts)
             .element(
                 // Last, so the facts' edges are read by the time its own box is.
-                canvas(
+                canvas_again(
                     move |bounds, window, cx| {
                         let taken = right.replace(0.);
                         if forced.is_some() {

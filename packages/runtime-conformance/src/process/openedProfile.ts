@@ -50,12 +50,28 @@ export const freshProfile = (): Promise<string> =>
     ),
   )
 
+/**
+ * Each task made, and settled where it is, a second after the one before it. They are all made at one moment, and their order on a
+ * board then goes by ids nobody chose: a read that names one by its place would find now a settled one there, now an open one.
+ */
+const inOrder = (profile: string) => {
+  const db = new DatabaseSync(join(profile, 'althar.sqlite'))
+  const after = (time: string) => `strftime('%Y-%m-%dT%H:%M:%fZ', ${time}, '+' || rowid || ' seconds')`
+  try {
+    db.exec(`UPDATE tasks SET created_at = ${after('created_at')}, settled_at = ${after('settled_at')}`)
+  } finally {
+    db.close()
+  }
+}
+
 /** 24 projects, 1,200 tasks and their threads, 48 of the tasks open (startupProfile.ts), once the TypeScript runtime opened it. */
 export const startupOpened = (folder: string): Promise<string> =>
   Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const home = homeOn(yield* Effect.promise(() => startupProfile(folder)), DAY_BEFORE)
+        const profile = yield* Effect.promise(() => startupProfile(folder))
+        inOrder(profile)
+        const home = homeOn(profile, DAY_BEFORE)
         const runtime = yield* openedOn(home, 'startup')
         yield* runtime.settled
         yield* Effect.promise(() => indexed(home.profile))

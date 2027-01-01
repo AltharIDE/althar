@@ -25,6 +25,7 @@ import { asked } from './asked'
 import { app } from './app'
 import { appTools } from './appTools'
 import { around } from './around'
+import { asides } from './asides'
 import { attaching } from './attaching'
 import { canvases } from './canvases'
 import { computerChats } from './chats'
@@ -50,7 +51,9 @@ import { made } from './made'
 import { marks } from './marks'
 import { openings } from './openings'
 import { outside } from './outside'
+import { meanwhile } from './meanwhile'
 import { mergeLine } from './mergeLine'
+import { missing } from './missing'
 import { models } from './models'
 import { plans } from './plans'
 import { presets } from './presets'
@@ -96,6 +99,7 @@ import { helpers } from './helpers'
 import { waiting } from './waiting'
 import { workerCrews } from './workerCrews'
 import { workerMoves } from './workerMoves'
+import { windows } from './windows'
 import { workerCanvases } from './workerCanvases'
 import { workerRuns } from './workerRuns'
 import { workerTools } from './workerTools'
@@ -190,6 +194,10 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...teams,
   ...questions,
   ...turns,
+  ...meanwhile,
+  ...asides,
+  ...missing,
+  ...windows,
   ...leads,
   ...runs,
   ...setups,

@@ -146,6 +146,10 @@ impl Element for Holder {
         (self.around(|child| child.request_layout(window, cx)), ())
     }
 
+    fn again(&mut self, _: &mut Self::RequestLayoutState, _: Self::PrepaintState) -> bool {
+        self.child.again()
+    }
+
     fn prepaint(
         &mut self,
         _: Option<&GlobalElementId>,
@@ -308,6 +312,11 @@ impl Element for Sticky {
             self.holder = inside.iter().rev().find(holds).cloned();
         });
         (self.child.request_layout(window, cx), ())
+    }
+
+    fn again(&mut self, _: &mut Self::RequestLayoutState, _: Self::PrepaintState) -> bool {
+        // What sticks is a part of its own, of the box it sticks in.
+        self.scroller.is_none() && self.child.again()
     }
 
     fn prepaint(

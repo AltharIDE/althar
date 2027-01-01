@@ -129,6 +129,87 @@ fn copies_the_store_before_a_migration_and_keeps_the_newest_three() {
     assert_eq!(store.backup(), None);
 }
 
+/// Opens the store at `database`, its copies in `backups`, with its migrations up to `last`, in a second of its own.
+fn updated(database: &Path, backups: &Path, last: i64) -> Result<Store, OpenError> {
+    let options = Options::file(database).backups(backups);
+    Store::open(
+        options
+            .migrations(up_to(last))
+            .clock(at("2026-12-20T10:00:00.000Z")),
+    )
+}
+
+const COPY: &str = "althar-0126-2026-12-20-100000.sqlite";
+
+#[test]
+fn recovers_a_copy_cut_short_where_the_next_has_its_name() {
+    let folder = tempfile::tempdir().unwrap();
+    let (database, backups) = (store_in(folder.path()), folder.path().join("backups"));
+    drop(Store::open(Options::file(&database).migrations(up_to(126))).unwrap());
+    fs::create_dir(&backups).unwrap();
+    fs::write(backups.join(format!("{COPY}.partial")), "half a database").unwrap();
+
+    let store = updated(&database, &backups, 127).unwrap();
+    assert_eq!(store.migrated(), [127]);
+    assert_eq!(list_backups(&backups), [backups.join(COPY)]);
+    assert_eq!(latest(&backups.join(COPY)), 126);
+}
+
+#[test]
+fn clears_old_copies_and_those_cut_short_and_leaves_anything_else() {
+    let folder = tempfile::tempdir().unwrap();
+    let (database, backups) = (store_in(folder.path()), folder.path().join("backups"));
+    drop(Store::open(Options::file(&database).migrations(up_to(126))).unwrap());
+    fs::create_dir(&backups).unwrap();
+    for name in [
+        "althar-0010-2026-09-30-080000.sqlite",
+        "althar-0011-2026-10-02-080000.sqlite",
+        "althar-0012-2026-10-05-080000.sqlite",
+        "althar-0012-2026-10-06-080000.sqlite.partial",
+        "notes.txt",
+    ] {
+        fs::write(backups.join(name), "").unwrap();
+    }
+
+    drop(updated(&database, &backups, 127).unwrap());
+    let entries = fs::read_dir(&backups).unwrap();
+    let mut left: Vec<String> = entries
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    left.sort();
+    assert_eq!(
+        left,
+        [
+            "althar-0011-2026-10-02-080000.sqlite",
+            "althar-0012-2026-10-05-080000.sqlite",
+            COPY,
+            "notes.txt",
+        ]
+    );
+}
+
+#[test]
+fn migrates_nothing_where_no_copy_can_be_made() {
+    let folder = tempfile::tempdir().unwrap();
+    let (database, backups) = (store_in(folder.path()), folder.path().join("backups"));
+    drop(Store::open(Options::file(&database).migrations(up_to(126))).unwrap());
+    let refused = || match updated(&database, &backups, 127) {
+        Err(OpenError::BackupFailed { folder, .. }) => {
+            assert_eq!(folder, backups);
+            assert_eq!(latest(&database), 126);
+        }
+        other => panic!("migrated with no copy: {:?}", other.err()),
+    };
+    // A file where their folder would be.
+    fs::write(&backups, "").unwrap();
+    refused();
+    // A folder where the copy itself would be written.
+    fs::remove_file(&backups).unwrap();
+    fs::create_dir_all(backups.join(format!("{COPY}.partial"))).unwrap();
+    refused();
+    assert!(list_backups(&backups).is_empty());
+}
+
 #[test]
 fn refuses_a_store_newer_than_this_build() {
     let folder = tempfile::tempdir().unwrap();
@@ -191,7 +272,8 @@ fn a_failed_migration_changes_nothing_and_names_the_copy() {
 #[test]
 fn refuses_to_open_with_rows_pointing_at_nothing() {
     let folder = tempfile::tempdir().unwrap();
-    let database = store_in(folder.path());
+    let (database, backups) = (store_in(folder.path()), folder.path().join("backups"));
+    drop(Store::open(Options::file(&database).migrations(up_to(126))).unwrap());
     let mut list = up_to(127);
     list.push(Migration::new(
         128,
@@ -202,9 +284,17 @@ fn refuses_to_open_with_rows_pointing_at_nothing() {
             "INSERT INTO children (parent) VALUES ('none')",
         ],
     ));
+    // On that launch and the next, each says where the copy from before is, and there is one.
     for _ in 0..2 {
-        match Store::open(Options::file(&database).migrations(list.clone())) {
-            Err(OpenError::ForeignKeyViolations { tables, .. }) => assert_eq!(tables, ["children"]),
+        let options = Options::file(&database).backups(&backups);
+        match Store::open(options.migrations(list.clone())) {
+            Err(OpenError::ForeignKeyViolations { tables, backup }) => {
+                assert_eq!(tables, ["children"]);
+                let copies = list_backups(&backups);
+                assert_eq!(copies.len(), 1);
+                assert_eq!(backup.as_ref(), copies.first());
+                assert_eq!(latest(&copies[0]), 126);
+            }
             other => panic!("opened: {:?}", other.err()),
         }
     }

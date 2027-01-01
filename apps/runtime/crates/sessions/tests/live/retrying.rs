@@ -161,6 +161,22 @@ async fn a_start_that_failed_is_made_again_on_what_it_was_started_on() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_that_couldn_t_start_is_started_again_at_the_effort_that_was_picked() {
+    let runtime = Runtime::start().await;
+    let (agents, sessions) = (&runtime.now.agents, runtime.sessions());
+    agents.says(|says| says.instead = Some(("/nowhere/agent".to_owned(), Vec::new())));
+    let mut starts = asked("codex");
+    starts.effort = Some("high".to_owned());
+    sessions.start(starts).await.unwrap_err();
+    agents.says(|says| says.instead = None);
+    runtime.script.then("lead", json!([{ "say": "Ready." }]));
+    assert!(sessions.try_again(THREAD, true).await.unwrap());
+    until("its turn", || runtime.script.played().prompts.len() == 1).await;
+    let on = "SELECT state, effort FROM provider_sessions ORDER BY rowid";
+    assert_eq!(runtime.rows(on), r#"[["failed","high"],["active","high"]]"#);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn words_said_as_a_start_fails_and_as_it_is_made_again_go_once_with_one_brief() {
     let runtime = Runtime::start().await;
     let (agents, sessions) = (&runtime.now.agents, runtime.sessions());

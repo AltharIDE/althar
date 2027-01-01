@@ -1,4 +1,5 @@
 use refineable::Refineable as _;
+use std::rc::Rc;
 
 use crate::{
     App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, Pixels, Style,
@@ -14,15 +15,44 @@ pub fn canvas<T>(
     Canvas {
         prepaint: Some(Box::new(prepaint)),
         paint: Some(Box::new(paint)),
+        again: None,
         style: StyleRefinement::default(),
     }
 }
 
+/// A [`canvas`] that can be drawn again where it is laid out otherwise ([`Element::again`]), by callbacks that use up nothing.
+pub fn canvas_again<T: 'static>(
+    prepaint: impl 'static + Fn(Bounds<Pixels>, &mut Window, &mut App) -> T,
+    paint: impl 'static + Fn(Bounds<Pixels>, T, &mut Window, &mut App),
+) -> Canvas<T> {
+    let (prepaint, paint) = (Rc::new(prepaint), Rc::new(paint));
+    let again = move || -> Callbacks<T> {
+        let (prepaint, paint) = (prepaint.clone(), paint.clone());
+        (
+            Box::new(move |bounds, window, cx| prepaint(bounds, window, cx)),
+            Box::new(move |bounds, prepainted, window, cx| paint(bounds, prepainted, window, cx)),
+        )
+    };
+    let (prepaint, paint) = again();
+    Canvas {
+        prepaint: Some(prepaint),
+        paint: Some(paint),
+        again: Some(Box::new(again)),
+        style: StyleRefinement::default(),
+    }
+}
+
+type Prepaint<T> = Box<dyn FnOnce(Bounds<Pixels>, &mut Window, &mut App) -> T>;
+type Paint<T> = Box<dyn FnOnce(Bounds<Pixels>, T, &mut Window, &mut App)>;
+type Callbacks<T> = (Prepaint<T>, Paint<T>);
+
 /// A canvas element, meant for accessing the low level paint API without defining a whole
 /// custom element
 pub struct Canvas<T> {
-    prepaint: Option<Box<dyn FnOnce(Bounds<Pixels>, &mut Window, &mut App) -> T>>,
-    paint: Option<Box<dyn FnOnce(Bounds<Pixels>, T, &mut Window, &mut App)>>,
+    prepaint: Option<Prepaint<T>>,
+    paint: Option<Paint<T>>,
+    /// Its callbacks anew, where it has them to be drawn again.
+    again: Option<Box<dyn Fn() -> Callbacks<T>>>,
     style: StyleRefinement,
 }
 
@@ -49,6 +79,14 @@ impl<T: 'static> Element for Canvas<T> {
         style.refine(&self.style);
         let layout_id = window.request_layout(style.clone(), [], cx);
         (layout_id, style)
+    }
+
+    fn again(&mut self, _: &mut Self::RequestLayoutState, _: Self::PrepaintState) -> bool {
+        let Some((prepaint, paint)) = self.again.as_ref().map(|again| again()) else {
+            return false;
+        };
+        (self.prepaint, self.paint) = (Some(prepaint), Some(paint));
+        true
     }
 
     fn prepaint(

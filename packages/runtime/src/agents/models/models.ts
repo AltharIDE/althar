@@ -10,6 +10,7 @@ import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 
 import { Background } from '../../kit/background/background'
+import { redact } from '../../store/artifacts/diagnostics'
 import { type AgentEntry, Agents, RuntimeConfig } from '../../store/instance/config'
 import type { UnknownAgent } from '../../kit/errors/errors'
 import { startsAgain } from '../installs/startAgain'
@@ -508,7 +509,7 @@ export class Models extends Context.Service<
                   runtimeInstanceId: instance.id,
                   purpose: 'probe',
                   executable: transport.spec.command,
-                  argsRedacted: JSON.stringify(transport.spec.args),
+                  argsRedacted: JSON.stringify(transport.spec.args.map(redact)),
                   controllerGeneration: 1,
                   state: 'launching',
                   launchedAt: yield* timestamp,
