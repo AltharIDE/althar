@@ -1082,18 +1082,22 @@ export class IssueChanges extends Context.Service<
           const sql = yield* SqlClient.SqlClient
           const stuck = yield* sql<{ id: string; projectId: ProjectId; changes: string }>`
             SELECT id, project_id, changes FROM issue_changes WHERE state = 'applying'`
-          for (const card of stuck) {
-            const { unsure } = yield* sentOf({ ...card, entries: decodeEntries(card.changes) })
-            yield* transition(
-              card.id,
-              ['applying'],
-              'failed',
-              () => ({ error: cutWords(unsure.filter((entry) => entry.comment !== undefined)) }),
-              'issue_change.failed',
-              instance.systemId,
-              (row) => ({ error: row.error }),
+          for (const card of stuck)
+            yield* Effect.gen(function* () {
+              const { unsure } = yield* sentOf({ ...card, entries: decodeEntries(card.changes) })
+              yield* transition(
+                card.id,
+                ['applying'],
+                'failed',
+                () => ({ error: cutWords(unsure.filter((entry) => entry.comment !== undefined)) }),
+                'issue_change.failed',
+                instance.systemId,
+                (row) => ({ error: row.error }),
+              )
+            }).pipe(
+              // One that can't be is left, and keeps none of the others back.
+              Effect.catchCause((cause) => Effect.logWarning('Could not settle issue changes left being applied', cause)),
             )
-          }
         }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not settle the issue changes left being applied', cause))),
       )
 

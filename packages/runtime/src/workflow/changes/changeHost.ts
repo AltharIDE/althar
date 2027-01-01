@@ -1794,44 +1794,49 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
         going.push({ repository, tip, remote, commits: counted.code === 0 ? Number(counted.stdout) || 0 : 0 })
       }
       let commits = 0
-      for (const { repository, tip, remote, commits: ahead } of going) {
-        const at = remote.indexOf('/')
-        yield* guardPush({
-          projectId: task.projectId,
-          taskId,
-          remote,
-          cwd: repository.worktree,
-          base: repository.baseCommit,
-          ref: repository.base,
-          head: tip,
-        })
-        // As the person would push it: their remote, their branch there, their sign-in. A prompt for a password fails rather than waits.
-        yield* gitWithin(
-          60_000,
-          repository.root,
-          'push',
-          ...PUSH_ALONE,
-          '--',
-          remote.slice(0, at),
-          `${tip}:refs/heads/${remote.slice(at + 1)}`,
-        ).pipe(
-          Effect.catchTag('GitFailed', (failed) =>
-            Effect.flatMap(hostOfRemotes(dependencies.remotesOf(repository)), (host) => refusal(taskId, remote, failed, host?.name)),
-          ),
-        )
-        pushed.push({ branch: repository.base, remote })
-        commits += ahead
-        yield* sessions.hostMoved(task.projectId)
-      }
-      if (pushed.length > 0)
-        yield* addItem({ projectId: task.projectId, threadId: task.threadId }, 'notice', {
+      const say = Effect.suspend(() =>
+        addItem({ projectId: task.projectId, threadId: task.threadId }, 'notice', {
           source: 'runtime',
           severity: 'info',
           title: pushedWords(
             pushed.map((one) => one.branch),
             commits,
           ),
+        }),
+      )
+      const pushOne = ({ repository, tip, remote, commits: ahead }: (typeof going)[number]) =>
+        Effect.gen(function* () {
+          const at = remote.indexOf('/')
+          yield* guardPush({
+            projectId: task.projectId,
+            taskId,
+            remote,
+            cwd: repository.worktree,
+            base: repository.baseCommit,
+            ref: repository.base,
+            head: tip,
+          })
+          // As the person would push it: their remote, their branch there, their sign-in. A prompt for a password fails rather than waits.
+          yield* gitWithin(
+            60_000,
+            repository.root,
+            'push',
+            ...PUSH_ALONE,
+            '--',
+            remote.slice(0, at),
+            `${tip}:refs/heads/${remote.slice(at + 1)}`,
+          ).pipe(
+            Effect.catchTag('GitFailed', (failed) =>
+              Effect.flatMap(hostOfRemotes(dependencies.remotesOf(repository)), (host) => refusal(taskId, remote, failed, host?.name)),
+            ),
+          )
+          pushed.push({ branch: repository.base, remote })
+          commits += ahead
+          yield* sessions.hostMoved(task.projectId)
         })
+      // Refused at one after others went up, those are said all the same: they are on their remote.
+      for (const one of going) yield* pushOne(one).pipe(Effect.onError(() => (pushed.length === 0 ? Effect.void : Effect.ignore(say))))
+      if (pushed.length > 0) yield* say
       return pushed
     })
 
