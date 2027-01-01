@@ -517,6 +517,8 @@ export class Reviews extends Context.Service<
      * the person's window showed: `DraftChanged` where it changed since, and nothing is posted.
      */
     post(draftId: string, actorId: ActorId, seen?: number): Effect.Effect<ReviewDraftCard, unknown>
+    /** A draft's card once it is posted; null while it isn't. */
+    posted(draftId: string): Effect.Effect<ReviewDraftCard | null, unknown>
     /** Discards a draft: nothing is posted. */
     discard(draftId: string, actorId: ActorId): Effect.Effect<void, unknown>
     /**
@@ -1442,6 +1444,9 @@ export class Reviews extends Context.Service<
           }),
         )
 
+      const posted: Reviews['Service']['posted'] = (draftId) =>
+        provide(Effect.flatMap(load(draftId), (row) => (row.state === 'posted' ? cardFor(row) : Effect.succeed(null))))
+
       const discard: Reviews['Service']['discard'] = (draftId, actorId) =>
         provide(
           Effect.gen(function* () {
@@ -2116,6 +2121,7 @@ export class Reviews extends Context.Service<
         canLead: (agentId) => canLead(agentId),
         change: changeDraft,
         post,
+        posted,
         discard,
         runIt,
         stopRunning,
