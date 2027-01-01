@@ -1382,7 +1382,8 @@ impl RenderOnce for Diff {
                     let at = f32::from(diff.top());
                     let mask = window.content_mask().bounds;
                     let view = (f32::from(mask.top()), f32::from(mask.bottom()));
-                    let scrolled = (scroller.as_ref()).map(|scroller| f32::from(scroller.offset().y));
+                    let scrolled =
+                        (scroller.as_ref()).map(|scroller| f32::from(scroller.offset().y));
                     strips
                         .seen
                         .set(scrolled.map(|scrolled| (at - scrolled, view)));
