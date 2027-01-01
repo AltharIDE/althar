@@ -9,7 +9,7 @@ use althar_rt_place::preset_parts::{
 };
 use althar_rt_store::ReadError;
 use althar_rt_store::reads::{first, rows};
-use althar_wire::generated::PresetParts;
+use althar_wire::generated::{PresetParts, PresetPartsFolder, TaskEnd};
 use rusqlite::Connection;
 
 use crate::json::{decoded, parse};
@@ -44,28 +44,34 @@ pub fn of_a_plan(connection: &Connection, plan_id: &str) -> Result<Option<String
     Ok(Some(named(&own, &parameters, shelf.as_deref())))
 }
 
+/// Parts as a card names them by: a copy's work stays in it, so one that ends with its branch is kept here, as a task made
+/// a Chat is.
+fn as_named(parts: &PresetParts) -> PresetParts {
+    let mut parts = parts.clone();
+    if parts.folder == PresetPartsFolder::Copy && parts.end == Some(TaskEnd::None) {
+        parts.end = Some(TaskEnd::Here);
+    }
+    parts
+}
+
 /// The name of the preset a plan is, of the person's own presets in its project and those built in, by its parameters and
 /// where its task sits.
 pub fn named(own: &[(String, PresetParts)], parameters: &str, shelf: Option<&str>) -> String {
-    let mut plan = Json::parse(parameters).unwrap_or(Json::Null);
+    let plan = Json::parse(parameters).unwrap_or(Json::Null);
     if plan.get("smallChange") == Some(&Json::Bool(true)) {
         return SMALL_CHANGE.to_owned();
     }
-    // A card reads an ending its plan doesn't say as an empty one, so one kept here reads as its branch's alone.
-    if plan.text_of("end").is_none() {
-        plan.set_before("end", "", &[]);
-    }
-    let parts = of_plan(&plan, shelf, "");
+    let parts = as_named(&of_plan(&plan, shelf, ""));
     let built = built_in();
     let recorded = js::trim(plan.text_of("preset").unwrap_or_default()).to_lowercase();
     let from = (built.iter().map(|one| (one.name, &one.parts)))
         .chain(own.iter().map(|(name, parts)| (name.as_str(), parts)))
         .find(|(name, _)| !recorded.is_empty() && name.to_lowercase() == recorded)
-        .filter(|(name, its)| *name != SMALL_CHANGE && shaped(its, &parts));
+        .filter(|(name, its)| *name != SMALL_CHANGE && shaped(&as_named(its), &parts));
     let is = || {
         (own.iter().map(|(name, parts)| (name.as_str(), parts)))
             .chain(built.iter().map(|one| (one.name, &one.parts)))
-            .find(|(_, its)| alike(its, &parts))
+            .find(|(_, its)| alike(&as_named(its), &parts))
     };
     from.or_else(is).map_or(CHANGE, |(name, _)| name).to_owned()
 }

@@ -334,6 +334,9 @@ const alike = (a: PresetParts, b: PresetParts) =>
   (a.lead === null || b.lead === null || a.lead === b.lead) &&
   (a.reviewer === null || b.reviewer === null || a.reviewer === b.reviewer)
 
+/** Parts as a card names them by: a copy's work stays in it, so one that ends with its branch is kept here, as a task made a Chat is. */
+const asNamed = (parts: PresetParts): PresetParts => (parts.folder === 'copy' && parts.end === 'none' ? { ...parts, end: 'here' } : parts)
+
 /**
  * The preset a plan's parts are, as its card names it: the person's own first, then the built-in ones, by their own parts
  * (a prototype on another lead than the person tuned Prototype with is still a Prototype); Change where none fits.
@@ -342,10 +345,10 @@ export const presetOf = (presets: ReadonlyArray<Preset>, parts: PresetParts) =>
   [
     ...presets.filter((one) => !one.builtin),
     ...presets.filter((one) => one.builtin).map((one) => BUILT_IN.find((built) => built.id === one.id) ?? one),
-  ].find((one) => alike(one.parts, parts))?.name ?? 'Change'
+  ].find((one) => alike(asNamed(one.parts), asNamed(parts)))?.name ?? 'Change'
 
 /** Whether a plan's parts still have a preset's shape: where it works, how it's checked and ends, where it sits, and its kind; whoever leads it. */
-const shaped = (preset: PresetParts, parts: PresetParts) => alike({ ...preset, lead: null, reviewer: null }, parts)
+const shaped = (preset: PresetParts, parts: PresetParts) => alike(asNamed({ ...preset, lead: null, reviewer: null }), asNamed(parts))
 
 /**
  * The preset a plan's card names: the one it was planned from (`recorded`), while its parts still have that preset's shape,

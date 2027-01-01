@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest'
 
 import { thisDevice } from '../../../src/store/words/device'
-import { describe as describeParts, partsOfPlan, plainName, presetOf, type PresetParts } from '../../../src/agents/models/presets'
+import {
+  BUILT_IN,
+  describe as describeParts,
+  partsOfPlan,
+  plainName,
+  presetOf,
+  presetOfPlan,
+  type PresetParts,
+} from '../../../src/agents/models/presets'
 
 /* How a preset's parts are said: the name an offered preset starts with, its description, and the preset a plan is. */
 
@@ -50,5 +58,16 @@ describe('the preset a plan is', () => {
     const gone = { id: 'builtin:gone', name: 'Gone', builtin: true, projectId: null, parts: parts({ folder: 'local' }) }
     expect(presetOf([gone], parts({ folder: 'local' }))).toBe('Gone')
     expect(presetOf([gone], parts())).toBe('Change')
+  })
+
+  it('names a task made a Chat as its work stays in its copy, and one whose work goes up by what it is then', () => {
+    const steps = [{ key: 'implement', agentId: 'codex', model: null, skipped: false }]
+    const named = (end: string | null) =>
+      presetOfPlan(BUILT_IN, {
+        recorded: 'Chat',
+        small: false,
+        parts: partsOfPlan({ steps, end, here: true, endChosen: true }, 'scratch', ''),
+      })
+    expect([named(null), named('none'), named('draft')]).toEqual(['Chat', 'Chat', 'Change'])
   })
 })
