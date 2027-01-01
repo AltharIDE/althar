@@ -1,7 +1,7 @@
 import type { Scenario } from '../src/index'
 import { works } from './reviewing'
 import { APART, reading } from './reviewsCut'
-import { goesBy, type Step } from './turns'
+import { goesBy, type Step, usageTold } from './turns'
 
 const projectId = '$books.id'
 const coordinator = '$books.coordinatorThreadId'
@@ -183,6 +183,7 @@ export const automationRuns: ReadonlyArray<Scenario> = [
       page,
       of('TurnOnAutomation'),
       page,
+      ...usageTold,
     ],
   },
   {
