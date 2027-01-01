@@ -4583,8 +4583,8 @@
     },
     "packages/runtime/tests/sessions/turns/copiesAfterMerge.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/worktrees/coordinator.rs"],
-      "scenarios": ["packages/runtime-conformance/scenarios/canvases.ts"],
-      "owed": "A copy made again where its host moved while it was made, and one whose host never answered, have no case of a turn's."
+      "scenarios": ["packages/runtime-conformance/scenarios/canvases.ts", "packages/runtime-conformance/scenarios/turns.ts"],
+      "owed": "A copy made again where its host moved while it was made has no case of a turn's."
     },
     "packages/runtime/tests/sessions/waitingAnswered.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/queued_answers.rs"],
