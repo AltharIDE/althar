@@ -22,6 +22,8 @@ const SNAPSHOT = 'refs/althar/worker-snapshot'
 const HEAD = 'refs/althar/worker-head'
 /** The most one frame carries. */
 const CHUNK = 2_048
+/** The most of a run's connections to the workspace's tools at once (`LIMIT`, apps/worker/src/agent_tools.rs). */
+const TOOLS_AT_ONCE = 4
 /** When what its leads commit is dated. */
 const DATED = '2026-12-01T10:00:00Z'
 const { EXITED, STOPPED, UNCONFIRMED } = AgentRunOutcome
@@ -262,10 +264,32 @@ export const workerFolders = (script: string) => {
       if (start.source !== undefined) takes('', '', start.source)
       for (const { workspaceId, directory, source } of start.repositories) if (source !== undefined) takes(workspaceId, directory, source)
       const repositories = new Map(start.repositories.map((one) => [one.workspaceId, one.directory]))
-      const tools = createServer((socket) => {
-        const run = runs.get(start.runId)
-        if (run?.asks === undefined) socket.destroy()
-        else run.asks(start.runId, socket)
+      let carried = 0
+      const waiting: Array<Socket> = []
+      // As a worker does, it carries no more at once than its workspace takes: the next waits until one is over.
+      const carries = () => {
+        const asks = runs.get(start.runId)?.asks
+        while (carried < TOOLS_AT_ONCE) {
+          const socket = waiting.shift()
+          if (socket === undefined) return
+          if (asks === undefined || socket.destroyed) {
+            socket.destroy()
+            continue
+          }
+          carried += 1
+          socket.once('close', () => {
+            carried -= 1
+            carries()
+          })
+          asks(start.runId, socket)
+        }
+      }
+      // Half open, so one its agent ends is over only once the workspace has ended it too, and its place there is free.
+      const tools = createServer({ allowHalfOpen: true }, (socket) => {
+        // One that goes while it waits says so to nobody.
+        socket.on('error', () => undefined)
+        waiting.push(socket)
+        carries()
       })
       const run: Run = { folder, repositories, isTaskFolder: start.taskFolder, running: new Map(), on: say, tools, asks }
       runs.set(start.runId, run)
@@ -368,7 +392,8 @@ export const workerFolders = (script: string) => {
           if (managed === undefined) return
           const folder = runs.get(managed.runId)?.folder ?? ''
           if (checkout === undefined) return agent(managed, join(folder, directory))
-          const copy = join(folder, `${managed.runId}-${managed.commandId}`)
+          // Beside the task's folder, never in it, where its lead would commit it.
+          const copy = join(root, `${managed.runId}-${managed.commandId}`)
           const whole = (bytes: Buffer) => {
             made(copy, checkout, bytes, managed.runId)
             agent(managed, join(copy, directory), copy)

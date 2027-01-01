@@ -1,5 +1,6 @@
 import type { Scenario } from '../src/index'
-import { BOOKS, books, leads, THREAD, withWorker } from './workerRuns'
+import { programs } from './tools'
+import { BOOKS, books, leads, placedAs, THREAD, withWorker } from './workerRuns'
 
 /*
  * What Althar's tools do for a task whose lead works on a worker, where its folder is the worker's own; and what an agent reads and
@@ -12,6 +13,8 @@ const canvas = (tool: string, input: Readonly<Record<string, unknown>>) => ({ ca
 const goesBy = { do: 'advance', ms: 60_000 } as const
 const coordinates = (body: string) =>
   ({ call: 'Send', with: { threadId: '$books.coordinatorThreadId', body, disposition: 'after_current' } }) as const
+/** The person's own servers, as their Claude Code keeps them. */
+const SERVERS = `${JSON.stringify({ mcpServers: { docs: { type: 'stdio', command: 'docs-mcp', args: ['--key', 'a b'] }, linear: { type: 'http', url: 'https://linear.example/mcp' } } }, null, 2)}\n`
 const section = 'althar/computers'
 const read = { call: 'read_settings', input: { section } } as const
 const sets = (workersAtOnce: Readonly<Record<string, number | null>>) =>
@@ -96,6 +99,23 @@ export const workerTools: ReadonlyArray<Scenario> = [
       { call: 'GetWorkers', until: '"connected":false' },
       coordinates('And now?'),
       goesBy,
+    ],
+  },
+  {
+    name: 'the person’s own servers as a lead on a worker is given them: one at an address through here, and one on a command, which its worker is too old for',
+    seed: 'opened',
+    compared: ['answers', 'agents', 'database', 'disk'],
+    // In the file their agent keeps them in, so no agent installed on this computer is asked to write them.
+    folders: { ...books, ...programs, '~': { files: { '.claude.json': SERVERS } } },
+    turns: { lead: [[{ say: 'Rounding.' }]] },
+    steps: [
+      ...withWorker({ 'claude-code': [] }),
+      ...placedAs(),
+      { call: 'StartSession', with: { threadId: '$task.threadId', agentId: 'claude-code' } },
+      { ...THREAD, until: 'Rounding.' },
+      goesBy,
+      THREAD,
+      { call: 'StopSession', with: { threadId: '$task.threadId' } },
     ],
   },
 ]
