@@ -58,6 +58,12 @@ impl Scope {
         self.token.cancelled().await;
     }
 
+    /// Closes it ([`Scope::close`]), and says so to what may only end after it.
+    pub async fn over(&self) -> Over {
+        self.close().await;
+        Over(())
+    }
+
     /// Closes it: interrupts all that runs in it and in its children, and waits until each has ended, its finalizers
     /// run.
     pub async fn close(&self) {
@@ -71,6 +77,11 @@ impl Scope {
         }
     }
 }
+
+/// That a scope has closed, and nothing that ran in it does any more: had only by closing one ([`Scope::over`]), so what must
+/// come after can't be written before.
+#[derive(Debug)]
+pub struct Over(());
 
 impl Drop for Scope {
     /// A scope let go of without being closed still interrupts what runs in it, though nothing waits for it to end.

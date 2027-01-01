@@ -11,11 +11,14 @@ use althar_domain::{MovePolicy, SeededRandom};
 use althar_kit::background::{AfterOpen, Background, Scope};
 use althar_kit::clock::SteppedClock;
 use althar_kit::machine::spawner::Lanes;
-use althar_record::{Ledger, Making, Options, Store};
+use althar_record::{Ledger, Making, Store};
 use althar_rt_place::agents::{Agents, Base, Roots};
 use althar_rt_store::{ActError, Instance, Lane, ReadError, Reads};
 use rusqlite::Connection;
 use serde_json::{Value, json};
+
+#[path = "../../../store/tests/support/migrated.rs"]
+mod migrated;
 
 /// When every case starts.
 pub const STARTS: i64 = 1_793_610_000_000;
@@ -59,7 +62,7 @@ impl Ground {
         }
         let at = at.to_str().unwrap().to_owned();
         let kept = tempfile::tempdir().unwrap();
-        let store = Store::open(Options::file(kept.path().join("althar.db"))).unwrap();
+        let store = migrated::open(&kept.path().join("althar.db"));
         let clock = SteppedClock::at(STARTS);
         let reads_clock = clock.shared();
         let making = Making::random_by(
