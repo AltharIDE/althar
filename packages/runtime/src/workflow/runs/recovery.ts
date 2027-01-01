@@ -2120,9 +2120,10 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
           due.push({
             key: message.turnId,
             at: Option.isSome(out) && !off ? Date.parse(out.value.until) : 0,
+            // Only once it went: an agent that couldn't start is tried again a while later, as `tries` has it.
             run: Effect.andThen(
-              Effect.sync(() => given.add(message.turnId)),
               deliverWaiting(message),
+              Effect.sync(() => given.add(message.turnId)),
             ),
           })
         }
