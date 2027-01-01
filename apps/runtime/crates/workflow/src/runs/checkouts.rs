@@ -2,7 +2,7 @@
 //! its worktree and Local where the person asked, and what waits on a checkout, looked at again every few seconds: each one a
 //! settled task still holds, given back where it can be now, and those a task took that was moved to a worktree while it waited
 //! to start, and each plan's first step held for one (`placing`), and each
-//! move that waits. A move to a worker is its places'.
+//! move that waits, those to a worker and back among them (`task_places`).
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use althar_domain::{AggregateType, WorksIn};
 use althar_kit::background::{Background, KeyedLock, Queue, Scope};
+use althar_kit::errors::ErrorCode;
 use althar_record::json::Json;
 use althar_record::rusqlite::{Connection, Row};
 use althar_record::{Cause, Fact, Ledger, Writing, fields, set};
@@ -71,6 +72,9 @@ struct Inner {
 pub trait LooksAtHeld: Send + Sync {
     /// Looks at each: whether there were any.
     fn look(&self) -> BoxFuture<'_, Result<bool, ActError>>;
+
+    /// Tries again the moves between the workspace and its workers that wait for the lead's turn to end: whether there were any.
+    fn places(&self) -> BoxFuture<'_, Result<bool, ActError>>;
 }
 
 /// A move the person asked for.
@@ -171,6 +175,15 @@ impl Checkouts {
         self.0.alone.with_lock(task_id, work).await
     }
 
+    /// Does something to where a task works unless another move of it is under way: that one is left to end.
+    pub(super) async fn if_alone<T>(
+        &self,
+        task_id: &str,
+        work: impl Future<Output = T>,
+    ) -> Option<T> {
+        self.0.alone.if_free(task_id, work).await
+    }
+
     /// The course of the tasks these are looked at for.
     pub fn course(&self) -> &Course {
         &self.0.course
@@ -188,6 +201,11 @@ impl Checkouts {
         let moved = self.0.moving(&asked, &cause.actor_id).await?;
         self.moved();
         Ok(moved)
+    }
+
+    /// Why a task can't work Local where it is now, as it works on a worker; none where it can.
+    pub async fn local_refusal(&self, task_id: &str) -> Result<Option<ErrorCode>, ReadError> {
+        self.0.work_back.local_refusal(task_id).await
     }
 
     /// Calls off a move that waits: the task stays where it works (`DropMove`).
@@ -275,6 +293,10 @@ impl Inner {
                 tracing::warn!(error = %error, "Could not move a task between a worktree and its checkout");
             }
         }
+        let placed = match self.held.get() {
+            Some(held) => held.places().await?,
+            None => false,
+        };
         let device = self.instance.device_id.clone();
         let held = self
             .reads
@@ -282,7 +304,7 @@ impl Inner {
                 checkouts_held(connection, &device)
             })
             .await?;
-        Ok(held_steps || !moves.is_empty() || held)
+        Ok(held_steps || !moves.is_empty() || placed || held)
     }
 
     /// Gives back the checkouts of the tasks moved to a worktree while they wait to start.

@@ -22,6 +22,7 @@ use althar_rt_store::cards::{touch_card, touch_task};
 use althar_rt_store::items::{At, add_item};
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, Lane, ReadError, content};
+use althar_rt_workers::enrolled::WorkersHere;
 use althar_rt_workflow::automations::running::Automations;
 use althar_rt_workflow::busy::Busy;
 use althar_rt_workflow::failed::Failed;
@@ -88,6 +89,8 @@ pub struct Planner {
     pub fetches: Fetches,
     /// Tasks' work on their workers, and what is brought to it there.
     pub work_back: WorkBack,
+    /// The workspace's workers, as an agent names them.
+    pub workers: Arc<dyn WorkersHere>,
     /// The app, for pages and this computer's apps, and the turns that hold those.
     pub app: Arc<dyn App>,
     pub computer: Holding,

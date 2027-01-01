@@ -192,11 +192,13 @@ impl Plans {
     ) -> Result<bool, ActError> {
         let (id, by) = (plan_id.to_owned(), actor_id.to_owned());
         let (runs_on, chosen_at) = (choice.runs_on.map(str::to_owned), choice.chosen_at);
+        let model = choice.model.map(str::to_owned);
         let there = self.0.there(Whose::Plan(plan_id)).await?;
         let place = move |writing: &althar_record::Writing<'_>| {
             let choice = Choice {
                 runs_on: runs_on.as_deref(),
                 chosen_at,
+                model: model.as_deref(),
             };
             placing::place(writing, (&by, &id), choice, &there)
         };

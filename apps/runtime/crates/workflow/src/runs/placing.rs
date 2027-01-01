@@ -329,6 +329,15 @@ impl LooksAtHeld for Called {
             Ok(!held.is_empty())
         })
     }
+
+    fn places(&self) -> BoxFuture<'_, Result<bool, ActError>> {
+        Box::pin(async move {
+            match self.runs() {
+                Some(runs) => runs.0.places_waiting().await,
+                None => Ok(false),
+            }
+        })
+    }
 }
 
 impl Runs {

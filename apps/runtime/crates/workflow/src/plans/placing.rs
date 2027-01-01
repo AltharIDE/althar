@@ -2,22 +2,24 @@
 //! ADR-103): on the workspace, or a worker chosen as it counts down or is held, one that can take it now
 //! (`althar_rt_read::placement`). Started here, its first step waiting for room, a worker takes it still.
 
-use althar_domain::{AggregateType, PlanState};
+use althar_domain::PlanState;
 use althar_kit::errors::PlacementRefusedWhy as Why;
+use althar_record::Writing;
 use althar_record::json::Json;
-use althar_record::rusqlite::{Connection, Row as Row_};
-use althar_record::{Fact, Writing, fields, set};
+use althar_record::rusqlite::Connection;
 use althar_rt_read::Reading;
-use althar_rt_read::placement::{Asked, Lead, Refusal, Requirements, place_of};
+use althar_rt_read::placement::{Asked, Lead, Refusal, place_of};
 use althar_rt_read::standing::before_start;
 use althar_rt_read::workers::available;
+use althar_rt_sessions::turns::thread_moves::MovedLead;
 use althar_rt_store::cards::touch_card;
-use althar_rt_store::reads::{first, rows};
+use althar_rt_store::reads::rows;
 use althar_rt_store::{ActError, ReadError};
 use althar_wire::generated::ProjectWorker;
 
-use super::record::{Plan, says};
+use super::record::Plan;
 use crate::runs::record::{implement_of, is_skipped, steps_of};
+use crate::runs::task_places::{leads_as, requirements, rewrite_placement};
 
 /// Where a start says a plan runs.
 #[derive(Clone, Copy, Debug)]
@@ -46,27 +48,6 @@ pub(super) fn begun() -> ActError {
 
 /// The workers a project has now, as a plan's place is judged by them: read before what places it is written.
 pub(super) type There = [ProjectWorker];
-
-/// What of a plan says where its task can run.
-fn requirements<'a>(
-    connection: &Connection,
-    plan: &Plan,
-    parameters: &Json,
-    steps: &'a [Json],
-) -> Result<Requirements<'a>, ReadError> {
-    let count = "SELECT count(*) FROM task_repository_requirements WHERE task_id = ?1";
-    let count: Option<i64> = first(connection, count, [&plan.task], |row| row.get(0))?;
-    Ok(Requirements {
-        workspace_only: match parameters.get("workspaceOnly") {
-            Some(Json::Bool(only)) => *only,
-            _ => says(parameters, "here"),
-        },
-        reads: says(parameters, "reads"),
-        is_local: parameters.text_of("worksIn") == Some("checkout"),
-        repositories: count.unwrap_or_default(),
-        lead: lead_in(steps),
-    })
-}
 
 /// Who leads a plan of these steps, as its place is judged by it: none where nobody implements it.
 pub fn lead_in(steps: &[Json]) -> Option<Lead<'_>> {
@@ -111,7 +92,7 @@ fn place_on(
         return Ok(Some(here));
     };
     let steps = steps_of(parameters);
-    let requires = requirements(connection, plan, parameters, &steps)?;
+    let requires = requirements(connection, &plan.task, parameters, lead_in(&steps))?;
     let on = place_of(there, &requires, Asked::of(worker)).map_err(|refusal| refusal.refused())?;
     let mut placed = parameters.clone();
     placed.remove("runsOn");
@@ -166,6 +147,8 @@ pub struct Choice<'a> {
     pub runs_on: Option<&'a str>,
     /// When their window says they chose it, so choices that reach it out of order leave the latest.
     pub chosen_at: Option<f64>,
+    /// The model its lead is on there instead, for one that waits here to start: the one checked there, and kept.
+    pub model: Option<&'a str>,
 }
 
 impl Choice<'_> {
@@ -200,6 +183,15 @@ fn keeps_choice(parameters: &mut Json, choice: Choice<'_>) {
     if let Some(chosen_at) = choice.chosen_at {
         parameters.set_before("runsOnChosenAt", chosen_at, &[]);
     }
+}
+
+/// The plan's lead on another model, where one is given.
+fn leads_on(parameters: &mut Json, model: Option<&str>) {
+    let lead = MovedLead {
+        model: model.map(str::to_owned),
+        effort: None,
+    };
+    leads_as(parameters, &lead);
 }
 
 /// Puts a plan not yet begun where the person chose.
@@ -243,6 +235,7 @@ pub(super) fn place(
     }
     let mut placing = plan.parameters.clone();
     keeps_choice(&mut placing, choice);
+    leads_on(&mut placing, choice.model);
     let on = (On::Worker(runs_on), there);
     let placed = placement(writing, &plan, &placing, on)?;
     let Some(worker_id) = placed
@@ -253,6 +246,7 @@ pub(super) fn place(
     };
     rewrite_placement(writing, (&plan.task, actor_id), |now| {
         now.set_before("workerId", worker_id, &[]);
+        leads_on(now, choice.model);
         now.set_before("runsOn", runs_on, &[]);
         if let Some(chosen_at) = choice.chosen_at {
             now.set_before("runsOnChosenAt", chosen_at, &[]);
@@ -267,45 +261,4 @@ pub(super) fn place(
         worker_id: worker_id.to_owned(),
         worktrees,
     })
-}
-
-/// Changes where a task's run and its accepted plan say it runs, in one write, so nothing is lost between two places (`rewritePlacement`,
-/// packages/runtime/src/workspace/workers/taskPlaces.ts).
-fn rewrite_placement(
-    writing: &Writing<'_>,
-    (task_id, actor_id): (&str, &str),
-    update: impl Fn(&mut Json),
-) -> Result<(), ActError> {
-    type Row = (bool, String, String, String);
-    let placed: Vec<Row> = writing.read(|connection| {
-        let placed = "SELECT 1, id, project_id, parameters FROM runs WHERE task_id = ?1 AND state = 'running'
-          UNION ALL
-          SELECT 0, id, project_id, parameters FROM task_plans WHERE task_id = ?1 AND state = 'accepted'";
-        let row = |row: &Row_<'_>| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?));
-        rows(connection, placed, [task_id], row).map_err(ActError::from)
-    })?;
-    for (is_run, id, project_id, parameters) in placed {
-        let mut parameters = Json::parse(&parameters)
-            .map_err(|error| ReadError::unreadable("where a task runs", error))?;
-        update(&mut parameters);
-        let revision = match is_run {
-            true => writing.change(&id, &set!("runs"; "parameters" => parameters.text()))?,
-            false => writing.change(&id, &set!("task_plans"; "parameters" => parameters.text()))?,
-        };
-        let (aggregate_type, kind) = match is_run {
-            true => (AggregateType::Run, "run.plan_changed"),
-            false => (AggregateType::TaskPlan, "task_plan.changed"),
-        };
-        writing.record(&Fact {
-            project_id: Some(&project_id),
-            aggregate_type,
-            aggregate_id: &id,
-            revision,
-            kind,
-            payload: fields! { "workerId" => parameters.get("workerId").cloned() },
-            actor_id,
-            command_id: None,
-        })?;
-    }
-    Ok(())
 }

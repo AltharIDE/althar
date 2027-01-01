@@ -82,6 +82,7 @@ import { towards } from './towards'
 import { elsewhere } from './elsewhere'
 import { helpers } from './helpers'
 import { waiting } from './waiting'
+import { workerMoves } from './workerMoves'
 import { workerRuns } from './workerRuns'
 import { screenshots } from './screenshots'
 import { onTheHost } from './onTheHost'
@@ -141,6 +142,7 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...devices,
   ...workers,
   ...workerRuns,
+  ...workerMoves,
   ...waiting,
   ...plans,
   ...steps,

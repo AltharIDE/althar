@@ -5,10 +5,10 @@ import type { Scenario } from '../src/index'
  * for it as the task's lead's start would open it, its setup and all; its files read there; and its work brought back and pushed.
  */
 
-const BOOKS = '$books.id'
+export const BOOKS = '$books.id'
 const AT = '2026-11-30T09:00:00.000Z'
 const GO = 'until [ -e go ]; do sleep 0.05; done\n'
-const books = {
+export const books = {
   books: {},
   'books/ledger': {
     git: 'committed',
@@ -22,7 +22,11 @@ const books = {
 } as const
 
 /** A task placed on the worker, as an accepted plan places it. */
-const placed = (digit: string, taskId: '$task.id' | '$other.id') =>
+const placed = (
+  digit: string,
+  taskId: '$task.id' | '$other.id',
+  parameters: Readonly<Record<string, unknown>> = { steps: [], here: true, workerId: '$added.workerId' },
+) =>
   ({
     into: 'task_plans',
     row: {
@@ -30,7 +34,7 @@ const placed = (digit: string, taskId: '$task.id' | '$other.id') =>
       project_id: BOOKS,
       task_id: taskId,
       workflow_version_id: `wver_${'5'.repeat(32)}`,
-      parameters: { steps: [], reason: null, end: null, here: true, workerId: '$added.workerId' },
+      parameters: { reason: null, end: null, ...parameters },
       proposed_by_actor_id: { lastOf: 'actors' },
       state: 'accepted',
       proposed_at: AT,
@@ -39,7 +43,7 @@ const placed = (digit: string, taskId: '$task.id' | '$other.id') =>
   }) as const
 
 /** The books' project, and a worker that works on it, its agents and the models each has there as said: codex alone, on any, unless. */
-const withWorker = (runs: true | Readonly<Record<string, ReadonlyArray<string>>> = true): Scenario['steps'] => [
+export const withWorker = (runs: true | Readonly<Record<string, ReadonlyArray<string>>> = true): Scenario['steps'] => [
   { call: 'GrantWorkspaceFolder', with: { path: '$made.books' }, keep: 'folder' },
   { call: 'OpenProject', with: { grant: '$folder.grant' }, keep: 'books' },
   { call: 'AddWorker', with: { publicKey: '$worker.box', name: 'box' }, keep: 'added' },
@@ -48,8 +52,8 @@ const withWorker = (runs: true | Readonly<Record<string, ReadonlyArray<string>>>
   { worker: 'box', does: { connects: {}, works: runs } },
 ]
 
-/** A task placed on it. */
-const placedThere: Scenario['steps'] = [
+/** A task placed on it, or as its plan says. */
+export const placedAs = (parameters?: Readonly<Record<string, unknown>>): Scenario['steps'] => [
   { call: 'CreateTask', with: { projectId: BOOKS, title: 'Round it', repositories: ['ledger'] }, keep: 'task' },
   {
     beside: [
@@ -65,22 +69,22 @@ const placedThere: Scenario['steps'] = [
           created_at: AT,
         },
       },
-      placed('5', '$task.id'),
+      placed('5', '$task.id', parameters),
     ],
   },
 ]
 
 /** The books' project with a task of it placed on a worker that does the work, as an accepted plan places it. */
-export const onWorker: Scenario['steps'] = [...withWorker(), ...placedThere]
+export const onWorker: Scenario['steps'] = [...withWorker(), ...placedAs()]
 
-const LAUNCHES = { call: 'ListLaunches', with: { projectId: BOOKS } } as const
-const THREAD = { call: 'GetThread', with: { threadId: '$task.threadId' } } as const
-const RUN = { projectId: BOOKS, taskId: '$task.id', threadId: '$task.threadId' } as const
+export const LAUNCHES = { call: 'ListLaunches', with: { projectId: BOOKS } } as const
+export const THREAD = { call: 'GetThread', with: { threadId: '$task.threadId' } } as const
+export const RUN = { projectId: BOOKS, taskId: '$task.id', threadId: '$task.threadId' } as const
 const FIRST = 'term_first001'
 const TASK = { projectId: BOOKS, taskId: '$task.id' } as const
 const PIECE = { call: 'ReadFilePiece', with: { threadId: '$task.threadId', path: 'amount.txt', offset: 0, length: 100 } } as const
 const PLAN = '$last.plan'
-const leads = (agentId: 'codex' | 'claude-code', model: string | null = null) =>
+export const leads = (agentId: 'codex' | 'claude-code', model: string | null = null) =>
   ({ key: 'implement', agentId, model, skipped: false }) as const
 /** A task of the books started on the worker by its plan. */
 const startsThere = (agentId: 'codex' | 'claude-code', more: Readonly<Record<string, unknown>> = {}, model: string | null = null) =>
@@ -96,16 +100,16 @@ const startsThere = (agentId: 'codex' | 'claude-code', more: Readonly<Record<str
     },
   }) as const
 /** As `startsThere`, its lead at work from then on. */
-const startedThere = (agentId: 'codex' | 'claude-code') => ({ ...startsThere(agentId), keep: 'task', during: true }) as const
+export const startedThere = (agentId: 'codex' | 'claude-code') => ({ ...startsThere(agentId), keep: 'task', during: true }) as const
 /** The same on this computer. */
-const startsHere = {
+export const startsHere = {
   call: 'StartTask',
   with: { projectId: BOOKS, title: 'Round it', steps: [leads('codex')], repositories: ['ledger'] },
   keep: 'task',
 } as const
 /** Time goes by a few seconds at a time, so what each end leads to is under way before the next. */
-const goesOn = Array.from({ length: 6 }, () => ({ do: 'advance', ms: 5_000, during: true }) as const)
-const lookedAt = [
+export const goesOn = Array.from({ length: 6 }, () => ({ do: 'advance', ms: 5_000, during: true }) as const)
+export const lookedAt = [
   { ...THREAD, during: true },
   { call: 'GetBoard', with: { projectId: BOOKS }, during: true },
   { call: 'GetHome', during: true },
@@ -361,7 +365,7 @@ export const workerRuns: ReadonlyArray<Scenario> = [
     turns: { lead: [[{ say: 'Rounding.' }], [{ say: 'And counting.' }]] },
     steps: [
       ...withWorker({ codex: ['small', 'medium'] }),
-      ...placedThere,
+      ...placedAs(),
       { call: 'StartSession', with: { threadId: '$task.threadId', agentId: 'claude-code' }, refused: true },
       { call: 'StartSession', with: { threadId: '$task.threadId', agentId: 'codex', model: 'large' }, refused: true },
       THREAD,

@@ -180,7 +180,7 @@ mod tests {
         let why = ShipRefusal::Working;
         assert_eq!(says(&ErrorCode::ShipRefused { why }.into()), Says::AsItCame);
         assert_eq!(
-            says(&ActError::owed("moving a task that works on a worker").into()),
+            says(&ActError::owed("carrying on a step that waited for a place").into()),
             Says::AsItCame
         );
     }
