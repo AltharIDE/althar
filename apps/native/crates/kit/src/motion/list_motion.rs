@@ -970,6 +970,10 @@ impl Element for Ridden {
         (self.child.request_layout(window, cx), ())
     }
 
+    fn again(&mut self, _: &mut Self::RequestLayoutState, _: Self::PrepaintState) -> bool {
+        self.child.again()
+    }
+
     fn prepaint(
         &mut self,
         _: Option<&GlobalElementId>,
@@ -1073,6 +1077,12 @@ impl Element for ItemElement {
         }
         let child = self.child.as_mut().expect("drawn once");
         (child.request_layout(window, cx), ())
+    }
+
+    fn again(&mut self, _: &mut Self::RequestLayoutState, _: Self::PrepaintState) -> bool {
+        // At rest: what comes in or is on its way is drawn as it is then.
+        let rests = self.enter.is_none() && self.arrives.is_none() && self.rides.take().is_none();
+        rests && self.child.as_mut().is_some_and(AnyElement::again)
     }
 
     fn prepaint(
@@ -1249,6 +1259,10 @@ impl Element for Root {
         cx: &mut App,
     ) -> (LayoutId, ()) {
         (self.child.request_layout(window, cx), ())
+    }
+
+    fn again(&mut self, _: &mut Self::RequestLayoutState, _: Self::PrepaintState) -> bool {
+        self.child.again()
     }
 
     fn prepaint(

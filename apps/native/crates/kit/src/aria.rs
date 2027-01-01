@@ -134,6 +134,14 @@ impl<E: Element> Element for WithAria<E> {
         self.inner.request_layout(id, inspector, window, cx)
     }
 
+    fn again(
+        &mut self,
+        layout: &mut Self::RequestLayoutState,
+        prepaint: Self::PrepaintState,
+    ) -> bool {
+        self.inner.again(layout, prepaint)
+    }
+
     fn prepaint(
         &mut self,
         id: Option<&GlobalElementId>,

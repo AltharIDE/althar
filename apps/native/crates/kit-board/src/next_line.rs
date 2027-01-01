@@ -59,8 +59,8 @@ use gpui_kit::{
     AnyElement, App, Bounds, CursorStyle, DispatchPhase, ElementId, Entity,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, RenderOnce, Role, ScrollHandle,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Task, Window, canvas, div, point,
-    prelude::FluentBuilder as _, px,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Task, Window, canvas_again, div,
+    point, prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
 
@@ -828,8 +828,8 @@ impl NextLine {
             let layout = layout.clone();
             let measured = row_id.clone();
             // Where it is laid out, however it is moved from there.
-            let place = canvas(
-                move |bounds, _, _| layout.borrow_mut().items.push((measured, bounds)),
+            let place = canvas_again(
+                move |bounds, _, _| layout.borrow_mut().items.push((measured.clone(), bounds)),
                 |_, _, _, _| {},
             )
             .absolute()
@@ -875,7 +875,7 @@ impl NextLine {
             .on(div().id(id.clone()).role(Role::List))
             .observed()
             .element(
-                canvas(
+                canvas_again(
                     move |bounds, _, _| {
                         let mut layout = gather.borrow_mut();
                         layout.items.clear();

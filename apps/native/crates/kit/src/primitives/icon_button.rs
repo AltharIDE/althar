@@ -5,7 +5,7 @@ use std::{cell::RefCell, rc::Rc};
 use althar_tokens as tokens;
 use gpui_kit::{
     AnyElement, App, ClickEvent, ElementId, FocusHandle, IntoElement, RenderOnce, SharedString,
-    StyleRefinement, Styled, Window, canvas, prelude::FluentBuilder as _,
+    StyleRefinement, Styled, Window, canvas_again, prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
@@ -381,7 +381,7 @@ impl RenderOnce for IconButton {
             let theme = cx.theme().tokens;
             let (track, live) = (colour(theme.track), colour(theme.live));
             el(&STYLES, "ring").tag("svg").element(
-                canvas(
+                canvas_again(
                     |_, _, _| {},
                     move |bounds, _, window, _| {
                         let unit = f32::from(bounds.size.width) / RING_BOX;

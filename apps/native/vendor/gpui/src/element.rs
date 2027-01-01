@@ -107,6 +107,20 @@ pub trait Element: 'static + Sized {
         cx: &mut App,
     );
 
+    /// Readies it to be prepainted and painted once more in a frame that lays it out otherwise than the last did, from what
+    /// its layout was asked for with, which isn't asked for again: a part that is sized has all it was built of kept for as
+    /// long ([`crate::Kept`]). False where it can't be, and is built anew: where it gave away what it was built of as it was
+    /// drawn, or is laid out by what it draws itself.
+    ///
+    /// One that holds others asks it of each ([`AnyElement::again`]), and uses up nothing of its own as it is drawn.
+    fn again(
+        &mut self,
+        _request_layout: &mut Self::RequestLayoutState,
+        _prepaint: Self::PrepaintState,
+    ) -> bool {
+        false
+    }
+
     /// Returns the accessible role for this element, if any.
     /// Elements that return `None` are not included in the accessibility tree.
     ///
@@ -426,6 +440,8 @@ trait ElementObject {
 
     fn paint(&mut self, window: &mut Window, cx: &mut App);
 
+    fn again(&mut self) -> bool;
+
     fn layout_as_root(
         &mut self,
         available_space: Size<AvailableSpace>,
@@ -459,6 +475,7 @@ enum ElementDrawPhase<RequestLayoutState, PrepaintState> {
         request_layout: RequestLayoutState,
     },
     Prepaint {
+        layout_id: LayoutId,
         node_id: DispatchNodeId,
         global_id: Option<GlobalElementId>,
         inspector_id: Option<InspectorElementId>,
@@ -467,6 +484,14 @@ enum ElementDrawPhase<RequestLayoutState, PrepaintState> {
         prepaint: PrepaintState,
     },
     Painted,
+    /// Painted, in a part that holds what it was built of ([`Element::again`]).
+    Held {
+        layout_id: LayoutId,
+        global_id: Option<GlobalElementId>,
+        inspector_id: Option<InspectorElementId>,
+        request_layout: RequestLayoutState,
+        prepaint: PrepaintState,
+    },
 }
 
 /// A wrapper around an implementer of [`Element`] that allows it to be drawn in a window.
@@ -629,6 +654,7 @@ impl<E: Element> Drawable<E> {
                 }
 
                 self.phase = ElementDrawPhase::Prepaint {
+                    layout_id,
                     node_id,
                     global_id,
                     inspector_id,
@@ -681,6 +707,46 @@ impl<E: Element> Drawable<E> {
             }
             _ => panic!("must call prepaint before paint"),
         }
+    }
+
+    /// Readies it to be prepainted again, where what it was built of is held ([`Element::again`]).
+    fn again(&mut self) -> bool {
+        let (layout_id, global_id, inspector_id, mut request_layout, prepaint) = match mem::take(&mut self.phase) {
+                ElementDrawPhase::Held {
+                    layout_id,
+                    global_id,
+                    inspector_id,
+                    request_layout,
+                    prepaint,
+                }
+                // Prepainted and not painted, in what shows nothing.
+                | ElementDrawPhase::Prepaint {
+                    layout_id,
+                    global_id,
+                    inspector_id,
+                    request_layout,
+                    prepaint,
+                    ..
+                } => (layout_id, global_id, inspector_id, request_layout, prepaint),
+                // Not even that: it is as it was asked for, with all in it.
+                phase @ (ElementDrawPhase::RequestLayout { .. }
+                | ElementDrawPhase::LayoutComputed { .. }) => {
+                    self.phase = phase;
+                    return true;
+                }
+                _ => return false,
+            };
+        let again = self.element.again(&mut request_layout, prepaint);
+        if !again {
+            crate::kept::cant_go_again(std::any::type_name::<E>());
+        }
+        self.phase = ElementDrawPhase::RequestLayout {
+            layout_id,
+            global_id,
+            inspector_id,
+            request_layout,
+        };
+        again
     }
 
     pub(crate) fn layout_as_root(
@@ -757,7 +823,32 @@ where
 
     #[inline]
     fn paint(&mut self, window: &mut Window, cx: &mut App) {
-        Drawable::paint(self, window, cx);
+        let ids = match &self.phase {
+            ElementDrawPhase::Prepaint {
+                layout_id,
+                global_id,
+                inspector_id,
+                ..
+            } if window.holds_what_it_paints() => {
+                Some((*layout_id, global_id.clone(), inspector_id.clone()))
+            }
+            _ => None,
+        };
+        let (request_layout, prepaint) = Drawable::paint(self, window, cx);
+        if let Some((layout_id, global_id, inspector_id)) = ids {
+            self.phase = ElementDrawPhase::Held {
+                layout_id,
+                global_id,
+                inspector_id,
+                request_layout,
+                prepaint,
+            };
+        }
+    }
+
+    #[inline]
+    fn again(&mut self) -> bool {
+        Drawable::again(self)
     }
 
     #[inline]
@@ -818,6 +909,11 @@ impl AnyElement {
     /// Paints the element stored in this `AnyElement`.
     pub fn paint(&mut self, window: &mut Window, cx: &mut App) {
         self.0.paint(window, cx);
+    }
+
+    /// Readies it to be prepainted and painted once more, laid out otherwise ([`Element::again`]): false where it can't be.
+    pub fn again(&mut self) -> bool {
+        self.0.again()
     }
 
     /// Performs layout for this element within the given available space and returns its size.
@@ -903,6 +999,10 @@ impl Element for AnyElement {
         self.paint(window, cx);
     }
 
+    fn again(&mut self, _: &mut (), _: ()) -> bool {
+        self.0.again()
+    }
+
     fn into_any(self) -> AnyElement {
         self
     }
@@ -941,6 +1041,10 @@ impl Element for Empty {
             ),
             (),
         )
+    }
+
+    fn again(&mut self, _: &mut Self::RequestLayoutState, _: Self::PrepaintState) -> bool {
+        true
     }
 
     fn prepaint(

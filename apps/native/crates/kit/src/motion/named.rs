@@ -5,7 +5,7 @@
 use std::{collections::HashMap, time::Instant};
 
 use gpui_kit::{
-    App, Bounds, Global, IntoElement, Notes, Pixels, Styled as _, Window, WindowId, canvas,
+    App, Bounds, Global, IntoElement, Notes, Pixels, Styled as _, Window, WindowId, canvas_again,
 };
 
 /// The most headings a window remembers: a screen draws a few.
@@ -42,12 +42,13 @@ fn squash(words: &str) -> String {
 /// Put in a heading, says it names `words` where it is drawn. It takes no room.
 pub fn names(words: impl AsRef<str>) -> impl IntoElement {
     let words = squash(words.as_ref());
-    canvas(
+    canvas_again(
         move |bounds, window, cx| {
             window.stands_here();
             let of = window.window_handle().window_id();
             Names::say(of, words.clone(), bounds, cx);
             let notes = cx.default_global::<Names>().notes.clone();
+            let words = words.clone();
             window.note(&notes, move |cx| {
                 Names::say(of, words.clone(), bounds, cx);
             });

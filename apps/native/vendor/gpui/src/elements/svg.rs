@@ -115,6 +115,10 @@ impl Element for Svg {
         (layout_id, ())
     }
 
+    fn again(&mut self, _: &mut Self::RequestLayoutState, _: Self::PrepaintState) -> bool {
+        self.interactivity.again()
+    }
+
     fn prepaint(
         &mut self,
         global_id: Option<&GlobalElementId>,

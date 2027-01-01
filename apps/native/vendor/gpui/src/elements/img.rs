@@ -423,6 +423,15 @@ impl Element for Img {
         })
     }
 
+    fn again(
+        &mut self,
+        request_layout: &mut Self::RequestLayoutState,
+        _: Self::PrepaintState,
+    ) -> bool {
+        let replacement = request_layout.replacement.as_mut();
+        self.interactivity.again() && replacement.is_none_or(AnyElement::again)
+    }
+
     fn prepaint(
         &mut self,
         global_id: Option<&GlobalElementId>,

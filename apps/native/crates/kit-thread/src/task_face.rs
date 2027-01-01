@@ -15,7 +15,7 @@ use althar_kit::{
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
     RenderOnce, ScrollHandle, ScrollbarGutter, StatefulInteractiveElement as _, Styled as _,
-    Window, canvas, div, prelude::FluentBuilder as _, px,
+    Window, canvas_again, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::{
@@ -164,7 +164,7 @@ fn navigator_of(id: impl Into<ElementId>, blocks: &Blocks, cx: &App) -> ThreadNa
 /// Reads where the thread is once it is laid out, and draws the navigator again where that is elsewhere than before.
 fn placed(blocks: &Blocks) -> impl IntoElement {
     let blocks = blocks.clone();
-    canvas(
+    canvas_again(
         move |_, window, cx| {
             let stops = blocks.thread_stops(cx);
             if blocks.set_place(place_of(&blocks, &stops, cx)) {
@@ -186,7 +186,7 @@ fn at_end(blocks: &Blocks) -> bool {
 /// drawn or not by where it was, and is drawn again.
 fn ended(blocks: &Blocks, was: bool) -> impl IntoElement {
     let blocks = blocks.clone();
-    canvas(
+    canvas_again(
         move |_, window, _| {
             if at_end(&blocks) != was {
                 window.request_animation_frame();
