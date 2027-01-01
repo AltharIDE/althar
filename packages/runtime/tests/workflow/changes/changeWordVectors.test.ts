@@ -2,7 +2,15 @@ import { vectors } from '@althar/testing/vectors'
 import { afterAll, describe, it } from '@effect/vitest'
 
 import { codeOf, saidOf } from '../../../src/kit/errors/errorCodes'
-import { AttachRefused, CantMerge, ChangedSinceSeen, NoChangeToOpen, PushRefused, ShipRefused } from '../../../src/kit/errors/errors'
+import {
+  AttachRefused,
+  CantMerge,
+  ChangedSinceSeen,
+  NoChangeToOpen,
+  NotInWorkspace,
+  PushRefused,
+  ShipRefused,
+} from '../../../src/kit/errors/errors'
 import { words } from '../../../src/store/words/words'
 
 /*
@@ -81,6 +89,11 @@ const refusals = [
   ]),
   new NoChangeToOpen({ taskId, why: 'elsewhere', branch: 'althar/retry', on: 'fix-login' }),
   new NoChangeToOpen({ taskId, why: 'elsewhere', branch: 'althar/retry' }),
+  ...(['kept', 'old', 'sign_in', 'push'] as const).flatMap((why) => [
+    new NotInWorkspace({ taskId, why, name: 'hermes-box' }),
+    new NotInWorkspace({ taskId, why, name: 'hermes-box', said: ' fatal: bad object HEAD ' }),
+    new NotInWorkspace({ taskId, why, name: 'hermes-box', said: 'It ended!' }),
+  ]),
   new ChangedSinceSeen({ taskId }),
   new ChangedSinceSeen({ taskId, what: 'branch' }),
   new ChangedSinceSeen({ taskId, what: 'folder' }),

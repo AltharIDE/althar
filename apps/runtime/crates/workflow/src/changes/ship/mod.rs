@@ -94,6 +94,7 @@ pub enum MergeHow {
     Now,
 }
 
+/// Still at work after the turn, or its last work still on its worker: a Ship asked for waits for that too.
 fn is_working(failed: &Failed) -> bool {
     let Failed::Act(ActError::Refused(code)) = failed else {
         return false;
@@ -102,7 +103,7 @@ fn is_working(failed: &Failed) -> bool {
         **code,
         ErrorCode::ShipRefused {
             why: ShipRefusal::Working
-        }
+        } | ErrorCode::NotInWorkspace { .. }
     )
 }
 
@@ -349,7 +350,7 @@ impl Inner {
         url: Option<&str>,
     ) -> Result<(), Failed> {
         let listening = &self.listening;
-        listening.is_here(task_id).await?;
+        listening.back_first(task_id).await?;
         let at = listening.at_press(task_id, pressed).await?;
         listening.take_up_in(task_id).await?;
         listening.on_its_branches(task_id).await?;

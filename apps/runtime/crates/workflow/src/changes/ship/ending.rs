@@ -342,6 +342,8 @@ impl Inner {
             let why = "An earlier version of Althar stopped while this Ship moved a branch. Its work stays held; start a fresh Ship to send it.";
             return Err(Failed::Refused(why.into()));
         }
+        // What its lead did on its worker since, fixing what the review found, comes back before anything goes up.
+        listening.back_first(task).await?;
         self.accepted_heads(run, &mut ship).await?;
         self.cut()?;
         let known = ship.left.clone();

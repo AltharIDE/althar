@@ -630,6 +630,16 @@ pub fn card_with(
     if let Some(Conflict::Unchecked(why)) = &stands.conflict {
         put(&mut card, "conflictUnchecked", why.as_str());
     }
+    // Its lead's work on its worker that couldn't come back, and why, beside Try again: nothing of it ships or merges until it does.
+    // Its worker away, nothing to try: it comes back by itself once it's back, and its card says so.
+    let on_worker = task.accepted() && task.is("open") && task.worker().is_some();
+    if let Some(not_back) = facts.not_back.of(task_id).filter(|_| on_worker) {
+        put(&mut card, "notInWorkspace", not_back.on_card());
+        if not_back.is_away() {
+            let since = facts.not_back.away_since(task_id).unwrap_or_default();
+            put(&mut card, "notInWorkspaceAwaySince", since);
+        }
+    }
     put_some(&mut card, "keptAt", task.kept_at.as_deref());
     put_true(&mut card, "discarded", task.is("abandoned"));
     // Drafted, and its plan didn't come: the person's, to plan or discard, not to resume.

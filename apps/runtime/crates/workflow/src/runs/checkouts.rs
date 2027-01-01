@@ -11,16 +11,19 @@ use std::time::Duration;
 use althar_domain::{AggregateType, WorksIn};
 use althar_kit::background::{Background, KeyedLock, Queue, Scope};
 use althar_record::json::Json;
-use althar_record::rusqlite::Connection;
+use althar_record::rusqlite::{Connection, Row};
 use althar_record::{Cause, Fact, Ledger, Writing, fields, set};
 use althar_rt_place::going::Going;
 use althar_rt_place::setups::Setups;
+use althar_rt_place::workers::back::WorkBack;
 use althar_rt_place::worktrees::local::{
     CheckoutConsent, Kind, Local, MoveConsent, MoveWaiting, Moved, Placed, Settling, Spot, To,
     checkouts_held, moves_waiting, settled_holding, tasks_holding,
 };
 use althar_rt_read::standing::before_start;
 use althar_rt_store::cards::touch_card;
+use althar_rt_store::content;
+use althar_rt_store::items::{At, add_item};
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, Instance, Lane, ReadError, Reads};
 use futures_util::future::BoxFuture;
@@ -39,6 +42,7 @@ pub struct Parts {
     pub setups: Setups,
     pub going: Arc<dyn Going>,
     pub course: Arc<Course>,
+    pub work_back: WorkBack,
 }
 
 /// Where tasks work, as it changes under them. Cloning it shares it.
@@ -53,6 +57,7 @@ struct Inner {
     setups: Setups,
     going: Arc<dyn Going>,
     course: Arc<Course>,
+    work_back: WorkBack,
     /// One move of a task at a time, whoever asked for it.
     alone: KeyedLock,
     /// Settled tasks' checkouts Althar said stay on their branch, by folder: said once a launch.
@@ -88,6 +93,7 @@ impl Checkouts {
             setups: parts.setups,
             going: parts.going,
             course: parts.course,
+            work_back: parts.work_back,
             alone: KeyedLock::new(),
             told: Mutex::default(),
             wake: Queue::sliding(1),
@@ -199,14 +205,6 @@ fn leaves_local(connection: &Connection, task_id: &str) -> Result<bool, ReadErro
     Ok(current_run(connection, task_id)?.is_some_and(|run| !run.is_local()))
 }
 
-/// Whether a task's plan has it on a worker, where its work is: it comes to the home before the person's checkout can have it.
-fn on_a_worker(connection: &Connection, task_id: &str) -> Result<bool, ReadError> {
-    let plan = "SELECT json_extract(parameters, '$.workerId') FROM task_plans WHERE task_id = ?1 AND state = 'accepted'
-      ORDER BY decided_at DESC, rowid DESC LIMIT 1";
-    let worker: Option<Option<String>> = first(connection, plan, [task_id], |row| row.get(0))?;
-    Ok(worker.flatten().is_some())
-}
-
 impl Inner {
     /// Whether a checkout's stay was told already; it is from now on.
     fn told_once(&self, spot: &Spot) -> bool {
@@ -252,19 +250,12 @@ impl Inner {
             Some(held) => held.look().await?,
             None => false,
         };
-        // Moves that wait for a checkout to be free or clean, or for the lead's turn to end, are tried again. One of a task on
-        // a worker is its places' to call off.
+        // Moves that wait for a checkout to be free or clean, or for the lead's turn to end, are tried again.
         let device = self.instance.device_id.clone();
         let moves = self
             .reads
             .run(Lane::Background, move |connection| {
-                let mut moves = Vec::new();
-                for one in moves_waiting(connection, &device)? {
-                    if !on_a_worker(connection, &one.task_id)? {
-                        moves.push(one);
-                    }
-                }
-                Ok(moves)
+                moves_waiting(connection, &device)
             })
             .await?;
         let system = self.instance.system_id.clone();
@@ -334,17 +325,37 @@ impl Inner {
             consent,
         } = *asked;
         let id = task_id.to_owned();
-        let (thread_id, away) = self
-            .reads
-            .run(Lane::Interactive, move |connection| {
-                let thread = "SELECT id FROM threads WHERE task_id = ?1 AND kind = 'task'";
-                let thread: Option<String> = first(connection, thread, [&id], |row| row.get(0))?;
-                let thread = thread.ok_or_else(|| ReadError::not_found("task", &id))?;
-                Ok((thread, on_a_worker(connection, &id)?))
-            })
-            .await?;
-        if to == To::Checkout && away {
-            return Err(ActError::owed("moving a task that works on a worker"));
+        let read = move |connection: &Connection| {
+            let thread = "SELECT id, project_id, EXISTS (SELECT 1 FROM folders WHERE task_id = ?1 AND moving_to = 'checkout')
+                FROM threads WHERE task_id = ?1 AND kind = 'task'";
+            let of = |row: &Row<'_>| Ok((row.get::<_, String>(0)?, row.get(1)?, row.get(2)?));
+            let thread = first(connection, thread, [&id], of)?;
+            thread.ok_or_else(|| ReadError::not_found("task", &id))
+        };
+        let found: (String, String, bool) = self.reads.run(Lane::Interactive, read).await?;
+        let (thread_id, project_id, waited) = found;
+        // On a worker, its work is in its folder there, and the person's checkout is here: it comes to the home first. A move to Local
+        // that waited from before it went there is called off, said once.
+        let refusal = match to {
+            To::Checkout => self.work_back.local_refusal(task_id).await?,
+            To::Worktree => None,
+        };
+        if let Some(refusal) = refusal {
+            if waited {
+                self.local.drop_move(task_id).await?;
+                let said = self.work_back.says(&refusal);
+                let title = format!("Didn’t move to Local: {said}");
+                let notice = content!(Notice; "source" => "runtime", "severity" => "warning", "title" => title);
+                let (at, id) = (At::of(&project_id, &thread_id), task_id.to_owned());
+                let saying = move |writing: &Writing<'_>| {
+                    add_item(writing, &at, &notice)?;
+                    touch_card(writing, &id)
+                };
+                self.ledger.write(None, saying).await?;
+            }
+            let code = Box::new(refusal);
+            let reason = "Invalid";
+            return Err(ActError::Called { reason, code });
         }
         if self.going.at_turn(&thread_id) {
             let why = match to {

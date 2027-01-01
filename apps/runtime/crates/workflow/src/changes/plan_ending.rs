@@ -291,7 +291,7 @@ impl Listening {
         let Some(project_id) = project else {
             return Err(cut_short());
         };
-        self.is_here(task_id).await?;
+        self.back_first(task_id).await?;
         self.take_up_in(task_id).await?;
         let run = run_id.clone();
         let before = self.read(move |connection| sent_before(connection, &run));

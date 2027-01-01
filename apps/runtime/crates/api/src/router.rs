@@ -399,6 +399,7 @@ served! {
     command LeaveMergeLine => changes::leave_merge_line;
     command MergeNote => changes::merge_note;
     command PushBranch => changes::push_branch;
+    command PushFromWorker => changes::push_from_worker;
     command PushHere => changes::push_here;
     command AttachPullRequest gives("kind", "name", "source", "started", "kept", "own") => changes::attach_pull_request;
     command ClosePullRequest => changes::close_pull_request;
@@ -418,6 +419,10 @@ served! {
         "workspaceId", "workerId", "authority", "certificate", "serverName", "port", "addresses", "relays"
     ) => workers::add_worker;
     answer CreateWorkerCode => workers::create_worker_code;
+    answer ReadWorkerFile => workers::read_worker_file;
+    answer PrepareWorkerSnapshot => workers::prepare_worker_snapshot;
+    answer ReadWorkerSnapshotChunk => workers::read_worker_snapshot_chunk;
+    answer ReleaseWorkerSnapshot => workers::release_worker_snapshot;
     command RemoveWorker => workers::remove_worker;
     command UpdateWorker => workers::update_worker;
     command CancelWorkerUpdate => workers::cancel_worker_update;
