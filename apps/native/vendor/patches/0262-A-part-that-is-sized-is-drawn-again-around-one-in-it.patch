@@ -1,0 +1,132 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Bal=C3=A1zs?= <balazs@otakomaiya.com>
+Date: Fri, 1 Jan 2027 11:11:02 +0000
+Subject: [PATCH] A part that is sized is drawn again around one in it that
+ changes
+
+---
+ gpui/src/kept.rs | 72 +++++++++++++++++++++++++++++++++++++++++++++---
+ 1 file changed, 68 insertions(+), 4 deletions(-)
+
+diff --git a/gpui/src/kept.rs b/gpui/src/kept.rs
+index 9536b02..eeda998 100644
+--- a/gpui/src/kept.rs
++++ b/gpui/src/kept.rs
+@@ -750,6 +750,8 @@ struct Alone {
+     element: Option<AnyElement>,
+     bars: Option<DrawnScrollbars>,
+     prepainted: bool,
++    /// Whether it has another layout node than what it is in holds for it.
++    moved: bool,
+ }
+ 
+ impl Keeping {
+@@ -1420,13 +1422,15 @@ impl Window {
+         let mut built = facts.built.borrow_mut();
+         let held = built.as_mut()?;
+         let element = held.element.take().filter(|_| held.layout == layout);
+-        let mut alone = false;
++        // A part in it drawn alone takes its place as that comes to be prepainted, in the node it was held by.
++        let mut moved = false;
+         facts.each(&|_| false, &mut |part| {
+-            alone |= self.keeping.is_alone(part.record)
++            moved |= (self.keeping.alone.iter())
++                .any(|alone| alone.part.record == part.record && alone.moved)
+         });
+         SAID.set(false);
+         let element = element
+-            .filter(|_| !alone)
++            .filter(|_| !moved)
+             .and_then(|mut element| element.again().then_some(element));
+         let Some(element) = element else {
+             *built = None;
+@@ -2589,6 +2593,7 @@ impl Window {
+                 element: None,
+                 bars: None,
+                 prepainted: false,
++                moved: false,
+             });
+             return true;
+         }
+@@ -2621,6 +2626,7 @@ impl Window {
+             element: Some(element),
+             bars: None,
+             prepainted: false,
++            moved: was != layout,
+         });
+         if was != layout
+             && let Some(engine) = &mut self.layout_engine
+@@ -3264,7 +3270,10 @@ impl<K: PartialEq + 'static> Element for Kept<K> {
+             let held = held.expect("it was laid out");
+             let facts = held.facts.clone();
+             window.set_view_id(facts.view);
+-            let mut element = laid.element.take();
++            let mut element = (laid.element.take()).or_else(|| {
++                // Drawn alone, and what it is in drawn again around it of what it was built of.
++                window.take_drawn(&facts).map(|(element, _)| element)
++            });
+             if element.is_none() {
+                 let place = Place::of(bounds, window);
+                 // One in it drawn anew can move what is around it yet.
+@@ -5480,6 +5489,61 @@ mod tests {
+         }
+     }
+ 
++    /// One in it that changes as it is sized is built alone, in its place in what is drawn again around it.
++    #[gpui::test]
++    fn a_part_that_is_sized_has_one_in_it_that_changes_built_alone(cx: &mut TestAppContext) {
++        struct Sized {
++            wide: f32,
++            said: Entity<usize>,
++            built: Rc<RefCell<Vec<&'static str>>>,
++        }
++        impl Render for Sized {
++            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++                let (said, built) = (self.said.clone(), self.built.clone());
++                let part = kept("part", (), move |_, _: &mut App| {
++                    built.borrow_mut().push("part");
++                    let (said, built) = (said.clone(), built.clone());
++                    let inside = kept("in it", (), move |_, cx: &mut App| {
++                        built.borrow_mut().push("in it");
++                        let words =
++                            format!("said {} times, which takes a line or two", said.read(cx));
++                        div().w_full().bg(rgb(0x0000ff)).child(words)
++                    });
++                    (div().w_full().bg(rgb(0x00ff00)).child("above"))
++                        .child(inside)
++                        .child(div().h(px(10.)).w_1_2().bg(rgb(0xff0000)))
++                });
++                div().child(div().w(px(self.wide)).child(part))
++            }
++        }
++        let built = Rc::<RefCell<Vec<_>>>::default();
++        let into = built.clone();
++        let (view, cx) = cx.add_window_view(|_, cx| Sized {
++            wide: 400.,
++            said: cx.new(|_| 0),
++            built: into,
++        });
++        for step in 0..40 {
++            built.borrow_mut().clear();
++            view.update(cx, |view, cx| {
++                view.wide -= 6.;
++                view.said.update(cx, |said, cx| {
++                    *said += 1;
++                    cx.notify();
++                });
++                cx.notify();
++            });
++            cx.update(|window, cx| window.draw(cx).clear(cx));
++            if step % 4 != 0 {
++                assert_eq!(*built.borrow(), ["in it"], "step {step}");
++            }
++            if step % 4 == 3 {
++                let stale = cx.update(|window, cx| window.stale_in_frame(cx));
++                assert_eq!(stale, None, "step {step}");
++            }
++        }
++    }
++
+     /// The same as it is made less wide too: a card that wasn't drawn as wide as it is by then is, before a scroll shows it.
+     #[gpui::test]
+     fn what_a_box_holds_out_of_sight_is_not_drawn_as_the_box_is_sized(cx: &mut TestAppContext) {
