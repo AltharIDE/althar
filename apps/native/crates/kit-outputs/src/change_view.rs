@@ -2487,15 +2487,29 @@ mod tests {
                 .iter()
                 .any(|one| one.classes.iter().any(|class| class == "line"))
         };
+        // The dialog and its files, where each is.
+        let frame = |cx: &mut VisualTestContext| {
+            let roles = [Role::Dialog, Role::Navigation];
+            (nodes(cx).iter())
+                .filter(|one| roles.contains(&one.node.role()))
+                .map(|one| one.bounds)
+                .collect::<Vec<_>>()
+        };
         let ready = json!({ "state": "ready", "lines": readme() });
         let data = props(json!({ "view": { "state": "loading" } }));
         let Shown { cx, data, .. } = first_shown(data, |view, _| view);
+        assert_eq!(frame(cx).len(), 2, "both are there from the first frame");
         after(Duration::from_millis(50), cx);
         data.borrow_mut()["view"] = ready.clone();
         after(Duration::from_millis(50), cx);
         assert!(!lines(cx), "it comes in yet");
-        after(Duration::from_millis(150), cx);
+        after(Duration::from_millis(99), cx);
+        let before = frame(cx);
+        after(Duration::from_millis(51), cx);
         assert!(lines(cx), "it has");
+        for (was, is) in before.iter().zip(frame(cx)) {
+            assert_eq!(was.size, is.size, "neither is another size for them");
+        }
         // Those there as it opens show in its first frame.
         let Shown { cx, .. } = first_shown(props(json!({ "view": ready })), |view, _| view);
         assert!(lines(cx));
