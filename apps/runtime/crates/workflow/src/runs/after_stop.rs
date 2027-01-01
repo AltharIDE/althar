@@ -13,6 +13,7 @@ use althar_record::states::runs::move_run;
 use althar_record::{Envelope, Fact, Writing, fields, set};
 use althar_rt_place::policy::questions::Answered;
 use althar_rt_read::standing::line::queue::Order;
+use althar_rt_store::cards::touch_card;
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, ReadError, content};
 use futures_util::future::BoxFuture;
@@ -134,6 +135,25 @@ impl Runs {
     /// one to carry on still. Its run runs again, its step admitted, one thing at a time with its stopping, whose agents have
     /// gone by then; what follows, its lead starting or its work going up, is a stop's to cut short again.
     pub async fn resume(
+        &self,
+        said: Envelope,
+        task_id: &str,
+        lead: Option<Planned>,
+    ) -> Result<(), ActError> {
+        let resumed: BoxFuture<'_, _> = Box::pin(self.runs_on(said.clone(), task_id, lead));
+        let Err(error) = resumed.await else {
+            return Ok(());
+        };
+        if !self.0.scope.is_closed()
+            && let Err(error) = self.0.stopped_still(task_id, said).await
+        {
+            tracing::warn!(%error, "Could not stop a run again whose step couldn’t begin");
+        }
+        Err(error)
+    }
+
+    /// As `resume`, its run left running where what follows couldn't begin.
+    async fn runs_on(
         &self,
         said: Envelope,
         task_id: &str,
@@ -349,6 +369,47 @@ impl Inner {
         };
         self.write(again).await?;
         self.current(task_id).await
+    }
+
+    /// A run carried on whose step couldn't begin is stopped as it was, or it would read as going on with nothing under way, and
+    /// couldn't be carried on again. Not where a step is under way: that one goes on, or asks the person itself.
+    async fn stopped_still(&self, task_id: &str, said: Envelope) -> Result<(), ActError> {
+        let Some(run) = self.current(task_id).await? else {
+            return Ok(());
+        };
+        self.write(move |writing| {
+            let under_way = writing.read(|connection| {
+                let left = "SELECT 1 FROM node_attempts a JOIN nodes n ON n.id = a.node_id
+                    WHERE n.execution_id = ?1 AND a.ended_at IS NULL LIMIT 1";
+                first(connection, left, [&run.execution], |_| Ok(())).map_err(ActError::from)
+            })?;
+            if under_way.is_some() || !run.reads_going(writing)? {
+                return Ok(());
+            }
+            let interrupted = set!("run_attempts";
+                "state" => "interrupted".to_owned(),
+                "ended_at" => writing.timestamp()?,
+            );
+            writing.change(&run.attempt, &interrupted)?;
+            let suspended = Move {
+                to: RunState::Suspended,
+                set: set!("runs";),
+                by: "runRecovery.resume",
+            };
+            let revision = move_run(writing, &run.id, suspended)?;
+            writing.record(&Fact {
+                project_id: Some(&run.project),
+                aggregate_type: AggregateType::Run,
+                aggregate_id: &run.id,
+                revision,
+                kind: "run.suspended",
+                payload: fields! { "why" => "stopped" },
+                actor_id: &said.actor_id,
+                command_id: Some(&said.command_id),
+            })?;
+            touch_card(writing, &run.task)
+        })
+        .await
     }
 
     /// Tells the task's agents the answers kept until there was a place for one.

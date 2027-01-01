@@ -162,4 +162,26 @@ export const helpers: ReadonlyArray<Scenario> = [
     recordInAnyOrder: true,
     steps: [...under, during(goesBy), { relaunch: 'quit' }, during(goesBy), during(goesBy), ...looked],
   },
+  {
+    name: 'a helper’s result its lead couldn’t be told of: it is told once it can be, and only once',
+    seed: 'opened',
+    folders: MADE,
+    turns: {
+      lead: [[starts('Rounding'), { say: 'A helper is on it.' }], [{ say: 'To the cent, then.' }]],
+      helper: [[{ say: 'They are rounded to the cent.' }]],
+    },
+    leftAtWork: true,
+    recordInAnyOrder: true,
+    steps: [
+      { beside: [{ refuses: 'INSERT', of: 'user_inputs', when: "NEW.body LIKE '%What it said%'" }] },
+      ...under,
+      during(goesBy),
+      during(goesBy),
+      ...looked,
+      { beside: [{ takes: 'user_inputs' }], during: true },
+      during(goesBy),
+      during(goesBy),
+      { call: 'GetThread', with: { threadId: '$task.threadId' }, until: 'To the cent, then.', during: true },
+    ],
+  },
 ]

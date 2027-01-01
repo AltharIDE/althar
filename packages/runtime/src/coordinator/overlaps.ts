@@ -11,6 +11,7 @@ import { Live, type LiveEvent } from '../store/instance/live'
 import { changeOf, sharedPaths, type TaskChange } from '../workspace/worktrees/otherTasks'
 import { fact } from '../store/records/records'
 import { Sessions } from '../sessions/sessions'
+import { onceOf } from '../workflow/tasks/situations'
 
 /*
  * A heads-up for leads whose work meets (docs/architecture/04, "What a lead
@@ -91,6 +92,17 @@ export class Overlaps extends Context.Service<
           if (files.length === 0 || (yield* told(to.id, about.id))) return
           // Still in its turn as it is told: reading the changes takes a while, and a turn may have ended meanwhile.
           if (!(yield* sessions.onTasks).some((session) => session.taskId === to.id && !session.reviewer && session.turnRunning)) return
+          // Only the lead hears of it, quietly: a task's chat shows what is about that task, and another task's files aren't.
+          // A heads-up needs nothing done now: it starts no turn after this one, and waits for no agent's place, but is read
+          // with the lead's next turn. Told before it is kept as told, by a command of the pair's, so one that couldn't be is told
+          // at a later look, and never twice.
+          yield* sessions.send({
+            envelope: yield* envelope('thread.send', { threadId: to.threadId }, onceOf('overlap', to.id, about.id), instance.systemId),
+            threadId: to.threadId,
+            body: overlapWords(about, files),
+            quiet: true,
+            note: true,
+          })
           const sql = yield* SqlClient.SqlClient
           const [task] = yield* sql<{ revision: number }>`SELECT revision FROM tasks WHERE id = ${to.id}`
           yield* fact({
@@ -101,17 +113,6 @@ export class Overlaps extends Context.Service<
             type: 'task.overlap_noticed',
             payload: { other: about.id, files },
             actorId: instance.systemId,
-          })
-          // Only the lead hears of it, quietly: a task's chat shows what is about that task, and another task's files aren't.
-          const body = overlapWords(about, files)
-          // A heads-up needs nothing done now: it starts no turn after this one, and waits for no agent's place, but is read
-          // with the lead's next turn.
-          yield* sessions.send({
-            envelope: yield* envelope('thread.send', { threadId: to.threadId, body }, undefined, instance.systemId),
-            threadId: to.threadId,
-            body,
-            quiet: true,
-            note: true,
           })
         })
 
