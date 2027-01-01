@@ -1965,8 +1965,11 @@ impl Window {
 
     /// How the part `facts`, drawn from the last frame, goes to `place`; none where it has to be drawn there.
     fn travel_to(&self, facts: &Rc<Facts>, place: &Place) -> Option<Travel> {
-        if !facts.travels.get()
-            || self.cut.is_some()
+        // As the window is sized, what stands in the middle of it, or at its other end, goes along with that: no pointer is at
+        // anything in it meanwhile.
+        let sized = self.keeping.drawn_in != self.viewport_size;
+        if !(facts.travels.get() || sized)
+            || self.cut.is_some() && !sized
             || self.keeping.pressing
             || self.captured_hitbox().is_some()
             || self.is_read_whole()
@@ -1974,16 +1977,34 @@ impl Window {
             return None;
         }
         let last = facts.last.borrow();
-        let (was, drawn_in) = (last.place.as_ref()?, last.drawn_in?);
+        let was = last.place.as_ref()?;
+        // In a box drawn past what shows of it, all in reach of a scroll was.
+        let ahead = (was.cut.filter(|_| sized)).map(|_| was.content_mask.bounds);
+        let drawn_in = last.drawn_in.or(ahead)?;
         let by = place.bounds.origin - was.bounds.origin;
         // Neither its size nor how it is drawn changed. How it came there, by its own layout or by what scrolls it, is no
         // concern of what is in it.
-        let there = Place {
+        let mut there = Place {
             bounds: Bounds::new(place.bounds.origin, was.bounds.size),
             offset: place.offset,
             content_mask: place.content_mask,
             ..was.clone()
         };
+        // What holds it goes too, with its round corners and all it shows in: far from those, they cut it nowhere.
+        let clear = |place: &Place| {
+            place.rounded_mask.is_none_or(|(clip, radii)| {
+                let clip = Rounding {
+                    bounds: clip.scale(1.),
+                    corner_radii: radii.scale(1.),
+                };
+                let around = place.bounds.dilate(SHADOW).scale(1.);
+                clip.corners_in(around).iter().all(Option::is_none)
+            })
+        };
+        if sized && clear(was) && clear(place) {
+            there.rounded_mask = place.rounded_mask;
+            there.cut = was.cut.and(place.cut);
+        }
         if last.restless > 0 || there != *place {
             return None;
         }
@@ -1995,8 +2016,8 @@ impl Window {
         };
         let drawn = Point::new(whole(by.x)?, whole(by.y)?);
         // All that shows of it there was drawn.
-        let shown = place.content_mask.bounds;
-        let shown = shown.intersect(&place.bounds.dilate(SHADOW));
+        let shown = place.cut.unwrap_or(place.content_mask);
+        let shown = shown.bounds.intersect(&place.bounds.dilate(SHADOW));
         let drawn_in = drawn_in + by;
         if !shown.is_empty() && drawn_in.intersect(&shown) != shown {
             return None;
@@ -2016,7 +2037,7 @@ impl Window {
         }
         Some(Travel {
             by,
-            cut: place.content_mask,
+            cut: place.cut.unwrap_or(place.content_mask),
             drawn,
             shows: Bounds::default(),
         })
@@ -2886,6 +2907,10 @@ impl Window {
         {
             let mut last = facts.last.borrow_mut();
             let scale = self.scale_factor();
+            if let Some(place) = last.place.as_ref().filter(|_| travelled.is_some()) {
+                let around = place.bounds.dilate(SHADOW).scale(scale);
+                last.painted.through.goes_along(&painted.through, around);
+            }
             if facts.hidden.get() {
                 // Out of sight, it is painted by nothing.
                 last.painted = painted;
@@ -5033,6 +5058,73 @@ mod tests {
             cx.run_until_parked();
             assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
         }
+    }
+
+    /// A list as wide as it was in the middle of a window that is sized: its rows go with it as they are, and are drawn where
+    /// they are once that rests.
+    #[gpui::test]
+    fn what_goes_along_as_the_window_is_sized_is_moved_as_it_is(cx: &mut TestAppContext) {
+        struct Middle(Rc<Cell<usize>>);
+        impl Render for Middle {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let drawn = self.0.clone();
+                let list = kept("list", (), move |_, _: &mut App| {
+                    let rows = (0..20usize).map(|at| {
+                        let drawn = drawn.clone();
+                        kept(("row", at), (), move |_, _: &mut App| {
+                            drawn.set(drawn.get() + 1);
+                            let row = div().id("inside").h(px(30.)).w_full().bg(rgb(0x00ff00));
+                            row.flex_none().on_click(|_, _, _| {}).child("row")
+                        })
+                    });
+                    let list = div().id("list").w(px(100.)).h(px(200.));
+                    let list = list.overflow_y_scroll().slides();
+                    list.flex().flex_col().children(rows)
+                });
+                // In a box with round corners, which aren't near the rows that show in its middle.
+                let holds = div().overflow_hidden().rounded(px(8.)).py(px(80.)).child(list);
+                div().size_full().flex().justify_center().child(holds)
+            }
+        }
+        let drawn = Rc::<Cell<usize>>::default();
+        let into = drawn.clone();
+        let (_, cx) = cx.add_window_view(|_, _| Middle(into));
+        let rests = |cx: &mut VisualTestContext| {
+            for _ in 0..10 {
+                cx.executor().advance_clock(READY);
+                cx.run_until_parked();
+                cx.update(|window, cx| {
+                    window.simulate_next_frame(cx);
+                    window.draw(cx).clear(cx);
+                });
+            }
+        };
+        let row = |cx: &mut VisualTestContext| {
+            let green: crate::Hsla = rgb(0x00ff00).into();
+            cx.update(|window, _| {
+                let quads = window.painted_quads();
+                let mut rows = quads.iter().filter(|quad| {
+                    (quad.background.as_solid()).is_some_and(|ink| ink.h == green.h && ink.s > 0.9)
+                });
+                rows.next().map(|quad| quad.bounds.origin.x.0)
+            })
+        };
+        cx.simulate_resize(size(px(300.), px(400.)));
+        rests(cx);
+        let scale = cx.update(|window, _| window.scale_factor());
+        assert_eq!(row(cx), Some(100. * scale));
+        drawn.set(0);
+        for wide in [310., 320., 330.] {
+            cx.simulate_resize(size(px(wide), px(400.)));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            assert_eq!(row(cx), Some((wide - 100.) / 2. * scale));
+        }
+        // But for the one a round corner comes near, in each of the three.
+        assert_eq!(drawn.get(), 3, "the rest are only moved");
+        rests(cx);
+        assert!(drawn.get() > 0, "drawn where they are, at rest");
+        assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
+        assert_eq!(row(cx), Some(115. * scale));
     }
 
     /// The same as it is made less wide too: a card that wasn't drawn as wide as it is by then is, before a scroll shows it.
