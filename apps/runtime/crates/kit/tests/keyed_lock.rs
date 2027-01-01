@@ -82,3 +82,15 @@ async fn lets_go_of_a_key_whose_waiter_is_interrupted() {
     assert_eq!(holder.join().await, Exit::Done(()));
     assert_eq!(locks.size(), 0);
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn does_nothing_on_a_key_that_is_held_where_it_was_to_be_free() {
+    let locks = KeyedLock::new();
+    let within = locks.with_lock("a", async {
+        let held = locks.if_free("a", async { "ran" }).await;
+        (held, locks.if_free("b", async { "ran" }).await)
+    });
+    assert_eq!(within.await, (None, Some("ran")));
+    assert_eq!(locks.if_free("a", async { "ran" }).await, Some("ran"));
+    assert_eq!(locks.size(), 0);
+}

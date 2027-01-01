@@ -16,7 +16,7 @@ use althar_rt_store::reads::rows;
 use althar_rt_store::{ActError, Instance};
 
 use super::changing::FromPreset;
-use super::placing::hold_if_unfit;
+use super::placing::{There, hold_if_unfit};
 use super::record::Plan;
 use super::theirs::held_for_them;
 use crate::runs::record::workflow_version;
@@ -127,7 +127,7 @@ pub(super) fn propose(
     writing: &Writing<'_>,
     proposal: &Proposal,
     preset: Option<&FromPreset>,
-    instance: &Instance,
+    (instance, there): (&Instance, &There),
 ) -> Result<String, ActError> {
     let plan_id = writing.id::<kinds::TaskPlan>()?;
     let version = workflow_version(writing)?;
@@ -224,7 +224,7 @@ pub(super) fn propose(
     }
     // Placed where it can't start now, it waits for the person, as a place chosen on its card does.
     if runs_on.is_some() {
-        hold_if_unfit(writing, &plan_id, actor_id)?;
+        hold_if_unfit(writing, (&plan_id, actor_id), there)?;
     }
     Ok(plan_id)
 }

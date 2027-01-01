@@ -47,6 +47,26 @@ const inBooks = (title: string, keep = 'task'): Step => ({
   with: { projectId: '$books.id', title, steps: [lead], repositories: ['ledger'] },
   keep,
 })
+/** What is compared where a task starts beside what its start changes on the others' cards, told and logged in either order. */
+const besideEachOther = [
+  'answers',
+  'agents',
+  ...[
+    'board_card_views',
+    'events',
+    'folders',
+    'mutation_receipts',
+    'node_attempts',
+    'provider_sessions',
+    'runs',
+    'settings',
+    'tasks',
+    'thread_items',
+    'threads',
+    'turn_deliveries',
+    'user_inputs',
+  ].map((table) => `database › ${table} `),
+]
 const boardOf: Step = { call: 'GetBoard', with: { projectId: '$books.id' }, during: true }
 
 /** A turn that waits for words in it, so its agent is at work until the scenario ends or says something. */
@@ -145,6 +165,37 @@ export const steps: ReadonlyArray<Scenario> = [
       thread('two'),
       board,
       places,
+    ],
+  },
+  {
+    name: 'three tasks where memory is short and one agent works at once: what it holds back of the others says why, and one is started anyway',
+    seed: 'opened',
+    pressure: 'memory',
+    recordInAnyOrder: true,
+    compared: besideEachOther,
+    turns: { lead: [reading, reading] },
+    leftAtWork: true,
+    steps: [
+      listed,
+      { call: 'SetAgentsAtOnce', with: { count: 2 } },
+      under('Round the amounts', { keep: 'one' }),
+      // An agent at work, the computer is asked how hard it works.
+      works,
+      { call: 'GetPlaces', during: true, until: '"why":"memory"' },
+      under('Sort the entries', { keep: 'two', in: 'reports' }),
+      under('Name the months', { keep: 'three' }),
+      works,
+      thread('two'),
+      thread('three'),
+      { ...board, until: '"held":"memory"' },
+      places,
+      { call: 'StartAnyway', with: { taskId: '$two.id' }, during: true },
+      works,
+      thread('two'),
+      board,
+      home,
+      places,
+      { call: 'StartAnyway', with: { taskId: '$two.id' }, during: true },
     ],
   },
   {

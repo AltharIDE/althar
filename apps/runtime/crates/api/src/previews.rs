@@ -152,17 +152,17 @@ impl PreviewSockets {
         }
         drop(opening);
         let (this, client, unread) = (self.clone(), client.clone(), id.clone());
-        let claim = async move {
+        let (background, scope) = (&self.0.background, &self.0.scope);
+        // Between its opening and its reader nothing of it is under way, however long that is.
+        background.run("PreviewSockets.claim", scope, |wait| async move {
             tokio::select! {
-                () = tokio::time::sleep(CLAIM_WITHIN) => {}
+                () = wait.sleep(CLAIM_WITHIN) => {}
                 () = one.gone.wait() => return,
             }
             if locked(&one.from).is_some() {
                 this.end(&client, &unread);
             }
-        };
-        let (background, scope) = (&self.0.background, &self.0.scope);
-        background.fork("PreviewSockets.claim", scope, claim);
+        });
         Ok(id)
     }
 

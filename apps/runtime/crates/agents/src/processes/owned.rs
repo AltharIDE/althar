@@ -390,7 +390,7 @@ fn private_temp(spec: &LaunchSpec) -> std::io::Result<Option<Temp>> {
     if !spec.private_temp {
         return Ok(None);
     }
-    let made = tempfile::Builder::new().prefix("althar-agent-").tempdir()?;
+    let made = althar_kit::files::private_temp("althar-agent-")?;
     Ok(Some(Temp(made.keep())))
 }
 

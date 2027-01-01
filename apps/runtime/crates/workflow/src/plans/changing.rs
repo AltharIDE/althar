@@ -21,7 +21,7 @@ use althar_wire::generated::{PresetPartsChecked, PresetPartsShelf};
 
 use super::placing::{On, hold_if_unfit, placement};
 use super::record::{Plan, said, says};
-use super::{Inner, Plans};
+use super::{Inner, Plans, Whose};
 use crate::course::shelve;
 use crate::runs::record::is_skipped;
 use crate::runs::untouched::change_waiting;
@@ -349,6 +349,7 @@ impl Inner {
         let (id, by) = (plan.id.clone(), actor_id.to_owned());
         let system = self.instance.system_id.clone();
         let (moved, changed, also) = (change.moved, change.parameters, change.also);
+        let there = self.there(Whose::Project(&plan.project)).await?;
         let written = self.ledger.write(None, move |writing| {
             let now = Plan::now(writing, &id)?;
             let waits = match now.state {
@@ -360,7 +361,7 @@ impl Inner {
             // Started, it can still be changed while its first step waits for a place, nothing of it begun: its run with it.
             if waits {
                 if let Some(worker) = now.parameters.text_of("workerId") {
-                    placement(writing, &now, &parameters, On::Worker(worker))?;
+                    placement(writing, &now, &parameters, (On::Worker(worker), &there))?;
                 }
                 if !change_waiting(writing, &now.task, &parameters, &by)? {
                     return Ok(None);
@@ -372,7 +373,7 @@ impl Inner {
             now.holds(writing, &parameters, &by)?;
             if !waits {
                 // Changed so that the place chosen for it can't take it, its countdown stops.
-                hold_if_unfit(writing, &id, &by)?;
+                hold_if_unfit(writing, (&id, &by), &there)?;
             }
             also(writing, &now)?;
             Ok::<_, ActError>(Some(waits))

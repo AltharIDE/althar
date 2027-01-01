@@ -1,6 +1,11 @@
-import { describe, expect, it } from 'vitest'
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { delimiter, join } from 'node:path'
+
+import { describe, expect, it, vi } from 'vitest'
 
 import { agents, usingLocated } from '@althar/provider-adapters'
+import { removeTreeSync } from '@althar/testing'
 import { Effect } from 'effect'
 
 import {
@@ -133,6 +138,25 @@ describe('the device outside a Flatpak', () => {
       ])
     },
   )
+
+  it.skipIf(process.platform === 'win32')('finds the person’s editors out there, beside their agents', async () => {
+    // What the sandbox reaches the device by, here this computer itself, with an editor and an agent in the person's own folder.
+    const at = mkdtempSync(join(tmpdir(), 'althar-device-'))
+    const puts = (name: string, script: string) => writeFileSync(join(at, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 })
+    puts('flatpak-spawn', 'shift\nexec "$@"')
+    puts('zed', 'exit 0')
+    puts('codex', 'exit 0')
+    vi.stubEnv('PATH', `${at}${delimiter}${process.env.PATH}`)
+    try {
+      const device = await Effect.runPromise(deviceHere({ ...process.env, FLATPAK_ID: 'dev.althar.app' }))
+      expect(device?.onDevice.reachable).toBe(true)
+      expect(device?.onDevice.where('codex')).toBe(join(at, 'codex'))
+      expect(device?.onDevice.where('zed')).toBe(join(at, 'zed'))
+    } finally {
+      vi.unstubAllEnvs()
+      removeTreeSync(at)
+    }
+  })
 
   it('finds the person’s commands where the device’s shell and installers put them', () => {
     const script = whereScript(HOST_COMMANDS)

@@ -1091,6 +1091,9 @@ export class IssueDrafts extends Context.Service<
               draft.state === 'filing' ? 'issue_draft.uncertain' : 'issue_draft.failed',
               instance.systemId,
               (row) => ({ error: row.error }),
+            ).pipe(
+              // One that can't be is left, and keeps none of the others back.
+              Effect.catchCause((cause) => Effect.logWarning('Could not settle an issue draft left being filed', cause)),
             )
         }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not settle the issue drafts left being filed', cause))),
       )

@@ -19,7 +19,7 @@ use althar_rt_place::workers::needs::{Need, checkouts, needs_in_all, needs_on};
 use althar_rt_place::worktrees::on_disk;
 use althar_rt_store::reads::rows;
 use althar_rt_store::{Lane, ReadError};
-use althar_rt_workers::enrolled::{Enrolled, WaitsFor, WorkersHere};
+use althar_rt_workers::enrolled::{Enrolled, Listed, WaitsFor, WorkersHere};
 use althar_rt_workers::runs::said::{self, Platform};
 use althar_rt_workers::runs::state::Behind;
 use althar_rt_workers::runs::updates::UpdateState;
@@ -422,36 +422,52 @@ pub fn available(
     let places = places(connection, reading.config.machine, &reading.minding)?;
     let loads = loads(connection, &reading.minding, &places.holders)?;
     let of = listed.into_iter().map(|one| {
-        let (live, said) = (&one.live, &one.live.said);
-        let load = loads.get(&live.worker_id).filter(|_| live.is_side_by_side);
-        let sets = live.capabilities.iter().filter(|one| one.workspace_sets);
-        let sets: Vec<String> = sets.map(|one| one.provider_id.clone()).collect();
+        let load = loads.get(&one.live.worker_id);
+        let load = load.filter(|_| one.live.is_side_by_side);
         ProjectWorker {
-            access: None,
             busy: one.is_busy || load.is_some_and(|load| load.is_full),
-            capacity: live.capacity.as_ref().map(capacity_of),
             load: load.map(|load| ProjectWorkerLoad {
                 at_once: load.at_once.count,
                 running: load.running.len() as i64,
                 extra: Default::default(),
             }),
-            multi_repo_providers: Some(sets).filter(|sets| !sets.is_empty()),
-            name: one.name.clone(),
-            needs: None,
-            offline: None,
-            providers: live
-                .capabilities
-                .iter()
-                .map(|one| one.provider_id.clone())
-                .collect(),
-            readiness: said.readiness.as_ref().map(readiness_of),
-            side_by_side: live.is_side_by_side.then_some(true),
-            signed_in: said.signed_in.clone(),
-            worker_id: live.worker_id.clone(),
-            extra: Default::default(),
+            ..project_worker(&one)
         }
     });
     Ok(of.collect())
+}
+
+/// A project's connected workers as they are, without how many tasks each runs (`WorkerExecutionPlatform.list`): a move of a task under
+/// way, and an agent naming one, are judged by these. It reads the disk.
+pub fn connected(workers: &dyn WorkersHere, project_id: &str) -> Vec<ProjectWorker> {
+    let listed = workers.list(project_id);
+    listed.iter().map(project_worker).collect()
+}
+
+fn project_worker(one: &Listed) -> ProjectWorker {
+    let (live, said) = (&one.live, &one.live.said);
+    let sets = live.capabilities.iter().filter(|one| one.workspace_sets);
+    let sets: Vec<String> = sets.map(|one| one.provider_id.clone()).collect();
+    ProjectWorker {
+        access: None,
+        busy: one.is_busy,
+        capacity: live.capacity.as_ref().map(capacity_of),
+        load: None,
+        multi_repo_providers: Some(sets).filter(|sets| !sets.is_empty()),
+        name: one.name.clone(),
+        needs: None,
+        offline: None,
+        providers: live
+            .capabilities
+            .iter()
+            .map(|one| one.provider_id.clone())
+            .collect(),
+        readiness: said.readiness.as_ref().map(readiness_of),
+        side_by_side: live.is_side_by_side.then_some(true),
+        signed_in: said.signed_in.clone(),
+        worker_id: live.worker_id.clone(),
+        extra: Default::default(),
+    }
 }
 
 /// The workers allowed on a project that aren't connected now, as its list gives them beside those that are: each named, marked

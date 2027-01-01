@@ -92,6 +92,20 @@ impl Hold {
         Path::new(&first.worktree).parent().map(Path::to_owned)
     }
 
+    /// Where its canvases are, here and there, by the folder's id there: above a repository set's repositories, where the worker takes files
+    /// there, else in the checkout, which carries none to the workspace by itself, as git ignores them.
+    pub fn canvas_places(&self) -> Vec<(PathBuf, String)> {
+        if let Some(root) = self.root() {
+            let takes = self.process.facts.offers.folder_files;
+            return takes.then(|| (root, String::new())).into_iter().collect();
+        }
+        let of = |one: &Repository| {
+            let folder_id = one.folder_id.clone().unwrap_or_default();
+            (PathBuf::from(&one.worktree), folder_id)
+        };
+        self.repositories.iter().map(of).collect()
+    }
+
     pub fn repository(&self, worktree: &str) -> Option<&Repository> {
         self.repositories
             .iter()
@@ -143,6 +157,8 @@ struct Now {
     /// Its task settled, or moved off: it closes once nothing uses it, pushed or not.
     is_settled: bool,
     canvases: Option<Digests>,
+    /// Some of the workspace's canvases didn't get there as it opened: one the worker hasn't isn't one it removed.
+    canvases_unsent: bool,
     running: HashMap<u64, Stops>,
     /// By repository, in their order.
     stood: Vec<Stood>,
@@ -339,6 +355,7 @@ impl Execution {
                 is_stilled: false,
                 is_settled: false,
                 canvases: None,
+                canvases_unsent: false,
                 running: HashMap::new(),
                 stood: stood.collect(),
             };
@@ -733,6 +750,15 @@ impl Execution {
     pub(super) fn agrees_on(&self, hold: &Hold, canvases: Digests) {
         self.with(hold, |now| now.canvases = Some(canvases));
         self.saves(hold);
+    }
+
+    /// Some of the workspace's canvases didn't get there as it opened.
+    pub(super) fn canvases_stay(&self, hold: &Hold) {
+        self.with(hold, |now| now.canvases_unsent = true);
+    }
+
+    pub(super) fn has_all_canvases(&self, hold: &Hold) -> bool {
+        self.with(hold, |now| !now.canvases_unsent) == Some(true)
     }
 
     /// Whether a returning task can join or open again its folder on a worker, or its kept run hasn't connected again yet.

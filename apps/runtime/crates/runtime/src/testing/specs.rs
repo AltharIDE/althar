@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use althar_kit::clock::{Clock as _, SystemClock};
+use althar_kit::clock::SharedClock;
 use althar_kit::machine::pressure::{Cores, Memory, MemoryLevel, PressureReading};
 use althar_kit::machine::reading::Reading;
 use althar_record::Options;
@@ -102,17 +102,20 @@ impl Computer for Steady {
     }
 }
 
-/// The pressure a spec names in `ALTHAR_FAKE_PRESSURE`, read as this computer's own would be: `memory`, critical, so one agent
+/// What names the pressure a test's computer is under.
+pub const PRESSURE: &str = "ALTHAR_FAKE_PRESSURE";
+
+/// The pressure a test names, by its `clock`, read as this computer's own would be: `memory`, critical, so one agent
 /// works at a time at once; `cpu`, every core busy with work waiting for them, so the number comes down a place every little
 /// while. Without one, none is read: the machine running the tests is never theirs.
-pub fn pressure_in(named: Option<&str>) -> Option<ReadsPressure> {
+pub fn pressure_in(named: Option<&str>, clock: SharedClock) -> Option<ReadsPressure> {
     let (busy, level, contention) = match named? {
         "memory" => (1.0, MemoryLevel::Critical, 0.5),
         "cpu" => (4.0, MemoryLevel::Normal, 2.0),
         _ => return None,
     };
     Some(Arc::new(move || {
-        let at = SystemClock.now_millis();
+        let at = clock.now_millis();
         let reading = PressureReading {
             at,
             // CPU time spent, and of it, busy.
@@ -134,6 +137,8 @@ pub fn pressure_in(named: Option<&str>) -> Option<ReadsPressure> {
 
 #[cfg(test)]
 mod tests {
+    use althar_kit::clock::SystemClock;
+
     use super::*;
 
     fn read(set: &[(&str, &str)]) -> Specs {
@@ -163,13 +168,14 @@ mod tests {
 
     #[tokio::test]
     async fn reads_a_computer_as_the_spec_says_it_is() {
-        let pressed = |named| pressure_in(Some(named)).map(|read| read());
+        let of = |named| pressure_in(named, SystemClock::shared());
+        let pressed = |named| of(Some(named)).map(|read| read());
         let memory = pressed("memory").unwrap().await.unwrap();
         assert_eq!(memory.level, Some(MemoryLevel::Critical));
         assert_eq!(memory.cores.busy / memory.cores.total, 0.25);
         let cpu = pressed("cpu").unwrap().await.unwrap();
         assert_eq!(cpu.cores.busy, cpu.cores.total);
-        assert!(pressure_in(Some("disk")).is_none() && pressure_in(None).is_none());
+        assert!(of(Some("disk")).is_none() && of(None).is_none());
         let steady = Steady(0.25).read(1_000, false).await.unwrap();
         assert_eq!(steady.memory.used / steady.memory.total, 0.25);
     }

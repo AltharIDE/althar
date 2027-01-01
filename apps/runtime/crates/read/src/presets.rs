@@ -5,7 +5,7 @@ use althar_kit::js;
 use althar_record::fields;
 use althar_record::json::Json;
 use althar_rt_place::preset_parts::{
-    CHANGE, SMALL_CHANGE, alike, built_in, of_plan, parts_json, shaped,
+    CHANGE, SMALL_CHANGE, alike, as_named, built_in, of_plan, parts_json, shaped,
 };
 use althar_rt_store::ReadError;
 use althar_rt_store::reads::{first, rows};
@@ -47,15 +47,14 @@ pub fn of_a_plan(connection: &Connection, plan_id: &str) -> Result<Option<String
 /// The name of the preset a plan is, of the person's own presets in its project and those built in, by its parameters and
 /// where its task sits.
 pub fn named(own: &[(String, PresetParts)], parameters: &str, shelf: Option<&str>) -> String {
-    let mut plan = Json::parse(parameters).unwrap_or(Json::Null);
+    let plan = Json::parse(parameters).unwrap_or(Json::Null);
     if plan.get("smallChange") == Some(&Json::Bool(true)) {
         return SMALL_CHANGE.to_owned();
     }
-    // A card reads an ending its plan doesn't say as an empty one, so one kept here reads as its branch's alone.
-    if plan.text_of("end").is_none() {
-        plan.set_before("end", "", &[]);
-    }
-    let parts = of_plan(&plan, shelf, "");
+    let parts = as_named(of_plan(&plan, shelf, ""));
+    let own: Vec<_> = (own.iter())
+        .map(|(name, parts)| (name, as_named(parts.clone())))
+        .collect();
     let built = built_in();
     let recorded = js::trim(plan.text_of("preset").unwrap_or_default()).to_lowercase();
     let from = (built.iter().map(|one| (one.name, &one.parts)))
@@ -173,6 +172,19 @@ mod tests {
         assert_eq!(name_of(&left), CHANGE);
         assert_eq!(name_of(&store(r#","smallChange":true"#)), SMALL_CHANGE);
         assert_eq!(name_of(&store(r#","preset":"small change""#)), "Prototype");
+    }
+
+    #[test]
+    fn a_plan_kept_here_with_no_ending_said_is_the_preset_that_ends_here() {
+        let kept = store(r#","here":true,"endChosen":true,"preset":"Stays here""#);
+        assert_eq!(name_of(&kept), CHANGE);
+        let parts = PARTS.replace(r#""worktree""#, r#""copy","end":"here""#);
+        kept.execute(
+            "INSERT INTO presets (id, name, parts, created_at) VALUES ('1', 'Stays here', ?1, '1')",
+            [parts],
+        )
+        .unwrap();
+        assert_eq!(name_of(&kept), "Stays here");
     }
 
     #[test]

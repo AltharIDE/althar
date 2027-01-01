@@ -3,12 +3,13 @@
 //! and its issue's key; its branches; and the files its lead changed, as its tool calls name them. Written in the
 //! transaction of what changes one of those, from what the store holds then: nothing reads git or a worktree.
 
+use althar_kit::background::{AfterOpen, Background, Scope};
 use althar_kit::js;
-use althar_record::{Writing, sql};
+use althar_record::{Ledger, Writing, sql};
 use althar_rules::paths::Paths;
 
 use crate::acts::ActError;
-use crate::reads::{ReadError, first, rows};
+use crate::reads::{Lane, ReadError, Reads, first, rows};
 use crate::system::paths;
 use rusqlite::Connection;
 
@@ -16,6 +17,9 @@ use rusqlite::Connection;
 const KEPT: usize = 20_000;
 /// How many files a row names, most recently changed first.
 const FILES_KEPT: usize = 400;
+
+/// How many tasks are written in one transaction as the index is filled.
+const BATCH: i64 = 50;
 
 /// What a row says of its task.
 #[derive(Debug, PartialEq)]
@@ -104,6 +108,48 @@ pub fn index_task(writing: &Writing<'_>, task_id: &str) -> Result<(), ActError> 
         ),
     )?;
     Ok(())
+}
+
+/// The tasks that have no row, some of them: those made before the index.
+fn unindexed(connection: &Connection) -> Result<Vec<String>, ReadError> {
+    let missing = "SELECT k.id FROM tasks k WHERE NOT EXISTS (SELECT 1 FROM task_search_rows r WHERE r.task_id = k.id) LIMIT ?1";
+    rows(connection, missing, [BATCH], |row| row.get(0))
+}
+
+/// Writes a row for every task that has none (`backfill`), a few in a transaction, so whatever else waits on the store goes
+/// between. Where each has one already, it is one read.
+pub async fn index_missing(ledger: &Ledger, reads: &Reads) -> Result<(), ActError> {
+    let mut before = Vec::new();
+    loop {
+        let missing = reads.run(Lane::Background, unindexed).await?;
+        // None left; or the same again, which would never end.
+        if missing.is_empty() || missing == before {
+            return Ok(());
+        }
+        before.clone_from(&missing);
+        let indexing = ledger.write(None, move |writing| {
+            missing
+                .iter()
+                .try_for_each(|task| index_task(writing, task))
+        });
+        indexing.await?;
+        tokio::task::yield_now().await;
+    }
+}
+
+/// Fills the index in the background once the first screen is there (`fillIndex`): an Althar before this one may have been
+/// closed before it had, and a task search doesn't find is as good as gone.
+pub fn fill_index(
+    (ledger, reads): (Ledger, Reads),
+    gate: AfterOpen,
+    background: &Background,
+    scope: &Scope,
+) {
+    background.after_open("Search.fill", scope, gate, async move {
+        if let Err(error) = index_missing(&ledger, &reads).await {
+            tracing::warn!(%error, "Could not index the tasks made before search");
+        }
+    });
 }
 
 /// Writes the row of the task a thread is of, its own or a step's; nothing for the coordinator's (`indexThread`).

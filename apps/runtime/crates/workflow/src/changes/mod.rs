@@ -121,6 +121,7 @@ use self::ship::kept::KeptShips;
 use self::ship::reviewing::Reviews;
 use self::turns::{Listening, PaceKept};
 use crate::busy::Busy;
+use crate::drafts::Drafts;
 use crate::failed::Failed;
 use crate::outward::Outside;
 use crate::pull_requests::follow::{self, Following};
@@ -265,6 +266,7 @@ impl Changes {
             pace: PaceKept::default(),
             looks: Looks::default(),
             merge_reviews: Arc::default(),
+            drafts: Arc::default(),
             busy: parts.busy,
             work_back: parts.work_back,
             rounds: Rounds::default(),
@@ -286,6 +288,11 @@ impl Changes {
     /// What reads the work that merged with no review of it. Said again, the first stands.
     pub fn reviewed_after(&self, reviews: MergeReviews) {
         drop(self.0.listening.merge_reviews.set(reviews));
+    }
+
+    /// What moves a task's issues on with its pull requests. Said again, the first stands.
+    pub fn moves_issues_with(&self, drafts: Drafts) {
+        drop(self.0.listening.drafts.set(drafts));
     }
 
     /// Listens, a turn every half minute, and sooner for a task that asks: which takes none of the rest's time, so tasks

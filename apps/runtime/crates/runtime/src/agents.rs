@@ -445,10 +445,7 @@ fn in_terminal(spawner: Arc<dyn Spawner>) -> OpenTerminal {
 fn script_of(line: &str) -> std::io::Result<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
 
-    let folder = tempfile::Builder::new()
-        .prefix("althar-sign-in-")
-        .tempdir()?
-        .keep();
+    let folder = althar_kit::files::private_temp("althar-sign-in-")?.keep();
     let script = folder.join("sign-in.command");
     std::fs::write(&script, format!("#!/bin/sh\n{line}\n"))?;
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700))?;

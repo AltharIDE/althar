@@ -107,8 +107,7 @@ impl Tools {
         let Some(draft) = self.drafted(asked).await? else {
             return Err(refused("No review draft was found in this project."));
         };
-        // Posted already, it is as the person asked: its card says so, and nothing is sent. The TypeScript takes the same call
-        // again for another, as what was posted is cleaned, and says it isn't known whether it went.
+        // Posted already, it is as the person asked: its card says so, and nothing is sent.
         let posted = self.drafts.posted_card(&draft.id).await;
         if let Some(card) = posted.map_err(|error| self.failed(error))? {
             return Ok(card);

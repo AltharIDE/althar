@@ -64,9 +64,7 @@ pub fn read_copy<A>(
     if !found.is_file() || found.len() > LARGEST {
         return None;
     }
-    let folder = tempfile::Builder::new()
-        .prefix("althar-elsewhere-")
-        .tempdir();
+    let folder = althar_kit::files::private_temp("althar-elsewhere-");
     let folder = folder.ok()?;
     let copy = folder.path().join(path.file_name()?);
     std::fs::copy(path, &copy).ok()?;

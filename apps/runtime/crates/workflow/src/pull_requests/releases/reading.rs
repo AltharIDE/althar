@@ -135,8 +135,8 @@ impl Projects {
     }
 
     /// `rerun_failed_jobs`: the newest failed run's failed jobs on a tag, once more, as for ones that may have failed by
-    /// chance. Where the host's answer was lost, it is said as not known: the TypeScript gives the failure alone, and an agent
-    /// that asks again runs them twice.
+    /// chance. Where the host's answer was lost, it is said as not known: an agent that asks again on a
+    /// plain failure runs them twice.
     pub async fn rerun_failed_jobs(
         &self,
         project_id: &str,

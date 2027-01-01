@@ -508,6 +508,8 @@ interface SessionState {
   keeps: Keeps
   /** Althar's tools, when the session was given them over HTTP. */
   tools: { readonly url: string; readonly headers: Record<string, string> } | undefined
+  /** Every server it was given at an address, by its name. */
+  servers: ReadonlyMap<string, { readonly url: string; readonly headers: Record<string, string> }>
   /** The role markers the session has been given, in any turn. */
   markers: Set<string>
   /** Markers it has played once already, such as `[lead:hang-once]`. */
@@ -1170,6 +1172,18 @@ const playTurn = async (
   // settles a turn only once a result answers them.
   const steering: SteeredTurn = { steered: [], refuses: false, refused: 0 }
   session.turn = steering
+  /** Calls a tool of Althar's, or of a server of the person's own that the session was given. */
+  const calls = async (of: string | undefined, althars: Client, call: Parameters<Client['callTool']>[0]) => {
+    if (of === undefined) return await althars.callTool(call)
+    const server = session.servers.get(of)
+    if (server === undefined) throw acp.RequestError.internalError({ details: `No server ${of} to call` })
+    const theirs = await toolsClient(server)
+    try {
+      return await theirs.callTool(call)
+    } finally {
+      await theirs.close()
+    }
+  }
   let asked = 0
   try {
     for (const act of turn) {
@@ -1207,7 +1221,7 @@ const playTurn = async (
             continue
           }
         }
-        const result = await client.callTool({ name: act.call, arguments: { ...input } })
+        const result = await calls(act.of, client, { name: act.call, arguments: { ...input } })
         const content = Array.isArray(result.content) ? result.content : []
         const answer = content
           .map((part) => (typeof part === 'object' && part !== null && 'text' in part ? String(part.text) : ''))
@@ -2199,6 +2213,13 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
             ? undefined
             : { url: server.url, headers: Object.fromEntries(server.headers.map((header) => [header.name, header.value])) }
         })(),
+        servers: new Map(
+          params.mcpServers.flatMap((one) =>
+            'url' in one
+              ? [[one.name, { url: one.url, headers: Object.fromEntries(one.headers.map(({ name, value }) => [name, value])) }] as const]
+              : [],
+          ),
+        ),
         markers: new Set(),
         played: new Set(),
         contextSize: CONTEXT_SIZE,

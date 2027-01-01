@@ -9,7 +9,8 @@ import { hostName } from '../../connections/codeHosts/checkLogs'
 import { RuntimeConfig } from '../../store/instance/config'
 import type { Connections } from '../../connections/connections'
 import { coordinatorFolderAt } from '../../workspace/worktrees/coordinatorFolder'
-import { repositoryOf, viaHost } from './coordinatorPullRequests'
+import { hostSays, repositoryOf, viaHost } from './coordinatorPullRequests'
+import { answerLost } from '../../store/records/outward'
 import type { AskedAction, AskedResult, FreshAction } from '../../connections/errands/errands'
 import { Instance } from '../../store/instance/instance'
 import { Sessions } from '../../sessions/sessions'
@@ -397,10 +398,12 @@ const filesOf = (projectId: string, paths: ReadonlyArray<string>) =>
             const stat = await lstat(real)
             if (!stat.isFile()) continue
             if (stat.size > FILE_CAP) throw refused(`${path} is over 512 MiB: put it in Downloads on Bitbucket instead.`)
+            // As it was asked for, not as what a link goes to is called, so the next read finds it there.
+            const name = basename(path)
             return {
-              name: basename(real),
+              name,
               bytes: new Uint8Array(await readFile(real)),
-              mediaType: MEDIA[extname(real)] ?? 'application/octet-stream',
+              mediaType: MEDIA[extname(name)] ?? 'application/octet-stream',
             }
           }
           throw refused(`${path} isn't a file in one of the project's repositories on this computer, so it isn't put in Downloads.`)
@@ -504,7 +507,16 @@ const rerunFailed = (projectId: string, asked: typeof RerunAsked.Type) =>
       return runs.length === 0
         ? `No run on ${name}${workflow === null ? '' : ` of ${asked.workflow}`}, so nothing to run again.`
         : `None of the runs on ${name} failed (${runs.map((run) => `${run.name}: ${run.state}`).join(', ')}), so nothing runs again.`
-    const again = yield* viaHost(host.rerunFailed(repository, failed))
+    const again = yield* host.rerunFailed(repository, failed).pipe(
+      Effect.mapError((error) =>
+        // Asked again on a plain failure, it would run them twice.
+        answerLost(error)
+          ? refused(
+              `Althar couldn't tell whether ${failed.name} runs again: ${error.message}. Read it with read_release before you ask for it again.`,
+            )
+          : hostSays(error),
+      ),
+    )
     return again
       ? `Running ${failed.name}'s failed jobs on ${name} again${host.hosting.rerunsWhole ? ' (Bitbucket runs the pipeline again whole, on the same commit)' : ''}. read_release shows how it goes; a job that fails twice is a fix, not chance.`
       : `${hostName(host)} didn't run ${failed.name} again.${failed.url === null ? '' : ` The person can, from ${failed.url}.`}`
@@ -635,13 +647,15 @@ const createBranch = (projectId: string, asked: typeof BranchAsked.Type) =>
     const start = `refs/althar/start/${branch}`
     // As git reaches the repository, signed in as Althar: what a push goes by.
     const target = yield* viaHost(host.pushTarget(repository))
-    /** Where `from` is, fetched here: a commit, else a branch, else a tag. */
+    /** Where `from` is, fetched here: a commit, else a branch, else a tag; never what an earlier read left, where nothing came. */
     const startOf = Effect.gen(function* () {
       if (/^[0-9a-f]{7,64}$/i.test(from)) {
         const [here = null] = yield* commitsOf(clone, [from])
         if (here !== null) return here
-        yield* fetchSpecs(clone, target, [`+${from}:${start}`])
-      } else if ((yield* fetchInto(clone, target, from, start)) === null) yield* fetchSpecs(clone, target, [`+refs/tags/${from}:${start}`])
+        if (!(yield* fetchSpecs(clone, target, [`+${from}:${start}`]))) return null
+      } else if ((yield* fetchInto(clone, target, from, start)) === null) {
+        if (!(yield* fetchSpecs(clone, target, [`+refs/tags/${from}:${start}`]))) return null
+      }
       const [commit = null] = yield* commitsOf(clone, [start])
       return commit
     })

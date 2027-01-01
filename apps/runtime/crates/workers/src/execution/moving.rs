@@ -15,6 +15,10 @@ use crate::runs::state::TaskFolder;
 const STARTS_FOR: Duration = Duration::from_secs(30);
 const STARTS_EVERY: Duration = Duration::from_millis(50);
 
+/// How often a worker is told again which folders to keep, where its connection went before it said which it let go, and how soon.
+const TOLD_AGAIN: usize = 5;
+const TOLD_AGAIN_AFTER: Duration = Duration::from_secs(1);
+
 /// How a task's folder closed on its worker for a move.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ClosedFolder {
@@ -188,11 +192,21 @@ impl Execution {
         }
         let (own, worker_id) = (self.clone(), worker_id.to_owned());
         self.background()
-            .fork("Workers.keepFolders", &self.0.scope, async move {
+            .run("Workers.keepFolders", &self.0.scope, |looping| async move {
+                let mut lost = 0;
                 loop {
-                    if let Err(error) = own.tells(&pool, &worker_id).await {
+                    let told = looping.round(own.tells(&pool, &worker_id)).await;
+                    if let Err(error) = told {
+                        // The stream it was told on may end first, as a run's does once it stopped there, another beside it.
+                        if error.worker_gone && lost < TOLD_AGAIN {
+                            lost += 1;
+                            looping.sleep(TOLD_AGAIN_AFTER).await;
+                            continue;
+                        }
+                        let error = error.message;
                         tracing::warn!(error, "Could not tell a worker which task folders to keep");
                     }
+                    lost = 0;
                     let mut holds = own.holds();
                     match holds.telling.get_mut(&worker_id) {
                         Some(again) if *again => *again = false,
@@ -205,11 +219,11 @@ impl Execution {
             });
     }
 
-    async fn tells(&self, pool: &Pool, worker_id: &str) -> Result<(), String> {
+    async fn tells(&self, pool: &Pool, worker_id: &str) -> Result<(), Refused> {
         let Some(folders) = self.folders() else {
             return Ok(());
         };
-        let mut owned = folders.owned_on(worker_id).await?;
+        let mut owned = folders.owned_on(worker_id).await.map_err(Refused::new)?;
         let of = |hold: &std::sync::Arc<Hold>| TaskFolder {
             project_id: hold.project_id.clone(),
             folder_id: hold.folder_id.clone(),
@@ -220,7 +234,7 @@ impl Execution {
         let told = pool
             .keep_folders(worker_id, &owned.project_ids, &owned.folders)
             .await;
-        let gone = told.map_err(|error| error.message)?;
+        let gone = told?;
         if !gone.dropped.is_empty() {
             let name = self.name_of(worker_id);
             tracing::info!(

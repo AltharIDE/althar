@@ -450,9 +450,12 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
         const current = yield* currentRun(call.taskId)
         if (current === undefined) return
         const info = JSON.parse(call.payload) as StuckInfo
-        if (answer.kind === 'wait') return yield* waitForReset(current, call.attemptId, info, input.envelope)
-        // Not half applied: where carrying on fails before the step is under way, the call is open again, to answer anew.
-        yield* carryOnPlaced(current, call.attemptId, info, answer, input.envelope, input.sender).pipe(
+        // Not half applied: where carrying on, or waiting, fails before the step does either, the call is open again, to answer anew.
+        yield* (
+          answer.kind === 'wait'
+            ? waitForReset(current, call.attemptId, info, input.envelope)
+            : carryOnPlaced(current, call.attemptId, info, answer, input.envelope, input.sender)
+        ).pipe(
           Effect.tapCause(() =>
             reopenStuck(current, call.attemptId, input.attentionId, info).pipe(
               Effect.catchCause((cause) => refusedOr(cause, Effect.logWarning('Could not reopen a stuck call whose answer failed', cause))),
@@ -699,7 +702,21 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
         /** Carried on as handed; a lead that can't start leaves the step needing the person, as when a plan starts. */
         const carry = Effect.gen(function* () {
           const carried = yield* Effect.exit(
-            carryOn(current, held.attemptId, info, answer, input.envelope, undefined, undefined, undefined, 'underway'),
+            carryOn(
+              current,
+              held.attemptId,
+              info,
+              answer,
+              input.envelope,
+              undefined,
+              undefined,
+              undefined,
+              'underway',
+              undefined,
+              undefined,
+              undefined,
+              false,
+            ),
           )
           if (carried._tag === 'Failure')
             yield* refusedOr(carried.cause, stuck(current, { id: held.attemptId }, couldNotStart(info, answer, carried.cause)))
@@ -751,6 +768,8 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
        * attempt's end where the hand-over ends it, so only a hand-over that ended it records one.
        */
       missed?: Readonly<Record<string, unknown>>,
+      /** Althar's own doing, at no word of the person's: what it ends is ended by Althar. */
+      itself = by !== 'person',
     ) =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
@@ -820,7 +839,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
                     revision,
                     type: `node_attempt.${state}`,
                     payload: output,
-                    actorId: envelope.actorId,
+                    actorId: itself ? instance.systemId : envelope.actorId,
                   })
                   return true
                 }),
@@ -2120,9 +2139,10 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
           due.push({
             key: message.turnId,
             at: Option.isSome(out) && !off ? Date.parse(out.value.until) : 0,
+            // Only once it went: an agent that couldn't start is tried again a while later, as `tries` has it.
             run: Effect.andThen(
-              Effect.sync(() => given.add(message.turnId)),
               deliverWaiting(message),
+              Effect.sync(() => given.add(message.turnId)),
             ),
           })
         }

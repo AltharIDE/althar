@@ -14,7 +14,7 @@ use althar_rt_sessions::sessions::switching::HandedOn;
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, ReadError};
 
-use super::super::capacity::{OnStep, out_step, planned_of};
+use super::super::capacity::{OnStep, on_worker, out_step, planned_of};
 use super::super::carrying::{Carrying, Picked, StepAnswer};
 use super::super::record::Planned;
 use super::super::reviewing::NO_REPORT;
@@ -79,8 +79,11 @@ impl Runs {
         };
         let planned = planned.map(Planned::choice);
         let besides = [failed.agent_id.to_owned()];
+        let worker = self.0.worker_choice(&on.run, on.step).await?;
+        let accepts = on_worker(worker.as_ref(), &[]);
         let ranking = Ranking {
             besides: &besides,
+            accepts: accepts.as_deref(),
             project_id: Some(&on.run.project),
             from: if own { planned } else { Some(failed) },
             planned,

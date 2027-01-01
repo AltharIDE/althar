@@ -7,12 +7,13 @@ use std::sync::Arc;
 use althar_record::fields;
 use althar_rt_place::agents::accounts::limits::words::{Taker, Then, out_words};
 use althar_rt_place::agents::accounts::limits::{Choice, Out, Pick, Ranking, Takeover};
+use althar_rt_place::workers::choice::WorkerChoice;
 use althar_rt_sessions::sessions::errors::SessionError;
 use althar_rt_sessions::sessions::switching::HandedOn;
 use althar_rt_store::ActError;
 use althar_wire::generated::UsageLimit;
 
-use super::capacity::{OnStep, Stops, out_step, planned_of};
+use super::capacity::{OnStep, Stops, on_worker, out_step, planned_of};
 use super::carrying::{Carrying, Picked, StepAnswer};
 use super::record::Planned;
 use super::service::Inner;
@@ -47,12 +48,47 @@ impl Inner {
             agent_id,
             model: model.as_deref(),
         };
-        let next = self.next_on(on, from, off).await?;
+        // What its worker couldn't start, where it runs on one: the next is tried there.
+        let mut tried = Vec::new();
+        loop {
+            let worker = self.worker_choice(&on.run, on.step).await?;
+            let next = self
+                .next_on(on, from, (off, worker.as_ref(), &tried))
+                .await?;
+            if next.is_some() && !self.is_going(&on.run).await? {
+                return Ok(());
+            }
+            let onto = next.as_ref().map(|next| Planned {
+                agent_id: next.agent_id.clone(),
+                model: next.model.clone(),
+                effort: None,
+            });
+            let moving = (next, off, tried.is_empty());
+            match self.moves_on(on, (from, stops), moving).await {
+                Err(SessionError::Failed(failed)) if worker.is_some() && !failed.quit => {
+                    let Some(onto) = onto else {
+                        return Err(SessionError::Failed(failed));
+                    };
+                    if !self.is_going(&on.run).await? {
+                        return Ok(());
+                    }
+                    tried.push(onto);
+                }
+                done => return done,
+            }
+        }
+    }
+
+    /// Hands a step on to who takes it over; or has it wait, or ask, where none does.
+    async fn moves_on(
+        self: &Arc<Self>,
+        on: &OnStep,
+        (from, stops): (Choice<'_>, Stops<'_>),
+        (next, off, first): (Option<Takeover>, bool, bool),
+    ) -> Result<(), SessionError> {
+        let agent_id = from.agent_id;
         let (onto, model, said) = match next {
             Some(next) => {
-                if !self.is_going(&on.run).await? {
-                    return Ok(());
-                }
                 let said = self.moved_words(on, (from, stops), &next).await?;
                 // The same agent's own next account is picked as it starts.
                 let account_id = (next.agent_id != agent_id).then_some(next.account_id);
@@ -70,12 +106,14 @@ impl Inner {
                     agent_id: agent_id.to_owned(),
                     ..Picked::default()
                 };
-                (onto, model, None)
+                (onto, from.model.map(str::to_owned), None)
             }
             None => return Ok(self.waits_or_asks(on, stops).await?),
         };
         // Held while the next agent takes over, so nothing it says before it is told the step counts for the step.
-        self.holds_for_handover(on, stops).await?;
+        if first {
+            self.holds_for_handover(on, stops).await?;
+        }
         let payload = fields! { "threadId" => &on.run.thread, "usageLimit" => &on.attempt.id };
         let carrying = Carrying {
             model: Some(model),
@@ -99,10 +137,12 @@ impl Inner {
         &self,
         on: &OnStep,
         from: Choice<'_>,
-        off: bool,
+        (off, worker, tried): (bool, Option<&WorkerChoice>, &[Planned]),
     ) -> Result<Option<Takeover>, ActError> {
         let (limits, project) = (self.limits(), on.run.project.as_str());
+        // A worker's agents run on accounts of its own.
         let rotates = !off
+            && worker.is_none()
             && limits.rotates(project).await?
             && limits.out(from.agent_id, Some(project)).await?.is_none();
         if rotates {
@@ -126,8 +166,10 @@ impl Inner {
         let steps = on.run.steps()?;
         let other = self.other_step_of(&on.run, &steps, on.step).await?;
         let besides = [from.agent_id.to_owned()];
+        let accepts = on_worker(worker, tried);
         let ranking = Ranking {
             besides: &besides,
+            accepts: accepts.as_deref(),
             project_id: Some(project),
             planned: planned_of(&steps, on.step).map(Planned::choice),
             from: Some(from),

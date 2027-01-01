@@ -1,7 +1,11 @@
 import type { Scenario } from '../src/index'
 import { opens, theirs } from './attaching'
 import { goesOn, looked, MADE, onHost, reports, under } from './finishing'
-import { atWork, commits, folders, models, ran, reached, started } from './pushes'
+import { ISSUE, issue, REVIEW, review } from './drafts'
+import { stoppedByLimit } from './holds'
+import { merges, two } from './mergeLine'
+import { BOOKS, opened as books, pair } from './made'
+import { atWork, beside, change, changeRow, commits, folders, models, ran, reached, started } from './pushes'
 import { finds, half, lead, reviewer } from './reviewing'
 import { goesBy as soon, type Step } from './turns'
 
@@ -55,6 +59,23 @@ const hosted: ReadonlyArray<Step> = [{ call: 'GetThread', with: { threadId: '$ta
 
 /** What the run its lead would have made of the task goes by. */
 const planned = { last: 'runs', set: { parameters: { steps: [lead], reason: null, end: 'draft' } } } as const
+
+const waitsFor = (attentionId: string, more: With = {}): Step => asks('AnswerStuck', { attentionId, answer: { kind: 'wait' } }, more)
+
+const DRAFTS = kept('review_drafts', 'issue_drafts', 'thread_items', 'mutation_receipts', 'record_events')
+/** What went outside and couldn't be kept as gone, looked at, then pressed again once it can, whatever that is answered. */
+const lost = (of: string, when: string, press: Step): ReadonlyArray<Step> => {
+  const seen: Step = { call: 'GetThread', with: { threadId: '$task.threadId' } }
+  return [{ beside: [{ refuses: 'UPDATE', of, when }] }, press, seen, takes(of), soon, seen]
+}
+
+/** Pressed with every change of `of` turned down, and again once they are taken. */
+const changing = (of: string, press: { readonly call: string; readonly with: With; readonly refused?: true }): ReadonlyArray<Step> => {
+  const seen: Step = { call: 'GetThread', with: { threadId: '$task.threadId' } }
+  return [{ beside: [{ refuses: 'UPDATE', of }] }, { ...press, refused: true } as Step, seen, takes(of), press as Step, seen]
+}
+
+const CLOSE = { ...its, url: 'https://github.test/kestrel/api/pull/2', deleteBranch: false }
 
 const ATTENTION = `attn_${'1'.repeat(32)}`
 
@@ -336,6 +357,195 @@ export const cutHalfWay: ReadonlyArray<Scenario> = [
       takes('record_events'),
       soon,
       ...hosted,
+    ],
+  },
+  {
+    name: 'a step told to wait for its reset whose wait couldn’t be kept: it still waits on the person, who says it again',
+    seed: 'opened',
+    folders: MADE,
+    compared: kept('attention_requests', 'node_attempts', 'thread_items', 'decisions'),
+    steps: [
+      ...stoppedByLimit,
+      refuses('record_events', fact('node_attempt.held')),
+      waitsFor('$shown.attention.0.id', { refused: true }),
+      { call: 'GetThread', with: { threadId: '$task.threadId' } },
+      takes('record_events'),
+      waitsFor('$shown.attention.0.id'),
+      { call: 'GetThread', with: { threadId: '$task.threadId' } },
+    ],
+  },
+  {
+    name: 'a step tried again whose start couldn’t be kept: it still waits on the person, who says it again',
+    seed: 'opened',
+    folders: MADE,
+    compared: kept('attention_requests', 'node_attempts', 'decisions'),
+    turns: { lead: [[{ say: 'I am on it.' }, { steered: 'takes' }]] },
+    leftAtWork: true,
+    steps: [
+      ...stoppedByLimit,
+      { call: 'SetAgentOff', with: { agentId: 'claude-code', off: false }, during: true },
+      refuses('record_events', fact('node_attempt.running')),
+      asks('AnswerStuck', { attentionId: '$shown.attention.0.id', answer: { kind: 'retry', agentId: 'claude-code' } }, { refused: true }),
+      ...goesOn(1),
+      { call: 'GetThread', with: { threadId: '$task.threadId' }, during: true },
+      takes('record_events'),
+      asks('AnswerStuck', { attentionId: '$shown.attention.0.id', answer: { kind: 'retry', agentId: 'claude-code' } }),
+      ...goesOn(2),
+      { call: 'GetThread', with: { threadId: '$task.threadId' }, during: true },
+    ],
+  },
+  {
+    name: 'a review posted whose record was cut short: what the host has is never posted twice',
+    seed: 'fresh',
+    folders,
+    compared: DRAFTS,
+    steps: [
+      ...atWork,
+      { host: [{ act: 'open', path: ['kestrel', 'api'], author: 'mara', title: 'Round up' }] },
+      { beside: [...review('1', 1)] },
+      { call: 'ChangeReviewDraft', with: { draftId: REVIEW, verdict: 'changes' } },
+      ...lost('review_drafts', "NEW.state = 'posted'", { call: 'PostReviewDraft', with: { draftId: REVIEW }, refused: true }),
+    ],
+  },
+  {
+    name: 'an issue filed whose record was cut short: what the tracker has is never filed twice',
+    seed: 'fresh',
+    folders,
+    compared: DRAFTS,
+    steps: [
+      ...atWork,
+      { beside: [...issue('3', '$task.threadId')] },
+      ...lost('issue_drafts', "NEW.state = 'filed'", { call: 'FileIssueDraft', with: { draftId: ISSUE }, refused: true }),
+    ],
+  },
+  {
+    name: 'a pull request merged whose record was cut short: it isn’t merged twice, and its task hears that it merged',
+    seed: 'fresh',
+    folders,
+    // Each says it isn’t sure in its own words: what is held is that it merged once, and its task is done of it.
+    compared: ['database › tasks ', 'database › mutation_receipts ', 'database › external_links '],
+    looksInOwnTime: true,
+    steps: [
+      ...two,
+      { host: [{ act: 'checks', number: 1, checks: [{ name: 'build', state: 'passed' }] }] },
+      refuses('record_events', fact('mutation_receipt.confirmed')),
+      merges(1, 'one'),
+      soon,
+      ...hosted,
+      takes('record_events'),
+      soon,
+      merges(2, 'two'),
+      { host: [{ act: 'checks', number: 2, checks: [{ name: 'build', state: 'passed' }] }] },
+      soon,
+      soon,
+      ...hosted,
+    ],
+  },
+  {
+    name: 'a task moved between its worktree and Local, cut short each way, and moved again',
+    seed: 'opened',
+    folders: pair,
+    compared: ['disk', ...kept('folders', 'tasks')],
+    steps: [
+      ...books,
+      { call: 'CreateTask', with: { projectId: BOOKS, title: 'Work here', repositories: ['ledger'] }, keep: 'task' },
+      ...changing('folders', { call: 'MoveTask', with: { ...its, to: 'checkout' } }),
+      { byHand: [{ write: '$made.books/ledger/src/task.ts', text: 'task\n' }] },
+      ...changing('folders', { call: 'MoveTask', with: { ...its, to: 'worktree' } }),
+    ],
+  },
+  {
+    name: 'a change kept together with its first, and another dropped, each cut short as it is said, and asked again',
+    seed: 'fresh',
+    folders,
+    compared: ['disk', ...kept('folders', 'tasks', 'thread_items')],
+    steps: [
+      ...atWork,
+      { byHand: [...started, ...commits('a.txt', 'one'), ...change('docs'), ...change('sizes')] },
+      { beside: [changeRow('2', 'Docs'), changeRow('3', 'Sizes')] },
+      {
+        byHand: [
+          { write: `${beside('docs')}/docs.md`, text: 'how\n' },
+          { git: ['add', '-A'], at: beside('docs') },
+          { git: ['commit', '-q', '-m', 'docs'], at: beside('docs') },
+        ],
+      },
+      ...changing('folders', { call: 'JoinChanges', with: { ...its, change: 'docs' }, refused: true }),
+      ...changing('folders', { call: 'DropChange', with: { ...its, change: 'althar/sizes' }, refused: true }),
+    ],
+  },
+  {
+    name: 'commits left out, and a pull request closed, each but for one write, and pressed again',
+    seed: 'fresh',
+    folders,
+    compared: HOST,
+    looksInOwnTime: true,
+    steps: [
+      ...atWork,
+      { byHand: [...started, reached, ...commits('a.txt', 'one')] },
+      models,
+      { beside: [...ran, planned] },
+      asks('OpenChange', its),
+      { byHand: [{ git: ['push', '-q', '$made.kestrel', 'HEAD:main'], at: '$worktrees/api/retry-checkout/api' }] },
+      { host: [{ act: 'merge', number: 1 }] },
+      { call: 'RefreshTask', with: its },
+      { byHand: commits('b.txt', 'two') },
+      ...twice('LeaveOutCommits', its, 'task.left_out'),
+      { byHand: commits('c.txt', 'three') },
+      asks('OpenChange', its),
+      refuses('record_events', fact('mutation_receipt.confirmed')),
+      { ...asks('ClosePullRequest', CLOSE), refused: true } as Step,
+      soon,
+      takes('record_events'),
+      asks('ClosePullRequest', CLOSE),
+      soon,
+      ...hosted,
+    ],
+  },
+  {
+    name: 'a task moved to Local whose plan couldn’t say so: its lead works on in the checkout, not the folder that went',
+    seed: 'fresh',
+    folders,
+    turns: { lead: [[{ say: 'I have read it.' }], [{ commit: 'b.txt', message: 'two' }, { say: 'Kept.' }]] },
+    compared: ['disk', ...kept('folders', 'runs', 'thread_items')],
+    steps: [
+      ...atWork,
+      { byHand: [...started, ...commits('a.txt', 'one')] },
+      models,
+      { beside: [...ran, { last: 'runs', set: { ...planned.set, state: 'suspended', ended_at: null } }] },
+      { call: 'StartSession', with: { threadId: '$task.threadId', agentId: 'codex' } },
+      { beside: [{ refuses: 'UPDATE', of: 'runs' }] },
+      { call: 'MoveTask', with: { ...its, to: 'checkout' }, refused: true },
+      { call: 'Send', with: { threadId: '$task.threadId', body: 'Carry on.', disposition: 'after_current' } },
+      soon,
+      { call: 'GetThread', with: { threadId: '$task.threadId' } },
+    ],
+  },
+  {
+    name: 'a task moved to Local and back with its lead between turns: each turn after starts afresh where the task is',
+    seed: 'fresh',
+    folders,
+    turns: {
+      lead: [
+        [{ say: 'I have read it.' }],
+        [{ commit: 'b.txt', message: 'two' }, { say: 'Kept.' }],
+        [{ commit: 'c.txt', message: 'three' }, { say: 'Kept too.' }],
+      ],
+    },
+    compared: ['disk', ...kept('folders', 'runs', 'thread_items')],
+    steps: [
+      ...atWork,
+      { byHand: [...started, ...commits('a.txt', 'one')] },
+      models,
+      { beside: ran },
+      { call: 'StartSession', with: { threadId: '$task.threadId', agentId: 'codex' } },
+      { call: 'MoveTask', with: { ...its, to: 'checkout' } },
+      { call: 'Send', with: { threadId: '$task.threadId', body: 'Carry on.', disposition: 'after_current' } },
+      soon,
+      { call: 'MoveTask', with: { ...its, to: 'worktree' } },
+      { call: 'Send', with: { threadId: '$task.threadId', body: 'And on.', disposition: 'after_current' } },
+      soon,
+      { call: 'GetThread', with: { threadId: '$task.threadId' } },
     ],
   },
 ]

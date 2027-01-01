@@ -32,13 +32,15 @@ export type Act =
    * Calls one of Althar's tools with this input; or, where the call Althar tells the agent to make is what the test is
    * about, with what the test reads in the prompt the turn was given. `refused` where Althar is to refuse it. `asks`, it
    * asks for the call first as that agent's bridge does, and makes it only where Althar allows it: `codex`, as codex-acp
-   * 2.13.0 asks for an MCP tool, kind `execute`, titled `althar: report_review`, its input `{ server, tool, arguments }`.
+   * 2.13.0 asks for an MCP tool, kind `execute`, titled `althar: report_review`, its input `{ server, tool, arguments }`. `of`
+   * is the person's own server the tool is of, by the name the session was given it by, where it isn't one of Althar's.
    */
   | {
       readonly call: string
       readonly input?: ToolInput | ((given: string) => ToolInput | Promise<ToolInput>)
       readonly refused?: true
       readonly asks?: 'codex'
+      readonly of?: string
     }
   /**
    * Runs this shell command, asking first as Codex 0.169 asks through codex-acp 2.13.0 for a command it proposes a rule

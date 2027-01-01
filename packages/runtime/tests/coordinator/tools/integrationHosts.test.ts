@@ -334,6 +334,35 @@ describe('posting a review', () => {
     }).pipe(Effect.provide(h.layer))
   })
 
+  it.live('says a saved card that is posted already is, though posting changed what it says, and that a closed one wasn’t posted', () => {
+    const h = on('github')
+    const own = h.host.addPullRequest({ path: ['meridian', 'api'], title: 'Mine', author: 'you', headSha: 'd'.repeat(40) })
+    return Effect.gen(function* () {
+      const { access, turn } = yield* h.session
+      const sql = yield* SqlClient.SqlClient
+      const saved = yield* card(h, access.projectId, own.url, own.headSha)
+      yield* sql`UPDATE review_drafts SET author = 'you' WHERE id = ${saved.id}`
+      const message = yield* turn('Post it')
+      const post = (draft: string) => callTool(access, 'post_review', { draft, verdict: 'request_changes', message })
+      // Its author's own verdict goes as a comment, whose words say so: what the card says now isn't what was asked for.
+      const first = yield* post(saved.id)
+      assert.include(first, '"state":"posted"')
+      assert.include(first, 'posted as a comment')
+      assert.strictEqual(yield* post(saved.id), first)
+      assert.lengthOf(h.host.reviewsPosted, 1)
+      // Discarded as it is asked for, nothing was sent, which is known.
+      const other = yield* card(h, access.projectId)
+      yield* sql`UPDATE review_drafts SET state = 'discarded' WHERE id = ${other.id}`
+      assert.notInclude(yield* post(other.id), 'uncertain')
+      assert.lengthOf(h.host.reviewsPosted, 1)
+      const receipts = yield* sql<{ state: string }>`SELECT state FROM mutation_receipts WHERE operation = 'post_review' ORDER BY rowid`
+      assert.deepStrictEqual(
+        receipts.map((one) => one.state),
+        ['confirmed', 'failed'],
+      )
+    }).pipe(Effect.provide(h.layer))
+  })
+
   it.live('takes a review task’s latest card where none is named, and won’t approve a pull request Althar’s account opened', () => {
     const h = on('github')
     const own = h.host.addPullRequest({ path: ['meridian', 'api'], title: 'Mine', author: 'you', headSha: 'd'.repeat(40) })

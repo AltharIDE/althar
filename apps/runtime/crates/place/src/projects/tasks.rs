@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use althar_domain::{AggregateType, ChangeTarget, TaskState, kinds};
 use althar_git::Git;
-use althar_kit::errors::{ErrorCode, TaskRefusal};
+use althar_kit::errors::{ChangeRefusedWhy, ErrorCode, TaskRefusal};
 use althar_kit::files::TaskRoot;
 use althar_kit::js;
 use althar_record::json::Json;
@@ -89,6 +89,8 @@ pub struct NewTask {
     /// The id the window made for it: refused where it is taken.
     pub task_id: Option<String>,
     pub shelf: Shelf,
+    /// The most repositories the worker it is to run on takes of it; none where it runs here.
+    pub worker_most: Option<i64>,
 }
 
 impl NewTask {
@@ -110,6 +112,7 @@ impl NewTask {
             toward: None,
             task_id: None,
             shelf: Shelf::Board,
+            worker_most: None,
         }
     }
 }
@@ -238,6 +241,20 @@ fn chosen(all: Vec<Bound>, named: &[String], aside: bool) -> Result<Vec<Bound>, 
     Ok(chosen)
 }
 
+/// Refused as the worker it is to run on takes fewer repositories of a task than it changes.
+fn worker_repositories(count: i64, most: i64) -> ActError {
+    ErrorCode::ChangeRefused {
+        why: ChangeRefusedWhy::WorkerRepositories,
+        count: Some(count),
+        most: Some(most),
+        name: None,
+        repository: None,
+        repositories: None,
+        branch: None,
+    }
+    .into()
+}
+
 /// A folder of a task made, as its row stands.
 struct Folder {
     id: String,
@@ -301,6 +318,10 @@ impl Tasks {
             return Err(ActError::from(ErrorCode::TaskRefused { why }).into());
         }
         let mut chosen = chosen(project.repositories, &task.repositories, aside)?;
+        let count = chosen.len() as i64;
+        if let Some(most) = task.worker_most.filter(|most| count == 0 || count > *most) {
+            return Err(worker_repositories(count, most).into());
+        }
         self.set_toward(&mut chosen, &task.toward).await?;
         let rule = project.rule;
         let made = {
@@ -332,8 +353,11 @@ impl Tasks {
             .ledger
             .write(None, move |writing| index_task(writing, &task_id))
             .await?;
-        // Set up now, without waiting, so a draft's worktree is ready by the time its plan starts.
-        self.parts.setups.begin(&made.task_id);
+        // Set up now, without waiting, so a draft's worktree is ready by the time its plan starts. One to run on a worker is set up
+        // there: set up here too, its lead would be told of this one.
+        if task.worker_most.is_none() {
+            self.parts.setups.begin(&made.task_id);
+        }
         Ok(match first {
             None => made,
             Some((worktree, branch)) => CreatedTask {
