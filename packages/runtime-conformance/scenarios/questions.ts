@@ -231,6 +231,21 @@ export const questions: ReadonlyArray<Scenario> = [
     steps: [...held, { call: 'SetAgentOff', with: { agentId: 'codex', off: true } }, goesTo('codex'), ...goesOn(2), ...looked],
   },
   {
+    name: 'a step held for a usage limit, whose hold can’t be read, handed to another agent',
+    seed: 'opened',
+    compared: APART,
+    folders: MADE,
+    turns: { lead: [[{ say: 'Reading.' }, { fail: 'usage-limit' }], ends] },
+    steps: [
+      ...held,
+      { beside: [{ last: 'node_attempts', set: { output: {} } }], during: true },
+      goesTo('codex'),
+      ...reads('All of it is in.'),
+      ...goesOn(2),
+      ...looked,
+    ],
+  },
+  {
     name: 'a step held for a usage limit, handed by the project’s coordinator to the lead it names',
     seed: 'opened',
     compared: APART,

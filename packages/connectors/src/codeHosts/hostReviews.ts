@@ -105,7 +105,7 @@ export const reviewCommitMatches = (reviewed: string, current: string | null): b
 /** All writes are one runtime receipt. A partial multi-call review must never be replayed. */
 export const postHostReview = (
   product: Product,
-  http: Pick<Http, 'json'> & Partial<Pick<Http, 'graphql'>>,
+  reached: Pick<Http, 'json'> & Partial<Pick<Http, 'graphql'>>,
   base: string,
   review: NewReview,
   account: Effect.Effect<Account, ConnectorFailed>,
@@ -113,6 +113,19 @@ export const postHostReview = (
 ): Effect.Effect<PostedReview, ConnectorFailed> =>
   Effect.suspend(() => {
     let completed = 0
+    // Whether a write is on its way, or ended with no answer Althar could use: what it asked for may be done all the same.
+    let writing = false
+    const written = <A>(asked: Effect.Effect<A, ConnectorFailed>) =>
+      Effect.suspend(() => {
+        writing = true
+        return Effect.tap(asked, () => Effect.sync(() => (writing = false)))
+      })
+    const http: Pick<Http, 'json'> = {
+      json: (schema, method, url, body) => {
+        const asked = reached.json(schema, method, url, body)
+        return method === 'GET' || method === 'DELETE' ? asked : written(asked)
+      },
+    }
     const rejected = (message: string) => new ConnectorFailed({ product, reason: 'rejected', message })
     const snapshot = Effect.gen(function* () {
       if (product === 'gitlab') {
@@ -313,13 +326,15 @@ export const postHostReview = (
         if (fresh.head !== now.head)
           return yield* rejected('The head moved before the verdict. Read the current change before trying again.')
         if (product === 'gitlab' && review.event === 'request_changes') {
-          if (http.graphql === undefined || graphql === undefined)
+          if (reached.graphql === undefined || graphql === undefined)
             return yield* rejected('GitLab needs its GraphQL review operation to request changes.')
-          const answer = yield* http.graphql(
-            Schema.Struct({ mergeRequestRequestChanges: Schema.Struct({ errors: Schema.Array(Schema.String) }) }),
-            graphql.url,
-            'mutation($path: ID!, $iid: String!) { mergeRequestRequestChanges(input: { projectPath: $path, iid: $iid }) { errors } }',
-            { path: graphql.project, iid: String(graphql.number) },
+          const answer = yield* written(
+            reached.graphql(
+              Schema.Struct({ mergeRequestRequestChanges: Schema.Struct({ errors: Schema.Array(Schema.String) }) }),
+              graphql.url,
+              'mutation($path: ID!, $iid: String!) { mergeRequestRequestChanges(input: { projectPath: $path, iid: $iid }) { errors } }',
+              { path: graphql.project, iid: String(graphql.number) },
+            ),
           )
           if (answer.mergeRequestRequestChanges.errors.length > 0)
             return yield* rejected(answer.mergeRequestRequestChanges.errors.join('; '))
@@ -343,7 +358,8 @@ export const postHostReview = (
       return { id, url: null }
     }).pipe(
       Effect.mapError((error) =>
-        completed === 0 && error.sizeLimit === undefined
+        // An answer too large to read says something was posted only where it is a write's: a read's says nothing was.
+        completed === 0 && !(writing && error.sizeLimit !== undefined)
           ? error
           : new ConnectorFailed({
               product,

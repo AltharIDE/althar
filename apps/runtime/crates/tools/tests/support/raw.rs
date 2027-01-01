@@ -1,5 +1,6 @@
 //! A request's bytes sent on a connection of its own, and the answer read as it came, as the TypeScript's `exchange` reads
 //! it (packages/runtime/tests/support/toolTestServer.ts).
+#![allow(dead_code, reason = "each test file uses its own part")]
 
 use std::time::Duration;
 

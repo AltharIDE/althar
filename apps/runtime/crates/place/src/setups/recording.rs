@@ -37,6 +37,8 @@ pub struct Recording {
     pub tidy: Tidy,
     checkout: Option<PathBuf>,
     worktree: PathBuf,
+    /// Its task's lead works on a worker: it is kept for every worker, and the workspace's own stays as it is.
+    pub is_for_workers: bool,
 }
 
 /// What came of keeping a setup a lead records.
@@ -114,6 +116,27 @@ impl Recording {
         Ok(Kept::Recorded)
     }
 
+    /// Keeps it as its repository's setup for its workers (ADR-103): every worker runs it in place of the repository's own. The
+    /// person's own setup on the workspace is never touched by it, and what it copies isn't taken to a worker.
+    pub fn keep_for_workers(&self, writing: &Writing<'_>, actor_id: &str) -> Result<(), ActError> {
+        let tidy = Tidy {
+            copy: Vec::new(),
+            ..self.tidy.clone()
+        };
+        let at = writing.timestamp()?;
+        writing.run(
+            sql!("UPDATE repository_bindings SET worker_setup = ?1 WHERE id = ?2"),
+            (tidy.recorded_by_lead(&at, &self.task_id), &self.binding_id),
+        )?;
+        let payload = fields! {
+            "repository" => self.name.as_str(),
+            "commands" => tidy.commands,
+            "teardown" => tidy.teardown,
+        };
+        let kind = "project.worker_setup_recorded";
+        runnables::record(writing, &self.project_id, actor_id, kind, payload)
+    }
+
     /// It, as a change to the project's settings gives it.
     pub fn change(&self) -> Json {
         let setup = fields! {
@@ -152,10 +175,8 @@ impl Setups {
                 }
             });
         };
-        if self.works_away(task_id).await? {
-            return Err(ActError::owed("a setup recorded on a worker").into());
-        }
         Ok(Recording {
+            is_for_workers: self.works_away(task_id).await?,
             project_id: one.unset.project_id,
             task_id: task_id.to_owned(),
             binding_id: one.binding_id,

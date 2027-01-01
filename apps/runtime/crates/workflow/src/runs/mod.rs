@@ -29,6 +29,7 @@ mod person;
 mod placing;
 mod quiet;
 pub mod record;
+mod recovering;
 pub mod reshaping;
 mod resuming;
 mod retiring;

@@ -217,6 +217,28 @@ struct Written {
     review: Option<ReviewChanged>,
     /// Its reviewer reads what is up in its open pull request, as no round is to come in it.
     reads_head: bool,
+    /// Why nothing of it changed, said once its session is told.
+    refuses: Option<ActError>,
+}
+
+impl Written {
+    /// Refuses a change before anything of the team does, its session told first of a lead it was never told of.
+    fn refused(
+        why: impl Into<ActError>,
+        (thread, tells): (String, Option<Planned>),
+    ) -> Result<Option<Self>, ActError> {
+        match tells {
+            None => Err(why.into()),
+            tells => Ok(Some(Self {
+                thread,
+                lead: None,
+                tells,
+                review: None,
+                reads_head: false,
+                refuses: Some(why.into()),
+            })),
+        }
+    }
 }
 
 fn of_step(step: &PlanStep) -> Planned {
@@ -363,12 +385,14 @@ impl Inner {
                 tells: Some(lead),
                 review: None,
                 reads_head: false,
+                refuses: None,
             }));
         }
         let comes_off = review_changes && !reviews;
         if !asked.word && comes_off && review_off_takes_word(&before, plan.is_accepted, true) {
             let why = PersonRequiredWhy::Socket;
-            return Err(ErrorCode::PersonRequired { why }.into());
+            let why = ErrorCode::PersonRequired { why };
+            return Written::refused(why, (thread, tells.filter(|_| new_lead.is_none())));
         }
         // Merged, its change is in: the one it shows is the open one, else its latest. Its reviewer then reads what ships next.
         let is_open = pulls.iter().any(|one| one.is_open());
@@ -416,6 +440,7 @@ impl Inner {
                 when,
             }),
             reads_head,
+            refuses: None,
         }))
     }
 
@@ -515,6 +540,9 @@ impl Runs {
             }
         };
         skipped?;
+        if let Some(why) = written.refuses {
+            return Err(why);
+        }
         if written.lead.is_none() && written.review.is_none() {
             return Ok(TeamChanged::default());
         }

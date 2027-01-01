@@ -106,6 +106,7 @@ fn tells_the_lead_what_the_typescript_does() {
             recorded: one["recorded"] == true,
             by_person: one["byPerson"] == true,
             checkout: text(&one["checkout"]),
+            worker: text(&one["worker"]),
         };
         let beside = Told {
             name: "api".to_owned(),

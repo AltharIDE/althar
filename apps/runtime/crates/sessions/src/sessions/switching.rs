@@ -230,7 +230,6 @@ impl Core {
         if read.await?? {
             return Err(undo_prepared(agent_id).into());
         }
-        self.runs_here(starts).await?;
         // Moved on by a limit, it reads the copies the coordinator before it did, where they still hold.
         let loading = match switch.about {
             Some(HandedOn::Limit) => Loading::Beside,

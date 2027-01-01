@@ -3,9 +3,8 @@
 use althar_kit::js::Pattern;
 use serde_json::Value;
 
-use super::failed;
 use crate::dates::{date_parse, iso};
-use crate::errors::{ConnectorFailed, Reason};
+use crate::errors::ConnectorFailed;
 use crate::json::{Fields, Num};
 use crate::model::{ChangeRequest, ChangeState, ListedChange, Person, Repository, ReviewDecision};
 use crate::shape::{Misread, Shape, left_out, needed, shape};
@@ -117,7 +116,7 @@ shape! {
         participants?: Vec<Participant>,
         close_source_branch?: bool,
         links: Page,
-        updated_on: String,
+        updated_on: Moment,
     }
 }
 
@@ -136,9 +135,29 @@ pub fn time_as_kept(at: &str) -> Option<String> {
     iso(date_parse(thousandths.as_deref().unwrap_or(at))?)
 }
 
-/// The same, of an answer that has to have one.
-pub(super) fn time_of(at: &str) -> Result<String, ConnectorFailed> {
-    time_as_kept(at).ok_or_else(|| failed(Reason::InvalidResponse, "Invalid time value"))
+/// A time of an answer: one that is no time makes it an answer that can't be read.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Moment {
+    /// As Bitbucket said it.
+    pub(super) said: String,
+    /// As the model keeps it.
+    pub(super) at: String,
+}
+
+impl Shape for Moment {
+    fn named() -> String {
+        String::named()
+    }
+
+    fn is(value: &Value) -> bool {
+        String::is(value)
+    }
+
+    fn inside(value: &Value) -> Result<Self, Misread> {
+        let said = String::inside(value)?;
+        let at = time_as_kept(&said).ok_or_else(|| Misread::of("Invalid time value"))?;
+        Ok(Self { said, at })
+    }
 }
 
 /// Whether two names for a commit are one: Bitbucket gives twelve characters, git forty.
@@ -253,7 +272,7 @@ impl PullAnswer {
             additions: size.map(|size| Num(size.additions)),
             deletions: size.map(|size| Num(size.deletions)),
             changed_files: size.map(|size| size.files),
-            updated_at: time_of(&self.updated_on)?,
+            updated_at: self.updated_on.at.clone(),
             conflicts: None,
             head_repository: on,
             maintainer_edits: None,

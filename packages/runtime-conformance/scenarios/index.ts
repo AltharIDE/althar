@@ -56,6 +56,7 @@ import { pushes } from './pushes'
 import { questions } from './questions'
 import { resolving } from './resolving'
 import { reads } from './reads'
+import { recovering } from './recovering'
 import { releaseActs } from './releaseActs'
 import { releases } from './releases'
 import { resuming } from './resuming'
@@ -161,6 +162,7 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...outside,
   ...stopping,
   ...resuming,
+  ...recovering,
   ...rounds,
   ...teams,
   ...questions,

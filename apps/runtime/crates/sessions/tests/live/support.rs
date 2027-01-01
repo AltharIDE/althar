@@ -317,6 +317,7 @@ async fn launched(home: &Home, script: &Script, given: &Given) -> Launched {
         tools: Arc::new(tools.unwrap()),
         agents: here,
         outfit: given.outfit.clone(),
+        workers: None,
         folders: Arc::new(Nothing),
         may_run: given.may_run.clone(),
         around: given.around.clone(),

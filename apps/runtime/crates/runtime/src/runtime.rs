@@ -371,6 +371,7 @@ impl Runtime {
         );
         let given = &environment.connections;
         let web = agents.outside.web.clone();
+        let asks_over = web.clone();
         let accounts = Accounts::default();
         accounts.turn(environment.accounts);
         let cloud = CloudAccount::begin(cloud::Parts {
@@ -413,6 +414,7 @@ impl Runtime {
         let setups = Setups::open(setups::Parts {
             ledger: ledger.clone(),
             instance: launch.instance.clone(),
+            workers: Arc::new(workers.clone()),
             launch: launch.id.as_str().into(),
             processes: agents.processes.clone(),
             shell: std::env::var("SHELL").ok(),
@@ -481,6 +483,13 @@ impl Runtime {
         let tools_port = served.port();
         // What a turn begins on is the runs' to keep, which are made below.
         let begins = TurnsBegin::default();
+        let openings = Openings {
+            execution: workers.clone(),
+            setups: setups.clone(),
+            reads: reads.clone(),
+            instance: launch.instance.clone(),
+            tool_port: tools_port,
+        };
         let shared = sessions::Shared {
             ledger: ledger.clone(),
             reads: reads.clone(),
@@ -502,6 +511,8 @@ impl Runtime {
             later: later.clone(),
             busy: busy.clone(),
             begins: begins.clone(),
+            openings: openings.clone(),
+            web: asks_over,
         };
         let sessions = sessions::open(environment, shared, background, scope).await;
         let sessions = sessions.map_err(StartError::Sessions)?;
@@ -530,13 +541,6 @@ impl Runtime {
         let sources = Sources {
             git: queries.git.clone(),
             connections: connections.clone(),
-        };
-        let openings = Openings {
-            execution: workers.clone(),
-            setups: setups.clone(),
-            reads: reads.clone(),
-            instance: launch.instance.clone(),
-            tool_port: tools_port,
         };
         workers.task_folders(Arc::new(Tells::new(tells::Parts {
             ledger: ledger.clone(),
@@ -733,6 +737,7 @@ impl Runtime {
             ledger: ledger.clone(),
             instance: launch.instance.clone(),
             launch_id: launch.id.clone(),
+            after_crash: launch.after_crash,
             busy: busy.clone(),
             sessions: sessions.clone(),
             agents: agents.services.clone(),
@@ -762,6 +767,10 @@ impl Runtime {
         runs.watched_by(Stalls::watch(watched, StallOptions::default()));
         begins.is(&runs);
         runs.follow(&follow_ups, scope);
+        // Ships under way on a task that is done are put right before any step is carried on.
+        mend_stranded_ships(&ledger, &launch.instance, true).await;
+        // What the last launch was at waits for its place again before any is given.
+        runs.carries_on_left().await;
         runs.begin();
         issue_tools.stand_on(drafts.clone(), tools::change_worded);
         integration_tools.stand_on(integrations::Parts {
@@ -980,8 +989,7 @@ impl Runtime {
             says: tools::change_worded,
         });
         merge_line.begin();
-        // A Ship whose work is going up carries on here; one at an agent's step is left for a runtime that carries those on.
-        mend_stranded_ships(&ledger, &launch.instance, false).await;
+        // A Ship whose work is going up carries on.
         changes.carry_ships_on(launch.after_crash);
         busy.launched();
         // What an earlier launch owed after an end and didn't finish comes first, now every reaction there is listens; then
@@ -1248,8 +1256,9 @@ impl Runtime {
     pub async fn quit(&self) {
         // No device comes in any more, nor asks anything.
         tokio::join!(self.phones.end(), self.relay.end());
-        // First, so what they free starts nothing.
+        // First, so what they free starts nothing, and nothing takes their end for one of its own: it is the next launch's.
         self.serving.api.0.busy.closes();
+        self.follow_ups.close().await;
         self.sessions.stop_all().await;
         self.services().workers.close().await;
     }

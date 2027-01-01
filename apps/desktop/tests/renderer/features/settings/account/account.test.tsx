@@ -32,6 +32,9 @@ function Settings({ first = 'account' }: { first?: Section }) {
   return <SettingsPage start={useStart()} section={section} onSection={setSection} />
 }
 
+/** When an account goes, this year, whose dates are said with no year. */
+const DUE = `${new Date().getFullYear()}-11-05T10:00:00.000Z`
+
 const MARA = { id: 'act_1', name: 'Mara Okafor', email: 'mara@kestrel.dev', handle: 'mara' }
 const LENA = { id: 'act_2', name: 'Lena Brandt', email: 'lena@kestrel.dev', handle: 'lena' }
 const CODE: CloudSignInState = {
@@ -173,8 +176,8 @@ describe('Settings › Your account', () => {
     const { client } = signedIn({
       scheduleCloudDeletion: vi.fn(async () => {
         if (!proved) throw codedError({ _tag: 'CloudRefused', why: 'confirm' })
-        kept.account = { person: { ...MARA, deletion: { dueAt: '2026-11-05T10:00:00.000Z' } } }
-        return { dueAt: '2026-11-05T10:00:00.000Z' }
+        kept.account = { person: { ...MARA, deletion: { dueAt: DUE } } }
+        return { dueAt: DUE }
       }),
       confirmCloudIdentity: vi.fn(async () => ({ page: 'https://althar.ai/confirm?ceremony=cer_1' })),
       cancelCloudDeletion: vi.fn(async () => {
@@ -224,8 +227,8 @@ describe('Settings › Your account', () => {
       ...signingIn(() => again),
       scheduleCloudDeletion: vi.fn(async () => {
         if (again === null) throw codedError({ _tag: 'CloudRefused', why: 'sign_in_again' })
-        kept.account = { person: { ...MARA, deletion: { dueAt: '2026-11-05T10:00:00.000Z' } } }
-        return { dueAt: '2026-11-05T10:00:00.000Z' }
+        kept.account = { person: { ...MARA, deletion: { dueAt: DUE } } }
+        return { dueAt: DUE }
       }),
     })
     withServices(<Settings />, client, fakeHost(accountsOn()))
@@ -261,7 +264,7 @@ describe('Settings › Your account', () => {
   })
 
   it('deletes nothing where another account signed in while its dialog was open', async () => {
-    const { client, emit } = signedIn({ scheduleCloudDeletion: vi.fn(async () => ({ dueAt: '2026-11-05T10:00:00.000Z' })) })
+    const { client, emit } = signedIn({ scheduleCloudDeletion: vi.fn(async () => ({ dueAt: DUE })) })
     withServices(<Settings />, client, fakeHost(accountsOn()))
     await userEvent.click(await screen.findByRole('button', { name: 'Delete account…' }))
     expect(within(screen.getByRole('dialog')).getByText(/@mara/)).toBeTruthy()
@@ -275,7 +278,7 @@ describe('Settings › Your account', () => {
   })
 
   it('asks nothing that can’t be taken back until it knows which account this is', async () => {
-    const { client } = signedIn({ scheduleCloudDeletion: vi.fn(async () => ({ dueAt: '2026-11-05T10:00:00.000Z' })) })
+    const { client } = signedIn({ scheduleCloudDeletion: vi.fn(async () => ({ dueAt: DUE })) })
     const { id: _id, ...unnamed } = MARA
     kept.account = { person: unnamed }
     withServices(<Settings />, client, fakeHost(accountsOn()))

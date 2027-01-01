@@ -22,6 +22,7 @@ use tokio::runtime::Handle;
 
 use super::Core;
 use super::connecting::Connecting;
+use super::on_worker::AtWorker;
 use super::ports::{ForSession, GivenSkills};
 use crate::state::thread::{TaskThread, ThreadContext, own_places_of};
 
@@ -191,6 +192,7 @@ impl Core {
         &self,
         connecting: &Connecting,
         given: &SkillsGiven,
+        at: Option<&AtWorker>,
     ) -> Result<Fitted, FitFailed> {
         let thread = connecting.thread();
         let session_id = connecting.session_id.as_str();
@@ -203,7 +205,8 @@ impl Core {
             ThreadContext::Reviewer(reviewer) => Work::Task(&reviewer.task_id),
         };
         env.set(WORK, work.said());
-        if let ThreadContext::Task(task) = thread {
+        // On a worker, what its agent is started with is its worker's own.
+        if let (ThreadContext::Task(task), None) = (thread, at) {
             // A task's own folder names its Compose stack, as its setup, its runs and its teardown have it, a review's that
             // runs the pull request's code too; the person's checkout, Local, keeps Compose's own name.
             let own = task.repositories.iter().find(|one| !one.local);
@@ -228,18 +231,26 @@ impl Core {
             offline: holding.untrusted && holding.offline,
             skills: skills.map(|skills| skills.folder.to_string_lossy().into_owned()),
             held_skills: given.held.agent.clone(),
+            // On a worker, its sandbox is the worker's to say.
+            sandbox_starts: at.map(AtWorker::sandbox_starts),
             ..SessionOptions::default()
         };
         Ok(Fitted {
             holding,
             env,
             launch,
-            request: self.request_of(connecting, holding, web),
+            request: self.request_of(connecting, holding, web, at),
         })
     }
 
     /// What the session's requests are decided by.
-    fn request_of(&self, connecting: &Connecting, holding: Holding, web: bool) -> RequestContext {
+    fn request_of(
+        &self,
+        connecting: &Connecting,
+        holding: Holding,
+        web: bool,
+        at: Option<&AtWorker>,
+    ) -> RequestContext {
         let thread = connecting.thread();
         let rules = match thread {
             ThreadContext::Coordinator(coordinator) => {
@@ -267,7 +278,9 @@ impl Core {
                     default_branches: Some(kept_branches(task)),
                     task_branch: Some(task.branch.clone()),
                     // Its git stops what can't be undone whatever runs it, so a Never of only that needn't read the rest.
-                    guarded: self.guard_holds(),
+                    guarded: at.is_none() && self.guard_holds(),
+                    // On a worker, running as root there asks the person first.
+                    worker: at.map(|at| at.name.clone()),
                     ..RuleContext::default()
                 }))
             }

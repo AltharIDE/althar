@@ -8,7 +8,7 @@ use althar_kit::background::{Background, Scope};
 use serde_json::Value;
 use tokio::runtime::Handle;
 
-use super::Review;
+use super::{Progress, Review};
 use crate::errors::{ConnectorFailed, Reason};
 use crate::http::{Http, together};
 use crate::json::Num;
@@ -106,13 +106,15 @@ impl Staged {
         &mut self,
         notes: &[Value],
         still: impl Future<Output = Result<(), ConnectorFailed>>,
+        progress: &mut Progress,
     ) -> Result<(), ConnectorFailed> {
         if !self.listed().await?.is_empty() {
             let why = "You have unpublished notes on this merge request. Publish or discard them in GitLab, then try again.";
             return Err(rejected(why));
         }
         for note in notes {
-            let draft: DraftNote = self.http.json("POST", &self.drafts, Some(note)).await?;
+            let asked = self.http.json("POST", &self.drafts, Some(note));
+            let draft: DraftNote = progress.written(asked).await?;
             if !self.ids.contains(&draft.id) {
                 self.ids.push(draft.id);
             }
@@ -134,7 +136,8 @@ impl Staged {
         }
         self.settled = true;
         let at = format!("{}/bulk_publish", self.drafts);
-        self.http.json::<Value>("POST", &at, None).await?;
+        let asked = self.http.json::<Value>("POST", &at, None);
+        progress.written(asked).await?;
         Ok(())
     }
 }
@@ -144,6 +147,7 @@ pub(super) async fn publish(
     review: &Review<'_>,
     notes: &[Value],
     still: impl Future<Output = Result<(), ConnectorFailed>>,
+    progress: &mut Progress,
 ) -> Result<(), ConnectorFailed> {
     let held = Held::hold(review.at);
     let held =
@@ -155,7 +159,7 @@ pub(super) async fn publish(
         held: Some(held),
         settled: false,
     };
-    let Err(refused) = staged.publish(notes, still).await else {
+    let Err(refused) = staged.publish(notes, still, progress).await else {
         return Ok(());
     };
     // GitLab may still be publishing. Deleting drafts here could interrupt that review.
