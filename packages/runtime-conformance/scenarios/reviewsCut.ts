@@ -12,6 +12,14 @@ const answers = (answer: With): Step =>
   ({ call: 'AnswerStuck', with: { attentionId: '$shown.attention.0.id', answer }, during: true }) as Step
 
 const turned = (agentId: 'claude-code' | 'codex', off: boolean): Step => ({ call: 'SetAgentOff', with: { agentId, off }, during: true })
+/** Turns down a step being let in. */
+export const unadmitted = (step: string) =>
+  ({
+    refuses: 'INSERT',
+    of: 'node_attempts',
+    when: `(SELECT node_key FROM nodes WHERE id = NEW.node_id) = '${step}'`,
+  }) as const
+
 /** As `under`, nothing handed to another agent or account by itself. */
 const waited: ReadonlyArray<Step> = [
   ...under.slice(0, 2),
@@ -197,5 +205,37 @@ export const reviewsCut: ReadonlyArray<Scenario> = [
     folders: MADE,
     turns: { lead: [works], reviewer: [[{ say: 'Reading.' }, { fail: 'gone' }], passes('It holds.')] },
     steps: [...under, ...goesOn(14), ...looked],
+  },
+  {
+    name: 'a step’s work kept, and the review after it that couldn’t be: the person is asked, and it is read as they try again',
+    seed: 'opened',
+    folders: MADE,
+    turns: { lead: [works], reviewer: [passes('It holds.')] },
+    steps: [
+      { beside: [unadmitted('review')] },
+      ...under,
+      ...goesOn(4),
+      ...looked,
+      { beside: [{ takes: 'node_attempts' }] },
+      answers({ kind: 'retry', agentId: 'claude-code' }),
+      ...goesOn(6),
+      ...looked,
+    ],
+  },
+  {
+    name: 'a review kept, and what its lead was to settle that couldn’t be: the person is asked, and it is read again as they try again',
+    seed: 'opened',
+    folders: MADE,
+    turns: { lead: [works], reviewer: [finds(half), passes('It holds now.')] },
+    steps: [
+      { beside: [unadmitted('settle')] },
+      ...under,
+      ...goesOn(6),
+      ...looked,
+      { beside: [{ takes: 'node_attempts' }] },
+      answers({ kind: 'retry', agentId: 'codex' }),
+      ...goesOn(8),
+      ...looked,
+    ],
   },
 ]

@@ -1,10 +1,12 @@
 import type { Scenario } from '../src/index'
 import { opens, theirs } from './attaching'
 import { goesOn, looked, MADE, onHost, reports, under } from './finishing'
-import { ISSUE, issue, REVIEW, review } from './drafts'
+import { CHANGES, changes, ISSUE, issue, REVIEW, review } from './drafts'
 import { stoppedByLimit } from './holds'
 import { merges, two } from './mergeLine'
+import { MADE as OVER, overTheirs } from './answers'
 import { BOOKS, opened as books, pair } from './made'
+import { checks, goes, opened as shipOpened, waits as shipWaits } from './shipping'
 import { atWork, beside, change, changeRow, commits, folders, models, ran, reached, started } from './pushes'
 import { finds, half, lead, reviewer } from './reviewing'
 import { goesBy as soon, type Step } from './turns'
@@ -74,6 +76,8 @@ const changing = (of: string, press: { readonly call: string; readonly with: Wit
   const seen: Step = { call: 'GetThread', with: { threadId: '$task.threadId' } }
   return [{ beside: [{ refuses: 'UPDATE', of }] }, { ...press, refused: true } as Step, seen, takes(of), press as Step, seen]
 }
+
+const WORKTREE = '$worktrees/api/retry-checkout/api'
 
 const CLOSE = { ...its, url: 'https://github.test/kestrel/api/pull/2', deleteBranch: false }
 
@@ -546,6 +550,89 @@ export const cutHalfWay: ReadonlyArray<Scenario> = [
       { call: 'Send', with: { threadId: '$task.threadId', body: 'And on.', disposition: 'after_current' } },
       soon,
       { call: 'GetThread', with: { threadId: '$task.threadId' } },
+    ],
+  },
+  {
+    name: 'a pull request replaced whose record was cut short: pressed again, its branch stands as the person saw it, once',
+    seed: 'fresh',
+    folders,
+    compared: HOST,
+    looksInOwnTime: true,
+    steps: [
+      ...atWork,
+      { byHand: [...started, reached, ...commits('a.txt', 'one')] },
+      models,
+      { beside: [...ran, planned] },
+      asks('OpenChange', its),
+      { commitAt: WORKTREE, keep: 'one' },
+      { byHand: commits('a.txt', 'one, again', { amend: true }) },
+      { commitAt: WORKTREE, keep: 'again' },
+      refuses('record_events', fact('mutation_receipt.confirmed')),
+      asks('ReplacePullRequest', { ...its, head: '$again', replaces: '$one' }),
+      soon,
+      takes('record_events'),
+      asks('ReplacePullRequest', { ...its, head: '$again', replaces: '$one' }),
+      soon,
+      ...hosted,
+    ],
+  },
+  {
+    name: 'how far a Ship goes, changed but for one write, and changed again',
+    seed: 'fresh',
+    folders,
+    compared: HOST,
+    looksInOwnTime: true,
+    steps: [
+      { host: [{ act: 'requires', checks: ['build'] }] },
+      ...shipOpened,
+      ...shipWaits('b.txt', 'two', 1),
+      checks(1, 'running', 'two'),
+      { call: 'Ship', with: goes('merge') },
+      soon,
+      { beside: [{ refuses: 'UPDATE', of: 'runs' }] },
+      { call: 'RouteShip', with: goes('ready'), refused: true },
+      ...hosted,
+      takes('runs'),
+      { call: 'RouteShip', with: goes('ready') },
+      soon,
+      ...hosted,
+    ],
+  },
+  {
+    name: 'changes asked of an issue, applied whose end couldn’t be kept: what went isn’t sent twice',
+    seed: 'fresh',
+    folders,
+    compared: kept('issue_changes', 'thread_items', 'mutation_receipts', 'record_events'),
+    steps: [
+      ...atWork,
+      { beside: [...changes('5', '$task.threadId', 'lead', [{ comment: 'Three is enough.' }])] },
+      ...lost('issue_changes', "NEW.state IN ('applied', 'failed')", {
+        call: 'ApplyIssueChanges',
+        with: { changesId: CHANGES },
+        refused: true,
+      }),
+      asks('ApplyIssueChanges', { changesId: CHANGES }),
+      soon,
+      ...hosted,
+    ],
+  },
+  {
+    name: 'a checkout the person answers about, each but for one write, and answered again',
+    seed: 'opened',
+    folders: OVER,
+    compared: kept('runs', 'task_plans', 'node_attempts', 'attention_requests', 'thread_items'),
+    steps: [
+      ...overTheirs,
+      { beside: [{ refuses: 'UPDATE', of: 'node_attempts' }] },
+      { call: 'AnswerCheckout', with: { attentionId: '$shown.attention.0.id', answer: 'wait' }, refused: true },
+      ...hosted,
+      takes('node_attempts'),
+      { beside: [{ refuses: 'UPDATE', of: 'runs' }] },
+      { call: 'AnswerCheckout', with: { attentionId: '$shown.attention.0.id', answer: 'worktree' }, refused: true },
+      ...hosted,
+      takes('runs'),
+      { call: 'AnswerCheckout', with: { attentionId: '$shown.attention.0.id', answer: 'wait' } },
+      ...hosted,
     ],
   },
 ]
