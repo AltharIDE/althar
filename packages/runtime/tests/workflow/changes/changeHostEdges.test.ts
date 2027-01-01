@@ -116,8 +116,8 @@ describe('changes on their host', () => {
       )
       yield* sql`UPDATE tasks SET title = 'Retry twice' WHERE id = ${taskId}`
       yield* changes.followTitleLater(taskId)
-      // Time enough for the second to be asked, had it not waited for the first.
-      yield* Effect.sleep(Duration.millis(300))
+      // The record read over and over meanwhile: the second would be asked well before that ends, had it not waited for the first.
+      yield* Effect.repeat(cards(projectId), { times: 100 })
       assert.strictEqual(asked.length, 1)
       yield* Deferred.succeed(first, undefined)
       yield* until(
