@@ -161,10 +161,13 @@ const count = async (app: NativeDriver, name: string, allowed: Allowed, after = 
     return { said, within, row: { screen: name, drawn: each('drawn'), shown: each('shown'), cpu: each('cpuMs'), allowed } }
   }
   let taken = await counted(seconds)
-  // One frame, as what is on show is told of a change, is a whole screen where the processor draws it: over a few seconds that alone is
-  // past the limit, which is for a frame now and then. So it is counted over as long as the rest are, and held to the same.
-  if (seconds < idle && Number(taken.said.drawn) === 1 && taken.row.cpu > allowed.cpu) {
-    say(`     ${name.slice(0, 44).padEnd(44)} drew once in ${seconds} s, ${taken.row.cpu.toFixed(1)} ms a second: counted over ${idle}`)
+  // What is on show is told of a change now and then, as the computers are read again, and that alone can be past the limit over a few
+  // seconds: a whole screen drawn by the processor, or a little work on Windows, which counts in steps of 15.6 ms. So where nothing else
+  // is over, it is counted over as long as the rest are, and held to the same: what costs all the while is past it there too.
+  if (seconds < idle && Number(taken.said.drawn) <= 1 && taken.row.cpu > allowed.cpu) {
+    say(
+      `     ${name.slice(0, 44).padEnd(44)} drew ${taken.said.drawn} in ${seconds} s, ${taken.row.cpu.toFixed(1)} ms a second: counted over ${idle}`,
+    )
     taken = await counted(idle)
   }
   const { said, within, row } = taken
