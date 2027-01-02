@@ -284,10 +284,10 @@ impl Segmented {
         // The selection: where the chosen option was laid out (as the last frame left it), and, sliding, how far it
         // has come.
         let spot = checked.and_then(|checked| {
-            let (group, option) = (group_box.get()?, measured[checked].get()?);
+            let option = measured[checked].get()?;
             // As the web reads them, `offsetLeft` and `offsetWidth`: whole pixels.
             let to = (
-                f32::from(option.origin.x - group.origin.x).round(),
+                f32::from(option.origin.x).round(),
                 f32::from(option.size.width).round(),
             );
             Some(kept.update(cx, |kept, cx| {
@@ -351,6 +351,7 @@ impl Segmented {
                 tab_stop: stop == Some(index),
                 group: group.clone(),
                 measure: measured[index].clone(),
+                within: group_box.clone(),
                 inline_padding: self.inline_padding,
             };
             match tip {
@@ -394,6 +395,7 @@ impl Segmented {
                 Measure {
                     child: group.observe().into_any_element(),
                     into: group_box,
+                    within: None,
                 }
                 .into_any_element()
             })
@@ -419,6 +421,8 @@ struct Part {
     after_selection: bool,
     group: Roving,
     measure: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// The group's, which it is placed in.
+    within: Rc<Cell<Option<Bounds<Pixels>>>>,
     inline_padding: Option<f32>,
 }
 
@@ -483,7 +487,7 @@ impl Part {
             }
         };
         let dot = dot_slot((id.clone(), "dot").into(), option.dot, window, cx);
-        let into = self.measure;
+        let (into, within) = (self.measure, Some(self.within));
         let part = el(&STYLES, "option")
             .tag("button")
             .when(option.icon.is_some(), |part| {
@@ -505,6 +509,7 @@ impl Part {
                         .observe()
                         .into_any_element(),
                     into,
+                    within,
                 }
                 .into_any_element()
             })
@@ -552,11 +557,14 @@ impl RenderOnce for Made {
     }
 }
 
-/// An element, its box kept as it is laid out, for the selection that lies behind the options. A box that changes
-/// asks for another frame, which places the selection where it now is.
+/// An element, its box kept as it is laid out, for the selection that lies behind the options. An option's is where it is in
+/// its group: one that is elsewhere there asks for the frame again, which places the selection where it now is, and a switch
+/// that only moves with what holds it asks for nothing.
 struct Measure {
     child: AnyElement,
     into: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// What it is placed in, kept before it; none for the group itself.
+    within: Option<Rc<Cell<Option<Bounds<Pixels>>>>>,
 }
 
 impl gpui_kit::Element for Measure {
@@ -590,8 +598,14 @@ impl gpui_kit::Element for Measure {
         window: &mut Window,
         cx: &mut App,
     ) {
-        // The selection goes by where its option is laid out in this very frame.
-        if self.into.replace(Some(bounds)) != Some(bounds) {
+        let held = self.within.as_ref().and_then(|within| within.get());
+        let here = held.map_or(bounds, |held| {
+            Bounds::new(bounds.origin - held.origin, bounds.size)
+        });
+        let was = self.into.replace(Some(here));
+        // The selection goes by where its option is laid out in this very frame, to the whole pixel.
+        let place = |here: Bounds<Pixels>| (here.origin.x.round(), here.size.width.round());
+        if held.is_some() && was.map(place) != Some(place(here)) {
             window.refresh_before_shown();
         }
         self.child.prepaint(window, cx);
@@ -804,6 +818,35 @@ mod tests {
             one.after(tokens::SLIDE / 4).1
         });
         assert_eq!(widths[0], widths[1]);
+    }
+
+    /// A switch that goes along with what holds it is drawn once a frame: its options are where they were in it.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_switch_that_moves_whole_is_drawn_once_a_frame() {
+        use crate::harness::{app, frame, open};
+
+        let mut app = app();
+        let (left, drawn) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+        let (at, counts) = (left.clone(), drawn.clone());
+        let cx = open(&mut app, move |_, _| {
+            counts.set(counts.get() + 1);
+            let options = [("a", "First"), ("b", "Second")]
+                .map(|(value, label)| SegmentedOption::new(value, label))
+                .to_vec();
+            crate::css::El::new()
+                .style("margin-left", format!("{}px", at.get()))
+                .style("display", "flex")
+                .element(super::Segmented::new("view", options, Some("b".into())))
+                .into_any_element()
+        });
+        frame(cx);
+        for by in [7, 20, 90] {
+            left.set(left.get() + by);
+            let before = drawn.get();
+            frame(cx);
+            assert_eq!(drawn.get() - before, 1, "{by} px along");
+        }
     }
 
     /// Two options of one value are each their own: with the pointer on one it settles, and pressed, each hears its own keys.

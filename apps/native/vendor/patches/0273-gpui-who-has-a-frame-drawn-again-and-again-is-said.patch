@@ -1,0 +1,98 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Bal=C3=A1zs?= <balazs@otakomaiya.com>
+Date: Sat, 2 Jan 2027 04:55:03 +0000
+Subject: [PATCH] gpui: who has a frame drawn again and again is said
+
+---
+ gpui/src/kept.rs   |  7 ++++++-
+ gpui/src/window.rs | 25 +++++++++++++++++++++++++
+ 2 files changed, 31 insertions(+), 1 deletion(-)
+
+diff --git a/gpui/src/kept.rs b/gpui/src/kept.rs
+index b13b3f3..e1cdd9f 100644
+--- a/gpui/src/kept.rs
++++ b/gpui/src/kept.rs
+@@ -694,7 +694,7 @@ pub(crate) struct Keeping {
+     /// The entities notified since the last frame, views or not.
+     pub(crate) notified: FxHashSet<EntityId>,
+     /// The parts that turned out, as they were painted from the last frame, to have to be drawn anew.
+-    again: SmallVec<[EntityId; 2]>,
++    pub(crate) again: SmallVec<[EntityId; 2]>,
+     /// Those that turned out to be under the pointer now, or not to be any more: the next frame's to draw.
+     lit: SmallVec<[EntityId; 2]>,
+     /// How many parts were drawn anew, and how many from the last frame, since the window opened.
+@@ -715,6 +715,11 @@ pub(crate) struct Keeping {
+     states: Vec<Range<usize>>,
+     /// Whether the frame can't be shown, and is drawn whole in its place.
+     pub(crate) unsound: bool,
++    /// Who asked that the frame be drawn again in its place ([`Window::refresh_before_shown`]), and whom that was said of.
++    #[cfg(any(test, feature = "test-support"))]
++    pub(crate) asked_anew: Vec<&'static std::panic::Location<'static>>,
++    #[cfg(any(test, feature = "test-support"))]
++    pub(crate) said_anew: Vec<&'static std::panic::Location<'static>>,
+     /// How what is being copied goes from where it was.
+     pub(crate) travel: Option<Travel>,
+     /// The parts put where they weren't drawn, when the last was, and what draws them there once they rest.
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index 5ffeb18..9403acf 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -3802,10 +3802,13 @@ impl Window {
+     /// As [`Self::refresh`], asked as the window is drawn, but before the frame is shown: what goes by a size only known
+     /// now is laid out by it in a frame drawn at once in this one's place, as a browser lays out again before it paints.
+     /// Out of a draw, it is [`Self::refresh`].
++    #[cfg_attr(any(test, feature = "test-support"), track_caller)]
+     pub fn refresh_before_shown(&mut self) {
+         if self.invalidator.not_drawing() {
+             return self.refresh();
+         }
++        #[cfg(any(test, feature = "test-support"))]
++        (self.keeping.asked_anew).push(core::panic::Location::caller());
+         match self.parts_open() {
+             Some(parts) => self.draw_anew(parts),
+             None => self.keeping.unsound = true,
+@@ -5618,6 +5621,8 @@ impl Window {
+ 
+     fn draw_soundly(&mut self, cx: &mut App) -> ArenaClearNeeded {
+         let _drawing = crate::executor::Drawing::begin();
++        #[cfg(any(test, feature = "test-support"))]
++        self.keeping.asked_anew.clear();
+         let mut drawn = self.draw_frame(cx);
+         if !self.tabs_waiting.is_empty() {
+             self.defer(cx, |window, cx| window.move_waiting_tabs(cx));
+@@ -5636,8 +5641,12 @@ impl Window {
+             for view in again {
+                 self.invalidator.dirty_view(view);
+             }
++            #[cfg(any(test, feature = "test-support"))]
++            self.keeping.asked_anew.clear();
+             drawn = self.draw_frame(cx);
+         }
++        #[cfg(any(test, feature = "test-support"))]
++        self.say_who_asks_still();
+         // Asked for still where no part is open: the next frame is drawn whole, as this one would be.
+         if mem::take(&mut self.keeping.unsound) {
+             self.refresh_whole();
+@@ -5649,6 +5658,22 @@ impl Window {
+         drawn
+     }
+ 
++    /// Says who still has the frame drawn in its place, drawn five times already: each of its frames costs five while it does.
++    /// Once for each of them, for a test that drives a program to hear.
++    #[cfg(any(test, feature = "test-support"))]
++    fn say_who_asks_still(&mut self) {
++        let asked = mem::take(&mut self.keeping.asked_anew);
++        if self.keeping.again.is_empty() && !self.keeping.unsound {
++            return;
++        }
++        for place in asked {
++            if !self.keeping.said_anew.contains(&place) {
++                self.keeping.said_anew.push(place);
++                eprintln!("a frame drawn five times is asked for again at {place}");
++            }
++        }
++    }
++
+     #[profiling::function]
+     fn draw_frame(&mut self, cx: &mut App) -> ArenaClearNeeded {
+         self.drawing = true;

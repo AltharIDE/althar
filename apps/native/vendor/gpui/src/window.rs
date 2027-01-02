@@ -3802,10 +3802,13 @@ impl Window {
     /// As [`Self::refresh`], asked as the window is drawn, but before the frame is shown: what goes by a size only known
     /// now is laid out by it in a frame drawn at once in this one's place, as a browser lays out again before it paints.
     /// Out of a draw, it is [`Self::refresh`].
+    #[cfg_attr(any(test, feature = "test-support"), track_caller)]
     pub fn refresh_before_shown(&mut self) {
         if self.invalidator.not_drawing() {
             return self.refresh();
         }
+        #[cfg(any(test, feature = "test-support"))]
+        (self.keeping.asked_anew).push(core::panic::Location::caller());
         match self.parts_open() {
             Some(parts) => self.draw_anew(parts),
             None => self.keeping.unsound = true,
@@ -5618,6 +5621,8 @@ impl Window {
 
     fn draw_soundly(&mut self, cx: &mut App) -> ArenaClearNeeded {
         let _drawing = crate::executor::Drawing::begin();
+        #[cfg(any(test, feature = "test-support"))]
+        self.keeping.asked_anew.clear();
         let mut drawn = self.draw_frame(cx);
         if !self.tabs_waiting.is_empty() {
             self.defer(cx, |window, cx| window.move_waiting_tabs(cx));
@@ -5636,8 +5641,12 @@ impl Window {
             for view in again {
                 self.invalidator.dirty_view(view);
             }
+            #[cfg(any(test, feature = "test-support"))]
+            self.keeping.asked_anew.clear();
             drawn = self.draw_frame(cx);
         }
+        #[cfg(any(test, feature = "test-support"))]
+        self.say_who_asks_still();
         // Asked for still where no part is open: the next frame is drawn whole, as this one would be.
         if mem::take(&mut self.keeping.unsound) {
             self.refresh_whole();
@@ -5647,6 +5656,22 @@ impl Window {
             self.on_next_frame(move |_, cx| cx.notify(view));
         }
         drawn
+    }
+
+    /// Says who still has the frame drawn in its place, drawn five times already: each of its frames costs five while it does.
+    /// Once for each of them, for a test that drives a program to hear.
+    #[cfg(any(test, feature = "test-support"))]
+    fn say_who_asks_still(&mut self) {
+        let asked = mem::take(&mut self.keeping.asked_anew);
+        if self.keeping.again.is_empty() && !self.keeping.unsound {
+            return;
+        }
+        for place in asked {
+            if !self.keeping.said_anew.contains(&place) {
+                self.keeping.said_anew.push(place);
+                eprintln!("a frame drawn five times is asked for again at {place}");
+            }
+        }
     }
 
     #[profiling::function]

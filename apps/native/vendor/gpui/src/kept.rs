@@ -694,7 +694,7 @@ pub(crate) struct Keeping {
     /// The entities notified since the last frame, views or not.
     pub(crate) notified: FxHashSet<EntityId>,
     /// The parts that turned out, as they were painted from the last frame, to have to be drawn anew.
-    again: SmallVec<[EntityId; 2]>,
+    pub(crate) again: SmallVec<[EntityId; 2]>,
     /// Those that turned out to be under the pointer now, or not to be any more: the next frame's to draw.
     lit: SmallVec<[EntityId; 2]>,
     /// How many parts were drawn anew, and how many from the last frame, since the window opened.
@@ -715,6 +715,11 @@ pub(crate) struct Keeping {
     states: Vec<Range<usize>>,
     /// Whether the frame can't be shown, and is drawn whole in its place.
     pub(crate) unsound: bool,
+    /// Who asked that the frame be drawn again in its place ([`Window::refresh_before_shown`]), and whom that was said of.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) asked_anew: Vec<&'static std::panic::Location<'static>>,
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) said_anew: Vec<&'static std::panic::Location<'static>>,
     /// How what is being copied goes from where it was.
     pub(crate) travel: Option<Travel>,
     /// The parts put where they weren't drawn, when the last was, and what draws them there once they rest.

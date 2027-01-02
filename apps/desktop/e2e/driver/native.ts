@@ -22,7 +22,7 @@ import { expect, test } from '@playwright/test'
 
 import { appEnv, failRefused, ownEnv, refusedLog } from '../support'
 import { aloudInNative } from './aloud'
-import { endedBy, panicsIn } from './broke'
+import { endedBy, overdrawnIn, panicsIn } from './broke'
 import { endOf } from './electron'
 import type { Moved } from './moved'
 import { step } from './steps'
@@ -452,6 +452,12 @@ export const launchNative = async (home: string, env: Record<string, string>, op
 
     const tree = async () => (await ask('tree')) as unknown as Tree
 
+    /** What a part says and where it stands, which tells one drawn twice from two that say the same. */
+    const placed = (now: Tree, found: Found) => {
+      const { x, y, width, height } = boundsOf(found)
+      return `${textOf(now, found)} (${[x, y, width, height].map(Math.round).join(' ')}${visibleOf(found) ? '' : ', unseen'})`
+    }
+
     /** The one part `steps` find, once it is there (and showing, where `showing`); several fail at once, as Playwright's strict locators do. */
     const one = async (
       steps: ReadonlyArray<Step>,
@@ -463,7 +469,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
         const now = await tree()
         const found = resolve(now, steps)
         if (found.length > 1)
-          throw new Error(`${described(steps)} finds ${found.length} parts: ${found.map((each) => textOf(now, each)).join(', ')}`)
+          throw new Error(`${described(steps)} finds ${found.length} parts: ${found.map((each) => placed(now, each)).join(', ')}`)
         const [only] = found
         if (only !== undefined && (!showing || visibleOf(only) || (showing === 'laid out' && scrolledOut(now, only))))
           return { found: only, tree: now }
@@ -1271,7 +1277,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       await stop()
       rmSync(folder, { recursive: true, force: true })
       failRefused(refusedLog(home))
-      if (!meant) failBroken([...panicsIn(said()).slice(before), ...endedBy(child), ...stayed])
+      if (!meant) failBroken([...panicsIn(said()).slice(before), ...overdrawnIn(said()), ...endedBy(child), ...stayed])
     },
   }
   NATIVE.set(made, (command) => {

@@ -1170,9 +1170,11 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 
 271. **A transition kept by its owner can be stood by** (`gpui-base`, `TransitionState::fork`): a copy with a clock of its own, to go
     back to where what it was sent toward turns out to be elsewhere, once the frame is laid out.
-
 272. **What went before it was seen can be asked of** (`gpui`, `test-support` only, `Window::leaves_unseen`). A modal opened and closed in
     one frame leaves nothing here; a page fades a copy nobody sees, which Storybook waits for before it puts the focus down.
+273. **Who has a frame drawn again and again is said** (`gpui`, `test-support` only). A frame asked for again as it is laid out is
+    drawn up to five times before it is shown. Where the fifth still asks, every frame of the window costs five: who asked is
+    written to its errors, once each, and the specs' driver fails the spec by it.
 
 ### What the patches don't do yet
 
