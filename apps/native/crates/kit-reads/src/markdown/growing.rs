@@ -76,6 +76,72 @@ fn a_long_text_in_part_is_laid_out_as_it_is_whole() {
     }
 }
 
+/// What an agent said on the way, a column with a gap of its own, stands as it does whole: what shows at its top, in its middle and
+/// at its end, and after one more came.
+#[test]
+fn a_long_column_in_part_is_laid_out_as_it_is_whole() {
+    use althar_kit::css::El;
+    let said: Vec<String> = (0..90)
+        .map(|at| format!("### Said {at}\n\n{}\n", "words of it ".repeat(at % 23 + 1)))
+        .collect();
+    let drawn = |whole: bool| {
+        super::long::WHOLE.set(whole);
+        let mut app = app();
+        let handle = gpui_kit::ScrollHandle::new();
+        let count = Rc::new(std::cell::Cell::new(80));
+        let cx = open(&mut app, {
+            let (said, handle, count) = (said.clone(), handle.clone(), count.clone());
+            move |window, cx| {
+                let said = said.clone();
+                let column = super::column(
+                    "way".into(),
+                    El::new()
+                        .style("display", "flex")
+                        .style("flex-direction", "column")
+                        .style("gap", "12px"),
+                    count.get(),
+                    |_| 40.,
+                    move |at| Markdown::new(("said", at), said[at].clone()).into_any_element(),
+                    window,
+                    cx,
+                );
+                div()
+                    .id("scroller")
+                    .w(px(500.))
+                    .h(px(400.))
+                    .overflow_y_scroll()
+                    .track_scroll(&handle)
+                    .child(column)
+                    .child(div().child("what it is doing now"))
+                    .into_any_element()
+            }
+        });
+        (0..40).for_each(|_| frame(cx));
+        let mut seen = Vec::new();
+        for (at, many) in [(0., 80), (1500., 80), (1500., 90), (100_000., 90)] {
+            count.set(many);
+            handle.set_offset(gpui_kit::point(px(0.), px(-at)));
+            cx.update(|window, _| window.refresh());
+            (0..4).for_each(|_| frame(cx));
+            let dom = cx.update(|window, _| althar_kit::observe::dom(window));
+            let shown: Vec<(String, f32)> = (dom.iter())
+                .filter(|one| one.text.starts_with("Said "))
+                .map(|one| (one.text.to_string(), f32::from(one.bounds.top()).round()))
+                .filter(|(_, top)| (16. ..416.).contains(top))
+                .collect();
+            assert!(!shown.is_empty(), "some of it shows at {at}");
+            seen.push((f32::from(handle.max_offset().y).round(), shown, dom.len()));
+        }
+        super::long::WHOLE.set(false);
+        seen
+    };
+    let (whole, part) = (drawn(true), drawn(false));
+    for ((tall, shown, all), (tall_in_part, shown_in_part, some)) in whole.iter().zip(&part) {
+        assert_eq!((tall, shown), (tall_in_part, shown_in_part));
+        assert!(some * 2 < *all, "{some} of {all} elements");
+    }
+}
+
 /// A list of thousands of items, thousands of lines of code and a table of hundreds of rows, each laid out in part, stand as they do whole: what shows at
 /// the top, in the middle and at the end is where it would be, and an item is numbered as it is.
 #[test]

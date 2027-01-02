@@ -99,7 +99,9 @@ pub mod as_drawn {
             return;
         }
         let by = format!("{}:{}", by.file(), by.line());
-        assert!(!cfg!(test), "said to have changed as it was drawn, by {by}");
+        #[cfg(test)]
+        panic!("said to have changed as it was drawn, by {by}");
+        #[cfg(not(test))]
         if let Ok(mut said) = SAID.lock()
             && !said.contains(&by)
         {

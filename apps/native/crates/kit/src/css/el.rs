@@ -455,6 +455,22 @@ impl El {
         self
     }
 
+    /// [`El::element`], a part with an id of its own that draws by nothing of the states of what it stands in, nor by what stands
+    /// beside that, or beside itself too where it is `apart` ([`El::element_apart`]): the words of a message, which are as they are
+    /// whether the pointer is over their turn, and whatever comes after it. So it isn't drawn again for those. None of the kit's
+    /// rules may reach into it by them.
+    pub fn element_quiet(mut self, element: impl IntoElement, apart: bool) -> El {
+        let mut like = Node::new("");
+        like.quiet = true;
+        self.children.push(Child::Any {
+            element: element.into_any_element(),
+            inline: false,
+            like: Some(Box::new(like)),
+            apart,
+        });
+        self
+    }
+
     /// Adds something else GPUI draws that sits in a line of text, as an inline box does: an icon among words.
     pub fn inline(mut self, element: impl IntoElement) -> El {
         self.children.push(Child::Any {

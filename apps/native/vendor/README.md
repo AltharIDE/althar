@@ -1142,6 +1142,21 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 264. **Whether a window is being drawn can be asked** (`gpui`, `is_drawing`), by what has no window at hand. What a view asks as it is drawn and
     that says something changed has it drawn again, and asked again, without end: the tests and the specs' build find it by this.
 
+265. **What is far from sight in a row drawn again as it scrolls goes along** (`gpui`). A tall row that is drawn again while it scrolls,
+    as the turn an agent is at work in, has the parts in it that travel put where they come to be. One was drawn anew all the same
+    where what it is cut by had moved, and far from that it was cut by nothing in two ways that were told apart: all of a turn's
+    messages out of sight were drawn again with it.
+266. **What is in a row goes along as that comes to be drawn ahead** (`gpui`). A part that travels is drawn past what shows of it as it starts to
+    move, itself or with the row it is in, whichever is drawn again then; as the other was in the next frame, each part in
+    it was drawn again. It goes along between the two, but as what travelled is drawn where it is.
+267. **What comes to the end of what is drawn ahead is drawn whole, once** (`gpui`). In a row drawn again as it scrolls, the parts at either end of
+    what is drawn ahead were cut otherwise in each frame, and drawn again in each. One that comes in is drawn whole, unless it is
+    taller than that reach, and one that goes out stays as it was drawn.
+
+268. **What travelled is drawn where it is a few parts at a time** (`gpui`). Once what scrolled rests, each part put where it wasn't drawn is drawn
+    there: all of them in one frame, which was long, and held up what moved by then. Two are in each frame now, and all of them at once
+    still before anything but the wheel is heard.
+
 ### What the patches don't do yet
 
 - **DirectWrite varies a font on `wght` alone**: patch 27 draws the weight asked for; a font's other axes (`opsz`,

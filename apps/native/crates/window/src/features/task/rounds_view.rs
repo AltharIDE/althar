@@ -20,7 +20,7 @@ use althar_kit_reads::markdown::Markdown;
 use althar_kit_thread::althar_line::AltharLine;
 use althar_kit_thread::furniture::ThreadDivider;
 use althar_kit_thread::gallery::shot_name;
-use althar_kit_thread::part::{Held, IntoEl, Landing, lazy};
+use althar_kit_thread::part::{Held, IntoEl, Landing, has_opened, lazy};
 use althar_kit_thread::relayed::Relayed;
 use althar_kit_thread::review_line::{ReviewLine, ReviewLineProps};
 use althar_kit_thread::reviewer::{Reviewer, ReviewerFinding, ReviewerProps};
@@ -36,7 +36,7 @@ use super::helper_work::{HelperWork, LineKind, Shows};
 use super::outcome::Outcome;
 use super::review_outcomes::ReviewOutcomes;
 use crate::shared::cards::issue_view::change_card;
-use crate::shared::code::view::{NamedIn, SaidIn};
+use crate::shared::code::view::NamedIn;
 use crate::shared::items::handed::{Handed, PartHanded, handed_by};
 use crate::shared::thread::blocks::Block;
 use crate::shared::thread::cards_view;
@@ -50,7 +50,9 @@ use crate::shared::thread::rounds::{
 };
 use crate::shared::thread::rows::Times;
 use crate::shared::thread::turn_time::{duration, line_of};
-use crate::shared::thread::view::{Draws, OnAct, ThreadAct, UNDER_ARTIFACT, ending_of, id_of};
+use crate::shared::thread::view::{
+    Draws, OnAct, ThreadAct, UNDER_ARTIFACT, ending_of, id_of, said_words,
+};
 use crate::shared::thread::r#virtual::{preview_of, said_in, stop_in};
 use crate::styles;
 
@@ -521,11 +523,7 @@ impl Rounds {
     /// What it says, then what it shows and hands back, each a part of the round: its own pictures large.
     fn said(&self, one: &Said, text: String, showing: Vec<Held>) -> Vec<Held> {
         let draws = &self.draws;
-        let words = Markdown::new(id_of("said", &one.id), text).streaming(one.live);
-        let mut held = vec![Held::any(Provide::new(
-            Rc::new(SaidIn(one.id.clone())),
-            words,
-        ))];
+        let mut held = vec![said_words(&one.id, text, one.live)];
         held.extend(self.pictures_of(&one.id, &one.handed));
         held.extend(showing);
         held.extend(draws.handed_back(
@@ -577,16 +575,22 @@ impl Rounds {
             .filter(|words| !words.is_empty())
             .collect::<Vec<_>>()
             .join(" · ");
-            let steps: Vec<Held> = work
-                .steps
-                .iter()
-                .flat_map(|step| self.step(step, window, cx))
-                .collect();
-            let line = WorkLine::new(id_of("work", &block.id), took_of(work))
+            let id = id_of("work", &block.id);
+            let mut steps = (work.steps.iter()).map(|step| self.step(step, window, cx));
+            let opens = steps.any(|step| !step.is_empty());
+            drop(steps);
+            let steps: Vec<Held> = match *has_opened(&id.clone().into(), window, cx).read(cx) {
+                true => (work.steps.iter())
+                    .flat_map(|step| self.step(step, window, cx))
+                    .collect(),
+                false => Vec::new(),
+            };
+            let line = WorkLine::new(id, took_of(work))
                 .who(kit::model(
                     &draws.model_of(block.agent_id.as_deref(), block.model.as_deref()),
                 ))
                 .summary(summary)
+                .opens(opens)
                 .held(steps);
             let mut held = vec![Held::part(line, window, cx)];
             held.extend(draws.mcp_acts(&block.parts, window, cx));
@@ -631,16 +635,22 @@ impl Rounds {
         if let Some(work) = work {
             // Its work: what it said first, then each step, thought and word of it on the way.
             let mut trail = Vec::new();
-            if let Some(ack) = &block.ack {
-                trail.push(Held::part(
-                    WorkSaid::new(id_of("work-said", &ack.id), ack.text.clone()),
-                    window,
-                    cx,
-                ));
-                trail.extend(draws.handed_back(&ack.id, &ack.handed));
-            }
-            for step in &work.steps {
-                trail.extend(self.step(step, window, cx));
+            let mut steps = (work.steps.iter()).map(|step| self.step(step, window, cx));
+            let opens = block.ack.is_some() || steps.any(|step| !step.is_empty());
+            drop(steps);
+            let worked = id_of("worked", &block.id);
+            if *has_opened(&worked.into(), window, cx).read(cx) {
+                if let Some(ack) = &block.ack {
+                    trail.push(Held::part(
+                        WorkSaid::new(id_of("work-said", &ack.id), ack.text.clone()),
+                        window,
+                        cx,
+                    ));
+                    trail.extend(draws.handed_back(&ack.id, &ack.handed));
+                }
+                for step in &work.steps {
+                    trail.extend(self.step(step, window, cx));
+                }
             }
             // At work, what it has said on the way so far; what it writes now stands where its answer will, under it.
             let mut way: Vec<(String, String)> = block
@@ -661,7 +671,7 @@ impl Rounds {
                 work.live && !block.answered,
                 way,
                 work.doing.as_ref(),
-                trail,
+                (opens, trail),
                 window,
                 cx,
             );
