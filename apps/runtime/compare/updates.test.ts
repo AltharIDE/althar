@@ -108,6 +108,9 @@ describe.skipIf(process.platform !== 'linux')('a workspace’s updates, in eithe
     await ask('configure-updates', ...managed, ...on.at, ...on.named, '--automatic-updates', '--json')
     sums.push(publish(name, other, 5))
     await ask('update', ...managed, '--wait', '--json')
+    // The updater has the installation until it ends, a moment after it says it is done; a service started in that moment leaves
+    // the release for its next start.
+    await (SYSTEMD ? settled() : on.over('update-worker'))
     for (const verb of ['stop', 'start']) on.systemctl(verb, `${on.service}.service`)
     await serving()
     await status()
