@@ -111,11 +111,11 @@ Bun.plugin({
       }
     })
     build.onLoad({ filter: /\.css$/ }, () => ({ loader: 'object', exports: {} }))
-    build.onResolve({ filter: /\?url$/ }, ({ path, importer }) => ({
-      path: join(dirname(importer), path.slice(0, -'?url'.length)),
-      namespace: 'url',
+    build.onResolve({ filter: /\?url$/ }, ({ path, importer }) => ({ path: join(dirname(importer), path.slice(0, -'?url'.length)) }))
+    build.onLoad({ filter: /\.(gif|png|jpg|webp|svg|webm|mp4)$/ }, ({ path }) => ({
+      loader: 'object',
+      exports: { default: posix(relative(root, path)) },
     }))
-    build.onLoad({ filter: /./, namespace: 'url' }, ({ path }) => ({ loader: 'object', exports: { default: posix(relative(root, path)) } }))
     // A direct eval inside the module sees its imports and its own declarations, exported or not.
     build.onLoad({ filter: /\.stories\.tsx$/ }, ({ path }) => ({
       loader: 'tsx',
@@ -3194,4 +3194,5 @@ if (wanted === undefined) {
   }
 }
 // What the kit's modules left running (jsdom's timers) would keep Bun from ending.
-process.exit(0)
+// A story file left out is a story nobody compares.
+process.exit(unread.length > 0 ? 1 : 0)
