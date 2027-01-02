@@ -12,7 +12,7 @@ import {
 import { type AdapterOptions, authorizationOf } from '../../credentials/credential'
 import { mergeInCopy } from '../branchCopy'
 import { authorAsCommitted, botName, mentioned } from '../mentions'
-import { ConnectorFailed, nothingDone } from '../../http/errors'
+import { ConnectorFailed, nothingDone, onceDone } from '../../http/errors'
 import { makeHttp, paged, withoutTrailingSlashes } from '../../http/http'
 import { makeGitHubReleases } from './githubReleases'
 import { mergeRulesOf, mergeRulesQuery, NEWER_FIELDS, NO_RULESETS, PullRulesAnswer, RulesetsAnswer, rulesetsOf } from './githubRules'
@@ -363,6 +363,8 @@ const ListedAnswer = Schema.Struct({
     }),
   ),
   updatedAt: Schema.String,
+  // As it merged, too.
+  closedAt: Schema.optional(Schema.NullOr(Schema.String)),
 })
 type ListedAnswer = typeof ListedAnswer.Type
 
@@ -376,7 +378,7 @@ const SEARCH = `query($q: String!, $n: Int!) {
     issueCount
     nodes {
       ... on PullRequest {
-        id number title url state isDraft headRefName baseRefName headRefOid updatedAt
+        id number title url state isDraft headRefName baseRefName headRefOid updatedAt closedAt
         isCrossRepository headRepositoryOwner { login }
         author { __typename login ... on User { databaseId name } ... on Bot { databaseId } }
         reviewDecision mergeable
@@ -462,6 +464,7 @@ const listedOf = (pull: ListedAnswer): ListedChange => {
           : rollup === 'PENDING' || rollup === 'EXPECTED'
             ? 'running'
             : null,
+    ...(pull.closedAt == null ? {} : { endedAt: pull.closedAt }),
   }
 }
 
@@ -1187,7 +1190,7 @@ export const makeGitHub = (options: AdapterOptions): CodeHost & Tracker => {
           queued: false,
           updatedAt: new Date(yield* Clock.currentTimeMillis).toISOString(),
         } as const
-      return changeOf(yield* http.json(PullAnswer, 'GET', `${repo(repository)}/pulls/${change.number}`))
+      return changeOf(yield* onceDone(http.json(PullAnswer, 'GET', `${repo(repository)}/pulls/${change.number}`)))
     })
   /**
    * Validate a removal's candidate against merge-group workflow runs for this
@@ -2055,8 +2058,23 @@ export const makeGitHub = (options: AdapterOptions): CodeHost & Tracker => {
         const queue = yield* queueOf(repository, change.number, change.target)
         if (queue.isInMergeQueue) yield* http.graphql(Schema.Unknown, graphqlUrl, DEQUEUE, { id: change.id })
         // Auto-merge on, as Althar's line or anyone turned it on: off, so it doesn't merge.
-        if ((yield* mergeStateOf(repository, change.number)).autoMergeRequest != null)
-          yield* http.graphql(Schema.Unknown, graphqlUrl, DISABLE_AUTO_MERGE, { id: change.id })
+        const autoMergeOff = Effect.gen(function* () {
+          if ((yield* mergeStateOf(repository, change.number)).autoMergeRequest != null)
+            yield* http.graphql(Schema.Unknown, graphqlUrl, DISABLE_AUTO_MERGE, { id: change.id })
+        })
+        // Out of the queue already, a refusal here isn't one of what was asked: where it stands now isn't known.
+        yield* queue.isInMergeQueue
+          ? autoMergeOff.pipe(
+              Effect.mapError(
+                (error) =>
+                  new ConnectorFailed({
+                    product,
+                    reason: 'invalid_response',
+                    message: `It left the merge queue, but whether its auto-merge is off couldn’t be read: ${error.message}`,
+                  }),
+              ),
+            )
+          : autoMergeOff
         return { ...change, queued: false, autoMerge: false }
       }),
     branchHead: (repository, branch) =>

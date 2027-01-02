@@ -114,6 +114,8 @@ pub(super) struct About {
     pub fork: Option<Vec<String>>,
     /// Its author isn't one of the repository's people.
     pub outsider: bool,
+    /// When it merged or closed.
+    pub ended_at: Option<String>,
     /// Whose review it asks for, by login.
     pub asked: Vec<String>,
     /// Where its target branch is, where a test says.
@@ -123,6 +125,8 @@ pub(super) struct About {
     pub pushable: bool,
     /// The commit of its target its branch has: where its target was when it opened, or was brought up to date.
     pub up_to: Option<String>,
+    /// The commit its branch was last seen pushed at.
+    pub pushed_at: Option<String>,
     pub comments: Vec<Comment>,
     pub reviews: Vec<Review>,
     pub checks: Vec<Check>,
@@ -152,6 +156,8 @@ pub(super) struct State {
     pub writes: u64,
     pub calls: Vec<String>,
     pub failures: HashMap<String, Failure>,
+    /// The methods whose calls wait.
+    pub held: HashSet<String>,
     lost_answers: HashSet<String>,
     pub repositories: Repositories,
     pub releases: Releases,
@@ -204,6 +210,7 @@ impl State {
             writes: 0,
             calls: Vec::new(),
             failures: HashMap::new(),
+            held: HashSet::new(),
             lost_answers: HashSet::new(),
             repositories: Repositories::new(product, account, options.web_url.clone()),
             releases: Releases::default(),
@@ -314,9 +321,15 @@ impl State {
             return;
         };
         let now = self.now();
-        if let Some(change) = self.changes.get_mut(at) {
-            set(change);
-            change.updated_at = now;
+        let Some(change) = self.changes.get_mut(at) else {
+            return;
+        };
+        let was = change.state;
+        set(change);
+        change.updated_at.clone_from(&now);
+        let state = change.state;
+        if state != was {
+            self.about(number).ended_at = (state != ChangeState::Open).then_some(now);
         }
     }
 

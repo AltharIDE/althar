@@ -227,7 +227,7 @@ async fn short_of_memory_one_works_and_what_is_held_back_says_why() {
     let stage = Stage::of(3).await;
     stage.at_work(1);
     stage.waits(2);
-    *stage.level.lock().unwrap() = MemoryLevel::Critical;
+    *stage.level.lock().unwrap() = Some(MemoryLevel::Critical);
     // The queue was looked at before the computer was: what fits by then has started.
     stage.look().await;
     stage.let_go().await;
@@ -239,11 +239,68 @@ async fn short_of_memory_one_works_and_what_is_held_back_says_why() {
     let now = busy.now(&stage.home.beside).unwrap();
     assert_eq!((now.configured, now.capacity.count, now.waiting), (3, 1, 1));
     assert_eq!(now.capacity.why.map(|why| why.as_str()), Some("memory"));
-    *stage.level.lock().unwrap() = MemoryLevel::Normal;
+    *stage.level.lock().unwrap() = Some(MemoryLevel::Normal);
     for _ in 0..15 {
         stage.later(5).await;
     }
     assert_eq!(stage.started(), [task(3)]);
+    stage.closes().await;
+}
+
+#[tokio::test]
+async fn short_of_memory_what_the_persons_number_has_room_for_is_held_back_and_may_start_anyway() {
+    let stage = Stage::of(3).await;
+    *stage.level.lock().unwrap() = Some(MemoryLevel::Critical);
+    stage.at_work(1);
+    stage.look().await;
+    stage.later(5).await;
+    for n in [2, 3, 4] {
+        stage.waits(n);
+    }
+    stage.look().await;
+    assert!(stage.started().is_empty());
+    assert_eq!(stage.held_back(), [task(2), task(3)]);
+    assert!(stage.busy.start_now(&task(2)).await.unwrap());
+    stage.home.background.settled().await;
+    assert_eq!(stage.started(), [task(2)]);
+    stage.let_go().await;
+    stage.look().await;
+    // It is at work, one of the person's three: the next of them is the one held back.
+    assert_eq!(stage.held_back(), [task(3)]);
+    assert!(!stage.busy.start_now(&task(2)).await.unwrap());
+    stage.closes().await;
+}
+
+#[tokio::test]
+async fn a_computer_that_cant_be_asked_any_more_gives_every_place_back() {
+    let stage = Stage::of(2).await;
+    *stage.level.lock().unwrap() = Some(MemoryLevel::Critical);
+    stage.at_work(1);
+    stage.look().await;
+    stage.later(5).await;
+    stage.waits(2);
+    stage.look().await;
+    assert!(stage.started().is_empty());
+    *stage.level.lock().unwrap() = None;
+    stage.later(5).await;
+    assert_eq!(stage.started(), [task(2)]);
+    let now = stage.busy.now(&stage.home.beside).unwrap();
+    assert_eq!((now.capacity.count, now.capacity.why), (2, None));
+    stage.closes().await;
+}
+
+#[tokio::test]
+async fn nothing_has_a_place_until_the_launch_is_up_however_it_is_woken() {
+    let stage = Stage::launching(1).await;
+    stage.waits(2);
+    stage.look().await;
+    stage.later(5).await;
+    assert!(stage.started().is_empty());
+    // What a restart stopped waits again by then, and had its place first.
+    stage.waits_as(1, "restart", "{}");
+    stage.busy.launched();
+    stage.home.background.settled().await;
+    assert_eq!(stage.started(), [task(1)]);
     stage.closes().await;
 }
 

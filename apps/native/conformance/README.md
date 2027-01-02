@@ -344,6 +344,9 @@ A case passes when:
 3. **The texts match:** the same lines with the same text, except that where
    a line is cut with "…" it may keep one grapheme more or less; and the same
    `color` where both sides give one.
+   A line native paints in pieces (each word a box of its own, as it fades in)
+   is the line they make, where they stand side by side in its box, in one
+   colour, and say its words.
 4. **The pixels are close**, inside `root` only, with every text line's box
    masked out (text is held by rules 2 and 3, since two engines anti-alias
    glyphs differently): under 0.5% of those pixels differ by more than a

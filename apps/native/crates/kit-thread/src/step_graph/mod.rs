@@ -32,6 +32,7 @@ use althar_kit::{
     css::{self, El, Latest, Module, el},
     forced::{self, Kind},
     foundations::{Logo, picture, picture::Picture, vocabulary::GraphNodeState},
+    motion::from_its_corner,
     observe::Observe as _,
     primitives::{
         Align, Button, ButtonSize, ButtonVariant, HoverCard, Model, ModelInfo, OpenWith, Placement,
@@ -357,13 +358,17 @@ impl IntoEl for StepGraph {
             kept.placed = true;
             kept.view = Some(opening_view(&layout, room));
         });
-        let (room, view, dragging) = {
+        let (room, view, dragging, moved) = {
             let kept = kept.read(cx);
-            (kept.room, kept.view, kept.dragging)
+            (kept.room, kept.view, kept.dragging, kept.moved)
         };
-        // Drawn on whole pixels of the device, as what is moved as it was last drawn has to be.
+        // Once the person moves it, drawn on whole pixels of the device, as what is moved as it was last drawn has to be.
         let scale = f64::from(window.scale_factor());
-        let whole = |at: f64| (at * scale).round() / scale;
+        let whole = |at: f64| match moved {
+            true => (at * scale).round() / scale,
+            false => at,
+        };
+        let fitted = view;
         let view = view.map(|view| View {
             x: whole(view.x),
             y: whole(view.y),
@@ -413,15 +418,20 @@ impl IntoEl for StepGraph {
         if let Some(view) = view {
             // The lanes run the canvas's width, and the lines between rounds its height, whatever is in view.
             let mut under = el(&STYLES, "under").attr("aria-hidden", "true");
-            for lane in &layout.lanes {
+            for (at, lane) in layout.lanes.iter().enumerate() {
                 under = under.child(
                     el(&STYLES, "lane")
+                        .scripted("lane", at as u64)
                         .style("top", px_of(top(lane.y)))
                         .style("height", px_of(LANE * view.k)),
                 );
             }
-            for round in layout.rounds.iter().skip(1) {
-                under = under.child(el(&STYLES, "line").style("left", px_of(at(round.x))));
+            for (nth, round) in layout.rounds.iter().enumerate().skip(1) {
+                under = under.child(
+                    el(&STYLES, "line")
+                        .scripted("line", nth as u64)
+                        .style("left", px_of(at(round.x))),
+                );
             }
             section = section.child(under);
 
@@ -508,16 +518,28 @@ impl IntoEl for StepGraph {
                 );
                 cards = cards.child(item);
             }
+            let short = fitted.map_or_else(Default::default, |fitted| {
+                gpui_kit::point(
+                    px((fitted.x - view.x) as f32),
+                    px((fitted.y - view.y) as f32),
+                )
+            });
             section = section.child(
                 // The web's `translate(x, y) scale(k)`, the way in the scale rather than before it: so what it scales
-                // about stays where it is as the canvas is moved, and what travels in it is drawn as it was.
+                // about stays where it is as the canvas is moved, and what travels in it is drawn as it was. Its boxes stand
+                // on whole pixels of its own, as under that, wherever the way leaves them.
                 el(&STYLES, "world")
                     .style("transform", format!("scale({})", view.k))
                     .child(
                         El::new()
+                            .scripted("world", 0)
                             .style("position", "absolute")
                             .style("left", px_of(view.x / view.k))
                             .style("top", px_of(view.y / view.k))
+                            .around(move |world| {
+                                let world = from_its_corner(world).into_any_element();
+                                althar_kit::observe::from_whole(short, world)
+                            })
                             .style("width", px_of(layout.w))
                             .style("height", px_of(layout.h))
                             .child(
@@ -604,6 +626,7 @@ impl IntoEl for StepGraph {
                         },
                     )
                     .tag("li")
+                    .scripted("markerAt", index as u64)
                     .on(div()
                         .id((
                             id.clone(),
@@ -663,11 +686,12 @@ impl IntoEl for StepGraph {
                 .style("width", px_of(GUTTER))
                 .attr("aria-hidden", "true")
                 .child(el(&STYLES, "corner").style("height", px_of(STRIP)));
-            for placed in &layout.lanes {
+            for (at, placed) in layout.lanes.iter().enumerate() {
                 let Some(lane) = lane_of(&placed.id) else {
                     continue;
                 };
                 let mut name = el(&STYLES, "name")
+                    .scripted("name", at as u64)
                     .style("top", px_of(top(placed.y)))
                     .style("height", px_of(LANE * view.k))
                     .child(who(
@@ -1784,6 +1808,33 @@ mod window_tests {
         let now = card("Implement", cx);
         let at = card("Implement", fresh(&mut one));
         assert_eq!((now.0 - at.0, now.1 - at.1), (72., 42.));
+    }
+
+    /// Zoomed, each box stands to its words and its lines as it did, however far the canvas is moved: put on the window's
+    /// pixels and not its own, each went a part of one from them as it came to rest, or as the pointer came over it.
+    #[test]
+    fn zoomed_and_moved_it_is_as_it_would_be_drawn_there() {
+        let mut app = app();
+        let cx = fresh(&mut app);
+        cx.simulate_event(PinchEvent {
+            position: point(px(600.), px(300.)),
+            delta: -0.13,
+            modifiers: Modifiers::none(),
+            phase: TouchPhase::Moved,
+        });
+        for (by, over) in [((3., 5.), 400.), ((7., 2.), 430.), ((1., 1.), 460.)] {
+            cx.simulate_event(ScrollEvent {
+                position: point(px(600.), px(300.)),
+                delta: ScrollDelta::Pixels(point(px(by.0), px(by.1))),
+                touch_phase: TouchPhase::Moved,
+                ..Default::default()
+            });
+            cx.run_until_parked();
+            assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
+            cx.simulate_mouse_move(point(px(over), px(300.)), None, Modifiers::none());
+            cx.run_until_parked();
+            assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
+        }
     }
 
     fn drag(from: (f32, f32), to: (f32, f32), cx: &mut VisualTestContext) {

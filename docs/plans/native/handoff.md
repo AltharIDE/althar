@@ -39,19 +39,25 @@ changed only in rare faults of its updater, and in how it hears the runtime star
 
 ### Memory
 
-On GitHub's runners, 27 December, in MB. The limit, 45% of Electron's, is on what was rewritten: the app without its runtime.
+On GitHub's runners, 1 January, in MiB, the median of three samples, with the functions' order recorded anew ([run 53146702595](https://github.com/AltharIDE/althar/actions/runs/53146702595),
+macOS and Windows by its second try). Native is on the runtime in Rust as it ships, Electron on the TypeScript's. The limit, 45% of Electron's, is on what was rewritten: the app without its runtime.
 
 | | Electron | Native | | With the runtime: Electron | Native |
 | --- | --- | --- | --- | --- | --- |
-| Ten tasks open, macOS | 199 | 67 | 34% | 312 | 200 |
-| Ten tasks open, Windows | 161 | 60 | 37% | 264 | 200 |
-| Ten tasks open, Linux | 354 | 139 | 39% | 496 | 415 |
-| A conversation of 282 items, Linux | 341 | 136 | 40% | 455 | 399 |
+| Ten tasks open, macOS | 203 | 68 | 33% | 316 | 89 |
+| Ten tasks open, Windows | 160 | 61 | 38% | 262 | 82 |
+| Ten tasks open, Linux | 356 | 125 | 35% | 470 | 269 |
+| A conversation of 282 items, Linux | 343 | 120 | 35% | 456 | 263 |
+| The same, scrolled through, Linux | 378 | 142 | 38% | 501 | 288 |
 
-- **The runtime is now the larger part.** So the whole app's saving is smaller than the window's: about a third on a Mac, a quarter on Windows.
+- **The runtime is now the smaller part.** With ten tasks it holds 21 on a Mac, 20 on Windows and 73 on Linux, against Electron's 113, 102 and 140. On the TypeScript's, on
+  27 December, native with its runtime held 200, 200 and 415.
+- **The functions' order is worth its while on Linux:** with one 67 changes old, hours before, native without its runtime held 146 with ten tasks and 138 with the conversation.
 - **Each system counts its own way,** so compare across a row, never down a column. Linux leaves out the software graphics driver, which only a
-  computer with no graphics card needs. With it native holds 211 with ten tasks, and the figures with the runtime have it in.
+  computer with no graphics card needs; the figures with the runtime have it in.
 - **With a web page open native is the heavier,** by a Chromium of its own, which goes 30 seconds after the page is closed.
+- **Over a day** (`longDay.spec.ts`), two hours of it on Linux, without its web pages, at rest: native without its runtime holds 187 as the day begins, 244 after an hour and 253 after two,
+  Electron 385, 471 and 486. Not played for longer.
 
 ### How it feels
 
@@ -156,6 +162,13 @@ The end-to-end specs are the desktop's own, `apps/desktop/e2e`, and run on eithe
 ALTHAR_E2E_APP=native ALTHAR_NATIVE_APP=<target>/release/althar-native bunx playwright test e2e/that.spec.ts --workers=1 --trace off
 ```
 
+The same on the runtime in Rust, built and started in the TypeScript's place, with nothing named for those held to pass there
+(`apps/runtime/specs.json`), or by name:
+
+```bash
+bun run specs:rust home goals
+```
+
 On GitHub, by hand. The first takes about 80 minutes, the packages 95, memory 55, web content 25:
 
 ```bash
@@ -166,7 +179,7 @@ gh workflow run native.yml --ref <branch>
 gh workflow run native.yml --ref <branch> -f specs="browser thisComputer" -f systems='["macos-15"]'
 ```
 
-`specs` takes the names of specs and nothing else: an option such as `--repeat-each` stops the run. `built=<run id>` reuses that run's build of the
+`-f rust=true` runs the specs named, or all of them, on the runtime in Rust. `specs` takes the names of specs and nothing else: an option such as `--repeat-each` stops the run. `built=<run id>` reuses that run's build of the
 app where only specs changed since.
 
 **Learnt the hard way:**
@@ -221,6 +234,9 @@ in a minute.
 - Whether a pre-release is enough of a gate. No share of people can be tried first without more work.
 - What is bad enough to stop the release: worth writing down before it is out.
 - Whether a web page beside a conversation may go on reaching this computer and its network without asking, as in Electron.
+- Two of the repository's variables, the public ids of Althar's apps, for either runtime. `ALTHAR_TRELLO_CLIENT_ID` isn't set, so Trello has no
+  sign-in in the browser, only a key and a token: it takes an app registered with Trello. `ALTHAR_GITLAB_CLIENT_ID` was pasted with curly quotes
+  round it, which go to GitLab as a part of the id: set it again without them. The other three are set, and Copilot's is in the code.
 
 **What the app does, whenever**
 - Videos and sound in H.264 and AAC, so most `.mp4` and `.m4a` files, don't play: it takes a licence.

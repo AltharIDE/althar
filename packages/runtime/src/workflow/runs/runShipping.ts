@@ -51,6 +51,7 @@ import { taskWorker } from '../../store/plans/workerExecution'
 import { backFirst } from '../../workspace/workers/workerPush'
 import { newRun } from '../../store/records/runStates'
 import type { Sessions } from '../../sessions/sessions'
+import { askWhereNone } from './askWhereNone'
 import { type MergeStanding, mergeStandingOf, reviewsBeforeShip, taskShipRoute } from './shipRoute'
 import { reopenedToShip, retireRun } from './strandedShips'
 import { moveTask } from '../../store/records/taskStates'
@@ -965,6 +966,8 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
               SELECT p.parameters FROM task_plans p JOIN runs r ON r.plan_id = p.id
               WHERE r.task_id = ${taskId} ORDER BY r.created_at, r.rowid LIMIT 1`
         const plan = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(PlanParameters))(planned?.parameters ?? last.parameters)
+        // Taken off again before it could begin, a review added after the work went up has no one to read it: none starts.
+        if (reviewOnly && !reviewsBeforeShip(plan)) return yield* new ShipRefused({ taskId, why: 'nothing' })
         const marks = yield* reviewMarksOf(taskId)
         // Its own review reads only the change it ships, from where that change's last review left off.
         const shipping =
@@ -1086,7 +1089,10 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
         // Nothing to read, or no one to read it before it ships: it goes up at once.
         if (reviewer === undefined || (yield* changes.nothingBuilt(taskId).pipe(Effect.orElseSucceed(() => false))))
           yield* conclude(current)
-        else yield* review(current, 0)
+        else
+          yield* review(current, 0).pipe(
+            Effect.catchCause((cause) => askWhereNone({ stepsOf, stuck }, current, { round: 0, open: 0 }, cause)),
+          )
         return current
       })
     const pressedAt = reviewOnly ? Effect.succeed({}) : options.at === undefined ? headsAtPress(taskId) : Effect.succeed(options.at)
@@ -1222,14 +1228,23 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
       const only = shipping?.only
       // A review added after the work went up has nothing to send: it is over once settled.
       const reviewOnly = shipping?.reviewOnly === true
+      // Taken off as it waited, or stopped, it was never read: it doesn't say it was.
+      const [read] = reviewOnly
+        ? yield* sql<{ one: number }>`
+            SELECT 1 AS one FROM node_attempts a JOIN nodes n ON n.id = a.node_id
+            WHERE n.execution_id = ${run.executionId} AND n.node_key = 'review' AND a.state = 'succeeded' LIMIT 1`
+        : []
       // Nor one whose task came to stay here as it shipped: what waited waits for the next Ship. Nor one that ends with its branch
       // while its pull request stands open (a change stepped back to prototyping): pushing the branch would send its work there,
       // so it waits on the branch until the task ends in a pull request again, and that one carries on.
-      const kept =
-        end === 'none' && (yield* changes.keptOpen(run.taskId))
-          ? (yield* changes.readableOf(run.taskId)).filter((one) => one.state === 'open')
-          : []
-      const stays = shipping?.stays === true || kept.length > 0
+      const keepsOpen = end === 'none' && (yield* changes.keptOpen(run.taskId))
+      const kept = keepsOpen ? (yield* changes.readableOf(run.taskId)).filter((one) => one.state === 'open') : []
+      // One that stands open and can't be read, as a newer Althar kept it, can't be named, but is no reason to push to it.
+      const [standing] = keepsOpen
+        ? yield* sql<{ one: number }>`
+            SELECT 1 AS one FROM external_links WHERE task_id = ${run.taskId} AND kind = 'change' AND state = 'open' LIMIT 1`
+        : []
+      const stays = shipping?.stays === true || kept.length > 0 || standing !== undefined
       // A new pull request opens as far as its route goes: a draft for a push, ready for review beyond. One admitted before
       // routes opens as the plan ends.
       const far = farOf(shipping)
@@ -1336,7 +1351,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
                 FROM folders w
                 LEFT JOIN repository_changes c ON c.rowid = (
                   SELECT max(x.rowid) FROM repository_changes x WHERE x.folder_id = w.id AND x.pull_request_url IS NOT NULL)
-                LEFT JOIN external_links l ON l.url = c.pull_request_url AND l.kind = 'change'
+                LEFT JOIN external_links l ON l.url = c.pull_request_url AND l.kind = 'change' AND l.task_id = w.task_id
                 WHERE w.id = ${id}`
           if (one === undefined || one.number === null) continue
           const name = one.name ?? one.branch
@@ -1365,7 +1380,9 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
               : stays
                 ? 'Kept here: nothing went up.'
                 : reviewOnly
-                  ? 'Reviewed.'
+                  ? read
+                    ? 'Reviewed.'
+                    : 'Not reviewed.'
                   : 'Shipped.'
             : summary,
         ...(published === undefined ? {} : openedOf(published)),

@@ -4,7 +4,8 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 import { afterEach, vi } from 'vite-plus/test'
 
-import { compare, type Ran, reference, report, run, type Scenario, typescript, underTest } from '../src/index'
+import { compare, comparesFeed, type Ran, reference, report, run, type Scenario, typescript, underTest, within } from '../src/index'
+import { alike, isApart } from '../src/compare/normalize'
 import { idsIn, placesIn, readTables } from '../src/scenario/tables'
 
 /* What two runs may differ in and still be alike, each rule on runs made by hand; and what a scenario says of itself. */
@@ -91,6 +92,12 @@ describe('what two runs may differ in', () => {
     assert.deepStrictEqual(differing(found(3, 'Kept'), found(5, 'Lost')), ['database › finder_rows › said, a › title'])
   })
 
+  it('is how much a place takes on the disk, not that it takes nothing', () => {
+    const size = (bytes: number) => alike({ state: 'done', bytes, approximate: false }, (text) => text, isApart)
+    assert.deepStrictEqual(size(4096), size(8192))
+    assert.notDeepEqual(size(0), size(4096))
+  })
+
   it('isn’t a table, a row more of one with no key, nor text that only looks like JSON', () => {
     assert.deepStrictEqual(differing(rows('notes', ['id']), made()), ['database › notes'])
     assert.deepStrictEqual(differing(rows('notes', [], { a: 1 }), rows('notes', [], { a: 1 }, { a: 2 })), ['database › notes › (2)'])
@@ -155,6 +162,29 @@ describe('what two runs may differ in', () => {
       })
     assert.deepStrictEqual(differing(heard(project(0), {}), heard(project(1), {})), [])
     assert.isNotEmpty(differing(heard({}, project(0)), heard({}, project(1))))
+  })
+
+  it('is when a feed that isn’t compared told of a thing, which names none of what the answers say', () => {
+    const [one, two] = [`task_${hex(1)}`, `task_${hex(2)}`]
+    const told = (...ids: ReadonlyArray<string>) =>
+      made({
+        steps: [
+          {
+            step: '1',
+            given: { answer: null },
+            feed: ids.map((id) => ({ _tag: 'Changed', log: '', aggregateType: 'task', aggregateId: id, projectId: null })),
+          },
+          { step: '2', given: { answer: [one, two] }, feed: [] },
+        ],
+      })
+    // The first told of once more, as what it went through ended within the step.
+    const pair = [told(one, two, one), told(one, two)] as const
+    const compared = { compared: ['answers'] }
+    const places = (feedNames: boolean) => within(compared, compare('a scenario', ...pair, [], feedNames)).map(({ at }) => at)
+    assert.isFalse(comparesFeed(compared))
+    assert.isTrue(comparesFeed({}))
+    assert.isNotEmpty(places(true))
+    assert.deepStrictEqual(places(comparesFeed(compared)), [])
   })
 
   it('is when a card moves next, said while agents were at work, not once they had come to rest', () => {

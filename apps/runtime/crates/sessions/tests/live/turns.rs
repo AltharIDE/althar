@@ -162,6 +162,34 @@ async fn what_its_agent_does_not_take_stops_the_turn_and_starts_the_next() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_its_agent_does_not_take_is_said_next_though_it_could_not_be_put_back() {
+    let runtime = led_by("claude-code").await;
+    let refuses = "CREATE TRIGGER refuses BEFORE DELETE ON turn_delivery_inputs
+        BEGIN SELECT RAISE(ABORT, 'It is not to be'); END;";
+    runtime.home.beside.execute_batch(refuses).unwrap();
+    let working = json!([{ "steered": "refuses" }, { "steered": "takes" }]);
+    runtime.script.then("lead", working);
+    runtime
+        .script
+        .then("lead", json!([{ "say": "The other one." }]));
+    runtime.say("Fix it").await;
+    at_work(&runtime, 2).await;
+    runtime
+        .sends(Message {
+            disposition: Disposition::InterruptAndContinue,
+            ..message(THREAD, "Use the other one")
+        })
+        .await;
+    assert_eq!(
+        runtime.turns(3).await,
+        ["completed", "interrupted", "completed"]
+    );
+    let told = runtime.script.played().prompts.clone();
+    assert!(told[2].contains("Use the other one"), "{}", told[2]);
+    assert!(!told[2].contains("Fix it"), "{}", told[2]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_failure_out_of_reach_holds_the_persons_words_for_their_own() {
     let runtime = led().await;
     runtime.script.then("lead", json!([{ "fail": "service" }]));

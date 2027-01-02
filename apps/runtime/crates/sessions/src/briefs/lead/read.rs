@@ -209,7 +209,7 @@ fn others_of(
 fn plan_of(connection: &Connection, thread_id: &str) -> Result<Vec<(String, String)>, ReadError> {
     let plan: Option<String> = first(
         connection,
-        "SELECT content FROM thread_items WHERE thread_id = ?1 AND kind = 'plan' ORDER BY sequence DESC LIMIT 1",
+        "SELECT content FROM thread_items WHERE thread_id = ?1 AND kind = 'plan' AND undone_at IS NULL ORDER BY sequence DESC LIMIT 1",
         [thread_id],
         |row| row.get(0),
     )?;

@@ -50,12 +50,28 @@ export const freshProfile = (): Promise<string> =>
     ),
   )
 
+/**
+ * Each task made, and settled where it is, a second after the one before it. They are all made at one moment, and their order on a
+ * board then goes by ids nobody chose: a read that names one by its place would find now a settled one there, now an open one.
+ */
+const inOrder = (profile: string) => {
+  const db = new DatabaseSync(join(profile, 'althar.sqlite'))
+  const after = (time: string) => `strftime('%Y-%m-%dT%H:%M:%fZ', ${time}, '+' || rowid || ' seconds')`
+  try {
+    db.exec(`UPDATE tasks SET created_at = ${after('created_at')}, settled_at = ${after('settled_at')}`)
+  } finally {
+    db.close()
+  }
+}
+
 /** 24 projects, 1,200 tasks and their threads, 48 of the tasks open (startupProfile.ts), once the TypeScript runtime opened it. */
 export const startupOpened = (folder: string): Promise<string> =>
   Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const home = homeOn(yield* Effect.promise(() => startupProfile(folder)), DAY_BEFORE)
+        const profile = yield* Effect.promise(() => startupProfile(folder))
+        inOrder(profile)
+        const home = homeOn(profile, DAY_BEFORE)
         const runtime = yield* openedOn(home, 'startup')
         yield* runtime.settled
         yield* Effect.promise(() => indexed(home.profile))
@@ -129,9 +145,8 @@ const presets = (profile: string, projectId: string) => {
 
 /**
  * A profile the TypeScript runtime opened, filled a little and closed: two projects, one of two repositories, tasks that
- * are open, abandoned and set aside, notes, a canvas and two presets. A runtime that opens only a profile a released Althar opened first
- * (docs/plans/native/runtime.md, 1.5) starts from it, and so does a scenario of what needs no git of its own: the
- * projects and tasks it acts on are there. Its folders are beside it, as its record names them, and go with it into each run (home.ts).
+ * are open, abandoned and set aside, notes, a canvas and two presets. A scenario of
+ * what needs no git of its own starts from it: the projects and tasks it acts on are there. Its folders are beside it, as its record names them, and go with it into each run (home.ts).
  */
 export const openedProfile = (): Promise<string> =>
   Effect.runPromise(

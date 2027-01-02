@@ -11,9 +11,10 @@ use std::process::Command;
 
 use althar_agents::processes::Processes;
 use althar_agents::system::Variables;
-use althar_kit::errors::ErrorCode;
+use althar_kit::errors::{ChangeRefusedWhy, ErrorCode};
 use althar_record::json::Json;
 use althar_record::{Cause, Envelope, fields};
+use althar_rt_place::projects::new_change::{NewChange, StartedChange};
 use althar_rt_place::projects::tasks::{CreatedTask, NewTask, Parts, Shelf, Tasks};
 use althar_rt_place::setups::{self, Setups};
 use althar_rt_place::worktrees::cut_short::settle_cut_short;
@@ -85,6 +86,7 @@ impl Yard {
         let setups = Setups::new(setups::Parts {
             ledger: home.ledger.clone(),
             instance: instance.clone(),
+            workers: std::sync::Arc::new(althar_rt_workers::enrolled::NoWorkers),
             launch: "rt_1".into(),
             processes: Processes::new(&home.background, Variables::of_this_process()),
             shell: None,
@@ -97,7 +99,7 @@ impl Yard {
             git: althar(),
             ledger: home.ledger.clone(),
             instance,
-            worktree_root: trees.clone(),
+            worktree_root: trees.clone().into(),
             room: Room::default(),
             setups,
         });
@@ -133,6 +135,28 @@ impl Yard {
         let made = self.tasks.create(Some(&cause), task).await;
         self.home.background.settled().await;
         made
+    }
+
+    /// Another change of a task's, or why there is none.
+    async fn starts(
+        &self,
+        task: &CreatedTask,
+        name: &str,
+        with: impl FnOnce(&mut NewChange),
+    ) -> Result<StartedChange, Box<ErrorCode>> {
+        let mut change = NewChange {
+            task_id: task.task_id.clone(),
+            name: name.to_owned(),
+            actor_id: PERSON.to_owned(),
+            ..NewChange::default()
+        };
+        with(&mut change);
+        let started = self.tasks.start_change(change).await;
+        self.home.background.settled().await;
+        started.map_err(|error| match error {
+            ActError::Refused(code) => code,
+            other => panic!("{other:?}"),
+        })
     }
 
     /// Its folder as the record has it: its state, its kind, its base, its branch, and whether that is made.
@@ -195,6 +219,89 @@ async fn one_toward_another_branch_starts_there_and_is_not_made_where_there_is_n
     );
     let kept = yard.folder(&made.task_id);
     assert_eq!(kept, r#"[["ready",null,"next","althar/pay",1]]"#);
+}
+
+#[tokio::test]
+async fn another_change_stacks_on_one_waits_for_one_or_goes_toward_a_branch_of_its_own() {
+    let yard = Yard::new();
+    let task = yard.make(1, |_| {}).await.unwrap();
+    let first = Path::new(&task.worktree);
+    asked(first, &["commit", "-q", "--allow-empty", "-m", "Pay"]);
+    let some = |words: &str| Some(words.to_owned());
+    let on = yard.starts(&task, " Docs ", |change| change.on = some("ALTHAR/pay"));
+    // Only its name is found however it is written.
+    let below = on.await.unwrap_err();
+    let ErrorCode::ChangeRefused { why, name, .. } = *below else {
+        panic!("{below:?}");
+    };
+    assert_eq!(why, ChangeRefusedWhy::NothingBelow);
+    assert_eq!(name, some("ALTHAR/pay"));
+
+    let on = yard.starts(&task, " Docs ", |change| change.on = some("althar/pay"));
+    let docs = on.await.unwrap();
+    assert_eq!(docs.name, "Docs");
+    assert_eq!(docs.toward, "althar/pay");
+    assert_eq!(docs.on, some("althar/pay"));
+    assert!(docs.elsewhere);
+    let at = Path::new(&docs.path);
+    assert_eq!(at.parent(), first.parent());
+    assert_eq!(at.file_name().unwrap(), "repo-docs");
+    let head = |at: &Path| asked(at, &["rev-parse", "HEAD"]);
+    assert_eq!(head(at), head(first));
+
+    let waits = yard.starts(&task, "Sizes", |change| change.waits_for = some("docs"));
+    let sizes = waits.await.unwrap();
+    // Toward what the one it waits for goes into, without its code.
+    assert_eq!((sizes.toward.as_str(), &sizes.on), ("althar/pay", &None));
+    let next = yard.starts(&task, "Next", |change| change.toward = some("next"));
+    let next = next.await.unwrap();
+    assert_eq!((next.toward.as_str(), next.elsewhere), ("next", true));
+    let plain = yard.starts(&task, "Plain", |_| {}).await.unwrap();
+    assert_eq!((plain.toward.as_str(), plain.elsewhere), ("main", false));
+    let kept = "SELECT name, toward, base_ref, branch, waits_for IS NOT NULL FROM folders WHERE name IS NOT NULL ORDER BY rowid";
+    assert_eq!(
+        yard.home.read(kept).text(),
+        r#"[["Docs","althar/pay","althar/pay","althar/docs",0],["Sizes","althar/pay","althar/pay","althar/sizes",1],["Next","next","next","althar/next",0],["Plain",null,"main","althar/plain",0]]"#
+    );
+}
+
+#[tokio::test]
+async fn another_change_is_refused_before_anything_is_made() {
+    let yard = Yard::new();
+    let task = yard.make(1, |_| {}).await.unwrap();
+    yard.starts(&task, "Docs", |_| {}).await.unwrap();
+    let before = yard.branches();
+    let why = async |name: &str, with: fn(&mut NewChange)| match *yard
+        .starts(&task, name, with)
+        .await
+        .unwrap_err()
+    {
+        ErrorCode::ChangeRefused { why, .. } => why,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(why(" ", |_| {}).await, ChangeRefusedWhy::Unnamed);
+    assert_eq!(why("DOCS", |_| {}).await, ChangeRefusedWhy::NameTaken);
+    let elsewhere = |change: &mut NewChange| change.repository = Some("Web".into());
+    assert_eq!(
+        why("Sizes", elsewhere).await,
+        ChangeRefusedWhy::NoRepository
+    );
+    let waits = |change: &mut NewChange| change.waits_for = Some("Web".into());
+    assert_eq!(why("Sizes", waits).await, ChangeRefusedWhy::NothingWaited);
+    let both = |change: &mut NewChange| {
+        change.on = Some("Docs".into());
+        change.waits_for = Some("Docs".into());
+    };
+    assert_eq!(why("Sizes", both).await, ChangeRefusedWhy::StacksAndWaits);
+    let taken = |change: &mut NewChange| change.branch = Some("althar/docs".into());
+    assert_eq!(why("Sizes", taken).await, ChangeRefusedWhy::BranchTaken);
+    let nowhere = |change: &mut NewChange| change.toward = Some("nowhere".into());
+    let refused = yard.starts(&task, "Sizes", nowhere).await.unwrap_err();
+    assert!(
+        matches!(*refused, ErrorCode::BranchNotFound { .. }),
+        "{refused:?}"
+    );
+    assert_eq!(yard.branches(), before);
 }
 
 /// The project's own Work toward is where a task that says nothing starts, and one said to work toward the default isn't.
@@ -346,6 +453,20 @@ async fn a_folder_that_could_not_be_made_is_said_failed_and_made_when_asked_agai
     assert_eq!(made.task_id, task);
     assert!(yard.folder(&task).starts_with(r#"[["ready""#));
     assert!(Path::new(&made.worktree).join("README.md").exists());
+}
+
+/// A task discarded, its folder cleaned up since: the command that made it, asked again, makes it no other.
+#[tokio::test]
+async fn one_that_is_over_gets_no_folder_when_asked_for_again() {
+    let yard = Yard::new();
+    let made = yard.make(1, |_| {}).await.unwrap();
+    fs::remove_dir_all(&made.worktree).unwrap();
+    let over = "UPDATE folders SET state = 'cleaned'; UPDATE tasks SET state = 'abandoned'";
+    yard.home.beside.execute_batch(over).unwrap();
+    let again = yard.make(1, |_| {}).await.unwrap();
+    assert_eq!(again.task_id, made.task_id);
+    assert!(yard.folder(&made.task_id).starts_with(r#"[["cleaned""#));
+    assert!(!Path::new(&made.worktree).exists());
 }
 
 /// Althar stopped once git had made the worktree, before the record said so: what was made stays where it is, and the task

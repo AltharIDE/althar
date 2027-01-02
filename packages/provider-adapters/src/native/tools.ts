@@ -6,7 +6,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 import { JSONRPCMessageSchema } from '@modelcontextprotocol/sdk/types.js'
-import { Deferred, Effect, Exit, Scope } from 'effect'
+import { Deferred, Duration, Effect, Exit, Scope } from 'effect'
 
 import type { McpServer } from '../connection/agentConnection'
 import { spawnOwned } from '../processes/process'
@@ -39,7 +39,7 @@ export interface NativeProcessHooks {
   stopped(id: string, report?: StopReport): Promise<void>
 }
 
-const spawnNative = (spec: LaunchSpec, cwd: string, hooks?: NativeProcessHooks) =>
+const spawnNative = (spec: LaunchSpec, cwd: string, hooks?: NativeProcessHooks, heardOut?: () => void) =>
   Effect.gen(function* () {
     const id = hooks ? yield* Effect.tryPromise({ try: () => hooks.starting(spec.command), catch: (error) => error }) : undefined
     let child: OwnedProcess | undefined
@@ -53,7 +53,12 @@ const spawnNative = (spec: LaunchSpec, cwd: string, hooks?: NativeProcessHooks) 
           )
         }),
       )
-    child = yield* spawnOwned(spec, cwd, { background: true })
+    child = yield* spawnOwned(spec, cwd, {
+      background: true,
+      stderr: (_, __, ended) => {
+        if (ended === true) heardOut?.()
+      },
+    })
     if (hooks && id) {
       const launched = child
       yield* Effect.tryPromise({ try: () => hooks.started(id, launched), catch: (error) => error })
@@ -77,9 +82,24 @@ const LIMIT = 64_000
 export const bounded = (value: string) =>
   value.length <= LIMIT ? value : `${value.slice(0, LIMIT)}\n[Output truncated; request a smaller range.]`
 
+/** How long what an exited command wrote last to its stderr is waited for, where something it left behind still holds it. */
+const LAST_WORDS = Duration.millis(250)
+
+const tooLarge = () => new Error('This file is too large for a single edit.')
+
+/** A file's text, to edit it: refused where it isn't text, as what isn't would be written back as something else. */
+const editable = async (file: string, signal: AbortSignal): Promise<string> => {
+  const bytes = await readFile(file, { signal })
+  try {
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+  } catch {
+    throw new Error('This file isn’t UTF-8 text, so it can’t be edited here.')
+  }
+}
+
 const atomicWrite = async (path: string, content: string, signal: AbortSignal) => {
   signal.throwIfAborted()
-  if (content.length > 4_000_000) throw new Error('This file is too large for a single edit.')
+  if (content.length > 4_000_000) throw tooLarge()
   const temporary = join(dirname(path), `.althar-${randomUUID()}.tmp`)
   const mode = await stat(path).then(
     (value) => value.mode & 0o777,
@@ -121,7 +141,8 @@ export const nativeCommand = (
           process.platform === 'win32'
             ? { command: process.env.ComSpec ?? 'cmd.exe', args: ['/d', '/s', '/c', command], verbatim: true as const }
             : { command: '/bin/sh', args: ['-c', command] }
-        const child = yield* spawnNative({ ...shell, env }, cwd, hooks)
+        const heardOut = yield* Deferred.make<void>()
+        const child = yield* spawnNative({ ...shell, env }, cwd, hooks, () => Deferred.doneUnsafe(heardOut, Effect.void))
         yield* Effect.promise(async () => {
           const writer = child.stdin.getWriter()
           try {
@@ -154,9 +175,11 @@ export const nativeCommand = (
           catch: (error) => error,
         })
         const exit = yield* Deferred.await(child.exited)
+        yield* Effect.timeoutOption(Deferred.await(heardOut), LAST_WORDS)
         const stderr = child.stderrTail()
         return {
-          text: bounded(`${output}${stderr === '' ? '' : `\n${stderr}`}\n[Exit ${exit.code ?? exit.signal ?? 'unknown'}]`),
+          // What it printed is cut short; how it ended, and the last of its errors, never are.
+          text: `${output}${stderr === '' ? '' : `\n${stderr}`}\n[Exit ${exit.code ?? exit.signal ?? 'unknown'}]`,
           images: [],
           terminal: exit,
         }
@@ -231,8 +254,8 @@ export const nativeTools = (cwd: string, env: Readonly<Record<string, string>>, 
       inputSchema: schema({ path: text, old_text: text, new_text: text }, ['path', 'old_text', 'new_text']),
       run: async (input, signal) => {
         const file = await path(input)
-        if ((await stat(file)).size > 4_000_000) throw new Error('This file is too large for a single edit.')
-        const before = await readFile(file, { encoding: 'utf8', signal })
+        if ((await stat(file)).size > 4_000_000) throw tooLarge()
+        const before = await editable(file, signal)
         const old = string(input, 'old_text')
         const at = before.indexOf(old)
         if (old === '' || at < 0 || before.indexOf(old, at + old.length) >= 0)

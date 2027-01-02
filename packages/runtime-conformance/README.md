@@ -14,7 +14,9 @@ From `packages/runtime-conformance`:
 | `bun run check` | Format, type-aware lint and type checks |
 | `bun run test:coverage` | Everything, with the coverage gate |
 
-`ALTHAR_RUNTIME_REFERENCE` names what it is held to instead of the TypeScript runtime, and `ALTHAR_SCENARIO_TIMES=10` runs each scenario so many times, and `ALTHAR_SCENARIOS_PART=2/3` the second of three parts of them. `ALTHAR_SCENARIOS_SERVED=1` runs only the scenarios whose calls the Rust runtime serves, by what [`owed.json`](../../apps/runtime/owed.json) still lists, and none that starts on an empty profile, which it doesn't open: CI holds it to those. The TypeScript runtime and the fake agent are built from the sources before the tests.
+`ALTHAR_RUNTIME_REFERENCE` names what it is held to instead of the TypeScript runtime, and `ALTHAR_SCENARIO_TIMES=10` runs each scenario so many times, and `ALTHAR_SCENARIOS_PART=2/3` the second of three parts of them. `ALTHAR_SCENARIOS_SERVED=1` runs only the scenarios whose calls the Rust runtime serves, by what [`owed.json`](../../apps/runtime/owed.json) still lists, and none that says what it `owes`. The TypeScript runtime and the fake agent are built from the sources before the tests.
+
+`bun run test:agents` plays both with the real agents on the `PATH`, signed in to nothing: what each says it offers, and how a lead on one is refused (`ALTHAR_AGENTS=codex,grok`), for those whose own status says they are signed out, where no other is signed in; the rest are skipped, saying why. It is run by hand, with no network so that no one's account can be asked anything: `unshare -rn bun run test:agents`.
 
 ## What a runtime needs
 
@@ -39,14 +41,18 @@ A scenario is data, in `scenarios/`: a seed, repositories, each role's turns, an
 }
 ```
 
-- **`seed` is the profile it starts on:** `empty`, `startup` (24 projects and 1,200 tasks) or `opened` (two projects with a repository, and a few tasks), the last two opened by the TypeScript runtime first, as a runtime that makes no profile of its own needs. What its projects and tasks have on the disk is copied with it for each run, so no run changes what another starts from.
+- **`seed` is the profile it starts on:** `empty`, `startup` (24 projects and 1,200 tasks) or `opened` (two projects with a repository, and a few tasks), the last two opened by the TypeScript runtime first. What its projects and tasks have on the disk is copied with it for each run, so no run changes what another starts from.
 - **`keep` names what a step gave,** and `$name.path.0.id` is that, in a later one. `$binding.ledger` is the id of the seed's repository of that name.
 - **A call that is refused says so** (`refused: true`); any other refusal fails the scenario.
-- **`$last.said`, `$last.asked`, `$last.setting` and `$last.plan`** are the item of the message said last, the first thing still asked of the person, the line or card of an agent's change to a setting made last and the plan made last, read from the store before each step: no answer names them.
+- **`$last.said`, `$last.asked`, `$last.asking`, `$last.question`, `$last.setting` and `$last.plan`** are the item of the message said last, the first thing still asked of the person, what they were asked last, answered or not, the item of the question asked last, the line or card of an agent's change to a setting made last and the plan made last, read from the store before each step: no answer names them.
 - **Each step ends once the runtime has settled,** its agents' turns over too. What a person says is given to an agent once the clock moves, so an `advance` follows a `Send`.
 - **A turn that waits on the person counts as settled.** So does one that waits for words in it, by its script's `{ steered: 'takes' }`, where the step says `during: true`: the next steps find the agent at work. A scenario that ends so says `leftAtWork: true`.
 - **`{ relaunch: 'quit' }` and `{ relaunch: 'crash' }`** stop the runtime, as the person quits or as it dies, and launch another on what it left.
+- **`{ app: 'told' }`** is what the runtime told the app since it was last asked, and `{ app: 'asked' }` what its agents asked of it: a page, a screenshot, this computer's apps. `does` says what the app does of each, in the order it is asked its kind: `{ asked: 'page', value: { text: '…' } }`, or an `error`. Past the last, it never answers.
 - **`{ online: false }`** says the computer is offline, as the app does: nothing takes a place it hasn't, so a run waits whole in Up next.
+- **`{ accounts: true }`** says the person's Althar account is on, as the app does; no launch has it on until then, and none reaches Althar's own cloud.
+- **`{ pair: 'Phone', code: '$made.code' }`** has a phone read a pairing code and pair by it, over the runtime's own HTTPS listener, once `SetPhoneAccess` let phones in; a call says `by: 'Phone'` to be made as it. `knock` is one request of the listener by hand, with what it is answered, and `cut` waits until the runtime ends a phone's connection.
+- **`{ enroll: 'Phone', by: '$enrollment' }`** has a paired phone enroll its approval key with what an Android phone's keystore would prove of it, and `approval: { of: '$challenge' }` beside a call sends it signed with that key. `$command.answer` is the id of the command of that name, for the payload `BeginApproval` binds.
 - **Search is waited for before the tables are read:** its index looks at what changed on the computer's own time. Of a scenario that leaves an agent at work, what search and the board keep is read before the runtime stops, as either may still be catching up with what the stop changed.
 
 ## What is compared

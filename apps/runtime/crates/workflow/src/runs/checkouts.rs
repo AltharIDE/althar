@@ -2,7 +2,7 @@
 //! its worktree and Local where the person asked, and what waits on a checkout, looked at again every few seconds: each one a
 //! settled task still holds, given back where it can be now, and those a task took that was moved to a worktree while it waited
 //! to start, and each plan's first step held for one (`placing`), and each
-//! move that waits. A move to a worker is its places'.
+//! move that waits, those to a worker and back among them (`task_places`).
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -10,17 +10,21 @@ use std::time::Duration;
 
 use althar_domain::{AggregateType, WorksIn};
 use althar_kit::background::{Background, KeyedLock, Queue, Scope};
+use althar_kit::errors::ErrorCode;
 use althar_record::json::Json;
-use althar_record::rusqlite::Connection;
+use althar_record::rusqlite::{Connection, Row};
 use althar_record::{Cause, Fact, Ledger, Writing, fields, set};
 use althar_rt_place::going::Going;
 use althar_rt_place::setups::Setups;
+use althar_rt_place::workers::back::WorkBack;
 use althar_rt_place::worktrees::local::{
     CheckoutConsent, Kind, Local, MoveConsent, MoveWaiting, Moved, Placed, Settling, Spot, To,
     checkouts_held, moves_waiting, settled_holding, tasks_holding,
 };
 use althar_rt_read::standing::before_start;
 use althar_rt_store::cards::touch_card;
+use althar_rt_store::content;
+use althar_rt_store::items::{At, add_item};
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, Instance, Lane, ReadError, Reads};
 use futures_util::future::BoxFuture;
@@ -39,6 +43,7 @@ pub struct Parts {
     pub setups: Setups,
     pub going: Arc<dyn Going>,
     pub course: Arc<Course>,
+    pub work_back: WorkBack,
 }
 
 /// Where tasks work, as it changes under them. Cloning it shares it.
@@ -53,6 +58,7 @@ struct Inner {
     setups: Setups,
     going: Arc<dyn Going>,
     course: Arc<Course>,
+    work_back: WorkBack,
     /// One move of a task at a time, whoever asked for it.
     alone: KeyedLock,
     /// Settled tasks' checkouts Althar said stay on their branch, by folder: said once a launch.
@@ -66,6 +72,9 @@ struct Inner {
 pub trait LooksAtHeld: Send + Sync {
     /// Looks at each: whether there were any.
     fn look(&self) -> BoxFuture<'_, Result<bool, ActError>>;
+
+    /// Tries again the moves between the workspace and its workers that wait for the lead's turn to end: whether there were any.
+    fn places(&self) -> BoxFuture<'_, Result<bool, ActError>>;
 }
 
 /// A move the person asked for.
@@ -88,6 +97,7 @@ impl Checkouts {
             setups: parts.setups,
             going: parts.going,
             course: parts.course,
+            work_back: parts.work_back,
             alone: KeyedLock::new(),
             told: Mutex::default(),
             wake: Queue::sliding(1),
@@ -160,6 +170,20 @@ impl Checkouts {
         Ok(spots.iter().any(unplaced))
     }
 
+    /// Does something to where a task works with no other move of it under way.
+    pub(super) async fn alone<T>(&self, task_id: &str, work: impl Future<Output = T>) -> T {
+        self.0.alone.with_lock(task_id, work).await
+    }
+
+    /// Does something to where a task works unless another move of it is under way: that one is left to end.
+    pub(super) async fn if_alone<T>(
+        &self,
+        task_id: &str,
+        work: impl Future<Output = T>,
+    ) -> Option<T> {
+        self.0.alone.if_free(task_id, work).await
+    }
+
     /// The course of the tasks these are looked at for.
     pub fn course(&self) -> &Course {
         &self.0.course
@@ -179,6 +203,11 @@ impl Checkouts {
         Ok(moved)
     }
 
+    /// Why a task can't work Local where it is now, as it works on a worker; none where it can.
+    pub async fn local_refusal(&self, task_id: &str) -> Result<Option<ErrorCode>, ReadError> {
+        self.0.work_back.local_refusal(task_id).await
+    }
+
     /// Calls off a move that waits: the task stays where it works (`DropMove`).
     pub async fn drop_move(&self, task_id: &str) -> Result<(), ActError> {
         self.0.local.drop_move(task_id).await?;
@@ -192,14 +221,6 @@ fn leaves_local(connection: &Connection, task_id: &str) -> Result<bool, ReadErro
         return Ok(false);
     }
     Ok(current_run(connection, task_id)?.is_some_and(|run| !run.is_local()))
-}
-
-/// Whether a task's plan has it on a worker, where its work is: it comes to the home before the person's checkout can have it.
-fn on_a_worker(connection: &Connection, task_id: &str) -> Result<bool, ReadError> {
-    let plan = "SELECT json_extract(parameters, '$.workerId') FROM task_plans WHERE task_id = ?1 AND state = 'accepted'
-      ORDER BY decided_at DESC, rowid DESC LIMIT 1";
-    let worker: Option<Option<String>> = first(connection, plan, [task_id], |row| row.get(0))?;
-    Ok(worker.flatten().is_some())
 }
 
 impl Inner {
@@ -247,19 +268,12 @@ impl Inner {
             Some(held) => held.look().await?,
             None => false,
         };
-        // Moves that wait for a checkout to be free or clean, or for the lead's turn to end, are tried again. One of a task on
-        // a worker is its places' to call off.
+        // Moves that wait for a checkout to be free or clean, or for the lead's turn to end, are tried again.
         let device = self.instance.device_id.clone();
         let moves = self
             .reads
             .run(Lane::Background, move |connection| {
-                let mut moves = Vec::new();
-                for one in moves_waiting(connection, &device)? {
-                    if !on_a_worker(connection, &one.task_id)? {
-                        moves.push(one);
-                    }
-                }
-                Ok(moves)
+                moves_waiting(connection, &device)
             })
             .await?;
         let system = self.instance.system_id.clone();
@@ -279,6 +293,10 @@ impl Inner {
                 tracing::warn!(error = %error, "Could not move a task between a worktree and its checkout");
             }
         }
+        let placed = match self.held.get() {
+            Some(held) => held.places().await?,
+            None => false,
+        };
         let device = self.instance.device_id.clone();
         let held = self
             .reads
@@ -286,7 +304,7 @@ impl Inner {
                 checkouts_held(connection, &device)
             })
             .await?;
-        Ok(held_steps || !moves.is_empty() || held)
+        Ok(held_steps || !moves.is_empty() || placed || held)
     }
 
     /// Gives back the checkouts of the tasks moved to a worktree while they wait to start.
@@ -329,17 +347,37 @@ impl Inner {
             consent,
         } = *asked;
         let id = task_id.to_owned();
-        let (thread_id, away) = self
-            .reads
-            .run(Lane::Interactive, move |connection| {
-                let thread = "SELECT id FROM threads WHERE task_id = ?1 AND kind = 'task'";
-                let thread: Option<String> = first(connection, thread, [&id], |row| row.get(0))?;
-                let thread = thread.ok_or_else(|| ReadError::not_found("task", &id))?;
-                Ok((thread, on_a_worker(connection, &id)?))
-            })
-            .await?;
-        if to == To::Checkout && away {
-            return Err(ActError::owed("moving a task that works on a worker"));
+        let read = move |connection: &Connection| {
+            let thread = "SELECT id, project_id, EXISTS (SELECT 1 FROM folders WHERE task_id = ?1 AND moving_to = 'checkout')
+                FROM threads WHERE task_id = ?1 AND kind = 'task'";
+            let of = |row: &Row<'_>| Ok((row.get::<_, String>(0)?, row.get(1)?, row.get(2)?));
+            let thread = first(connection, thread, [&id], of)?;
+            thread.ok_or_else(|| ReadError::not_found("task", &id))
+        };
+        let found: (String, String, bool) = self.reads.run(Lane::Interactive, read).await?;
+        let (thread_id, project_id, waited) = found;
+        // On a worker, its work is in its folder there, and the person's checkout is here: it comes to the home first. A move to Local
+        // that waited from before it went there is called off, said once.
+        let refusal = match to {
+            To::Checkout => self.work_back.local_refusal(task_id).await?,
+            To::Worktree => None,
+        };
+        if let Some(refusal) = refusal {
+            if waited {
+                self.local.drop_move(task_id).await?;
+                let said = self.work_back.says(&refusal);
+                let title = format!("Didn’t move to Local: {said}");
+                let notice = content!(Notice; "source" => "runtime", "severity" => "warning", "title" => title);
+                let (at, id) = (At::of(&project_id, &thread_id), task_id.to_owned());
+                let saying = move |writing: &Writing<'_>| {
+                    add_item(writing, &at, &notice)?;
+                    touch_card(writing, &id)
+                };
+                self.ledger.write(None, saying).await?;
+            }
+            let code = Box::new(refusal);
+            let reason = "Invalid";
+            return Err(ActError::Called { reason, code });
         }
         if self.going.at_turn(&thread_id) {
             let why = match to {
@@ -350,22 +388,20 @@ impl Inner {
             return Ok(Moved::Waits(why.to_owned()));
         }
         let moved = match to {
-            To::Checkout => self.local.move_to_local(task_id, change, consent).await?,
-            To::Worktree => match self.local.move_to_worktree(task_id, change).await {
-                Ok(moved) => moved,
-                Err(error) => {
-                    // It may have given the checkout back: its lead starts afresh too, where its folder is made again first.
-                    self.going.moved(thread_id).await;
-                    return Err(error);
-                }
-            },
+            To::Checkout => self.local.move_to_local(task_id, change, consent).await,
+            To::Worktree => self.local.move_to_worktree(task_id, change).await,
         };
+        // One that failed may have moved a folder, or given the checkout back: its lead starts afresh too, where its folder is
+        // made again first. Told as soon as it moved, before its plan says so, as that may fail with the folder moved already.
+        if !matches!(moved, Ok(Moved::Waits(_) | Moved::Asks { .. })) {
+            self.going.moved(thread_id).await;
+        }
+        let moved = moved?;
         if moved == Moved::Moved {
             let (id, actor_id) = (task_id.to_owned(), actor_id.to_owned());
             self.ledger
                 .write(None, move |writing| works_in(writing, &id, to, &actor_id))
                 .await?;
-            self.going.moved(thread_id).await;
         }
         // A new worktree is set up; so is one torn down to move, which stays after all.
         let again = match (&moved, to) {

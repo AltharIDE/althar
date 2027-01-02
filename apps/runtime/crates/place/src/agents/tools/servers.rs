@@ -4,9 +4,13 @@
 //! sync does. An agent that can't be written doesn't stop the others; the call fails afterwards, naming each one not
 //! changed.
 
+use std::collections::BTreeMap;
+
 use althar_agents::json::Texts;
 use althar_agents::servers::keepers::{ServerCant, keeper_of};
-use althar_agents::servers::{AgentServers, ServerSpec, ServerTransport, SyncedAgent, same_server};
+use althar_agents::servers::{
+    AgentServers, ServerSpec, ServerTransport, SyncedAgent, agent_servers, same_server,
+};
 use althar_kit::errors::{ErrorCode, ServerRefusedWhy};
 use althar_kit::js::{self, patterns};
 use althar_rt_store::{ActError, ReadError};
@@ -168,6 +172,26 @@ fn files_of(io: &Io, name: &str) -> Option<(ServerSpec, Vec<ToolFile>)> {
 }
 
 impl AgentTools {
+    /// The person's own servers here, each once by its name as the first of their agents keeps it, in the shape a server is
+    /// added in: what a window on another computer's workspace offers to add there. One the person turned off isn't offered,
+    /// nor one over SSE, which a server is never added as.
+    pub async fn own_servers(&self) -> Vec<NewServer> {
+        let io = self.io();
+        off_thread(move || {
+            let mut found: Vec<NewServer> = Vec::new();
+            for agent in SyncedAgent::ALL {
+                for spec in agent_servers(agent, &io.theirs).servers {
+                    let offered = spec.off != Some(true) && spec.transport != ServerTransport::Sse;
+                    if offered && !found.iter().any(|one| one.name == spec.name) {
+                        found.push(new_server_of(&spec));
+                    }
+                }
+            }
+            found
+        })
+        .await
+    }
+
     /// One server opened out: for one of the person's, each agent's own file as it keeps it, or would where it isn't there;
     /// for a repository's own, its `.mcp.json`. With the count of its tools, where Althar's own check could read it. A
     /// repository's own is only asked once the person has turned it on: reading it never runs a command nobody chose.
@@ -301,6 +325,37 @@ fn spec_of(server: &NewServer) -> ServerSpec {
             ..ServerSpec::new(&server.name, ServerTransport::Http)
         }
     }
+}
+
+/// A server as it is added, from how a file keeps it: the token it reads from a variable goes as the header it makes of it.
+fn new_server_of(spec: &ServerSpec) -> NewServer {
+    let texts = |texts: &Texts| {
+        let each = texts
+            .iter()
+            .map(|(name, text)| (name.to_owned(), text.to_owned()));
+        Some(each.collect()).filter(|texts: &BTreeMap<_, _>| !texts.is_empty())
+    };
+    let mut server = NewServer {
+        name: spec.name.clone(),
+        command: None,
+        args: None,
+        env: None,
+        url: spec.url.clone(),
+        headers: None,
+        extra: Default::default(),
+    };
+    if spec.url.is_some() {
+        let mut headers = spec.headers.clone().unwrap_or_default();
+        if let Some(variable) = &spec.token_variable {
+            headers.set("Authorization", format!("Bearer ${{{variable}}}"));
+        }
+        server.headers = texts(&headers);
+    } else {
+        server.command = Some(spec.command.clone().unwrap_or_default());
+        server.args = spec.args.clone().filter(|args| !args.is_empty());
+        server.env = spec.env.as_ref().and_then(texts);
+    }
+    server
 }
 
 /// The agents not changed, each with why, as the call's one failure; none where each was.

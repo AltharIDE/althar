@@ -8,7 +8,7 @@ use std::fmt;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -103,9 +103,7 @@ impl Reader {
             #[cfg_attr(not(feature = "heard"), expect(unused_mut))]
             let mut connection = Connection::open_with_flags(&self.readers.filename, flags)?;
             #[cfg(feature = "heard")]
-            if self.lane == Lane::Interactive {
-                crate::heard::hear(&mut connection)?;
-            }
+            crate::heard::hear(self.lane, &mut connection)?;
             connection.busy_timeout(self.readers.busy_timeout)?;
             connection.execute_batch("PRAGMA query_only = ON")?;
             connection.set_prepared_statement_cache_capacity(self.readers.keep);
@@ -124,8 +122,7 @@ pub(crate) struct ReadLane {
     lane: Lane,
     room: Arc<Semaphore>,
     sent: Arc<Semaphore>,
-    jobs: Option<mpsc::Sender<Job>>,
-    thread: Option<JoinHandle<()>>,
+    open: Mutex<Option<(mpsc::Sender<Job>, JoinHandle<()>)>>,
     told: Mutex<Option<Instant>>,
 }
 
@@ -150,8 +147,7 @@ impl ReadLane {
             lane,
             room: Arc::new(Semaphore::new(MAX_WAITING)),
             sent: Arc::new(Semaphore::new(SENT_AT_ONCE)),
-            jobs: Some(jobs),
-            thread: Some(thread),
+            open: Mutex::new(Some((jobs, thread))),
             told: Mutex::new(None),
         })
     }
@@ -195,10 +191,8 @@ impl ReadLane {
             drop(held);
             let _ = answer.send(result);
         });
-        self.jobs
-            .as_ref()
-            .ok_or(StoreError::Closed)?
-            .send(job)
+        let sent = self.open().as_ref().map(|(jobs, _)| jobs.send(job));
+        sent.ok_or(StoreError::Closed)?
             .map_err(|_| StoreError::Closed)?;
         match answered.await {
             Ok(Ok(result)) => result.map_err(StoreError::from),
@@ -234,16 +228,22 @@ impl ReadLane {
         MAX_WAITING - self.room.available_permits()
     }
 
+    fn open(&self) -> MutexGuard<'_, Option<(mpsc::Sender<Job>, JoinHandle<()>)>> {
+        let open = self.open.lock();
+        open.unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     /// Stops the thread once the reads before this are done, and waits for it.
-    pub(crate) fn close(&mut self) {
+    pub(crate) fn close(&self) {
         self.room.close();
         self.sent.close();
-        drop(self.jobs.take());
-        // Closed from its own thread, by a read that held the store's last handle, it stops once that read is done.
-        if let Some(thread) = self.thread.take()
-            && thread.thread().id() != thread::current().id()
-        {
-            let _ = thread.join();
+        let open = self.open().take();
+        if let Some((jobs, thread)) = open {
+            drop(jobs);
+            // Closed from its own thread, by a read that held the store's last handle, it stops once that read is done.
+            if thread.thread().id() != thread::current().id() {
+                let _ = thread.join();
+            }
         }
     }
 }

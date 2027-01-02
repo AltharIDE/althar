@@ -117,8 +117,14 @@ impl Core {
                         continue;
                     }
                     Err(why) => {
-                        let session = of.session_id.as_str();
-                        tracing::warn!(session, why, "Could not deliver a turn");
+                        let (session, agent) = (of.session_id.as_str(), of.agent.id.as_str());
+                        tracing::warn!(
+                            place = "Sessions.deliver",
+                            agent,
+                            session,
+                            error = why,
+                            "Could not deliver a turn"
+                        );
                     }
                 }
                 // What waits still does, and its wake is used up: it is looked at again after a rest, or as soon as something
@@ -291,7 +297,17 @@ impl Core {
             return Ok(false);
         }
         if !idle {
-            looping.outside(self.batches.ready(thread_id)).await;
+            // A stop ends the wait: a message may be long in coming, as while its attachments are made ready.
+            let over = async {
+                tokio::select! {
+                    () = self.batches.ready(thread_id) => {}
+                    () = running.stop_recorded.wait() => {}
+                }
+            };
+            looping.outside(over).await;
+            if running.now().stopping {
+                return Ok(false);
+            }
         }
         // From here to its prompt going out is the turn getting ready, which its timings keep.
         let from = self.now();
@@ -487,12 +503,7 @@ impl Core {
         if self.is_changing_agent(running) {
             return Ok(None);
         }
-        let task = running.thread.task_id().unwrap_or_default().to_owned();
-        let runs = self.reads.run(Lane::Interactive, move |connection| {
-            let runs = "SELECT 1 FROM runs WHERE task_id = ?1 AND state IN ('running', 'suspended') LIMIT 1";
-            first(connection, runs, [task], |row| row.get::<_, i64>(0))
-        });
-        if runs.await?.is_some() {
+        if self.is_in_run(running).await? {
             return Ok(None);
         }
         let Some(until) = self.out_until(running).await? else {
@@ -500,6 +511,18 @@ impl Core {
         };
         running.now().held = Some(Held::UsageLimit);
         Ok(Some(self.holds_for_usage(running, until).await))
+    }
+
+    /// Whether a run of its task's is under way or held, whose steps then say what they wait for.
+    async fn is_in_run(&self, running: &Running) -> Result<bool, ReadError> {
+        let Some(task) = running.thread.task_id().map(str::to_owned) else {
+            return Ok(false);
+        };
+        let runs = self.reads.run(Lane::Interactive, move |connection| {
+            let runs = "SELECT 1 FROM runs WHERE task_id = ?1 AND state IN ('running', 'suspended') LIMIT 1";
+            first(connection, runs, [task], |row| row.get::<_, i64>(0))
+        });
+        Ok(runs.await?.is_some())
     }
 
     /// Whether another agent leads it next: what waits is that one's, and never waits for this one's usage.

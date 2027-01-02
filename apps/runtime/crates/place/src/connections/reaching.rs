@@ -6,8 +6,8 @@ use althar_connectors::model::{CodeHost, Product, PushTarget};
 use althar_connectors::products::{
     KnownHosts, LinkRef, RemoteRef, hosted_of, parse_link, parse_remote,
 };
-use althar_git::Git;
 use althar_git::remotes::Which;
+use althar_git::{Git, Target};
 use althar_rt_store::ReadError;
 use std::path::Path;
 
@@ -252,6 +252,14 @@ impl Connections {
             adapters: self.adapters_of(row),
             reference: reference.clone(),
         }))
+    }
+}
+
+/// The place git reaches a repository its host gave by, signed in as its connection.
+pub fn git_target(target: PushTarget) -> Target {
+    Target {
+        header: target.header.map(|header| header.told().to_owned()),
+        url: target.url,
     }
 }
 

@@ -16,7 +16,7 @@ mod reading;
 mod rows;
 mod sections;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod values;
 mod widens;
 mod words;
@@ -28,11 +28,13 @@ use althar_kit::js;
 use althar_record::json::Json;
 use althar_record::{Ledger, Writing};
 use althar_rt_place::agents::services::AgentServices;
+use althar_rt_place::cloud::CloudAccount;
 use althar_rt_place::connections::Connections;
 use althar_rt_place::policy::permissions::Permissions;
 use althar_rt_place::policy::revisions::Policies;
 use althar_rt_place::projects::Projects;
 use althar_rt_place::projects::setting::SettingStep;
+use althar_rt_place::setups::Setups;
 use althar_rt_read::Queries;
 use althar_rt_sessions::sessions::Sessions;
 use althar_rt_store::{ActError, Instance, Lane, ReadError};
@@ -52,6 +54,7 @@ use self::widens::{Moved, Widened, widens};
 use self::words::{Room, changes_of, said};
 
 pub use self::rows::Changer;
+pub use self::widens::setup_waits;
 
 /// What they stand on.
 pub struct Parts {
@@ -68,6 +71,8 @@ pub struct Parts {
     pub busy: Busy,
     pub cleanup: Cleanup,
     pub automations: Automations,
+    pub setups: Setups,
+    pub cloud: CloudAccount,
 }
 
 /// The settings, as agents have them. Cloning it shares it.
@@ -95,6 +100,8 @@ pub struct Asked {
     pub change: Option<Json>,
     pub undo: Option<String>,
     pub why: Option<String>,
+    /// Why it waits for the person's yes though it lets agents do no more, in the words that say what waits.
+    pub waits: Option<&'static str>,
 }
 
 /// Why a transaction kept nothing.
@@ -124,6 +131,8 @@ struct Planned {
     stood: Option<Json>,
     ready: Ready,
     steps: Vec<SettingStep>,
+    /// Why it waits for the person whatever it moves.
+    waits: Option<&'static str>,
 }
 
 /// What a change made moved, in words, and what it sets going.
@@ -148,6 +157,7 @@ impl Planned {
             stood,
             mut ready,
             steps,
+            waits: asked_to,
         } = self;
         let read = |ready: &Ready| {
             writing.read(|connection| {
@@ -166,7 +176,7 @@ impl Planned {
         let after = making.make(writing, section.id, &change, (&mut ready, steps))?;
         let now = read(&ready)?;
         let machine = writing.read(|connection| Ok::<_, ActError>(ready.at_once(connection)?))?;
-        let waits = widens(
+        let mut waits = widens(
             section,
             &Moved {
                 before: &before,
@@ -175,6 +185,12 @@ impl Planned {
                 names: &ready,
             },
         );
+        if let Some(words) = asked_to.filter(|_| waits.is_empty()) {
+            waits.push(Widened {
+                words: words.to_owned(),
+                keys: section.fields.iter().map(|field| field.key).collect(),
+            });
+        }
         // A card says all of it, as the person's yes is to what it says.
         let room = match waits.is_empty() {
             true => Room::Cut,
@@ -321,11 +337,12 @@ impl Settings {
         };
         let (section, given) = match (&undoing, asked.section, asked.change) {
             (Some(row), ..) => {
-                let section = section_of(&row.section).ok_or_else(|| unknown(&row.section))?;
+                let section =
+                    section_of(&row.section).ok_or_else(|| unknown(&row.section, true))?;
                 (section, row.before.clone())
             }
             (None, Some(section), Some(change)) => (
-                section_of(&section).ok_or_else(|| unknown(&section))?,
+                section_of(&section).ok_or_else(|| unknown(&section, true))?,
                 change,
             ),
             _ => {
@@ -367,9 +384,10 @@ impl Settings {
         }
         self.know_accounts(&mut ready, [&now, &change]).await?;
         let left = undoing.as_ref().map(|row| row.after.clone());
-        let planned = self
+        let mut planned = self
             .plan(section, &project_id, (left.clone(), change), ready, false)
             .await?;
+        planned.waits = asked.waits;
         let instance = &self.0.parts.instance;
         let actor_id = match by.is_lead {
             true => &instance.system_id,
@@ -514,6 +532,7 @@ impl Settings {
             stood,
             ready,
             steps,
+            waits: None,
         })
     }
 
@@ -607,6 +626,9 @@ impl Settings {
         }
         if after.places {
             parts.busy.wake();
+        }
+        if after.workers {
+            parts.busy.says_again();
         }
         if after.folders {
             parts.cleanup.sweep_now();

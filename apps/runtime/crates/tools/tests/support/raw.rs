@@ -1,5 +1,6 @@
 //! A request's bytes sent on a connection of its own, and the answer read as it came, as the TypeScript's `exchange` reads
 //! it (packages/runtime/tests/support/toolTestServer.ts).
+#![allow(dead_code, reason = "each test file uses its own part")]
 
 use std::time::Duration;
 
@@ -99,12 +100,17 @@ fn body_of(head: &[String], from: &[u8]) -> (Vec<u8>, bool) {
     }
 }
 
-/// Reads one answer off a connection.
+/// Reads one answer off a connection: waited for however busy the machine is, then over once quiet for `patience`.
 pub async fn read(socket: &mut TcpStream, bodiless: bool, patience: Duration) -> Raw {
     let mut heard = Vec::new();
     let mut chunk = vec![0; 64 * 1024];
     loop {
-        let read = timeout(patience, socket.read(&mut chunk)).await;
+        let waits = if heard.is_empty() {
+            patience.max(Duration::from_secs(20))
+        } else {
+            patience
+        };
+        let read = timeout(waits, socket.read(&mut chunk)).await;
         let count = match read {
             Ok(Ok(count)) => count,
             _ => 0,

@@ -53,6 +53,11 @@ import {
  * top-level one with its replies, so every reply finds its thread.
  */
 
+/** A time of an answer, which is kept: one past what a time can be makes it an answer that can't be read. */
+const Moment = Schema.Number.check(
+  Schema.makeFilter((at: number) => (Number.isNaN(new Date(at).getTime()) ? 'Invalid time value' : undefined)),
+)
+
 const UserAnswer = Schema.Struct({
   id: Schema.Number,
   name: Schema.String,
@@ -165,7 +170,9 @@ const PullAnswer = Schema.Struct({
       mergeResult: Schema.optional(Schema.Struct({ outcome: Schema.String, current: Schema.optional(Schema.Boolean) })),
     }),
   ),
-  updatedDate: Schema.Number,
+  updatedDate: Moment,
+  // As it merged, too.
+  closedDate: Schema.optional(Schema.NullOr(Moment)),
 })
 type PullAnswer = typeof PullAnswer.Type
 
@@ -217,7 +224,7 @@ const CommentAnswer: Schema.Codec<CommentAnswer, unknown> = Schema.Struct({
   id: Schema.Number,
   text: Schema.optional(Schema.NullOr(Schema.String)),
   author: UserAnswer,
-  updatedDate: Schema.Number,
+  updatedDate: Moment,
   // A comment of a review not yet finished, which only its author sees.
   pending: Schema.optional(Schema.Boolean),
   // A reply's: the comment it answers.
@@ -238,7 +245,7 @@ interface Thread {
 const ActivityAnswer = Schema.Struct({
   id: Schema.Number,
   action: Schema.String,
-  createdDate: Schema.Number,
+  createdDate: Moment,
   user: UserAnswer,
   commentAction: Schema.optional(Schema.String),
   comment: Schema.optional(CommentAnswer),
@@ -543,6 +550,7 @@ export const makeBitbucketDataCenter = (options: AdapterOptions): CodeHost => {
           ? 'approved'
           : null,
       checks: null,
+      ...(answer.closedDate == null ? {} : { endedAt: iso(answer.closedDate) }),
     }
   }
 

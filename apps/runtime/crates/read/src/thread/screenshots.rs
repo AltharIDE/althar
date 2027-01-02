@@ -8,11 +8,13 @@ use serde_json::{Map, Value, json};
 use crate::json::{is_true, text, text_or_none};
 
 /// What follows a view's name in the key of its before.
-const BEFORE: &str = ":before";
+pub const BEFORE: &str = ":before";
 
 patterns! {
     /// A name a caption starts with: A1, Z.
     NAMED = new(r"^([A-Z])(\d*)");
+    /// What a file's name is made without.
+    NOT_NAMED = new(r"[^0-9A-Za-z_.\-]+");
 }
 
 /// What a lead's report says of its pictures.
@@ -49,7 +51,7 @@ pub(super) fn view_of(caption: &str) -> Option<&str> {
 }
 
 /// A view's name from a key, of its picture or of its before.
-pub(super) fn view_of_key(key: &str) -> &str {
+pub fn view_of_key(key: &str) -> &str {
     key.strip_suffix(BEFORE).unwrap_or(key)
 }
 
@@ -194,57 +196,91 @@ pub struct Posted {
     pub failed: Option<String>,
 }
 
-/// A screenshot as the comment would show it: its caption, with what it says of when it was taken.
-fn posting_caption(shot: &Value) -> String {
-    let mut caption = text(shot, "caption").to_owned();
-    if is_true(shot, "needsRefresh") {
-        caption.push_str(" · Needs a new capture");
+/// A screenshot as it would go up: one that is kept, of a view not left out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Posting {
+    pub key: String,
+    /// Its caption, with what it says of when it was taken.
+    pub caption: String,
+    pub digest: String,
+    pub name: String,
+    pub media_type: String,
+}
+
+fn extension_of(media_type: &str) -> &'static str {
+    match media_type {
+        "image/jpeg" => ".jpg",
+        "image/gif" => ".gif",
+        "image/webp" => ".webp",
+        _ => ".png",
     }
-    if let Some(at) = text_or_none(shot, "reportedAt") {
-        caption.push_str(&format!(" · Reported {at}"));
-    }
-    caption
+}
+
+/// The screenshots as they are now that go up: those kept, of the views not left out, in Outputs' order.
+pub fn posting_of(now: &[Value], left_out: &[String]) -> Vec<Posting> {
+    let posted = now.iter().filter_map(|shot| {
+        let picture = shot.get("picture")?;
+        let digest = text_or_none(picture, "digest")?;
+        let of = key(shot);
+        if left_out.iter().any(|left| left == of) {
+            return None;
+        }
+        let mut caption = text(shot, "caption").to_owned();
+        if is_true(shot, "needsRefresh") {
+            caption.push_str(" · Needs a new capture");
+        }
+        if let Some(at) = text_or_none(shot, "reportedAt") {
+            caption.push_str(&format!(" · Reported {at}"));
+        }
+        let media_type = text(picture, "mediaType");
+        let named = || {
+            let name = NOT_NAMED.replace_all(of, "-");
+            format!("{name}{}", extension_of(media_type))
+        };
+        Some(Posting {
+            key: of.to_owned(),
+            caption,
+            digest: digest.to_owned(),
+            name: text_or_none(picture, "name").map_or_else(named, str::to_owned),
+            media_type: media_type.to_owned(),
+        })
+    });
+    posted.collect()
+}
+
+/// How many screenshots differ between what would go up and what the comment shows: a view taken again, one new, or one
+/// gone. Its order alone isn't a change.
+pub fn changed_between(posting: &[Posting], shown: &[&Value]) -> usize {
+    // Its latest, should one key be there twice.
+    let before = |of: &str| shown.iter().rev().find(|shot| key(shot) == of);
+    let differs = posting.iter().filter(|one| {
+        before(&one.key).is_none_or(|before| {
+            text(before, "url").is_empty()
+                || text(before, "digest") != one.digest
+                || text(before, "caption") != one.caption
+        })
+    });
+    let gone = (shown.iter()).filter(|shot| !posting.iter().any(|one| one.key == key(shot)));
+    differs.count() + gone.count()
 }
 
 /// Where a pull request's screenshots stand (`standingOf`, packages/runtime/src/workflow/pullRequests/
 /// screenshotsComment.ts): none posted yet, posted as Outputs shows them, or with so many changed since.
 pub fn standing_of(now: &[Value], kept: Option<&Posted>, synced: bool) -> Value {
-    let digest = |shot: &Value| {
-        shot.pointer("/picture/digest")
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-    };
     let left_out: &[String] = kept.map_or(&[], |kept| &kept.left_out);
-    let posting: Vec<(&str, String, String)> = (now.iter())
-        .filter(|shot| !left_out.iter().any(|left| left == key(shot)))
-        .filter_map(|shot| Some((key(shot), digest(shot)?, posting_caption(shot))))
-        .collect();
+    let posting = posting_of(now, left_out);
     let posted = kept.filter(|kept| kept.comment_id.is_some());
     let shown: Vec<&Value> = (kept.into_iter())
         .flat_map(|kept| kept.shown.as_array().into_iter().flatten())
         .collect();
     let changed = match posted {
         None => posting.len(),
-        Some(_) => {
-            // Its latest, should one key be there twice.
-            let before = |of: &str| shown.iter().rev().find(|shot| key(shot) == of);
-            let differs = posting.iter().filter(|(of, digest, caption)| {
-                before(of).is_none_or(|before| {
-                    text(before, "url").is_empty()
-                        || text(before, "digest") != digest
-                        || text(before, "caption") != caption
-                })
-            });
-            let gone = shown
-                .iter()
-                .filter(|shot| !posting.iter().any(|(of, ..)| *of == key(shot)));
-            differs.count() + gone.count()
-        }
+        Some(_) => changed_between(&posting, &shown),
     };
     let notes = shown.iter().filter(|shot| {
         text(shot, "url").is_empty()
             && (posting.iter())
-                .any(|(of, digest, _)| *of == key(shot) && digest == text(shot, "digest"))
+                .any(|one| one.key == key(shot) && one.digest == text(shot, "digest"))
     });
     let notes = notes.map(|shot| {
         let own = text_or_none(shot, "note").map(str::to_owned);

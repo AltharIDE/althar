@@ -10,6 +10,7 @@ use althar_agents::connection::ServerNotice;
 use althar_agents::processes::child_environment;
 use althar_agents::system::Variables;
 use althar_kit::background::Latch;
+use althar_kit::background::Scope;
 use althar_rt_place::agents::tools::HeldSkills;
 use althar_rt_place::policy::permissions::Reach;
 use althar_rt_sessions::sessions::Asked;
@@ -180,7 +181,7 @@ async fn quitting_stops_what_runs_beside_a_start_that_takes_its_time() {
     })
     .await;
     let sessions = runtime.sessions().clone();
-    let quitting = tokio::spawn(async move { sessions.stop_all().await });
+    let quitting = tokio::spawn(async move { sessions.stop_all(Scope::new().over().await).await });
     until("the lead's end is recorded", || {
         runtime.rows(SESSIONS) == r#"[["codex","completed"],["claude-code","starting"]]"#
     })
@@ -208,7 +209,7 @@ async fn a_stop_that_comes_before_a_start_has_begun_calls_it_off() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_task_on_a_worker_starts_nothing_here_and_says_so() {
+async fn a_workspace_without_workers_starts_no_lead_on_one_and_says_so() {
     let runtime = Runtime::start().await;
     let on_a_worker = r#"
         PRAGMA foreign_keys = 0;
@@ -219,18 +220,21 @@ async fn a_task_on_a_worker_starts_nothing_here_and_says_so() {
           ('thr_00000000000000000000000000000009', 'proj_00000000000000000000000000000001', 'step', 'task_00000000000000000000000000000001', 'exec_00000000000000000000000000000001', 'review', '2026-11-02T08:59:20.000Z');
     "#;
     runtime.home.beside.execute_batch(on_a_worker).unwrap();
-    let why = "This task runs on a worker, and Althar can't start its agents there yet.";
-    for thread in [THREAD, "thr_00000000000000000000000000000009"] {
-        let asked = Asked {
-            thread_id: thread.to_owned(),
-            ..asked("codex")
-        };
-        let refused = runtime.sessions().start(asked).await.unwrap_err();
-        assert_eq!((failed(&refused.error), refused.said), (why, true));
-    }
-    assert_eq!(runtime.rows(SESSIONS), "[]");
-    let said = format!(r#"["Codex couldn't start.","{why}"]"#);
-    assert_eq!(runtime.rows(NOTICES), format!("[{said},{said}]"));
+    let why = "Codex wouldn't start: This agent or task can’t run on a worker.";
+    let refused = runtime.sessions().start(asked("codex")).await.unwrap_err();
+    assert_eq!((failed(&refused.error), refused.said), (why, true));
+    let lead = format!(r#"["Codex couldn't start.","{why}"]"#);
+    assert_eq!(runtime.rows(NOTICES), format!("[{lead}]"));
+
+    // Its reviewer reads the work here instead, where this one's copy of it was never made.
+    let review = Asked {
+        thread_id: "thr_00000000000000000000000000000009".to_owned(),
+        ..asked("codex")
+    };
+    runtime.sessions().start(review).await.unwrap_err();
+    let here = r#"["Reviewing on the workspace, not on Linux worker rker_1.","This workspace can’t start a reviewer on a worker."]"#;
+    let said = runtime.rows(NOTICES);
+    assert!(said.starts_with(&format!("[{lead},{here},")), "{said}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -398,7 +402,7 @@ async fn an_agent_slow_to_answer_is_found_by_the_next_launch() {
     assert!(runs(pid));
     // The store as a runtime killed now leaves it.
     let left = runtime.home.as_it_stands();
-    let launch = althar_rt_store::Launch::begin(&left.ledger, "0.0.0-test").await;
+    let launch = althar_rt_store::Launch::begin(&left.ledger, "0.0.0-test", "Host").await;
     launch.unwrap();
     assert!(!runs(pid));
     let state = "SELECT state FROM processes";

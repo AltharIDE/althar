@@ -146,7 +146,7 @@ between the two.
 `bun run budget:frames` (`frames.ts`) holds the native app to what it may draw while nothing is asked of it: on Home, a
 project, Settings and a task, with work running in view, the same with less motion, the same with the window put away,
 and on the first run's first screen; and every room of a project, every section of its settings and of Althar's, a new
-project and Althar's tab, for three seconds each. The rest are counted over ten idle seconds by the driver's `idle`: how many times the
+project and Althar's tab, for three seconds each, or the ten where the three went past the processor's limit with a frame at most drawn, as one change told of can take them. The rest are counted over ten idle seconds by the driver's `idle`: how many times the
 window's views were drawn anew, how many frames it showed, and the processor's time. Where nothing moves nothing is
 drawn. What moves for as long as work runs is moved by the scene alone (`crates/kit/src/foundations/looped.rs`): its
 views are never drawn for it, and it shows 60 frames a second at most, 9 where the processor draws them. Home has a

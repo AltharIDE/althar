@@ -11,7 +11,7 @@ import { type HowLooked, makeBases } from '../conflicts/bases'
 import { type ChangeConflictsDependencies, makeChangeConflicts } from '../conflicts/changeConflicts'
 import { type ChangeHostDependencies, makeChangeHost } from './changeHost'
 import { makeChangeLeadTools } from './changeLeadTools'
-import { type ChangeListeningDependencies, makeChangeListening, type RunAgain, toldOf } from './listening'
+import { type ChangeListeningDependencies, inTurns, makeChangeListening, type RunAgain, toldOf } from './listening'
 import { type ChangePublishingDependencies, makeChangePublishing } from './changePublishing'
 import {
   type AttachInput,
@@ -39,7 +39,7 @@ import {
   couldntRead,
   listenDue,
 } from './changeRecords'
-import { type ChangeShippingDependencies, makeChangeShipping } from './shipping'
+import { type ChangeShippingDependencies, decodeStanding, makeChangeShipping } from './shipping'
 import { makeStepPublishing } from './stepPublishing'
 import { Agents, RuntimeConfig } from '../../store/instance/config'
 import type { Conflict } from '../conflicts/conflicts'
@@ -587,10 +587,20 @@ export class Changes extends Context.Service<
     pushNow(where: { readonly projectId?: string }): Effect.Effect<void>
     /**
      * What a task's lead left waiting goes up now, as its turn's end would send it, where the project's rules push it and
-     * nothing holds it: for what came back from its worker just before a merge. Run within the task's own lock, as a merge
-     * holds it; it fails for nothing, what couldn't go saying so on its card.
+     * nothing holds it. Run within the task's own lock, as a merge holds it; it fails for nothing, what couldn't go saying so
+     * on its card.
      */
     publishLeft(taskId: string): Effect.Effect<void>
+    /**
+     * The same before the pull request at `url` merges: whether it lacked any of it, and has it now (`sent`) or still doesn't
+     * (`unsent`), its card saying why. Merged then, it would leave it out, or take in what nobody saw.
+     */
+    sendLeft(taskId: string, url: string): Effect.Effect<'nothing' | 'sent' | 'unsent', unknown>
+    /**
+     * What the task's pull request at `url` lacks of its branch that an agent's merge never leaves out, though the person's own
+     * Merge is their word for it: for its lead to send, or the person, where the project leaves pushing to them (`persons`).
+     */
+    lacksForAgent(taskId: string, url: string): Effect.Effect<'unsent' | 'persons' | null, unknown>
     /** Does something with a task's pull request as one action: one at a time with replying, pushing, marking ready and merging. */
     exclusive<A, E, R>(taskId: string, effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R>
     /**
@@ -1147,6 +1157,7 @@ export class Changes extends Context.Service<
         publishing,
         ranAgain,
         read,
+        leftToPush,
         roundUnderWay,
         redOn,
         runAgainYet,
@@ -1234,6 +1245,8 @@ export class Changes extends Context.Service<
         attachedOf,
         theirsOf,
         waitingChanges,
+        lacksForAgent,
+        sendLeft,
         waitsForShip,
       } = makeChangeShipping({
         acceptedHead,
@@ -1265,6 +1278,7 @@ export class Changes extends Context.Service<
         get reportsWithin(): ChangeShippingDependencies['reportsWithin'] {
           return reportsWithin
         },
+        leftToPush,
         roundUnderWay,
         sayOn,
         scope,
@@ -1903,17 +1917,12 @@ export class Changes extends Context.Service<
 
       yield* background.run('Changes.listen', (loop) =>
         provide(
-          Effect.forever(
+          inTurns(loop, wake, every, (only) =>
             Effect.gen(function* () {
-              const only = Option.getOrNull(yield* loop.take(wake, every))
-              yield* loop.round(
-                Effect.gen(function* () {
-                  // A review after a merge that didn't start goes again, before the news of the turn.
-                  yield* fastLane.retryPendingReviews().pipe(contained('Changes.reviewsAfterMerge', () => undefined))
-                  // A round that failed is kept to that round: the next one listens again.
-                  yield* listenOnce(only).pipe(contained('Changes.listen', () => undefined))
-                }),
-              )
+              // A review after a merge that didn't start goes again, before the news of the turn.
+              yield* fastLane.retryPendingReviews().pipe(contained('Changes.reviewsAfterMerge', () => undefined))
+              // A round that failed is kept to that round: the next one listens again.
+              yield* listenOnce(only).pipe(contained('Changes.listen', () => undefined))
             }),
           ),
         ),
@@ -2111,15 +2120,7 @@ export class Changes extends Context.Service<
           provide(
             Effect.gen(function* () {
               for (const link of yield* linksOf(taskId)) {
-                const snapshot = yield* Schema.decodeUnknownEffect(
-                  Schema.fromJsonString(
-                    Schema.Struct({
-                      state: Schema.Literals(['open', 'merged', 'closed']),
-                      url: Schema.String,
-                      headSha: Schema.optional(Schema.NullOr(Schema.String)),
-                    }),
-                  ),
-                )(link.snapshot)
+                const snapshot = yield* decodeStanding(link.snapshot)
                 if (
                   (url === undefined || snapshot.url === url) &&
                   (yield* waitsForShip(taskId, link, { ...snapshot, headSha: snapshot.headSha ?? null }))
@@ -2140,7 +2141,7 @@ export class Changes extends Context.Service<
                 // rules push it and nothing holds it: merged without it, the pull request would leave it out unseen. Gone up, the
                 // pull request's head is past what the person saw, and they are told so.
                 yield* backFirst(taskId)
-                yield* pushLeft(taskId)
+                yield* pushLeft(taskId, 'asked')
                 // Merged as it stands, the pull request would leave out what waits for Ship, unreviewed: Ship, Review and merge, or
                 // Merge now, each the person's word for them, take it.
                 for (const { link, snapshot } of stack)
@@ -2226,7 +2227,7 @@ export class Changes extends Context.Service<
         reply: (taskId, input) => provide(locked(taskId)(reply(taskId, input))),
         edit: (taskId, asked, by) => provide(locked(taskId)(edit(taskId, asked, by))),
         followTitle: (taskId) => provide(locked(taskId)(followTitle(taskId))),
-        followTitleLater,
+        followTitleLater: (taskId) => followTitleLater(taskId, locked(taskId)),
         redescribe: (taskId, given, built) => provide(locked(taskId)(redescribe(taskId, given, built))),
         read: (taskId) => provide(read(taskId)),
         ofTask: (taskId) => provide(Effect.flatMap(linksOf(taskId), (links) => Effect.forEach(links, summaryOf))),
@@ -2311,7 +2312,9 @@ export class Changes extends Context.Service<
         conflictStanding: (taskId) => provide(standingOfRound(taskId)).pipe(Effect.orElseSucceed(() => null)),
         pushing: (taskId) => provide(pushingOf(taskId)).pipe(Effect.orElseSucceed(() => null)),
         pushNow: (where) => Effect.asVoid(background.fork('Changes.pushNow', provide(pushNow(where)), scope)),
-        publishLeft: (taskId) => provide(pushLeft(taskId)).pipe(Effect.ignore),
+        publishLeft: (taskId) => provide(pushLeft(taskId, 'asked')).pipe(Effect.ignore),
+        sendLeft: (taskId, url) => provide(sendLeft(taskId, url)),
+        lacksForAgent: (taskId, url) => provide(lacksForAgent(taskId, url)),
       })
     }),
   )

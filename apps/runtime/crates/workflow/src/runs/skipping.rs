@@ -7,14 +7,16 @@ use althar_record::rusqlite::Connection;
 use althar_record::states::Move;
 use althar_record::states::attention::move_attention;
 use althar_record::states::node_attempts::move_attempt;
-use althar_record::{Envelope, Fact, Writing, fields, set};
+use althar_record::{Cause, Envelope, Fact, Writing, fields, set};
 use althar_rt_place::policy::questions::touch_question;
+use althar_rt_read::thread::ship::Route;
 use althar_rt_store::cards::touch_card;
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, ReadError, content};
 
 use super::Runs;
 use super::record::Run;
+use crate::changes::ship::rerouting::Rerouting;
 use crate::changes::ship::skipping;
 use crate::failed::Failed;
 
@@ -104,8 +106,14 @@ impl Skipping<'_> {
     }
 
     /// Skips it: whether one was under way, or left a call for the person, and so stopped.
-    fn skips(&self, writing: &Writing<'_>, system: &str, plan: &Json) -> Result<bool, ActError> {
+    fn skips(
+        &self,
+        writing: &Writing<'_>,
+        system: &str,
+        heads: Option<Json>,
+    ) -> Result<bool, ActError> {
         let run = self.run;
+        let plan = skipping::without_review(writing, &run.id, heads)?;
         let revision = writing.change(&run.id, &set!("runs"; "parameters" => plan.text()))?;
         let of = (AggregateType::Run, run.id.as_str(), revision);
         self.records(writing, of, ("run.review_skipped", fields! {}))?;
@@ -127,6 +135,29 @@ impl Skipping<'_> {
 }
 
 impl Runs {
+    /// Has the task's Ship under way go as `wanted` from where it stands: how it goes now. Taken out of the route, its review
+    /// stops behind the press, as `said`, as Skip review stops it, and the Ship goes on to its push.
+    pub async fn route_ship(
+        &self,
+        cause: Cause,
+        task_id: String,
+        (wanted, said): (Rerouting, Envelope),
+    ) -> Result<Route, Failed> {
+        let inner = &self.0;
+        let rerouted = (inner.changes).route_ship(cause.clone(), task_id.clone(), wanted);
+        let (route, skips) = rerouted.await?;
+        if skips {
+            let runs = self.clone();
+            let skips = async move {
+                if let Err(error) = Box::pin(runs.skip_review(&task_id, said)).await {
+                    tracing::warn!(%error, "Could not stop the review of a Ship");
+                }
+            };
+            drop((inner.background).fork("Runs.skipReview", &inner.scope, cause.over(skips)));
+        }
+        Ok(route)
+    }
+
     /// Skips the review a task's run is to have, or stops the one it is on, as `said`. Nothing where it has none.
     pub async fn skip_review(&self, task_id: &str, said: Envelope) -> Result<(), ActError> {
         let inner = &self.0;
@@ -140,8 +171,8 @@ impl Runs {
                 return Ok(());
             }
         }
-        let plan = (inner.changes)
-            .without_review(task_id, &run.parameters)
+        let heads = (inner.changes)
+            .ships_now(task_id, &run.parameters)
             .await
             .map_err(Failed::into_act)?;
         let (of, system) = (run.clone(), inner.instance.system_id.clone());
@@ -153,7 +184,7 @@ impl Runs {
                 run: &of,
                 said: &said,
             };
-            skipping.skips(writing, &system, &plan).map(Some)
+            skipping.skips(writing, &system, heads).map(Some)
         });
         let Some(stopped) = skipped.await? else {
             return Ok(());

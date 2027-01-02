@@ -1,7 +1,7 @@
 import type { Scenario } from '../src/index'
 import type { Put } from '../src/scenario/tables'
 import { at, folders } from './pushes'
-import { goesBy, type Step } from './turns'
+import { goesBy, type Step, usageTold } from './turns'
 
 const projectId = '$project.id'
 const path = ['kestrel', 'api']
@@ -38,7 +38,8 @@ const make = (schedule: Input, on = true): Step =>
   ({ call: 'MakeAutomation', with: { projectId, definition: runsOn(schedule), on } }) as Step
 const change = (schedule: Input): Step =>
   ({ call: 'ChangeAutomation', with: { automationId: '$all.automations.0.id', definition: runsOn(schedule) } }) as Step
-const runNow = (step: Input = {}): Step => ({ call: 'RunAutomationNow', with: { automationId: '$all.automations.0.id' }, ...step }) as Step
+const runNow = (step: Input = {}, automationId = '$all.automations.0.id'): Step =>
+  ({ call: 'RunAutomationNow', with: { automationId }, ...step }) as Step
 
 const host = (...acts: HostActs): Step => ({ host: acts })
 const opens = (title: string, author = 'sam', more: Input = {}) => ({ act: 'open', path, title, author, ...more }) as HostActs[number]
@@ -108,19 +109,29 @@ const anHour = minutes(60)
 /** Another event from here on, on which it looks first at what is so already. */
 const listensFor = (schedule: Input): ReadonlyArray<Step> => [change(schedule), goesBy]
 
-/** What starts an automation as something happens on its project's code host or its tracker. */
-export const automationEvents: ReadonlyArray<Scenario> = [
+/** Its code host's clock with its own: each thing done there is done at the scenario's time, as when it was tells what is new. */
+const inTime = (scenario: Scenario): Scenario => {
+  let now = Date.parse('2026-12-01T09:00:00.000Z')
+  const steps = scenario.steps.map((step): Step => {
+    if ('do' in step && step.do === 'advance') now += step.ms
+    return 'host' in step ? { ...step, host: [{ act: 'clock', at: new Date(now).toISOString() }, ...step.host] } : step
+  })
+  return { ...scenario, steps }
+}
+
+/** What is compared where its tasks are at work beside each other. */
+const compared = ['automations', 'automation_occurrences', 'automation_seen', 'record_events', 'tasks', 'external_links'].map(
+  (table) => `database › ${table}`,
+)
+
+const pausesAll = (paused: boolean): Step => ({ call: 'SetAutomationsPaused', with: { paused } })
+
+const scenarios: ReadonlyArray<Scenario> = [
   {
     name: 'an automation on each pull request opened after it was on, by its title, the oldest first and none twice',
     seed: 'fresh',
     // Two of its tasks are at work beside each other.
-    compared: [
-      'answers',
-      'agents',
-      ...['automations', 'automation_occurrences', 'automation_seen', 'record_events', 'tasks', 'external_links'].map(
-        (table) => `database › ${table}`,
-      ),
-    ],
+    compared: ['answers', 'agents', ...compared],
     recordInAnyOrder: true,
     folders,
     turns: { lead: times(3) },
@@ -183,7 +194,6 @@ export const automationEvents: ReadonlyArray<Scenario> = [
       ...looks,
       ...listensFor({ every: 'pullRequestCommented', only: [{ field: 'commenter', match: 'isNot', value: 'Robin' }] }),
       host(
-        { act: 'clock', at: '2026-12-01T09:40:00.000Z' },
         { act: 'push', number: 1, head: 'b'.repeat(40) },
         { act: 'push', number: 2, head: 'c'.repeat(40) },
         { act: 'comment', number: 1, author: 'lee', body: 'Is this right?' },
@@ -289,7 +299,7 @@ export const automationEvents: ReadonlyArray<Scenario> = [
       page,
       ...listensFor({ every: 'issueOpened' }),
       { beside: [itFiled(9)] },
-      host({ act: 'clock', at: '2026-12-01T09:40:00.000Z' }, issue(9, 'Follow up'), issue(10, 'Export is broken')),
+      host(issue(9, 'Follow up'), issue(10, 'Export is broken')),
       ...looks,
       page,
     ],
@@ -362,6 +372,129 @@ export const automationEvents: ReadonlyArray<Scenario> = [
       host({ act: 'fail', method: 'branchHead', reason: 'forbidden', message: 'Not yours.' }),
       ...looks,
       page,
+      ...usageTold,
+    ],
+  },
+  {
+    name: 'an automation on each comment, a few a run: those said while all was paused, and those left over',
+    seed: 'fresh',
+    compared: ['answers', 'agents', ...compared],
+    recordInAnyOrder: true,
+    folders,
+    turns: { lead: times(7) },
+    steps: [
+      connects,
+      ...opened,
+      host(opens('Retry checkout')),
+      make({ every: 'pullRequestCommented' }),
+      ...read,
+      starts,
+      pausesAll(true),
+      host(
+        ...Array.from({ length: 7 }, (_, n): HostActs[number] => ({ act: 'comment', number: 1, author: 'lee', body: `Comment ${n + 1}.` })),
+        { act: 'push', number: 1, head: 'a'.repeat(40) },
+      ),
+      ...looks,
+      page,
+      pausesAll(false),
+      ...looks,
+      page,
+      ...looks,
+      page,
+      ...looks,
+      page,
+    ],
+  },
+  {
+    name: 'an automation on each pull request merged, never on one that merged long before, past where its first look read',
+    seed: 'fresh',
+    folders,
+    turns: { lead: times(1) },
+    steps: [
+      connects,
+      ...opened,
+      host(
+        ...Array.from({ length: 102 }, (_, n): ReadonlyArray<HostActs[number]> => [
+          opens(`Change ${n + 1}`),
+          { act: 'merge', number: n + 1 },
+        ]).flat(),
+      ),
+      // Each took the host a second.
+      minutes(10),
+      make({ every: 'pullRequestMerged' }),
+      ...read,
+      starts,
+      // Someone touches the first: the host lists it first again.
+      host({ act: 'ready', number: 1 }),
+      ...looks,
+      page,
+      host(opens('Send receipts'), { act: 'merge', number: 103 }),
+      ...looks,
+      page,
+    ],
+  },
+  {
+    name: 'an automation on each pull request opened, never on one open before it was on, however many were',
+    seed: 'fresh',
+    folders,
+    steps: [
+      connects,
+      ...opened,
+      host(...Array.from({ length: 302 }, (_, n) => opens(`Change ${n + 1}`))),
+      make({ every: 'pullRequestOpened' }),
+      ...read,
+      starts,
+      host({ act: 'close', number: 302 }, { act: 'close', number: 301 }),
+      ...looks,
+      page,
+    ],
+  },
+  {
+    name: 'an automation on what happens, looking on where the clock was set back',
+    seed: 'fresh',
+    folders,
+    turns: { lead: times(1) },
+    steps: [
+      connects,
+      ...opened,
+      make({ every: 'branchPushed' }),
+      ...read,
+      starts,
+      minutes(-600),
+      host(opens('Retry checkout'), { act: 'merge', number: 1 }),
+      // What wakes the clock, which sleeps to a time long to come, as no computer's does.
+      pausesAll(false),
+      ...looks,
+      page,
+    ],
+  },
+  {
+    name: 'an automation run now whose host is slow, and another that starts meanwhile',
+    seed: 'fresh',
+    compared: ['answers', 'agents', ...compared],
+    recordInAnyOrder: true,
+    folders,
+    turns: { lead: times(2) },
+    steps: [
+      connects,
+      ...opened,
+      host(opens('Retry checkout')),
+      make({ every: 'pullRequestOpened' }, false),
+      { call: 'GetAutomations', with: { projectId }, keep: 'slow' },
+      { ...make({ every: 'week', days: [1], at: '08:00' }, false), keep: 'other' } as Step,
+      goesBy,
+      host({ act: 'hold', method: 'listChanges' }),
+      { ...runNow({}, '$slow.automations.0.id'), unanswered: 'slow' } as Step,
+      runNow({}, '$other.automationId'),
+      host({ act: 'letGo' }),
+      { answered: 'slow' },
+      goesBy,
+      goesBy,
+      { call: 'GetAutomation', with: { automationId: '$slow.automations.0.id' } },
+      { call: 'GetAutomation', with: { automationId: '$other.automationId' } },
     ],
   },
 ]
+
+/** What starts an automation as something happens on its project's code host or its tracker. */
+export const automationEvents: ReadonlyArray<Scenario> = scenarios.map(inTime)

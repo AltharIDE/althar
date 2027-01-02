@@ -343,7 +343,7 @@ describe('what the coordinator hears since it last spoke', () => {
           'Since you last spoke, in Althar:',
           `- ${moved.slug} (Rate-limit refunds): as it started, Althar moved its issue MER-1 to In Progress on Linear. Don’t ask the person to.`,
           `- ${refused.slug} (Retry webhooks): Althar couldn’t move its issue MER-3 to In Progress on Linear: The fake start failed (forbidden). It is as it was; the person can move it themselves.`,
-          `- ${gone.slug} (Tidy the logs): Althar couldn’t move its issue MER-4 to In Progress on Linear: something went wrong. It is as it was; the person can move it themselves.`,
+          `- ${gone.slug} (Tidy the logs): Althar couldn’t move its issue MER-4 to In Progress on Linear: Althar isn’t connected to Linear any more. It is as it was; the person can move it themselves.`,
           `- ${unnamed.slug} (Bump the SDK): as it started, Althar moved its issue  to In Progress on Linear. Don’t ask the person to.`,
           `- ${unsaid.slug} (Spike the cache): Althar couldn’t move its issue  to In Progress on Linear: . It is as it was; the person can move it themselves.`,
           'Speak of these issues as they are now.',

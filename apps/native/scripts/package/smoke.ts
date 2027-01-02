@@ -1,9 +1,7 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import {
   chmodSync,
   cpSync,
-  createReadStream,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -14,14 +12,15 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
-import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
+import { join } from 'node:path'
 
 import { macBuild } from '../../../desktop/scripts/archs.ts'
 import { agentProgramsIn } from '../../../desktop/scripts/binaries.ts'
 import { OPENS, signApp, signer } from './mac.ts'
+import { RUNTIME_PROGRAM } from './program.ts'
 import { productName, version } from './stage.ts'
+import { NEWER, served } from './served.ts'
 import { endSession } from './session.ts'
 
 /*
@@ -37,22 +36,22 @@ import { endSession } from './session.ts'
  * - a newer version on a feed on this computer is found, downloaded, checked and in place once Althar quits;
  * - uninstalled, on Windows, it leaves nothing it put there.
  *
+ * Where the package carries the runtime in Rust (runtimes.ts), that starts here; and where it carries it alone, Althar opens on it.
+ *
  * It needs a display (`xvfb-run` on Linux). It says nothing of signing in, a task, or what dictation writes down. `--no-update` leaves out the update, and
  * `--arch=x64` tries a Mac's Intel build on Apple silicon, under Rosetta.
  */
 
 const dist = join(import.meta.dirname, '..', '..', 'out', 'dist')
-/** `althar` on the command line, built by `bun run build` in apps/cli. */
-const commandLine = join(import.meta.dirname, '..', '..', '..', 'cli', 'dist', 'althar.js')
 const mac = process.platform === 'darwin'
 const windows = process.platform === 'win32'
+/** `althar` on the command line, built by `cargo build -p althar-cli` in the repository. */
+const commandLine = join(import.meta.dirname, '..', '..', '..', '..', 'target', 'debug', windows ? 'althar.exe' : 'althar')
 const updating = !process.argv.includes('--no-update')
 /** A Mac's build for the other processor runs too, Intel's under Rosetta. */
 const arch = process.argv.find((arg) => arg.startsWith('--arch='))?.slice('--arch='.length) ?? process.arch
 /** A feed with nobody there: a launch left open long enough would else bring down the last release, and install it as it quits. */
 const NOWHERE = 'http://127.0.0.1:47999/'
-/** A version newer than any. */
-const NEWER = '99.0.0'
 
 let failed = 0
 const ok = (line: string) => process.stdout.write(`PASS: ${line}\n`)
@@ -204,8 +203,6 @@ const quit = async ({ child, main }: Started) => {
 const logs = ({ main, runtime }: Started) =>
   process.stdout.write(`--- main.log\n${read(main).slice(-4000)}\n--- runtime.log\n${read(runtime).slice(-4000)}\n`)
 
-const digest = (path: string) => createHash('sha512').update(readFileSync(path)).digest('base64')
-
 /** A newer Althar for the feed: the same one said to be newer, which on a Mac its own bundle must say too. */
 const newer = () => {
   if (mac) {
@@ -218,36 +215,9 @@ const newer = () => {
     signApp(app, signer(), arch)
     const zip = join(home, `Althar-${NEWER}-${arch}-mac.zip`)
     execFileSync('ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', app, zip])
-    return { file: zip, feed: 'althar-mac.yml' }
+    return zip
   }
-  return windows ? { file: made('-setup.exe'), feed: 'althar.yml' } : { file: made('.AppImage'), feed: 'althar-linux.yml' }
-}
-
-/** Serves the newer version as a release's feed does, on this computer. */
-const serve = async () => {
-  const { file, feed } = newer()
-  const name = `Althar-${NEWER}-${arch}${basename(file).slice(basename(file).lastIndexOf(windows ? '-setup' : mac ? '-mac' : '.'))}`
-  const said = `version: ${NEWER}\nfiles:\n  - url: ${name}\n    sha512: ${digest(file)}\n    size: ${statSync(file).size}\n`
-  const server = createServer((asked, answer) => {
-    if (asked.url?.endsWith('.yml') === true) return void answer.writeHead(asked.url.endsWith(feed) ? 200 : 404).end(said)
-    // The installer's map, electron-builder's own: the same for the version before, as it is the same installer.
-    if (asked.url?.endsWith('.blockmap') === true && existsSync(`${file}.blockmap`))
-      return void answer.writeHead(200).end(readFileSync(`${file}.blockmap`))
-    if (asked.url?.endsWith(name) !== true) return void answer.writeHead(404).end()
-    const { size } = statSync(file)
-    // A range where one is asked for, as GitHub's releases give: what the updater tells an update's difference by.
-    const [, from, to] = /^bytes=(\d+)-(\d+)$/.exec(asked.headers.range ?? '') ?? []
-    if (from === undefined || to === undefined) {
-      answer.writeHead(200, { 'content-length': size })
-      return void createReadStream(file).pipe(answer)
-    }
-    answer.writeHead(206, { 'content-range': `bytes ${from}-${to}/${size}`, 'content-length': Number(to) - Number(from) + 1 })
-    createReadStream(file, { start: Number(from), end: Number(to) }).pipe(answer)
-  })
-  await new Promise<void>((listening) => server.listen(0, '127.0.0.1', listening))
-  const address = server.address()
-  if (address === null || typeof address === 'string') throw new Error('The feed has no port.')
-  return { url: `http://127.0.0.1:${address.port}/feed/`, name, close: () => server.close() }
+  return made(windows ? '-setup.exe' : '.AppImage')
 }
 
 const installed = windows ? await installWindows() : mac ? await installMac() : installLinux()
@@ -267,14 +237,31 @@ tries("the computer's driver loads", () =>
     join(modules, '@trycua', 'cua-driver', 'dist', 'index.js'),
   ),
 )
-tries("a terminal's shell starts", () =>
-  runs(
-    '-e',
-    `const pty = require(process.argv[1]).spawn(${windows ? `'cmd.exe', ['/c', 'echo here']` : `'/bin/sh', ['-c', 'echo here']`}, {});` +
-      "let said = ''; pty.onData((data) => (said += data)); pty.onExit(({ exitCode }) => { process.stdout.write(said.includes('here') ? 'here' : ''); process.exit(said.includes('here') ? exitCode : 1) })",
-    join(modules, 'node-pty'),
-  ),
+/** Which runtimes it carries: the one in Rust runs only where it is alone. */
+const inRust = join(resources, 'runtime', RUNTIME_PROGRAM)
+const carries = { bundle: existsSync(join(resources, 'runtime', 'runtime.js')), rust: existsSync(inRust) }
+process.stdout.write(
+  `It carries ${carries.bundle ? "the TypeScript runtime's bundle" : 'no bundle'}${carries.rust ? ', and the runtime in Rust' : ''}\n`,
 )
+if (carries.rust) {
+  // Started by nobody it knows, it says so and stops: its libraries are all here, and it is for this processor.
+  const { status, stderr, error } = spawnSync(inRust, [], { encoding: 'utf8', timeout: 60_000 })
+  check(
+    'the runtime in Rust starts, and runs for Althar alone',
+    status === 1 && stderr.trim() !== '',
+    `${status} ${error?.message} ${stderr}`,
+  )
+}
+// The bundle's terminals: the runtime in Rust has its own.
+if (carries.bundle)
+  tries("a terminal's shell starts", () =>
+    runs(
+      '-e',
+      `const pty = require(process.argv[1]).spawn(${windows ? `'cmd.exe', ['/c', 'echo here']` : `'/bin/sh', ['-c', 'echo here']`}, {});` +
+        "let said = ''; pty.onData((data) => (said += data)); pty.onExit(({ exitCode }) => { process.stdout.write(said.includes('here') ? 'here' : ''); process.exit(said.includes('here') ? exitCode : 1) })",
+      join(modules, 'node-pty'),
+    ),
+  )
 /** What a packaged process answers over its pipes, as the app speaks to it (crates/shell: dictation/speech.rs, computer/worker.rs). */
 const says = async (script: string, question: Record<string, unknown>) => {
   const env = { ...process.env, ALTHAR_SPEECH: join(home, 'speech') }
@@ -388,15 +375,12 @@ if (!windows && !mac) {
 }
 check(`it is a packaged ${version}`, read(first.main).includes(`version=${version} `) && read(first.main).includes('packaged=true'))
 /** What `althar` on the command line says of the workspace open in the app, over the runtime's private socket. */
-const inspected = spawnSync(node, [commandLine, 'inspect', '--profile', join(home, 'profile')], {
+const inspected = spawnSync(commandLine, ['inspect', '--profile', join(home, 'profile')], {
   encoding: 'utf8',
   timeout: 60_000,
 })
-check(
-  '`althar` on the command line reaches it',
-  inspected.status === 0 && /home_[0-9a-f]{32}/.test(inspected.stdout),
-  `${inspected.stdout}${inspected.stderr}${inspected.error?.message ?? ''}`,
-)
+const reached = inspected.status === 0 && /home_[0-9a-f]{32}/.test(inspected.stdout)
+check('`althar` on the command line reaches it', reached, `${inspected.stdout}${inspected.stderr}${inspected.error?.message ?? ''}`)
 check('it quits when asked, its runtime stopped', await quit(first))
 if (failed > 0) logs(first)
 
@@ -415,7 +399,7 @@ if (windows && opened) {
 }
 
 if (updating && opened) {
-  const feed = await serve()
+  const feed = await served(newer(), arch)
   // What the update replaces, told from what replaces it: by when the file took its place, and on a Mac by its version.
   const before = statSync(installed.program).ctimeMs
   const second = start(installed.program, join(home, 'profile-update'), feed.url)

@@ -460,8 +460,12 @@ export const virtualClock = (plan: MotionPlan) => {
   }
   const changing = new MutationObserver((records) => {
     changes += records.filter(ofTheStory).length
+    // What a script sets on an element as it puts it on the page is how it comes, and moves nothing: Radix holds what is
+    // mounted open still while it measures it, and says its size.
+    const come = records.flatMap(({ addedNodes }) => [...addedNodes])
     for (const record of records) {
       if (record.attributeName !== 'style' || !(record.target instanceof Element)) continue
+      if (come.some((node) => node.contains(record.target))) continue
       const [before, after] = [declared(record.oldValue), declared(record.target.getAttribute('style'))]
       for (const property of new Set([...before.keys(), ...after.keys()])) {
         if (before.get(property) === after.get(property)) continue
@@ -539,22 +543,32 @@ export const virtualClock = (plan: MotionPlan) => {
     const own = style.rotate === 'none' || style.rotate === '' ? 0 : Number.parseFloat(style.rotate.split(' ').at(-1) ?? '0')
     return (Math.atan2(matrix[1] ?? 0, matrix[0] ?? 1) * 180) / Math.PI + (Number.isFinite(own) ? own : 0)
   }
-  // The laid-out box under a transform that only scales and moves, about its origin: painted = origin + scale × (box − origin) + move.
-  const laidOutOf = (rect: DOMRect, style: CSSStyleDeclaration, matrix: readonly number[]) => {
+  // How much its own transform scales it, across and down, where that only scales and moves it.
+  const scaledBy = (style: CSSStyleDeclaration, [a = 1, b = 0, c = 0, d = 1]: readonly number[]) => {
+    const [sx = 1, sy = sx] = style.scale === 'none' || style.scale === '' ? [] : style.scale.split(' ').map(Number)
+    const turned = b !== 0 || c !== 0 || !(style.rotate === 'none' || style.rotate === '')
+    return !turned && sx * a > 0 && sy * d > 0 ? { wide: sx * a, tall: sy * d } : null
+  }
+  /*
+   * The box under a transform that only scales and moves, about its origin: painted = origin + scale × (box − origin) +
+   * move, all of it in what holds it, which is itself drawn at `around` of its size (a knob in a menu that shrinks away).
+   */
+  const laidOutOf = (rect: DOMRect, style: CSSStyleDeclaration, matrix: readonly number[], around: { wide: number; tall: number }) => {
     const box = { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
-    const [a = 1, b = 0, c = 0, d = 1, e = 0, f = 0] = matrix
+    const [, , , , e = 0, f = 0] = matrix
     const plain = (value: string) => value === 'none' || value === ''
     // Its `translate` and its `scale` of their own, as a list's items have them, apply around its transform.
     const [tx = 0, ty = 0] = plain(style.translate)
       ? []
       : style.translate.split(' ').map((one) => (one.endsWith('px') ? Number.parseFloat(one) : Number.NaN))
     const [sx = 1, sy = sx] = plain(style.scale) ? [] : style.scale.split(' ').map(Number)
-    const [wide, tall] = [sx * a, sy * d]
-    if (b !== 0 || c !== 0 || !(wide > 0) || !(tall > 0) || Number.isNaN(tx) || Number.isNaN(ty) || !plain(style.rotate)) return box
+    const scaled = scaledBy(style, matrix)
+    if (!scaled || Number.isNaN(tx) || Number.isNaN(ty)) return box
+    const { wide, tall } = scaled
     const [ox = 0, oy = 0] = style.transformOrigin.split(' ').map((one) => Number.parseFloat(one))
     return {
-      x: rect.x - ox * (1 - wide) - (tx + sx * e),
-      y: rect.y - oy * (1 - tall) - (ty + sy * f),
+      x: rect.x - around.wide * (ox * (1 - wide) + tx + sx * e),
+      y: rect.y - around.tall * (oy * (1 - tall) + ty + sy * f),
       width: rect.width / wide,
       height: rect.height / tall,
     }
@@ -565,7 +579,7 @@ export const virtualClock = (plan: MotionPlan) => {
   const coloursOf = (style: CSSStyleDeclaration) => [style.color, style.backgroundColor].join('|')
   const measure = () => {
     const out = new Map<string, Raw>()
-    const visit = (element: Element, opacity: number) => {
+    const visit = (element: Element, opacity: number, around: { wide: number; tall: number }) => {
       if (element.matches(skip)) return
       const style = getComputedStyle(element)
       if (style.display === 'none') return
@@ -573,12 +587,13 @@ export const virtualClock = (plan: MotionPlan) => {
       if (style.display !== 'contents' && !element.checkVisibility({ contentVisibilityAuto: true })) return
       const own = Number.parseFloat(style.opacity)
       const effective = opacity * (Number.isFinite(own) ? own : 1)
+      let within = around
       if (style.display !== 'contents') {
         const rect = element.getBoundingClientRect()
         const matrix = matrixOf(style.transform)
         out.set(idOf(element), {
           box: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
-          laidOut: laidOutOf(rect, style, matrix),
+          laidOut: laidOutOf(rect, style, matrix, around),
           opacity: effective,
           rotate: turnOf(style, matrix),
           matrix,
@@ -588,11 +603,13 @@ export const virtualClock = (plan: MotionPlan) => {
           laid: laidOf(style),
           colours: coloursOf(style),
         })
+        const scaled = scaledBy(style, matrix)
+        if (scaled) within = { wide: around.wide * scaled.wide, tall: around.tall * scaled.tall }
       }
-      for (const child of element.children) visit(child, effective)
-      for (const child of element.shadowRoot?.children ?? []) visit(child, effective)
+      for (const child of element.children) visit(child, effective, within)
+      for (const child of element.shadowRoot?.children ?? []) visit(child, effective, within)
     }
-    for (const root of roots()) visit(root, 1)
+    for (const root of roots()) visit(root, 1, { wide: 1, tall: 1 })
     for (const [id, { host, pseudo }] of pseudoTargets) {
       const hostRow = elementIds.has(host) ? out.get(idOf(host)) : undefined
       if (!hostRow) continue

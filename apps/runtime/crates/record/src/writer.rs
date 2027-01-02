@@ -4,7 +4,7 @@
 //! store's "no I/O inside a transaction").
 
 use std::panic::{self, AssertUnwindSafe};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread::{self, JoinHandle};
 
 use rusqlite::{Connection, Transaction, TransactionBehavior};
@@ -21,8 +21,7 @@ type Answer<R> = Result<R, Box<dyn std::any::Any + Send>>;
 
 /// The writer's thread and the way to it.
 pub(crate) struct Writer {
-    jobs: Option<mpsc::Sender<Job>>,
-    thread: Option<JoinHandle<()>>,
+    open: Mutex<Option<(mpsc::Sender<Job>, JoinHandle<()>)>>,
 }
 
 impl Writer {
@@ -43,8 +42,7 @@ impl Writer {
                 drop(owner);
             })?;
         Ok(Self {
-            jobs: Some(jobs),
-            thread: Some(thread),
+            open: Mutex::new(Some((jobs, thread))),
         })
     }
 
@@ -54,15 +52,15 @@ impl Writer {
         job: impl FnOnce(&mut Connection) -> R + Send + 'static,
     ) -> Result<R, StoreError> {
         let (answer, answered) = oneshot::channel::<Answer<R>>();
-        let sent = self.jobs.as_ref().ok_or(StoreError::Closed)?.send(Box::new(
-            move |connection: &mut Connection| {
-                if answer.is_closed() {
-                    return;
-                }
-                let _ = answer.send(panic::catch_unwind(AssertUnwindSafe(|| job(connection))));
-            },
-        ));
-        sent.map_err(|_| StoreError::Closed)?;
+        let job: Job = Box::new(move |connection| {
+            if answer.is_closed() {
+                return;
+            }
+            let _ = answer.send(panic::catch_unwind(AssertUnwindSafe(|| job(connection))));
+        });
+        let sent = self.open().as_ref().map(|(jobs, _)| jobs.send(job));
+        sent.ok_or(StoreError::Closed)?
+            .map_err(|_| StoreError::Closed)?;
         match answered.await {
             Ok(Ok(result)) => Ok(result),
             Ok(Err(panicked)) => panic::resume_unwind(panicked),
@@ -70,14 +68,19 @@ impl Writer {
         }
     }
 
+    fn open(&self) -> MutexGuard<'_, Option<(mpsc::Sender<Job>, JoinHandle<()>)>> {
+        self.open.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Stops the thread once the jobs before this are done, and waits for it: its connection closes with it. Closed from
     /// its own thread, by a job that held the store's last handle, it stops once that job is done, unwaited.
-    pub(crate) fn close(&mut self) {
-        drop(self.jobs.take());
-        if let Some(thread) = self.thread.take()
-            && thread.thread().id() != thread::current().id()
-        {
-            let _ = thread.join();
+    pub(crate) fn close(&self) {
+        let open = self.open().take();
+        if let Some((jobs, thread)) = open {
+            drop(jobs);
+            if thread.thread().id() != thread::current().id() {
+                let _ = thread.join();
+            }
         }
     }
 }

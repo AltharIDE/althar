@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use althar_rt_place::workers::choice::{Choices, WorkerChoice};
 use althar_rt_store::items::{At, add_item};
 use althar_rt_store::{ActError, Lane, content};
 use futures_util::future::BoxFuture;
@@ -13,7 +14,8 @@ use super::Core;
 use super::errors::{SessionError, SessionFailed};
 use super::ports::{Gone, Onward, Route, Routing};
 use super::starting::{Asked, Starts};
-use crate::thread_place::{ThreadPlace, place_of};
+use super::worker_waits::WAITS;
+use crate::thread_place::{ThreadPlace, lead_worker_of, place_of};
 
 /// How one is started on the next agent: its session's id.
 pub(super) type Again<'a> =
@@ -36,6 +38,28 @@ impl Core {
         Ok(read.await?)
     }
 
+    /// What the worker a thread's lead runs on can start; none where it runs on this computer.
+    pub(super) async fn lead_worker(
+        &self,
+        thread_id: &str,
+    ) -> Result<Option<WorkerChoice>, ActError> {
+        let Some(on) = &self.workers else {
+            return Ok(None);
+        };
+        let thread = thread_id.to_owned();
+        let read = self.reads.run(Lane::Interactive, move |connection| {
+            lead_worker_of(connection, &thread)
+        });
+        let Some(at) = read.await? else {
+            return Ok(None);
+        };
+        let choices = Choices {
+            reads: self.reads.clone(),
+            workers: Arc::new(on.openings.execution.clone()),
+        };
+        Ok(Some(choices.at(&at.project_id, at.worker_id).await))
+    }
+
     /// Where a session asked for runs, with what the thread says of it where that isn't as asked. One already on the thread is
     /// left as it is, unless it is being replaced.
     pub(super) async fn routed(
@@ -46,20 +70,7 @@ impl Core {
         if !replacing && self.on(&asked.thread_id).is_some() {
             return Ok((asked, None));
         }
-        let route = match self.place(&asked.thread_id).await {
-            Ok(None) => return Ok((asked, None)),
-            Ok(Some(place)) => {
-                let routing = Routing {
-                    agent_id: asked.agent_id.clone(),
-                    model: asked.model.clone(),
-                    project_id: place.project_id,
-                    reviewing: place.lead,
-                };
-                self.agents.route(routing).await
-            }
-            Err(error) => Err(error),
-        };
-        match route {
+        match self.route_of(&asked, replacing).await {
             Ok(Route::Here) => Ok((asked, None)),
             Ok(Route::Onward { to, said }) => Ok((asked.on(to), Some(said))),
             Ok(Route::Refused(why)) => Err(SessionFailed::said(&asked.agent_id, why).into()),
@@ -68,6 +79,25 @@ impl Core {
                 Ok((asked, None))
             }
         }
+    }
+
+    async fn route_of(&self, asked: &Asked, replacing: bool) -> Result<Route, ActError> {
+        let Some(place) = self.place(&asked.thread_id).await? else {
+            return Ok(Route::Here);
+        };
+        let worker = self.lead_worker(&asked.thread_id).await?;
+        // One that isn't connected is waited for, and what it has is looked at once it is back.
+        if !replacing && worker.as_ref().is_some_and(|worker| !worker.is_connected()) {
+            return Ok(Route::Here);
+        }
+        let routing = Routing {
+            agent_id: asked.agent_id.clone(),
+            model: asked.model.clone(),
+            project_id: place.project_id,
+            reviewing: place.lead,
+            worker,
+        };
+        self.agents.route(routing).await
     }
 
     /// A start whose agent stopped listing its model, and still didn't when asked again a while: handed to another agent that
@@ -85,6 +115,7 @@ impl Core {
         let asked = &starts.asked;
         let thread_id = asked.thread_id.as_str();
         let place = self.place(thread_id).await.unwrap_or_default();
+        let worker = self.lead_worker(thread_id).await.unwrap_or_default();
         let mut tried: Vec<String> = Vec::new();
         let failing = |more: String| SessionFailed {
             summary: format!("{} {more}", failed.summary),
@@ -102,6 +133,7 @@ impl Core {
                         model: model.clone(),
                         project_id: place.project_id.clone(),
                         reviewing: place.lead.clone(),
+                        worker: worker.clone(),
                         besides: tried.clone(),
                     };
                     self.agents.past_gone(gone).await
@@ -166,7 +198,8 @@ impl Core {
         let at = At {
             project_id: place.project_id,
             thread_id: thread_id.to_owned(),
-            session_id: Some(session_id.to_owned()),
+            // One that waits for its worker has none yet.
+            session_id: (session_id != WAITS).then(|| session_id.to_owned()),
             delivery_id: None,
         };
         let another = said.contains("a different model") || said.contains("no other agent");

@@ -85,6 +85,9 @@ pub trait SteeredSession: Send + Sync + 'static {
     /// The turn's no longer: they wait again.
     fn given_back(&self, turn_id: &str, input_ids: &[String]);
 
+    /// The turn's agent didn't take them, and they couldn't be recorded as waiting again: the turn's end puts them back.
+    fn untaken(&self, turn_id: &str, input_ids: &[String]);
+
     /// Says it in the turn running: whether the agent took it.
     fn steer<'a>(
         &'a self,
@@ -232,7 +235,10 @@ impl Steering {
             }
         };
         if !took {
-            self.give_back(session, &turn, inputs).await?;
+            if let Err(error) = self.give_back(session, &turn, inputs).await {
+                session.untaken(&turn, &ids);
+                return Err(error);
+            }
             return Ok(false);
         }
         if inputs.iter().any(|input| input.shown) {

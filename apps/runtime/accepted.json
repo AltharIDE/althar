@@ -12,6 +12,10 @@
       "reason": "What the computer's disk holds as each asks, which whatever else writes to it moves."
     },
     {
+      "at": "database › evidence_galleries › *",
+      "reason": "How far a task's screenshots were last worked out, kept so the next read is short: the TypeScript brings it up as it works out a card whose pull request's host takes pictures, where the Rust's reads write nothing. What they come to is compared in the answers."
+    },
+    {
       "at": "feed › 7 SetTaskResolveConflicts.*",
       "scenario": "what one task does of conflicts and of a review after its merge",
       "reason": "A settled card a board just showed, which the change leaves as it was: the TypeScript says it the first time all the same."
@@ -70,6 +74,16 @@
       "reason": "A check run again is asked of its host through the outward record, so a stop as it is asked asks it no second time: the TypeScript asks it with no receipt."
     },
     {
+      "at": "database › automation_occurrences › * › ended_at",
+      "scenario": "an automation on each comment, a few a run: those said while all was paused, and those left over",
+      "reason": "A run's end is heard as its turn is over, which may come while the look that started it still starts the others, or at the next: a matter of time in each."
+    },
+    {
+      "at": "database › record_events › * › occurred_at",
+      "scenario": "an automation on each comment, a few a run: those said while all was paused, and those left over",
+      "reason": "A run's end is heard as its turn is over, which may come while the look that started it still starts the others, or at the next: a matter of time in each."
+    },
+    {
       "at": "database › work_items › * › updated_at",
       "scenario": "a merge waiting put in its branch’s queue once green, and taken out of it again as the person says",
       "reason": "What a merge its host was asked for came to once Don't merge took it out again: the Rust settles it then, and the TypeScript as it is next asked for."
@@ -79,6 +93,13 @@
       "one": "{}",
       "other": "(nothing)",
       "reason": "A branch a Ship is moving is marked in git, with what it was: the TypeScript keeps it in the run and empties it after."
+    },
+    {
+      "at": "database › * › * › aggregate_revision",
+      "scenario": "a review after a merge whose findings the lead fixes: the fix goes out as the next pull request",
+      "one": "4",
+      "other": "3",
+      "reason": "A branch a Ship is moving is marked in git, with what it was: the TypeScript keeps it in the run and empties it after, which is one more revision of the run."
     },
     {
       "at": "feed › * advance.logs.home_*",
@@ -115,6 +136,21 @@
       "at": "agents › answered.coordinator.*.answer",
       "scenario": "a coordinator that reads the sections whose settings may wait for the person",
       "reason": "Each setting says when a change to it waits for the person's yes on a card, and more do than the TypeScript lets wait: all else the two say is the same, word for word."
+    },
+    {
+      "at": "agents › answered.coordinator.*.answer",
+      "scenario": "the workers as an agent reads them in the settings, and how many agents work at once on one, as it changes that",
+      "reason": "Each setting says when a change to it waits for the person's yes on a card, and more do than the TypeScript lets wait: all else the two say is the same, word for word."
+    },
+    {
+      "at": "feed › * advance.logs.home_*",
+      "scenario": "the workers as an agent reads them in the settings, and how many agents work at once on one, as it changes that",
+      "reason": "Each of Althar's settings an agent changes is said on the feed by which it is too, as one the person changes is: the TypeScript says only that a setting changed."
+    },
+    {
+      "at": "database › change_log › , *",
+      "scenario": "the workers as an agent reads them in the settings, and how many agents work at once on one, as it changes that",
+      "reason": "Each of Althar's settings an agent changes is said on the feed by which it is too, as one the person changes is: the TypeScript says only that a setting changed."
     },
     {
       "at": "feed › * advance.logs.home_*",
@@ -204,14 +240,6 @@
       "reason": "Each of Althar's settings an agent changes is said on the feed by which it is too, as one the person changes is: the TypeScript says only that a setting changed."
     },
     {
-      "owed": "turn_ended",
-      "reason": "What a task's changes, its helpers and the reviews after its merges do once a turn of its ends isn't all in the Rust yet (docs/plans/native/runtime.md, plans and runs): the end stays owed there, for the TypeScript."
-    },
-    {
-      "owed": "session_ended",
-      "reason": "What a task's changes and its helpers do once a session of its ends isn't all in the Rust yet (docs/plans/native/runtime.md, plans and runs): the end stays owed there, for the TypeScript."
-    },
-    {
       "at": "database › record_events › * › occurred_at",
       "scenario": "a lead that stops, holds and restarts nothing of its own, holds another’s plan, and discards its own as its turn ends",
       "one": "\"2026-12-01T09:01:05.000Z\"",
@@ -237,6 +265,164 @@
       "at": "agents › answered.coordinator.*.answer",
       "scenario": "a coordinator that pauses every automation at once, and lets them go on only as the person says",
       "reason": "What lets agents do more waits for the person's yes on a card, whatever they said in the turn: the TypeScript's words are that no message of theirs asked for it."
+    },
+    {
+      "at": "*.detail",
+      "scenario": "a task done by its lead and passed by its reviewer",
+      "one": "\"NotConnected: Althar isn't connected to GitHub. Connect it, then try again.\"",
+      "other": "\"Althar isn't connected to GitHub. Connect it, then try again.\"",
+      "reason": "Why a pull request couldn't open where its host isn't connected is said on its card in words alone: the TypeScript puts its error's name before them, which reaches the person."
+    },
+    {
+      "at": "answers › 33 GetThread.answer.turns.0.place",
+      "scenario": "an automation that reviews what is open, each once, and one again as it is pushed to",
+      "one": "0",
+      "other": "60000",
+      "reason": "The second review waits its turn behind the first, as one of an automation's runs is at work at once: the wait is counted from when it first asked for a place, where the TypeScript starts counting again as its session wakes and asks once more, so says it never waited."
+    },
+    {
+      "at": "database › turn_deliveries › turn#2 › timings.place",
+      "scenario": "an automation that reviews what is open, each once, and one again as it is pushed to",
+      "one": "0",
+      "other": "60000",
+      "reason": "The second review waits its turn behind the first, as one of an automation's runs is at work at once: the wait is counted from when it first asked for a place, where the TypeScript starts counting again as its session wakes and asks once more, so says it never waited."
+    },
+    {
+      "at": "database › record_events › * › aggregate_revision",
+      "scenario": "a task’s later commits shipped to its open pull request, and to the next one after it merged, and refused where nothing waits",
+      "one": "4",
+      "other": "3",
+      "reason": "A branch the next pull request goes on is made off to the side and taken in one write: the TypeScript notes on its run what it is about to do and takes that off again, so its run is written once more."
+    },
+    {
+      "at": "database › record_events › * › aggregate_revision",
+      "scenario": "a Ship its host refused, pressed afresh, tried again, and gone on without",
+      "one": "4",
+      "other": "3",
+      "reason": "A branch the next pull request goes on is made off to the side and taken in one write: the TypeScript notes on its run what it is about to do and takes that off again, so its run is written once more."
+    },
+    {
+      "at": "database › record_events › * › actor_id",
+      "scenario": "a Ship as far as merged: turned back while its checks run, carried on after a restart, merged once green",
+      "reason": "A step carried on after a restart is ended by Althar, which carries it on by itself: the TypeScript has the person end it, who did nothing."
+    },
+    {
+      "at": "database › * › actor_id",
+      "scenario": "a task whose pull request was being opened as Althar is quit: opened once it is back, as its first screen is there",
+      "one": "\"act_01a22baeb68075e9b0589ad630009ca2\"",
+      "other": "\"act_01a22baeb68075e9b0589ad87e609797\"",
+      "reason": "A task's own publishing Althar carries on by itself after a restart is ended by Althar: the TypeScript has the person end it, who did nothing."
+    },
+    {
+      "at": "database › * › actor_id",
+      "scenario": "a review at work as Althar is quit: read again by its reviewer, once it is back",
+      "one": "\"act_01a22baeb68075e9b0589ad630009ca2\"",
+      "other": "\"act_01a22baeb68075e9b0589ad87e609797\"",
+      "reason": "A review Althar carries on by itself after a restart is ended by Althar: the TypeScript has the person end it, who did nothing."
+    },
+    {
+      "at": "database › * › actor_id",
+      "scenario": "a review at work as Althar is quit, its reviewer out of usage since: another agent reads it",
+      "one": "\"act_01a22baeb68075e9b0589ad630009ca2\"",
+      "other": "\"act_01a22baeb68075e9b0589ad87e609797\"",
+      "reason": "A review Althar carries on by itself after a restart is ended by Althar: the TypeScript has the person end it, who did nothing."
+    },
+    {
+      "at": "database › * › actor_id",
+      "scenario": "a check of the fixes at work as Althar is quit: made again with what the lead settled before it",
+      "one": "\"act_01a22baeb68075e9b0589ad630009ca2\"",
+      "other": "\"act_01a22baeb68075e9b0589ad87e609797\"",
+      "reason": "A review Althar carries on by itself after a restart is ended by Althar: the TypeScript has the person end it, who did nothing."
+    },
+    {
+      "at": "database › change_log › proj#1, 10 › actor_id",
+      "scenario": "a review Althar crashes on twice, soon after it was carried on: the person is asked, and has it read again",
+      "one": "\"act_01a22baeb68075e9b0589ad630009ca2\"",
+      "other": "\"act_01a22baeb68075e9b0589ad87e609797\"",
+      "reason": "A review Althar carries on by itself after a restart is ended by Althar: the TypeScript has the person end it, who did nothing."
+    },
+    {
+      "at": "database › record_events › 10 › actor_id",
+      "scenario": "a review Althar crashes on twice, soon after it was carried on: the person is asked, and has it read again",
+      "one": "\"act_01a22baeb68075e9b0589ad630009ca2\"",
+      "other": "\"act_01a22baeb68075e9b0589ad87e609797\"",
+      "reason": "A review Althar carries on by itself after a restart is ended by Althar: the TypeScript has the person end it, who did nothing."
+    },
+    {
+      "at": "database › * › actor_id",
+      "scenario": "a reviewer that ends without its report: reminded, and then its review handed to another by itself",
+      "one": "\"act_01a22baeb68075e9b0589ad630009ca2\"",
+      "other": "\"act_01a22baeb68075e9b0589ad87e609797\"",
+      "reason": "A review Althar hands on by itself, its reviewer gone or ended without its report, is ended by Althar: the TypeScript has the person end it, who did nothing."
+    },
+    {
+      "at": "database › * › actor_id",
+      "scenario": "a reviewer whose agent goes as it reads",
+      "one": "\"act_01a22baeb68075e9b0589ad630009ca2\"",
+      "other": "\"act_01a22baeb68075e9b0589ad87e609797\"",
+      "reason": "A review Althar hands on by itself, its reviewer gone or ended without its report, is ended by Althar: the TypeScript has the person end it, who did nothing."
+    },
+    {
+      "at": "database › * › actor_id",
+      "scenario": "a review held for a usage limit goes on at the reset, on its reviewer",
+      "one": "\"act_01a22baeb68075e9b0589ad630009ca2\"",
+      "other": "\"act_01a22baeb68075e9b0589ad87e609797\"",
+      "reason": "A review Althar has go on by itself, its reset come, is read by a new session, and the attempt before is ended by Althar: the TypeScript has the person end it, who did nothing."
+    },
+    {
+      "at": "database › change_log › proj#1, 44 › actor_id",
+      "scenario": "a review no agent reports: the person’s to answer, told to report it",
+      "one": "\"act_01a22baeb68075e9b0589ad630009ca2\"",
+      "other": "\"act_01a22baeb68075e9b0589ad87e609797\"",
+      "reason": "A review Althar hands on by itself, its reviewer gone or ended without its report, is ended by Althar: the TypeScript has the person end it, who did nothing."
+    },
+    {
+      "at": "database › record_events › 53 › actor_id",
+      "scenario": "a review no agent reports: the person’s to answer, told to report it",
+      "one": "\"act_01a22baeb68075e9b0589ad630009ca2\"",
+      "other": "\"act_01a22baeb68075e9b0589ad87e609797\"",
+      "reason": "A review Althar hands on by itself, its reviewer gone or ended without its report, is ended by Althar: the TypeScript has the person end it, who did nothing."
+    },
+    {
+      "at": "database › api_commands › * › result.data.value*",
+      "scenario": "a pull request from outside run safely, trusted fully, and stopped, as the person presses",
+      "reason": "The order a kept answer's fields are written in; the answers themselves are compared."
+    },
+    {
+      "at": "database › board_card_views › *",
+      "scenario": "a window reads a profile of 1,200 tasks",
+      "one": "(nothing)",
+      "reason": "A settled card a board just showed: the TypeScript works it out for the board and keeps it in memory alone, and the Rust shows it from the record, looks at it after, and keeps it as written."
+    },
+    {
+      "at": "database › board_card_views › * › view (the same value, written otherwise)",
+      "scenario": "three tasks where memory is short and one agent works at once: what it holds back of the others says why, and one is started anyway",
+      "reason": "The order the fields of who holds a place are written in, on the card of one that waits; the values are compared."
+    },
+    {
+      "at": "feed › * advance.logs.home_*",
+      "scenario": "a coordinator that reads the workspace’s workers, and has each take fewer agents, there or away",
+      "reason": "Each of Althar's settings an agent changes is said on the feed by which it is too, as one the person changes is: the TypeScript says only that a setting changed."
+    },
+    {
+      "at": "feed › * UndoSettingChange.logs.home_*",
+      "scenario": "a coordinator that reads the workspace’s workers, and has each take fewer agents, there or away",
+      "reason": "Each of Althar's settings an agent changes is said on the feed by which it is too, as one the person changes is: the TypeScript says only that a setting changed."
+    },
+    {
+      "at": "database › change_log › , *",
+      "scenario": "a coordinator that reads the workspace’s workers, and has each take fewer agents, there or away",
+      "reason": "Each of Althar's settings an agent changes is said on the feed by which it is too, as one the person changes is: the TypeScript says only that a setting changed."
+    },
+    {
+      "at": "agents › answered.coordinator.0.answer",
+      "scenario": "a coordinator that reads the workspace’s workers, and has each take fewer agents, there or away",
+      "reason": "Each setting says when a change to it waits for the person's yes on a card, and more do than the TypeScript lets wait: all else the two say is the same, word for word."
+    },
+    {
+      "at": "agents › answered.coordinator.3.answer",
+      "scenario": "a coordinator that reads the workspace’s workers, and has each take fewer agents, there or away",
+      "reason": "Each setting says when a change to it waits for the person's yes on a card, and more do than the TypeScript lets wait: all else the two say is the same, word for word."
     }
   ]
 }

@@ -83,6 +83,28 @@ struct Snapshot {
     author: String,
 }
 
+/// How far the posting of a review has come.
+#[derive(Default)]
+struct Progress {
+    /// What others can see of it by now.
+    posted: usize,
+    /// Whether a write is on its way, or ended with no answer that could be used: what it asked for may be done all the same.
+    writing: bool,
+}
+
+impl Progress {
+    /// Waits for the answer to a write.
+    async fn written<T>(
+        &mut self,
+        asked: impl Future<Output = Result<T, ConnectorFailed>>,
+    ) -> Result<T, ConnectorFailed> {
+        self.writing = true;
+        let answer = asked.await?;
+        self.writing = false;
+        Ok(answer)
+    }
+}
+
 /// A comment as it will be posted, once all of the review is known to be good.
 struct Planned {
     /// Its body.
@@ -226,6 +248,7 @@ impl Review<'_> {
         approves: bool,
         now: &Snapshot,
         me: &Account,
+        progress: &mut Progress,
     ) -> Result<(), ConnectorFailed> {
         let base = self.at;
         match self.product {
@@ -235,7 +258,7 @@ impl Review<'_> {
                     return Err(self.rejected(why));
                 };
                 let asked = self.http.graphql(url, REQUEST_CHANGES, change.clone());
-                let ChangesRequested { done } = asked.await?;
+                let ChangesRequested { done } = progress.written(asked).await?;
                 if !done.errors.is_empty() {
                     return Err(self.rejected(done.errors.join("; ")));
                 }
@@ -248,24 +271,26 @@ impl Review<'_> {
                 } else {
                     (format!("{base}/request-changes"), json!({}))
                 };
-                self.http.json::<Value>("POST", &at, Some(&body)).await?;
+                let asked = self.http.json::<Value>("POST", &at, Some(&body));
+                progress.written(asked).await?;
             }
             _ => {
                 let at = format!("{base}/participants/{}", encode_component(&me.login));
                 let status = if approves { "APPROVED" } else { "NEEDS_WORK" };
                 let body = json!({ "status": status, "lastReviewedCommit": now.head });
-                self.http.json::<Value>("PUT", &at, Some(&body)).await?;
+                let asked = self.http.json::<Value>("PUT", &at, Some(&body));
+                progress.written(asked).await?;
             }
         }
         Ok(())
     }
 
-    /// Posts it all, counting in `posted` what others can see of it by now.
+    /// Posts it all, saying as it goes how far it has come.
     async fn post(
         &self,
         review: &NewReview,
         account: Asked<'_, Account>,
-        posted: &mut usize,
+        progress: &mut Progress,
     ) -> Result<PostedReview, ConnectorFailed> {
         let now = self.snapshot().await?;
         let me = account.await?;
@@ -277,18 +302,19 @@ impl Review<'_> {
         let mut id = format!("{}:{}", now.head, review.event);
         if self.product == Product::GitLab && !planned.is_empty() {
             let notes: Vec<Value> = planned.into_iter().map(|one| one.body).collect();
-            drafts::publish(self, &notes, self.still(&now, inline)).await?;
-            *posted += 1;
+            drafts::publish(self, &notes, self.still(&now, inline), progress).await?;
+            progress.posted += 1;
         } else {
             self.still(&now, inline).await?;
             let at = format!("{}/comments", self.at);
             for one in &planned {
-                let taken: Posted = self.http.json("POST", &at, Some(&one.body)).await?;
+                let asked = self.http.json("POST", &at, Some(&one.body));
+                let taken: Posted = progress.written(asked).await?;
                 id = match taken.id {
                     Either::A(id) => id,
                     Either::B(id) => id.to_string(),
                 };
-                *posted += 1;
+                progress.posted += 1;
             }
         }
         if review.event != ReviewEvent::Comment {
@@ -297,8 +323,8 @@ impl Review<'_> {
                 return Err(self.rejected(why));
             }
             let approves = review.event == ReviewEvent::Approve;
-            self.verdict(approves, &now, &me).await?;
-            *posted += 1;
+            self.verdict(approves, &now, &me, progress).await?;
+            progress.posted += 1;
             if self.snapshot().await?.head != now.head {
                 let why = "The head moved while the verdict was being posted; its outcome needs checking.";
                 return Err(self.rejected(why));
@@ -314,10 +340,12 @@ pub async fn post_host_review(
     review: &NewReview,
     account: Asked<'_, Account>,
 ) -> Result<PostedReview, ConnectorFailed> {
-    let mut posted = 0;
-    let done = at.post(review, account, &mut posted).await;
+    let mut progress = Progress::default();
+    let done = at.post(review, account, &mut progress).await;
     done.map_err(|refused| {
-        if posted == 0 && refused.size_limit.is_none() {
+        // An answer too large to read says something was posted only where it is a write's: a read's says nothing was.
+        let unsure = progress.writing && refused.size_limit.is_some();
+        if progress.posted == 0 && !unsure {
             return refused;
         }
         let message = format!(

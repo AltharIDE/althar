@@ -83,6 +83,8 @@ export const coordinatorsTools: ReadonlyArray<Scenario> = [
           { call: 'read_thread', input: { coordinator: true, task: 'no-such-task' } },
           { call: 'read_thread', input: { task: 'no-such-task' }, refused: true },
           { call: 'read_task_diff', input: { task: 'no-such-task' }, refused: true },
+          // It has two repositories, and none is named.
+          { call: 'set_run_command', input: { command: 'make' }, refused: true },
           { say: 'That is all of it.' },
         ],
       ],
@@ -332,6 +334,8 @@ export const coordinatorsTools: ReadonlyArray<Scenario> = [
       works,
       during(said('Answer the review comments on #12.')),
       works,
+      { do: 'advance', ms: 5_000, during: true },
+      { app: 'told', during: true },
     ],
     leftAtWork: true,
   },

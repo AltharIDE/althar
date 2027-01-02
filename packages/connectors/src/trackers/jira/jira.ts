@@ -444,7 +444,7 @@ const makeJira = (product: Edition, options: AdapterOptions): Tracker => {
   let root = api
   const gateway = Effect.map(
     http.json(Schema.Struct({ cloudId: Schema.String }), 'GET', `${apiSite}/_edge/tenant_info`),
-    ({ cloudId }) => `https://api.atlassian.com/ex/jira/${cloudId}/rest/api/3`,
+    ({ cloudId }) => `https://api.atlassian.com/ex/jira/${encodeURIComponent(cloudId)}/rest/api/3`,
   )
   const keep = (other: string) =>
     Effect.sync(() => {

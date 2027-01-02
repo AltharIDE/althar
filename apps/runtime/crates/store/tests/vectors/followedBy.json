@@ -1,9 +1,10 @@
 [
 {"name":"turn_ended","input":"TurnEnded","output":["Changes.afterEnd","Coordinator.unplanned","Helpers.afterEnd","MergeReviews.watched","Runs.followUp"]},
-{"name":"session_ended","input":"SessionEnded","output":["Busy.sessionEnded","Changes.afterEnd","Helpers.afterEnd","Runs.followUp"]},
+{"name":"session_ended","input":"SessionEnded","output":["Busy.sessionEnded","Changes.afterEnd","Helpers.afterEnd","MergeReviews.watched","Runs.followUp"]},
 {"name":"call_closed","input":"AttentionClosed","output":["Situations.answered"]},
 {"name":"person_said","input":"PersonSaid","output":["Runs.followUp"]},
 {"name":"turn_started","input":"TurnStarted","output":["Runs.followUp"]},
 {"name":"change_closed","input":"ChangeClosed","output":["Changes.followUpstream"]},
-{"name":"aside_made","input":"AsideMade","output":["Shelves.carryOn"]}
+{"name":"aside_made","input":"AsideMade","output":["Shelves.carryOn"]},
+{"name":"draft_told","input":"DraftTold","output":["Drafts.tellLead"]}
 ]

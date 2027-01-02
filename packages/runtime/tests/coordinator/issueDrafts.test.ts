@@ -39,6 +39,7 @@ import {
   onTestClock,
   repository,
   runtime,
+  settle,
   turns,
   until,
 } from '../support/support'
@@ -376,6 +377,11 @@ describe('issue drafts', () => {
           return linear.created.at(-1)?.body
         })
       assert.strictEqual(yield* filed('Flaky checkout'), 'Fails on CI.\n\nAuthorization: Basic [REDACTED]')
+      // Its card says what is on the tracker.
+      assert.strictEqual(
+        (yield* cardsOf(projectId)).find((card) => card.title === 'Flaky checkout')?.body,
+        'Fails on CI.\n\nAuthorization: Basic [REDACTED]',
+      )
       // Only its title theirs, its description is cleaned all the same.
       assert.strictEqual(
         yield* filed('Flaky login', { title: 'Flaky sign-in', body: signed }),
@@ -917,6 +923,31 @@ describe('issue drafts', () => {
     }).pipe(Effect.provide(withQueries({ linear })))
   })
 
+  it.live('left being filed when Althar closed are each settled, though one can’t be', () => {
+    const linear = linearWith(MERIDIAN)
+    const database = join(mkdtempSync(join(tmpdir(), 'althar-drafts-')), 'althar.sqlite')
+    return Effect.gen(function* () {
+      const projectId = yield* Effect.gen(function* () {
+        yield* connect('linear')
+        const { projectId, access } = yield* project()
+        for (const title of ['First', 'Second']) yield* callTool(access, 'draft_issue', { title })
+        const sql = yield* SqlClient.SqlClient
+        yield* sql`UPDATE issue_drafts SET state = 'filing'`
+        yield* sql.unsafe(
+          `CREATE TRIGGER held BEFORE UPDATE ON issue_drafts WHEN OLD.title = 'First' BEGIN SELECT RAISE(ABORT, 'held'); END`,
+        )
+        return projectId
+      }).pipe(Effect.provide(withQueries({ linear }, database)))
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        assert.deepStrictEqual(yield* sql`SELECT title, state FROM issue_drafts WHERE project_id = ${projectId} ORDER BY rowid`, [
+          { title: 'First', state: 'filing' },
+          { title: 'Second', state: 'uncertain' },
+        ])
+      }).pipe(Effect.provide(withQueries({ linear }, database)))
+    })
+  })
+
   it.live('left being filed when Althar closed are said to be uncertain, not filed again', () => {
     const linear = linearWith(MERIDIAN)
     const database = join(mkdtempSync(join(tmpdir(), 'althar-drafts-')), 'althar.sqlite')
@@ -1289,6 +1320,7 @@ describe('issue drafts', () => {
         const [card] = yield* cardsIn(task.threadId)
         const filed = yield* drafts.file(card?.draftId ?? '', instance.personId)
         assert.strictEqual(filed.issue?.key, 'MER-1')
+        yield* settle()
         assert.include(
           yield* queuedFor(task.threadId),
           `The person filed your issue “Refunds skip the limiter” on Linear, in Meridian, as MER-1: ${filed.issue?.url}`,
@@ -1314,6 +1346,7 @@ describe('issue drafts', () => {
         yield* drafts.file(refused?.draftId ?? '', instance.personId)
         yield* drafts.discard(doubted?.draftId ?? '', instance.personId)
         yield* drafts.discard(refused?.draftId ?? '', instance.personId)
+        yield* settle()
         const heard = yield* queuedFor(task.threadId)
         assert.include(
           heard,

@@ -5,6 +5,7 @@ use althar_record::json::Json;
 use althar_record::rusqlite::params;
 use althar_rt_store::ReadError;
 use althar_rt_store::items::change_words::{Entry, change_words};
+use althar_rt_store::items::changes_sent::{self, still_there};
 use althar_rt_store::reads::{first, rows};
 
 use super::{Since, each_once, read_json, text};
@@ -153,24 +154,14 @@ struct Card {
     by_althar: bool,
 }
 
-/// A card's changes in words.
-fn changes_said(kept: &str) -> Result<String, ReadError> {
+/// A card's changes, as it keeps them.
+fn entries_of(kept: &str) -> Result<Vec<Json>, ReadError> {
     let kept =
         Json::parse(kept).map_err(|error| ReadError::unreadable("changes to issues", error))?;
-    let Json::List(entries) = &kept else {
-        return Ok(String::new());
-    };
-    let nothing = Json::Fields(Vec::new());
-    let entries: Vec<Entry<'_>> = (entries.iter())
-        .map(|entry| Entry {
-            key: entry.text_of("key").unwrap_or_default(),
-            change: entry.get("change").unwrap_or(&nothing),
-            comment: entry.text_of("comment"),
-            link: entry.get("link").and_then(|link| link.text_of("url")),
-            one_assignee: entry.text_of("assignees") == Some("one"),
-        })
-        .collect();
-    Ok(change_words(&entries))
+    Ok(match kept {
+        Json::List(entries) => entries,
+        _ => Vec::new(),
+    })
 }
 
 /// What became of the changes to issues in the coordinator's thread, a line for each card, as it now stands. Its own it
@@ -202,7 +193,8 @@ pub(super) fn changed(since: Since<'_>) -> Result<Vec<String>, ReadError> {
         let Some(card) = card.filter(|_| !own) else {
             continue;
         };
-        let said = changes_said(&card.changes)?;
+        let entries = entries_of(&card.changes)?;
+        let said = change_words(&entries.iter().map(Entry::of).collect::<Vec<_>>());
         let note = (card.note.as_ref()).map_or_else(String::new, |note| format!(" ({note})"));
         let error = card.error.as_deref().unwrap_or_default();
         let (whose, capital) = if card.by_althar {
@@ -213,7 +205,18 @@ pub(super) fn changed(since: Since<'_>) -> Result<Vec<String>, ReadError> {
         };
         lines.extend(match card.state.as_str() {
             "applied" => Some(format!("- {capital} to issues is applied: {said}.")),
-            "discarded" => Some(format!("- The person discarded {whose} to issues: {said}. Nothing changed.")),
+            "discarded" => {
+                let there = still_there(
+                    since.connection,
+                    changes_sent::Card {
+                        id: changes_id,
+                        project_id: since.project_id,
+                        entries: &entries.iter().collect::<Vec<_>>(),
+                    },
+                )?;
+                let there = if there.is_empty() { " Nothing changed." } else { &there };
+                Some(format!("- The person discarded {whose} to issues: {said}.{there}"))
+            }
             "failed" => Some(format!("- {capital} to issues didn't all apply: {error} The person can apply it again from its card.")),
             _ if card.by_althar => Some(format!("- Althar offers, on a card in your thread: {said}{note}. It waits on the person; don't \
                 propose it again.")),

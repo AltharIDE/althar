@@ -20,6 +20,8 @@ pub(super) async fn on_branch(
     let head = short(&sha, 12);
     let key = format!("{}:{path}@{sha}", place.on.connection_id);
     let sighting = |said: String, is_own: bool| Sighting {
+        named: String::new(),
+        since: None,
         key: key.clone(),
         url: String::new(),
         title: format!("{branch} at {}", short(&sha, 7)),
@@ -27,6 +29,7 @@ pub(super) async fn on_branch(
         at: iso_of_millis(0),
         said,
         is_own,
+        by: None,
     };
     let sightings = if event.every == Every::BranchPushed {
         let is_known = at.is_first || at.seen.contains(&key);
@@ -43,5 +46,6 @@ pub(super) async fn on_branch(
     Ok(Found {
         sightings,
         is_whole: true,
+        ..Found::default()
     })
 }

@@ -9,7 +9,8 @@ use std::path::{Path, PathBuf};
 
 use althar_domain::{AggregateType, ChangeTarget, TaskState, kinds};
 use althar_git::Git;
-use althar_kit::errors::{ErrorCode, TaskRefusal};
+use althar_kit::errors::{ChangeRefusedWhy, ErrorCode, TaskRefusal};
+use althar_kit::files::TaskRoot;
 use althar_kit::js;
 use althar_record::json::Json;
 use althar_record::states::tasks::new_task;
@@ -37,14 +38,14 @@ pub struct Parts {
     pub ledger: Ledger,
     pub instance: Instance,
     /// Where Althar keeps its worktrees.
-    pub worktree_root: PathBuf,
+    pub worktree_root: TaskRoot,
     pub room: Room,
     pub setups: Setups,
 }
 
 /// What makes the tasks of a workspace's projects.
 pub struct Tasks {
-    parts: Parts,
+    pub(super) parts: Parts,
     reads: Reads,
 }
 
@@ -88,6 +89,8 @@ pub struct NewTask {
     /// The id the window made for it: refused where it is taken.
     pub task_id: Option<String>,
     pub shelf: Shelf,
+    /// The most repositories the worker it is to run on takes of it; none where it runs here.
+    pub worker_most: Option<i64>,
 }
 
 impl NewTask {
@@ -109,6 +112,7 @@ impl NewTask {
             toward: None,
             task_id: None,
             shelf: Shelf::Board,
+            worker_most: None,
         }
     }
 }
@@ -237,6 +241,20 @@ fn chosen(all: Vec<Bound>, named: &[String], aside: bool) -> Result<Vec<Bound>, 
     Ok(chosen)
 }
 
+/// Refused as the worker it is to run on takes fewer repositories of a task than it changes.
+fn worker_repositories(count: i64, most: i64) -> ActError {
+    ErrorCode::ChangeRefused {
+        why: ChangeRefusedWhy::WorkerRepositories,
+        count: Some(count),
+        most: Some(most),
+        name: None,
+        repository: None,
+        repositories: None,
+        branch: None,
+    }
+    .into()
+}
+
 /// A folder of a task made, as its row stands.
 struct Folder {
     id: String,
@@ -246,6 +264,8 @@ struct Folder {
     branch: String,
     checkout: bool,
     toward: Option<String>,
+    /// Whether its task is over.
+    over: bool,
 }
 
 impl Tasks {
@@ -256,7 +276,7 @@ impl Tasks {
         }
     }
 
-    async fn read<T: Send + 'static>(
+    pub(super) async fn read<T: Send + 'static>(
         &self,
         read: impl FnOnce(&Connection, &str) -> Result<T, ReadError> + Send + 'static,
     ) -> Result<T, ReadError> {
@@ -300,6 +320,10 @@ impl Tasks {
             return Err(ActError::from(ErrorCode::TaskRefused { why }).into());
         }
         let mut chosen = chosen(project.repositories, &task.repositories, aside)?;
+        let count = chosen.len() as i64;
+        if let Some(most) = task.worker_most.filter(|most| count == 0 || count > *most) {
+            return Err(worker_repositories(count, most).into());
+        }
         self.set_toward(&mut chosen, &task.toward).await?;
         let rule = project.rule;
         let made = {
@@ -331,8 +355,11 @@ impl Tasks {
             .ledger
             .write(None, move |writing| index_task(writing, &task_id))
             .await?;
-        // Set up now, without waiting, so a draft's worktree is ready by the time its plan starts.
-        self.parts.setups.begin(&made.task_id);
+        // Set up now, without waiting, so a draft's worktree is ready by the time its plan starts. One to run on a worker is set up
+        // there: set up here too, its lead would be told of this one.
+        if task.worker_most.is_none() {
+            self.parts.setups.begin(&made.task_id);
+        }
         Ok(match first {
             None => made,
             Some((worktree, branch)) => CreatedTask {
@@ -378,8 +405,8 @@ impl Tasks {
         Ok(())
     }
 
-    /// The worktrees, after the task is committed: each one marked ready, or failed, once git has finished with it. Where the
-    /// first is, and its branch.
+    /// The worktrees, after the task is committed: each one marked ready, or failed, once git has finished with it. A task asked
+    /// for again once it is over gets none: its own may have been cleaned up since. Where the first is, and its branch.
     async fn prepare_folders(
         &self,
         task: &NewTask,
@@ -394,7 +421,7 @@ impl Tasks {
         let mut ready: Option<(String, String)> = None;
         for folder in planned {
             let place = match chosen.iter().find(|one| one.id == folder.binding_id) {
-                Some(binding) if !folder.ready => {
+                Some(binding) if !(folder.ready || folder.over) => {
                     self.prepare_folder(task, made, folder, binding, ruled)
                         .await?
                 }
@@ -491,8 +518,9 @@ fn folders_of(
 ) -> Result<Vec<Folder>, ReadError> {
     rows(
         connection,
-        "SELECT w.id, w.binding_id, w.state = 'ready', w.path, w.branch, w.kind = 'checkout', w.toward
-        FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
+        "SELECT w.id, w.binding_id, w.state = 'ready', w.path, w.branch, w.kind = 'checkout', w.toward,
+            t.state IN ('done', 'abandoned')
+        FROM folders w JOIN repository_bindings b ON b.id = w.binding_id JOIN tasks t ON t.id = w.task_id
         WHERE w.task_id = ?1 AND w.device_id = ?2 ORDER BY b.created_at, b.rowid",
         (task_id, device_id),
         |row| {
@@ -504,6 +532,7 @@ fn folders_of(
                 branch: row.get(4)?,
                 checkout: row.get::<_, Option<bool>>(5)?.unwrap_or(false),
                 toward: row.get(6)?,
+                over: row.get(7)?,
             })
         },
     )

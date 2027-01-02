@@ -89,6 +89,12 @@ describe('who leads a thread', () => {
       events: [...LED, plan('changed', { leadChanged: at(-10) })],
       changedAt: at(-10),
     },
+    'a plan changed since the held one started, and it told of nobody': {
+      seed: [planRow(1)],
+      events: [...LED, plan('changed', { leadChanged: at(-10) })],
+      changedAt: at(-10),
+      held: { sessionId: SESSION },
+    },
     'a plan changed before it started': {
       seed: [planRow(1)],
       events: [plan('changed', { leadChanged: at(-10) }), ...LED],

@@ -27,6 +27,12 @@ pub trait Clock: Send + Sync + 'static {
             self.sleep(duration),
         )
     }
+    /// A sleep that ends at `at`, or at once where that has come, with when it ends: how long is left is read in the same step
+    /// as the sleep begins, so a move of the clock just before it isn't slept again.
+    fn sleep_until(&self, at: i64) -> (i64, Sleep) {
+        let left = at.saturating_sub(self.now_millis()).max(0);
+        self.sleep_ending(Duration::from_millis(left.unsigned_abs()))
+    }
 }
 
 /// A duration in whole milliseconds, as the clock counts them.
@@ -109,6 +115,18 @@ impl SteppedClock {
         self.lock().sleepers.len()
     }
 
+    /// Sets the clock back by `by`, as a person or the network may a computer's: what sleeps ends as long from now as it would
+    /// have, as time itself went on.
+    pub fn set_back(&self, by: Duration) {
+        let by = millis_of(by);
+        let mut state = self.lock();
+        state.now -= by;
+        let sleepers = std::mem::take(&mut state.sleepers).into_iter();
+        state.sleepers = sleepers
+            .map(|((end, made), tell)| ((end - by, made), tell))
+            .collect();
+    }
+
     /// Moves the clock on by `by`, waking each sleep that ends on the way at its own time and in the order the sleeps
     /// began, and giving what it woke turns of the scheduler to run on, so a loop woken sleeps again before the clock
     /// passes its next end, as Effect's `TestClock.adjust` does.
@@ -150,6 +168,25 @@ impl SteppedClock {
     }
 }
 
+impl Stepped {
+    fn sleep_to(&mut self, end: i64) -> (i64, Sleep) {
+        if end <= self.now {
+            return (self.now, Box::pin(std::future::ready(())));
+        }
+        let (tell, told) = oneshot::channel();
+        self.made += 1;
+        let key = (end, self.made);
+        self.sleepers.insert(key, tell);
+        // A sleep dropped before its end leaves its sender behind: the clock drops it as it passes, with nothing woken.
+        (
+            end,
+            Box::pin(async move {
+                let _ = told.await;
+            }),
+        )
+    }
+}
+
 impl Clock for SteppedClock {
     fn now_millis(&self) -> i64 {
         self.lock().now
@@ -160,23 +197,13 @@ impl Clock for SteppedClock {
     }
 
     fn sleep_ending(&self, duration: Duration) -> (i64, Sleep) {
-        let by = millis_of(duration);
         let mut state = self.lock();
-        let end = state.now.saturating_add(by);
-        if by == 0 {
-            return (end, Box::pin(std::future::ready(())));
-        }
-        let (tell, told) = oneshot::channel();
-        state.made += 1;
-        let key = (end, state.made);
-        state.sleepers.insert(key, tell);
-        // A sleep dropped before its end leaves its sender behind: the clock drops it as it passes, with nothing woken.
-        (
-            end,
-            Box::pin(async move {
-                let _ = told.await;
-            }),
-        )
+        let end = state.now.saturating_add(millis_of(duration));
+        state.sleep_to(end)
+    }
+
+    fn sleep_until(&self, at: i64) -> (i64, Sleep) {
+        self.lock().sleep_to(at)
     }
 }
 
@@ -257,6 +284,20 @@ mod tests {
             [("early", 100), ("same", 100), ("late", 300)]
         );
         assert_eq!(clock.now_millis(), 1100);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_sleep_until_a_time_sleeps_no_move_of_the_clock_again() {
+        let clock = SteppedClock::new();
+        let at = clock.now_millis() + 100;
+        clock.advance(Duration::from_millis(60)).await;
+        let (end, sleep) = clock.sleep_until(at);
+        assert_eq!(end, 100);
+        clock.advance(Duration::from_millis(40)).await;
+        sleep.await;
+        let (end, sleep) = clock.sleep_until(at);
+        assert_eq!((end, clock.sleeping()), (100, 0));
+        sleep.await;
     }
 
     #[tokio::test(flavor = "current_thread")]

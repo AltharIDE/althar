@@ -9,6 +9,7 @@ use rusqlite::Connection;
 
 use super::Agent;
 use super::minding::{Minds, Session};
+use super::on_workers::{Placed, placed_on, worker_of};
 
 /// Why an agent holds a place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +37,8 @@ pub struct Holder {
     /// The thread its agent is on, where what it left running is stopped.
     pub thread_id: Option<String>,
     pub reason: Reason,
+    /// The workspace's worker it runs on; none for this computer.
+    pub worker_id: Option<String>,
 }
 
 impl Holder {
@@ -108,6 +111,7 @@ impl Taking<'_> {
             agent: agent.clone(),
             thread_id: thread_id.map(str::to_owned),
             reason,
+            worker_id: None,
         };
         match self.holders.iter_mut().find(|held| held.agent == *agent) {
             None => self.holders.push(one),
@@ -122,14 +126,14 @@ impl Taking<'_> {
     }
 }
 
-/// Who holds the places now, and the sessions they were read from. `on_their_way` is asked before anything of the store is read (`Minds::on_their_way`):
+/// Who holds the places now, the sessions they were read from, and where their tasks run. `on_their_way` is asked before anything of the store is read (`Minds::on_their_way`):
 /// a hold is let go of only once what holds the place next is so, which is found in what is read after it.
 pub fn holders(
     connection: &Connection,
     minds: &dyn Minds,
     on_their_way: &[Agent],
     asides: &HashSet<String>,
-) -> Result<(Vec<Holder>, Vec<Session>), ReadError> {
+) -> Result<(Vec<Holder>, Vec<Session>, Placed), ReadError> {
     let under = include_str!("../../sql/onItsWay.sql");
     let under = rows(connection, under, [], |row| {
         let agent = Agent {
@@ -186,12 +190,17 @@ pub fn holders(
             taking.takes(agent, thread.as_deref(), Reason::Starting);
         }
     }
+    // Those counted only for what the person said to them, still to be delivered.
+    let mut told_only: HashSet<&Agent> = HashSet::new();
     for session in &sessions {
         let (agent, thread) = (&session.agent, Some(session.thread_id.as_str()));
         if session.in_turn && !asking.contains(&session.session_id) {
             taking.takes(agent, thread, Reason::Turn);
         } else if !session.in_turn && session.takes_turns && told.contains(&session.thread_id) {
             // What the person said to it, still to be delivered, is its next turn on its way.
+            if taking.holders.iter().all(|held| held.agent != *agent) {
+                told_only.insert(agent);
+            }
             taking.takes(agent, thread, Reason::Starting);
         } else if session.left_works
             && session.left.iter().any(|left| left.ended.is_none())
@@ -200,8 +209,22 @@ pub fn holders(
             taking.takes(agent, thread, Reason::Background);
         }
     }
-    let holders = one_a_task(taking.holders);
-    Ok((holders, sessions))
+    let mut holders = one_a_task(taking.holders);
+    // Where each runs: on the worker its task's plan placed it on, or here.
+    let placed = placed_on(
+        connection,
+        holders.iter().map(|one| one.agent.task_id.as_str()),
+    )?;
+    for holder in &mut holders {
+        holder.worker_id = worker_of(&holder.agent, &placed).map(str::to_owned);
+    }
+    // What the person said to a lead at rest on a worker waits to be let in there, as its fresh start would: it takes the
+    // worker's room only once let in, so a follow-up never runs past a full worker. Here it keeps its place.
+    holders.retain(|one| {
+        let is_let_in = !told_only.contains(&one.agent) || on_their_way.contains(&one.agent);
+        is_let_in || one.worker_id.is_none()
+    });
+    Ok((holders, sessions, placed))
 }
 
 /// One task, one place: what its agents left running counts once, and not at all beside an agent of its at work.

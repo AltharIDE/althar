@@ -1474,11 +1474,15 @@ export class Coordinator extends Context.Service<
           const from = fromWords(tied.map((one) => ({ key: one.found.key, partOf: one.partOf })))
           const runsLine = placing === undefined ? '' : ` Its plan runs on ${placing.name}.`
           if (pullRequest === undefined) return `Drafted ${created.slug}${from}.${runsLine} Now propose its plan with propose_plan.`
-          // A new task has nothing of its own to lose: it starts on the pull request's head.
+          // A new task has nothing of its own to lose: it starts on the pull request's head. One drafted before under the same
+          // title, and at work since, starts there only as the person says, which attach_pull_request asks.
+          const sql = yield* SqlClient.SqlClient
+          const [now] = yield* sql<{ state: string }>`SELECT state FROM tasks WHERE id = ${created.taskId}`
+          const start = now?.state === 'draft'
           const attached = yield* changes
-            .attach({ taskId: created.taskId, pullRequest: String(pullRequest), start: true, actorId: instance.coordinatorId })
+            .attach({ taskId: created.taskId, pullRequest: String(pullRequest), start, actorId: instance.coordinatorId })
             .pipe(
-              Effect.map((done) => (done.kind === 'attached' ? null : 'its branch could not start from its head')),
+              Effect.map((done) => (done.kind === 'attached' ? null : 'its branch could not start from its head.')),
               Effect.catch((error) => (error instanceof AttachRefused ? Effect.succeed(error.message) : Effect.fail(error))),
             )
           if (attached !== null)

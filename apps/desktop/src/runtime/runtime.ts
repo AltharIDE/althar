@@ -255,7 +255,8 @@ const machineIn = (named: string | undefined) => {
 /**
  * The pressure the end-to-end tests name in `ALTHAR_FAKE_PRESSURE`, read as this computer's own would be: `memory`,
  * critical, so one agent works at a time at once; `cpu`, every core busy with work waiting for them, so the number comes
- * down a place every little while. Without one, none is read: the machine running the tests is never theirs.
+ * down a place every little while. Without one, none is read: the machine running the tests is never theirs. Under test
+ * control it is read as often as a computer's own, by the clock the harness moves: twice at one time, it would say nothing.
  */
 const pressureIn = (named: string | undefined) => {
   if (named !== 'memory' && named !== 'cpu') return false as const
@@ -267,7 +268,7 @@ const pressureIn = (named: string | undefined) => {
     pressure: named === 'memory' ? ('critical' as const) : ('normal' as const),
     contention: named === 'cpu' ? 2 : 0.5,
   }))
-  return { read, every: Duration.seconds(1) }
+  return process.env.ALTHAR_TEST_CONTROL === undefined ? { read, every: Duration.seconds(1) } : { read }
 }
 
 /* Ports and folders that arrive before the runtime is ready wait here. */
@@ -346,6 +347,10 @@ const program = Effect.gen(function* () {
             : { load: { app: process.ppid, read: steady(Number(process.env.ALTHAR_FAKE_LOAD)) } }),
           // Althar Cloud, faked by a test where it names one (e2e/fakeCloud.ts); else none is reached.
           ...(process.env['ALTHAR_CLOUD_ORIGIN'] ? { cloudOrigin: process.env['ALTHAR_CLOUD_ORIGIN'] } : {}),
+          // The root its phones' attestations end in, in Google's place, where a harness's phone enrolls an approval key (ADR-119).
+          ...(process.env.ALTHAR_FAKE_ATTESTATION_ROOT
+            ? { approvals: { roots: { android: [Buffer.from(process.env.ALTHAR_FAKE_ATTESTATION_ROOT, 'base64')] } } }
+            : {}),
           // Nothing opens in Terminal while the tests drive the app.
           openTerminal: () => Effect.succeed(false),
           // The person's agents' settings are a home of the profile's own, never this computer's.

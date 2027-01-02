@@ -153,15 +153,15 @@ jobs:
           python3 .github/scripts/wait-for-runs.py post-merge.yml --error \
             "post-merge hasn't passed on ${GITHUB_SHA::8}. Wait for its run, or start one (gh workflow run post-merge.yml --ref $GITHUB_REF_NAME), then re-run this."
       # The native app's own, which post-merge has none of: its checks and specs, its packages installed, updated and moved to
-      # from Electron, its web content, and its memory beside Electron's, on each system. All of each: the first three may be run
-      # in part, and pass.
+      # from Electron, its web content, and its memory beside Electron's, on each system. All of each: any may be run in
+      # part, and pass.
       - name: The native app's suites and packages passed on this commit
         if: ${{ steps.what.outputs.native == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           python3 .github/scripts/wait-for-runs.py 'native.yml#The native suites, whole' \
-            'native-package.yml#The native packages, whole' 'native-web.yml#The web content, whole' native-budget.yml --error \
+            'native-package.yml#The native packages, whole' 'native-web.yml#The web content, whole' 'native-budget.yml#The native budget, whole' --error \
             "{workflow} hasn't passed on ${GITHUB_SHA::8}. Start one (gh workflow run {workflow} --ref $GITHUB_REF_NAME), then re-run this."
       # The order the native app's functions are laid out in, as recorded from this commit when its packages were tried
       # (native-package.yml), so it can't be old. Without it the packages take the repository's, and say so where that is.
@@ -188,6 +188,62 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # The native app's runtime in Rust for a Mac's two processors, each on a runner of its own (apps/native/scripts/package/runtimeApart.ts):
+  # unsigned, for the job below to sign and notarize with the app. An Electron release has none, and passes this at once.
+  runtimes:
+    name: A Mac's runtime (${{ matrix.arch }})
+    needs: check
+    runs-on: ${{ needs.check.outputs.native == 'true' && 'macos-15' || 'ubuntu-24.04' }}
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x64]
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v5
+        if: runner.os == 'macOS'
+      - uses: oven-sh/setup-bun@v2
+        if: runner.os == 'macOS'
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@v5
+        if: runner.os == 'macOS'
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/electron
+        if: runner.os == 'macOS'
+        with:
+          binary: 'false'
+      - uses: ./.github/actions/native
+        if: runner.os == 'macOS'
+        with:
+          targets: ${{ matrix.arch == 'x64' && 'x86_64-apple-darwin' || '' }}
+      # The public ids of Althar's own apps, which it keeps from its build (scripts/package/runtimes.ts).
+      - if: runner.os == 'macOS'
+        working-directory: apps/native
+        env:
+          ALTHAR_GITHUB_CLIENT_ID: ${{ vars.ALTHAR_GITHUB_CLIENT_ID }}
+          ALTHAR_GITHUB_APP: ${{ vars.ALTHAR_GITHUB_APP }}
+          ALTHAR_GITLAB_CLIENT_ID: ${{ vars.ALTHAR_GITLAB_CLIENT_ID }}
+          ALTHAR_LINEAR_CLIENT_ID: ${{ vars.ALTHAR_LINEAR_CLIENT_ID }}
+          ALTHAR_TRELLO_CLIENT_ID: ${{ vars.ALTHAR_TRELLO_CLIENT_ID }}
+          ALTHAR_COPILOT_CLIENT_ID: ${{ vars.ALTHAR_COPILOT_CLIENT_ID }}
+        run: node scripts/package/runtimeApart.ts --arch=${{ matrix.arch }}
+      - uses: actions/upload-artifact@v6
+        if: runner.os == 'macOS'
+        with:
+          name: native-mac-runtime-${{ matrix.arch }}
+          path: apps/native/out/runtimes/*.tar.gz
+          # None where the package carries the TypeScript's; where it carries the Rust, the package asks for it.
+          if-no-files-found: ignore
+          # As long as the functions' order: the Mac's job waits for a person to approve it.
+          retention-days: 14
+
   # Althar for Apple silicon and for Intel, two builds, each with only its own processor's Electron, Node and agents (a
   # universal app would hold every binary twice): each signed with the Developer ID, notarized, stapled and checked by
   # bun run release, which fails unless all of that holds (CI=true), with one latest-mac.yml the updater picks its own
@@ -195,7 +251,7 @@ jobs:
   # builds the Intel app too and opens it under Rosetta; named, not macos-latest, so the image changes only when this
   # file does.
   mac:
-    needs: check
+    needs: [check, runtimes]
     # The native app's on the system its packages are checked on (native-package.yml); its two builds are compiled there.
     runs-on: ${{ needs.check.outputs.native == 'true' && 'macos-15' || 'macos-26' }}
     timeout-minutes: ${{ needs.check.outputs.native == 'true' && 300 || 150 }}
@@ -228,6 +284,15 @@ jobs:
         with:
           name: native-functions-order
           path: apps/native/scripts/order
+      - name: The runtime in Rust for each of its processors, built apart
+        if: ${{ needs.check.outputs.native == 'true' }}
+        continue-on-error: true
+        uses: actions/download-artifact@v6
+        with:
+          pattern: native-mac-runtime-*
+          merge-multiple: true
+          # Not in the package's `out`, which it empties as it starts.
+          path: ${{ runner.temp }}/runtimes-apart
       # The App Store Connect key is a secret's text; notarytool takes a file, kept only for this job.
       - name: The notary key, as a file
         env:
@@ -301,6 +366,8 @@ jobs:
           ALTHAR_TRELLO_CLIENT_ID: ${{ vars.ALTHAR_TRELLO_CLIENT_ID }}
           ALTHAR_COPILOT_CLIENT_ID: ${{ vars.ALTHAR_COPILOT_CLIENT_ID }}
           NATIVE: ${{ needs.check.outputs.native }}
+          # Where the runtime in Rust is, which a package that carries it asks for (scripts/package/runtimeApart.ts).
+          ALTHAR_RUNTIMES: ${{ runner.temp }}/runtimes-apart
           # What the native app's package asks GitHub by (scripts/package/storeKnown.ts).
           GH_TOKEN: ${{ needs.check.outputs.native == 'true' && github.token || '' }}
         run: |
@@ -319,10 +386,12 @@ jobs:
         run: |
           node scripts/macSmoke.ts --arch=arm64
           node scripts/macSmoke.ts --arch=x64
-      # What the smoke asks the open app by, as a person at a terminal would.
+      # What the smoke asks the open app by, as a person at a terminal would: of the runtime's own workspace, and in no release.
       - if: ${{ needs.check.outputs.native == 'true' }}
-        run: bun run build
-        working-directory: apps/cli
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+        run: cargo build --locked -p althar-cli
+        working-directory: ${{ github.workspace }}
       - name: Install the native app, open it, update it and move over from Electron
         if: ${{ needs.check.outputs.native == 'true' }}
         env:
@@ -378,7 +447,7 @@ jobs:
   linux:
     needs: check
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ needs.check.outputs.native == 'true' && 90 || 45 }}
+    timeout-minutes: ${{ needs.check.outputs.native == 'true' && 150 || 45 }}
     environment: release
     defaults:
       run:
@@ -426,10 +495,12 @@ jobs:
           done
           if [ "$NATIVE" != true ]; then unset GH_TOKEN; fi
           bun run package
-      # What the smoke asks the open app by, as a person at a terminal would.
+      # What the smoke asks the open app by, as a person at a terminal would: of the runtime's own workspace, and in no release.
       - if: ${{ needs.check.outputs.native == 'true' }}
-        run: bun run build
-        working-directory: apps/cli
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+        run: cargo build --locked -p althar-cli
+        working-directory: ${{ github.workspace }}
       - name: Install the native app, open it, update it and move over from Electron
         if: ${{ needs.check.outputs.native == 'true' }}
         env:
@@ -465,7 +536,8 @@ jobs:
   windows:
     needs: check
     runs-on: windows-2025
-    timeout-minutes: ${{ needs.check.outputs.native == 'true' && 120 || 60 }}
+    # The native app's builds the runtime in Rust too, 75 min of it on GitHub's runner, and with no cache of the app's crates.
+    timeout-minutes: ${{ needs.check.outputs.native == 'true' && 240 || 60 }}
     environment: release
     defaults:
       run:
@@ -524,10 +596,12 @@ jobs:
       - name: Install, check and uninstall
         if: ${{ needs.check.outputs.native != 'true' }}
         run: bash scripts/windows-smoke.sh
-      # What the smoke asks the open app by, as a person at a terminal would.
+      # What the smoke asks the open app by, as a person at a terminal would: of the runtime's own workspace, and in no release.
       - if: ${{ needs.check.outputs.native == 'true' }}
-        run: bun run build
-        working-directory: apps/cli
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+        run: cargo build --locked -p althar-cli
+        working-directory: ${{ github.workspace }}
       - name: Install the native app, open it, update it and move over from Electron
         if: ${{ needs.check.outputs.native == 'true' }}
         env:

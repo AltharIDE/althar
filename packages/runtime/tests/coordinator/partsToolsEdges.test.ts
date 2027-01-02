@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
-import { writeFileSync } from 'node:fs'
-import { basename, join } from 'node:path'
+import { readdirSync, writeFileSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
 
 import { makeFakeService, type FakeService } from '@althar/connectors/testing'
 import { assert, describe, it } from '@effect/vitest'
@@ -327,6 +327,22 @@ describe('changing a part', () => {
       })
     }).pipe(Effect.provide(runtimeWith(github)))
   })
+
+  it.live('takes their checkout off a commit of their own, on no branch, and puts it back there', () => {
+    const { working, github } = onGitHub()
+    return Effect.gen(function* () {
+      const task = yield* aTask(working)
+      git(working, 'switch', '-q', '--detach')
+      git(working, 'commit', '-q', '--allow-empty', '-m', 'A try of mine')
+      const head = git(working, 'rev-parse', 'HEAD')
+      const move = (to: 'worktree' | 'checkout') => callTool(task.lead, 'change_part', { part: 'folder', to, why: 'To try it.' })
+      assert.strictEqual(yield* move('checkout'), `${task.slug} works Local, in the person’s checkout now; its lead starts afresh there.`)
+      assert.strictEqual(git(working, 'rev-parse', '--abbrev-ref', 'HEAD'), task.branch)
+      yield* move('worktree')
+      assert.strictEqual(git(working, 'rev-parse', '--abbrev-ref', 'HEAD'), 'HEAD')
+      assert.strictEqual(git(working, 'rev-parse', 'HEAD'), head)
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
 })
 
 describe('removing a part', () => {
@@ -355,6 +371,78 @@ describe('removing a part', () => {
       assert.strictEqual((yield* reviewing())[0]?.state, 'cleaned')
       // Named or not, it says the same of the reviews it has none of now.
       assert.strictEqual(yield* remove({}), `${task.slug} reviews that pull request no more: its thread, and any posted review, stay.`)
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
+  it.live('takes up again a review it let go, at the head the pull request has by then, run by nobody yet', () => {
+    const { working, bare, github } = onGitHub()
+    return Effect.gen(function* () {
+      const task = yield* aTask(working)
+      const reviewed = colleagues(working, bare, github, 'back-off')
+      const add = callTool(task.lead, 'add_part', { part: 'reviewing', pull_request: reviewed.number, why: 'It touches the retry.' })
+      yield* add
+      const sql = yield* SqlClient.SqlClient
+      const copies = sql<{ id: string; path: string; state: string; trust: string | null; cleanedAt: string | null }>`
+        SELECT id, path, state, trust, cleaned_at FROM folders WHERE task_id = ${task.taskId} AND reviewing IS NOT NULL`
+      const [first] = yield* copies
+      yield* sql`UPDATE folders SET trust = 'full' WHERE id = ${first?.id ?? ''}`
+      yield* callTool(task.lead, 'remove_part', { part: 'reviewing', why: 'Done.' })
+      // Its author pushes on meanwhile.
+      git(working, 'checkout', '-q', 'back-off')
+      git(working, 'commit', '-q', '--allow-empty', '-m', 'Wait longer')
+      const head = git(working, 'rev-parse', 'HEAD')
+      git(working, 'checkout', '-q', 'main')
+      git(working, 'push', '-q', bare, 'back-off', `${head}:refs/pull/${reviewed.number}/head`)
+      github.pushTo(reviewed.number, head)
+      assert.include(yield* add, `${task.slug} reviews PR #${reviewed.number} now, beside its own work`)
+      const again = yield* copies
+      assert.deepStrictEqual(
+        again.map(({ path: _, ...copy }) => copy),
+        [{ id: first?.id ?? '', state: 'ready', trust: null, cleanedAt: null }],
+      )
+      assert.strictEqual(git(again[0]?.path ?? '', 'rev-parse', 'HEAD'), head)
+      const links = yield* sql<{ head: string }>`
+        SELECT snapshot ->> 'head' AS head FROM external_links WHERE task_id = ${task.taskId} AND kind = 'review'`
+      assert.deepStrictEqual(links, [{ head }])
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
+  it.live('takes up again a review whose copy couldn’t be made', () => {
+    const { working, bare, github } = onGitHub()
+    return Effect.gen(function* () {
+      const task = yield* aTask(working)
+      const reviewed = colleagues(working, bare, github, 'back-off')
+      const add = callTool(task.lead, 'add_part', { part: 'reviewing', pull_request: reviewed.number, why: 'It touches the retry.' })
+      yield* add
+      const sql = yield* SqlClient.SqlClient
+      const copies = sql<{ id: string; path: string; state: string }>`
+        SELECT id, path, state FROM folders WHERE task_id = ${task.taskId} AND reviewing IS NOT NULL`
+      const [first] = yield* copies
+      yield* callTool(task.lead, 'remove_part', { part: 'reviewing', why: 'Done.' })
+      yield* sql`UPDATE folders SET state = 'failed', cleaned_at = NULL WHERE id = ${first?.id ?? ''}`
+      assert.include(yield* add, `${task.slug} reviews PR #${reviewed.number} now, beside its own work`)
+      const again = yield* copies
+      assert.deepStrictEqual(
+        again.map(({ id, state }) => ({ id, state })),
+        [{ id: first?.id ?? '', state: 'ready' }],
+      )
+      assert.strictEqual(git(again[0]?.path ?? '', 'rev-parse', 'HEAD'), reviewed.headSha)
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
+  it.live('leaves no copy of a pull request it couldn’t keep', () => {
+    const { working, bare, github } = onGitHub()
+    return Effect.gen(function* () {
+      const task = yield* aTask(working)
+      const reviewed = colleagues(working, bare, github, 'back-off')
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`CREATE TRIGGER refuses BEFORE INSERT ON external_links WHEN NEW.kind = 'review' BEGIN SELECT RAISE(ABORT, 'full'); END`
+      const said = yield* callTool(task.lead, 'add_review', { pull_request: reviewed.number })
+      assert.notInclude(said, 'now, beside its own work')
+      assert.deepStrictEqual(
+        readdirSync(dirname(task.worktree)).filter((name) => name.includes('-review-')),
+        [],
+      )
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 

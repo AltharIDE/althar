@@ -180,6 +180,7 @@ const oneAtATime = (wait: Duration.Duration | 'home' = Duration.seconds(5)) =>
             ...(state.held === undefined ? {} : { folderId: state.held }),
           },
         ],
+        pushFrom: () => Effect.succeed('here'),
         open: (request) =>
           Effect.gen(function* () {
             state.folderOf.set(request.worktree, request.folderId)
@@ -475,9 +476,11 @@ describe('a normal task assigned to a worker', () => {
         execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@t.test', 'commit', '-qm', 'Keep API setup'], { cwd: apiPath })
         const workerPath = folderWith(['api', 'web'])
         let openings = 0
+        let updated = false
         const { client, grant, helpers } = yield* connected({
           workers: {
             list: () => [{ workerId, providers: ['codex'], busy: false, multiRepoProviders: ['codex'], readiness: READY }],
+            pushFrom: () => (updated ? Effect.succeed('here' as const) : Effect.fail(new WorkerPushFailed({ why: 'old', said: '' }))),
             open: (request) =>
               Effect.gen(function* () {
                 assert.strictEqual(request.workerId, workerId)
@@ -536,6 +539,7 @@ describe('a normal task assigned to a worker', () => {
           "Althar couldn't copy the task’s change for the helper: Linux worker 777777 runs an older release, so the lead’s work there can’t be reached. Update it in Settings › Computers.",
         )
         assert.isEmpty(yield* helpers.working(task.id))
+        updated = true
         const approval = awaiting.attention.find((attention) => attention.kind === 'permission') ?? assert.fail('The lead did not ask.')
         yield* client.Answer({ attentionId: approval.id, decision: 'allow', commandId: commandId() })
         yield* until(client.GetThread({ threadId: task.threadId, fresh: true }), (thread) =>
@@ -563,6 +567,7 @@ describe('a normal task assigned to a worker', () => {
               { workerId: away, connected: false, busy: false, providers: [], projectIds: [projectId, 'proj_' + '0'.repeat(32)] },
             ],
             revoke: (id) => (id === away ? Effect.sync(() => void revoked.push(id)) : Effect.fail('It runs a task.')),
+            pushFrom: () => Effect.succeed('here'),
             open: (request) =>
               Effect.gen(function* () {
                 busy = true
@@ -633,6 +638,7 @@ describe('a normal task assigned to a worker', () => {
         const { client, grant } = yield* connected({
           workers: {
             list: () => [{ workerId, providers: ['codex'], busy: false, readiness: READY }],
+            pushFrom: () => Effect.succeed('here'),
             open: (request) =>
               Effect.gen(function* () {
                 return {
@@ -711,6 +717,7 @@ describe('a normal task assigned to a worker', () => {
                 projectIds: [projectId],
               },
             ],
+            pushFrom: () => Effect.succeed('here'),
             open: (request) =>
               Effect.gen(function* () {
                 held = request.folderId
@@ -1365,8 +1372,8 @@ describe('a normal task assigned to a worker', () => {
         const terminals: Array<{ cols: number; rows: number }> = []
         let homeSandboxProbes = 0
         let workerAvailable = true
-        // The worker's sends back wait until the test has looked at the workspace's copy: the task's publish, which follows its
-        // step at once, has its worker push first and the workspace take what it sent, and its edit is in the workspace's copy then.
+        // The worker's sends back wait until the test has looked at the workspace's copy: the step, as it finishes, has its worker
+        // send first and the workspace take what it sent, and its edit is in the workspace's copy then.
         const sendsWorkspace = yield* Deferred.make<void>()
         let previewMode: 'live' | 'refuse' | 'closed' = 'live'
         let announcesPort = true
@@ -1601,6 +1608,15 @@ describe('a normal task assigned to a worker', () => {
         const refused = yield* Effect.flip(socket.Answer({ ...decision, commandId: commandId() }))
         assert.strictEqual(refused.reason, 'PersonRequired')
         yield* client.Answer({ ...decision, commandId: commandId() })
+        // Its edit is on the worker, the task's own copy of its work, and not in the workspace's until the worker sends it.
+        yield* until(
+          Effect.sync(() => existsSync(join(workerPath, 'change.txt'))),
+          (made) => made,
+        )
+        assert.isFalse(existsSync(join(placed[0]!.site, 'change.txt')))
+        const before = yield* client.GetThread({ threadId: task.threadId, fresh: true })
+        assert.isFalse(before.task.files.some((file) => file.path === 'change.txt'))
+        yield* Deferred.succeed(sendsWorkspace, undefined)
         yield* until(client.GetBoard({ projectId: project.id }), (board) =>
           board.tasks.some((one) => one.taskId === task.id && one.phase === 'ready'),
         )
@@ -1610,12 +1626,7 @@ describe('a normal task assigned to a worker', () => {
         assert.strictEqual(homeSandboxProbes, 0)
         assert.strictEqual(snapshot.task.worktree, placed[0]?.site)
         assert.strictEqual(snapshot.task.workerId, workerId)
-        // Its edit is on the worker, the task's own copy of its work, and not in the workspace's until the worker pushes it.
-        assert.isTrue(existsSync(join(workerPath, 'change.txt')))
-        assert.isFalse(existsSync(join(placed[0]!.site, 'change.txt')))
-        assert.isFalse(snapshot.task.files.some((file) => file.path === 'change.txt'))
         assert.isFalse(existsSync(join(placed[0]!.site, 'node_modules')))
-        yield* Deferred.succeed(sendsWorkspace, undefined)
         const setup = snapshot.items.filter((item) => item.kind === 'setup')
         assert.lengthOf(setup, 1)
         assert.include(JSON.stringify(setup[0]?.content), 'Setup completed on the worker.')

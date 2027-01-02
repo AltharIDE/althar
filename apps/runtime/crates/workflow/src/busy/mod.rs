@@ -4,16 +4,19 @@
 //! thread has queued, and starts from [`look`] once one frees, in the order the read layer ranks it.
 //!
 //! One decision is made at a time (`Mind::deciding`), and what it let start is held ([`Hold`]) until the store or its session
-//! says it is under way, so two never have the same place. No workspace's worker takes agents here yet.
+//! says it is under way, so two never have the same place. What a task's plan placed on one of the workspace's workers takes that
+//! worker's places, by the worker's own number, and none of this computer's.
 
 pub mod agents;
 mod entering;
+mod letting_go;
 mod look;
 mod mind;
 mod moving;
 mod quick_lane;
 mod room;
 mod sampling;
+mod starting;
 mod turns;
 
 use std::collections::HashSet;
@@ -38,6 +41,7 @@ pub use entering::{Entering, Follows};
 pub use mind::Hold;
 use mind::Mind;
 pub use sampling::ReadsPressure;
+pub use starting::Claim;
 pub(crate) use turns::person_said;
 
 /// What the places are kept with.
@@ -55,10 +59,19 @@ pub struct Parts {
     pub pressure: Option<ReadsPressure>,
 }
 
+/// How many are at work, by what they are there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AtWork {
+    pub leads: usize,
+    pub reviews: usize,
+}
+
 /// How many agents are at work, how many may be, and how many tasks wait for a place.
 #[derive(Clone, Copy, Debug)]
 pub struct Now {
     pub busy: i64,
+    /// How many are at work on the workspace's workers, which take none of this computer's places.
+    pub on_workers: i64,
     /// The person's number, else what this computer is good for.
     pub configured: i64,
     /// How many may work for now, and why fewer.
@@ -149,20 +162,33 @@ impl Busy {
         self.0.mind.wake();
     }
 
+    /// Looks at the queue again, and has the cards of what waits read again whatever they said: a worker's number changed.
+    pub fn says_again(&self) {
+        self.0.says_again();
+        self.wake();
+    }
+
     /// Gives no place from here on, as Althar quits: what its agents free as they stop is nobody's, and what waits stays as it
     /// stands, for the next launch to start.
     pub fn closes(&self) {
         self.0.mind.closes();
     }
 
-    /// Follows what frees a place and looks at the queue, from now on: the launch is up, and what a restart stopped waits
-    /// again. Never before, or a look that knew only some of what waits would give a place out of turn.
+    /// Follows what frees a place, from now on; the queue is looked at from [`Self::launched`].
     pub fn begin(&self, background: &Background, scope: &Scope, live: &Live, ends: &FollowUps) {
         let _ = (self.0.begun).set((background.clone(), scope.child()));
         self.0.follows(ends, scope);
         self.0.hears(background, scope, live);
         self.0.samples(background, scope);
-        self.0.looks(background, scope);
+        self.0.lets_go_for_updates(background, scope);
+    }
+
+    /// Looks at the queue from here on: the launch is up, all that starts work with it, and what a restart stopped waits again.
+    /// Never before, or a look that knew only some of what waits would give a place out of turn.
+    pub fn launched(&self) {
+        if let Some((background, scope)) = self.0.begun.get() {
+            self.0.looks(background, scope);
+        }
     }
 
     /// The places as they stand.
@@ -179,10 +205,23 @@ impl Busy {
             .map(room::task_of)
             .collect();
         Ok(Now {
-            busy: places.holders.len() as i64,
+            busy: places.here().count() as i64,
+            on_workers: places.holders.len() as i64 - places.here().count() as i64,
             waiting: waiting.len() as i64,
             configured: places.configured,
             capacity: places.capacity,
+        })
+    }
+
+    /// How many leads, their helpers among them, and how many reviewers are at work: in a step or a turn, or starting one. A
+    /// task kept at work only by what its agents left running is none of them.
+    pub fn at_work(&self, connection: &Connection) -> Result<AtWork, ReadError> {
+        let places = self.0.places(connection)?;
+        let holders = places.holders.iter().filter(|holder| !holder.is_kept());
+        let (reviews, leads): (Vec<_>, Vec<_>) = holders.partition(|holder| holder.agent.review);
+        Ok(AtWork {
+            leads: leads.len(),
+            reviews: reviews.len(),
         })
     }
 

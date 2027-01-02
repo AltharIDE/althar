@@ -106,7 +106,9 @@ fn served() -> Client {
             device_id: "dev_here".into(),
         },
         admin_listener: true,
+        command_line: false,
         behind: Behind::default(),
+        authority: None,
     };
     tokio::spawn(serve(
         server_reader,

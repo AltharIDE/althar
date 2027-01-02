@@ -1,18 +1,29 @@
 //! Files as the workspace reads them (packages/runtime/src/kit/files, and what `store/artifacts/handed.ts` asks of a
-//! path): where a path really is, whether anything is there, a file opened beneath a folder that others change, and the disk a folder is on. Each
+//! path): where a path really is, whether anything is there, a file opened beneath a folder that others change, the disk a folder is on, and where new tasks' folders go. Each
 //! waits on the disk: never on a thread that answers.
 
 mod beneath;
 mod disk;
+mod fit_picture;
 mod owned;
+mod private;
+mod task_root;
+mod usage;
 
 use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
 
-pub use beneath::{Anchor, FolderMark, file_id, open_beneath};
+pub use beneath::{Anchor, FolderMark, file_id, names_of, open_beneath};
 pub use disk::{Disk, device_of, disk_of};
+pub use fit_picture::fit_picture;
 pub use owned::owned_bytes;
+pub use private::{
+    PrivateFileError, create_private, existing_directory, is_alone, private_directory,
+    private_temp, private_temp_in, read_alone, read_private, remove_private, write_private,
+};
+pub use task_root::{TASK_FOLDERS_MARK, TaskRoot, usable_root};
+pub use usage::{Measured, Size, is_beneath, measure};
 
 /// Where a path really is, its links followed (`realpath`), as this system writes it: without the mark Windows puts
 /// before the paths it resolves, which git doesn't read.

@@ -7,6 +7,7 @@ mod clock;
 mod hearing;
 mod limits;
 mod occurrences;
+mod reviewing;
 mod seen;
 mod starting;
 mod watching;
@@ -25,10 +26,12 @@ use althar_rt_store::live::Live;
 use althar_rt_store::{ActError, Instance, Lane, Reads};
 
 use self::occurrences::Went;
-use super::{Definition, is_approved, refused};
-use crate::changes::Changes;
+use super::{is_approved, refused};
+use crate::changes::{Changes, Says};
 use crate::course::Course;
 use crate::plans::Plans;
+use crate::reviews::of_others::Reviews;
+use crate::runs::Runs;
 
 pub(super) use occurrences::misses_what_came;
 pub use starting::{brief_of, title_of};
@@ -42,6 +45,12 @@ pub struct Parts {
     /// Which stops the task of a run that worked too long.
     pub course: Arc<Course>,
     pub changes: Changes,
+    /// Which goes on without the review of a run that worked too long.
+    pub runs: Runs,
+    /// Which starts the reviews one ends in.
+    pub reviews: Reviews,
+    /// The runtime's words for why a review couldn't start.
+    pub says: Says,
     /// Where one on an event looks for what happened.
     pub connections: Connections,
     /// Whether its agents can work now.
@@ -62,6 +71,9 @@ struct Inner {
     plans: Plans,
     course: Arc<Course>,
     changes: Changes,
+    runs: Runs,
+    reviews: Reviews,
+    says: Says,
     connections: Connections,
     limits: Limits,
     live: Live,
@@ -82,6 +94,9 @@ impl Automations {
             plans: parts.plans,
             course: parts.course,
             changes: parts.changes,
+            runs: parts.runs,
+            reviews: parts.reviews,
+            says: parts.says,
             connections: parts.connections,
             limits: parts.limits,
             live: parts.live,
@@ -131,16 +146,6 @@ impl Automations {
     }
 }
 
-impl Definition {
-    /// Whether this Althar can run it yet: a task from its prompt.
-    fn runs_here(&self) -> Result<(), ActError> {
-        if !self.is_task() {
-            return Err(ActError::owed("the reviews an automation starts"));
-        }
-        Ok(())
-    }
-}
-
 impl Inner {
     fn now(&self) -> i64 {
         self.background.clock().now_millis()
@@ -172,7 +177,7 @@ impl Inner {
         match contained(work).await? {
             Ok(done) => Some(done),
             Err(error) => {
-                tracing::warn!(part, error = %error, "An automation's part failed");
+                tracing::warn!(place = part, error = %error, "An automation's part failed");
                 None
             }
         }

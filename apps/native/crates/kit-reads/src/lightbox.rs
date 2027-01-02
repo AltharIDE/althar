@@ -9,7 +9,13 @@
 //! `aspect-ratio` nor `calc()` of a custom property times a length. The caption's height is measured as it is drawn,
 //! as the web's observer measures it.
 
-use std::{rc::Rc, sync::Arc};
+use std::{
+    cell::RefCell,
+    collections::HashSet,
+    hash::{DefaultHasher, Hash as _, Hasher as _},
+    rc::Rc,
+    sync::Arc,
+};
 
 use althar_kit::{
     aria::{Aria, AriaExt as _, Live},
@@ -43,6 +49,23 @@ use crate::{
 };
 
 static STYLES: Module = Module::new("thread/Lightbox/Lightbox.module.css");
+
+thread_local! {
+    /// The pictures drawn so far, each by its address's hash: one drawn again, anywhere, is there at once, as a browser
+    /// that has it says before it is drawn (`img.complete`).
+    static HAD: RefCell<HashSet<u64>> = RefCell::new(HashSet::new());
+}
+
+fn address(src: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    src.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// Forgets the pictures drawn so far, as a page opened anew has none.
+pub fn forget_pictures() {
+    HAD.take();
+}
 
 /// A `data:` address's bytes as text, where it carries an SVG document: percent-encoded or as it is.
 pub fn svg_of(src: &str) -> Option<String> {
@@ -108,6 +131,10 @@ pub struct ImageView {
     loaded: bool,
     /// How it fills a frame of another shape: whole (`contain`), or covering it from its top (`cover`).
     fit: Fit,
+    /// It fades in here though the picture is there already ([`ImageView::fades`]).
+    fades: bool,
+    /// Which it is of several; by its name alone, two of one name would fade as one.
+    of: Option<ElementId>,
     text: ImageViewText,
 }
 
@@ -119,6 +146,8 @@ impl ImageView {
             thumb: false,
             loaded: false,
             fit: Fit::Contain,
+            fades: false,
+            of: None,
             text: words().kit.thread.image_view,
         }
     }
@@ -139,6 +168,19 @@ impl ImageView {
         self
     }
 
+    /// Fades it in though its picture was drawn elsewhere: a lightbox measures itself as it opens, before the picture it
+    /// holds is said to be there.
+    pub fn fades(mut self) -> ImageView {
+        self.fades = true;
+        self
+    }
+
+    /// Which it is, where several are drawn together: what holds it, by its own id.
+    pub fn of(mut self, id: impl Into<ElementId>) -> ImageView {
+        self.of = Some(id.into());
+        self
+    }
+
     /// Whether its picture is there already: one that isn't fades in as it is first drawn.
     pub fn loaded(mut self, loaded: bool) -> ImageView {
         self.loaded = loaded;
@@ -155,6 +197,8 @@ impl ImageView {
             thumb,
             loaded,
             fit,
+            fades,
+            of,
             text,
         } = self;
         let classed = |el: El| match class {
@@ -200,6 +244,12 @@ impl ImageView {
             Some(Some(drawn)) => {
                 let alt = image.alt.clone().unwrap_or(image.name.clone());
                 let id = SharedString::from(format!("img-{}", image.name));
+                let id: ElementId = match of {
+                    Some(of) => (of, id).into(),
+                    None => id.into(),
+                };
+                let address = address(src.as_deref().unwrap_or_default());
+                let had = !fades && HAD.with_borrow(|had| had.contains(&address));
                 classed(
                     el(&STYLES, "img")
                         .tag("img")
@@ -212,6 +262,7 @@ impl ImageView {
                         .when(!loaded, |img| {
                             img.style("animation", "in var(--fast) var(--ease)")
                         })
+                        .when(had, El::settled)
                         .id(id.clone())
                         .on(div().id(id).role(Role::Image).aria_label(alt))
                         .observed()
@@ -224,7 +275,17 @@ impl ImageView {
                                     ObjectFit::Contain
                                 }))
                             }
-                        }),
+                        })
+                        .element(
+                            canvas(
+                                |_, _, _| {},
+                                move |_, _, _, _| {
+                                    HAD.with_borrow_mut(|had| had.insert(address));
+                                },
+                            )
+                            .absolute()
+                            .size_0(),
+                        ),
                 )
             }
             _ if image.view.is_some() && !failed => {
@@ -595,6 +656,7 @@ impl Lightbox {
             ..image.clone()
         })
         .loaded(had || playing)
+        .fades()
         .el();
         let measured = known.is_some() && upfront.is_none() && !zoomed;
         let picture = match (zoomed, measured, known) {

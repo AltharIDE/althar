@@ -5,6 +5,7 @@
 
 mod support;
 
+use std::io::Read;
 use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -17,11 +18,11 @@ fn serves_until_it_is_told_to_stop() {
     let profile = profile();
     let mut app = start(profile.path());
     app.ready();
-    // Asked for a report and before a quit, it says what it can't tell, and that nothing of its own is kept.
+    // Asked before a quit and for a report, it says that nothing is at work, and that nothing of its own is kept.
     app.post(0, json!({ "type": "work", "requestId": "w" }));
     assert_eq!(
         app.said(),
-        json!({ "type": "work", "requestId": "w", "error": "Althar’s new runtime doesn’t say this yet." })
+        json!({ "type": "work", "requestId": "w", "value": { "leads": 0, "reviews": 0, "runs": 0, "left": 0, "terminals": 0 } })
     );
     app.post(0, json!({ "type": "own-skills", "requestId": "s" }));
     assert_eq!(
@@ -34,6 +35,8 @@ fn serves_until_it_is_told_to_stop() {
     let (code, log, errors) = app.ended();
     assert_eq!((code, errors.as_str()), (Some(0), ""));
     let lines: Vec<&str> = log.lines().collect();
+    let size = "level=INFO message=\"Startup profile\" projects=";
+    assert!(lines.iter().any(|line| line.starts_with(size)), "{log}");
     // Between the first and the last, the store's own stages.
     let own = [lines[0], lines[lines.len() - 2], lines[lines.len() - 1]];
     for (line, begins) in own.iter().zip([
@@ -43,6 +46,35 @@ fn serves_until_it_is_told_to_stop() {
     ]) {
         assert!(line.starts_with(begins), "{log}");
     }
+    let holds = "level=INFO message=\"Startup profile\" projects=";
+    let held = lines
+        .iter()
+        .find(|line| line.starts_with(holds))
+        .expect(&log);
+    let (_, bytes) = held.split_once(" database_bytes=").expect(&log);
+    assert!(bytes.parse::<u64>().unwrap() > 0, "{log}");
+}
+
+/// What the app's folder picker hands on: a grant for each folder, one chosen while the store opens too.
+#[test]
+fn allows_a_folder_the_person_chose() {
+    let profile = profile();
+    let mut app = start(profile.path());
+    let chosen = |request: &str| json!({ "type": "allow-folder", "requestId": request, "path": "/code/kestrel" });
+    app.post(0, chosen("early"));
+    app.ready();
+    let mut allowed = |request: &str| {
+        let said = app.said();
+        assert_eq!(said["type"], "folder-allowed", "{said}");
+        assert_eq!(said["requestId"], request);
+        said["grant"].as_str().unwrap().to_owned()
+    };
+    let early = allowed("early");
+    app.post(0, chosen("later"));
+    let said = app.said();
+    let later = said["grant"].as_str().unwrap();
+    assert!(early.starts_with("grant_") && later.starts_with("grant_"));
+    assert_ne!(early, later);
 }
 
 #[test]
@@ -104,17 +136,34 @@ fn says_a_store_is_newer_than_it_knows() {
     assert!(reason.starts_with(begins), "{reason}");
 }
 
+/// A new person's first start: their profile's folder isn't there yet. What it makes is there at the next.
 #[test]
-fn refuses_a_profile_nothing_opened_and_a_start_that_isnt_the_apps() {
-    let empty = tempfile::tempdir().unwrap();
-    let mut app = start(empty.path());
-    app.begins();
-    let (code, _, errors) = app.ended();
-    assert_eq!(code, Some(1));
-    let begins = "Nothing of Althar's is kept in ";
-    assert!(errors.starts_with(begins), "{errors}");
-    assert!(!empty.path().join("althar.sqlite").exists());
+fn makes_a_profile_where_nothing_opened_one() {
+    let folder = tempfile::tempdir().unwrap();
+    let profile = folder.path().join("Althar");
+    let kept = || {
+        let store = support::store(&profile);
+        let id = |of: &str| -> String { store.query_row(of, [], |row| row.get(0)).unwrap() };
+        [
+            id("SELECT id FROM runtime_workspaces"),
+            id("SELECT device_id FROM runtime_workspaces"),
+            id("SELECT person_id FROM runtime_workspaces"),
+            id("SELECT id FROM projects WHERE kind = 'computer'"),
+        ]
+    };
+    let mut starts = Vec::new();
+    for _ in 0..2 {
+        let mut app = start(&profile);
+        app.ready();
+        app.post(0, json!({ "type": "shutdown" }));
+        assert_eq!(app.ended().0, Some(0));
+        starts.push(kept());
+    }
+    assert_eq!(starts[0], starts[1]);
+}
 
+#[test]
+fn refuses_a_start_that_isnt_the_apps() {
     let output = Command::new(PROGRAM)
         .env_remove("ALTHAR_PARENT")
         .output()
@@ -248,4 +297,29 @@ fn records_its_launch_and_settles_what_an_earlier_one_left() {
         .unwrap();
     // Nothing runs by its pid, nor its group: gone, and how is unknown.
     assert_eq!(process, ("unknown".into(), None));
+}
+
+/// Quit before it is ready is a quit all the same: the next launch follows no crash.
+#[test]
+fn told_to_stop_while_it_starts_it_records_that_it_ended() {
+    // Told a little later each time, until it was past settling what an earlier launch left, before which its own isn't ended;
+    // one never recorded as ended comes to be ready first.
+    for wait in (0..).step_by(5) {
+        let profile = profile();
+        let mut app = start(profile.path());
+        app.begins();
+        std::thread::sleep(Duration::from_millis(wait));
+        app.post(0, json!({ "type": "shutdown" }));
+        // Nothing more is said on its pipe where it was still starting.
+        let was_starting = app.pipe.read_exact(&mut [0; 4]).is_err();
+        assert!(was_starting, "it was never told while it started");
+        assert_eq!(app.ended().0, Some(0));
+        let launches = "SELECT count(*), count(ended_at) FROM runtime_instances";
+        let launches: (i64, i64) = support::store(profile.path())
+            .query_row(launches, [], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap();
+        if launches == (1, 1) {
+            return;
+        }
+    }
 }

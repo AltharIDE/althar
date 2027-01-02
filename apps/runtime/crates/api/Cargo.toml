@@ -21,9 +21,11 @@ althar-kit = { path = "../kit" }
 althar-protocol = { path = "../protocol" }
 althar-record = { path = "../record" }
 althar-rt-place = { path = "../place" }
+althar-rt-reach = { path = "../reach" }
 althar-rt-read = { path = "../read" }
 althar-rt-sessions = { path = "../sessions" }
 althar-rt-store = { path = "../store" }
+althar-rt-workers = { path = "../workers" }
 althar-rt-workflow = { path = "../workflow" }
 althar-rules = { path = "../rules" }
 althar-rt-coordinator = { path = "../coordinator" }
@@ -42,5 +44,10 @@ tokio = { workspace = true, features = ["io-util", "macros", "sync", "time"] }
 tracing.workspace = true
 
 [dev-dependencies]
+regex.workspace = true
+reqwest.workspace = true
+ring.workspace = true
+rustls = { workspace = true, features = ["ring", "std"] }
 tempfile.workspace = true
+tracing-subscriber = { workspace = true, features = ["ansi", "fmt", "std"] }
 tokio = { workspace = true, features = ["io-util", "macros", "rt-multi-thread", "test-util"] }

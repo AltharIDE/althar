@@ -125,10 +125,10 @@ export interface Places {
 
 export const placesIn = (profile: string): Places =>
   opened(profile, (db) => {
-    const row = db
-      .prepare('SELECT (SELECT max(cursor) FROM change_log) AS cursor, (SELECT max(sequence) FROM record_events) AS sequence')
-      .get()
-    return { cursor: Number(row?.cursor ?? 0), sequence: Number(row?.sequence ?? 0) }
+    // Neither has a row in a store just made.
+    const last = (column: string, table: string) => `(SELECT coalesce(max(${column}), 0) FROM ${table}) AS ${column}`
+    const row = db.prepare(`SELECT ${last('cursor', 'change_log')}, ${last('sequence', 'record_events')}`).get() as Record<string, unknown>
+    return { cursor: Number(row.cursor), sequence: Number(row.sequence) }
   }) ?? { cursor: 0, sequence: 0 }
 
 /** Whether the last row of a table says all of this. */
@@ -162,6 +162,8 @@ export const lastIn = (profile: string): Readonly<Record<string, string>> =>
     const last = {
       said: one("SELECT id FROM thread_items WHERE kind = 'user_message' ORDER BY rowid DESC LIMIT 1"),
       asked: one("SELECT id FROM attention_requests WHERE state = 'open' ORDER BY rowid LIMIT 1"),
+      asking: one('SELECT id FROM attention_requests ORDER BY rowid DESC LIMIT 1'),
+      question: one("SELECT id FROM thread_items WHERE kind = 'question' ORDER BY rowid DESC LIMIT 1"),
       setting: one("SELECT id FROM thread_items WHERE kind = 'setting' ORDER BY rowid DESC LIMIT 1"),
       automation: one("SELECT id FROM thread_items WHERE kind = 'automation' ORDER BY rowid DESC LIMIT 1"),
       plan: one('SELECT id FROM task_plans ORDER BY rowid DESC LIMIT 1'),

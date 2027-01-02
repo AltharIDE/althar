@@ -1,9 +1,21 @@
 //! What a task's lead is told of its pull request, and what a look cut short leaves for the next.
 
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::time::Duration;
+
 use althar_connectors::errors::Reason;
 use althar_connectors::model::{CheckState, Verdict};
 use althar_connectors::testing::{By, FakeCheck, FakeComment, FakeFailure};
 use althar_kit::clock::{Clock, iso_of_millis};
+use althar_record::rusqlite::Connection;
+use althar_rt_read::Reading;
+use althar_rt_read::standing::checks_on;
+use althar_rt_read::standing::line::Agent;
+use althar_rt_read::standing::line::minding::{Capacity, Minds, Session, Standings};
+use althar_rt_read::standing::line::queue::Waiter;
+use althar_rt_store::Lane;
+use althar_wire::generated::PlacesWhy;
 
 use crate::stage::{LINK, Stage, TASK, check};
 
@@ -42,6 +54,20 @@ async fn a_failed_check_is_run_again_once_and_its_lead_told_once_where_it_fails_
     assert_eq!(says(&told, "Checks failed on PR #1: test."), 1);
     assert_eq!(stage.host.reruns().len(), 1);
     assert_eq!(count(&stage.lines(), AGAIN), 1);
+}
+
+/// The turn after one a task asked for comes when it should, not once the clock is again where it was.
+#[tokio::test]
+async fn a_clock_set_back_keeps_no_turn_from_coming() {
+    let stage = Stage::new().await;
+    stage.host.set_checks(1, &[check(CheckState::Running)]);
+    stage.turn().await;
+    stage.home.clock.set_back(Duration::from_secs(3600));
+    stage.look().await;
+    stage.host.set_checks(1, &[check(CheckState::Passed)]);
+    stage.later(31).await;
+    let checks: String = stage.one("SELECT snapshot ->> '$.checks.outcome' FROM external_links");
+    assert_eq!(checks, "passed");
 }
 
 #[tokio::test]
@@ -381,4 +407,79 @@ async fn cancelled_checks_run_again_where_the_pull_request_is_open_alone() {
         stage.look().await;
         assert_eq!(stage.host.reruns().len(), runs, "{ends}");
     }
+}
+
+/// The task's lead, in a turn that goes on.
+struct AtWork(String);
+
+impl Minds for AtWork {
+    fn on_their_way(&self) -> Vec<Agent> {
+        Vec::new()
+    }
+
+    fn sessions(&self) -> Vec<Session> {
+        vec![Session {
+            thread_id: self.0.clone(),
+            in_turn: true,
+            ..Session::default()
+        }]
+    }
+
+    fn turns(&self) -> Vec<Waiter> {
+        Vec::new()
+    }
+
+    fn standings(&self) -> Standings {
+        Standings::default()
+    }
+
+    fn capacity(&self, count: i64) -> Capacity {
+        Capacity { count, why: None }
+    }
+
+    fn claims(&self) -> HashMap<String, HashSet<String>> {
+        HashMap::new()
+    }
+
+    fn waits_for_worker(&self, _: &str) -> Option<String> {
+        None
+    }
+
+    fn held_back(&self, _: &str) -> Option<PlacesWhy> {
+        None
+    }
+
+    fn is_online(&self) -> bool {
+        true
+    }
+}
+
+/// Told as it works on something else for minutes, its next turn takes them up: the card never says that nobody is on them. With
+/// no session to take it, nobody is.
+#[tokio::test]
+async fn checks_told_to_a_lead_at_work_are_its_own_before_its_next_turn() {
+    let stage = Stage::new().await;
+    failing(&stage).await;
+    stage.looks(4).await;
+    assert_eq!(stage.told().len(), 1);
+    stage.home.clock.advance(Duration::from_secs(120)).await;
+    let stands = async || {
+        let read = stage
+            .queries
+            .read(Lane::Interactive, |connection, reading| {
+                let (_, each) = checks_on(connection, reading, TASK)?;
+                Ok(each.iter().map(|one| one.unreached).collect())
+            });
+        let stands: Vec<bool> = read.await.unwrap();
+        stands
+    };
+    assert_eq!(stands().await, [true]);
+    let thread: String = stage.one("SELECT id FROM threads WHERE kind = 'task'");
+    let leads = move |_: &Connection, reading: &Reading| {
+        reading.minding.is_by(Arc::new(AtWork(thread)));
+        Ok(())
+    };
+    let read = stage.queries.read(Lane::Interactive, leads);
+    read.await.unwrap();
+    assert_eq!(stands().await, [false]);
 }

@@ -8,13 +8,17 @@
 //! grows in as its room opens beside the label and shrinks away as it closes; one there as the switch is first drawn
 //! is simply there.
 
-use std::{cell::Cell, rc::Rc, time::Instant};
+use std::{cell::Cell, rc::Rc, time::Duration};
 
 use althar_tokens as tokens;
 use gpui_kit::{
     AnyElement, App, Bounds, ClickEvent, ElementId, FocusHandle, InteractiveElement, IntoElement,
     KeyDownEvent, KeyUpEvent, Pixels, RenderOnce, Role, SharedString, StatefulInteractiveElement,
-    StyleRefinement, Styled, Window, accesskit, div, prelude::FluentBuilder as _, px,
+    StyleRefinement, Styled, Window, accesskit,
+    base::{MotionStatus, Transition, TransitionState},
+    div,
+    prelude::FluentBuilder as _,
+    px,
 };
 use serde::Deserialize;
 
@@ -26,7 +30,6 @@ use crate::{
     css::{Anew, El, Module, el, kept},
     forced::{self, Forced, Kind},
     foundations::{Icon, IconName},
-    motion,
     observe::{Observe, ObservePart as _},
     primitives::{
         Kbd, Tooltip, control_name,
@@ -179,9 +182,6 @@ impl Styled for Segmented {
     }
 }
 
-/// A slide of the selection under way: from and to, as (left, width) in the group, and since when.
-type Sliding = ((f32, f32), (f32, f32), Instant);
-
 /// What the switch keeps across frames.
 #[derive(Default)]
 struct SegmentedKept {
@@ -189,9 +189,14 @@ struct SegmentedKept {
     chose: bool,
     /// The selection is sliding: the options' words change colour with it.
     sliding: bool,
-    /// Where the selection was drawn last.
-    at: Option<(f32, f32)>,
-    moving: Option<Sliding>,
+    /// Where the selection is drawn in the group and how wide: each eases by itself, as the web's `transform` and `width`
+    /// do. One whose end stays as another value is chosen goes on as it was.
+    left: TransitionState<f32>,
+    width: TransitionState<f32>,
+    /// Where it goes, and, in the frame after another value came, how the two stood before it: its option is found as
+    /// the frame before laid it out, and the chosen's heavier words take another width.
+    to: (f32, f32),
+    before: Option<(TransitionState<f32>, TransitionState<f32>)>,
     /// The value the selection was last drawn for.
     value: Option<SharedString>,
     /// Where each option was laid out, and the group, as the last frame left them: the selection is placed by them.
@@ -206,47 +211,30 @@ impl SegmentedKept {
         &mut self,
         to: (f32, f32),
         changed: bool,
-        now: Instant,
-        reduced: bool,
-    ) -> ((f32, f32), bool) {
-        let going = self.moving.map_or(self.at, |(_, to, _)| Some(to));
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (f32, f32) {
         // The choice is spent when the value it chose arrives, which may be a frame after the press: the value
         // comes back through the consumer. A value that arrives any other way places the selection, a slide under
         // way or not, as the web's `sliding` is whether the person chose this value. Under the same value, a
         // selection already sliding goes on to wherever its option now is, as `.sliding` stays until it lands.
-        let slides = match changed {
-            true => std::mem::take(&mut self.chose),
-            false => self.moving.is_some(),
-        };
-        if changed || going != Some(to) {
-            match (self.at, slides && !reduced) {
-                (Some(from), true) => {
-                    self.moving = Some((from, to, now));
-                    self.sliding = true;
-                }
-                _ => {
-                    self.moving = None;
-                    self.sliding = false;
-                }
-            }
+        let before = self.before.take();
+        if changed {
+            self.sliding = std::mem::take(&mut self.chose) && !cx.reduce_motion();
+            self.before = Some((self.left.fork(), self.width.fork()));
+        } else if let Some(before) = before.filter(|_| self.to != to) {
+            (self.left, self.width) = before;
         }
-        let at = match self.moving {
-            Some((from, to, since)) => {
-                let elapsed = now.saturating_duration_since(since);
-                if elapsed >= tokens::SLIDE {
-                    self.moving = None;
-                    self.sliding = false;
-                    to
-                } else {
-                    let t = tokens::EASE_SLIDE
-                        .sample(elapsed.as_secs_f32() / tokens::SLIDE.as_secs_f32());
-                    (from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t)
-                }
-            }
-            None => to,
+        self.to = to;
+        let over = match self.sliding {
+            true => tokens::SLIDE,
+            false => Duration::ZERO,
         };
-        self.at = Some(at);
-        (at, self.moving.is_some())
+        let policy = Transition::new(over).ease(|progress| tokens::EASE_SLIDE.sample(progress));
+        let left = self.left.sample(to.0, policy.clone(), window, cx);
+        let width = self.width.sample(to.1, policy, window, cx);
+        self.sliding &= [left.status, width.status].contains(&MotionStatus::Running);
+        (left.value, width.value)
     }
 }
 
@@ -296,22 +284,17 @@ impl Segmented {
         // The selection: where the chosen option was laid out (as the last frame left it), and, sliding, how far it
         // has come.
         let spot = checked.and_then(|checked| {
-            let (group, option) = (group_box.get()?, measured[checked].get()?);
+            let option = measured[checked].get()?;
             // As the web reads them, `offsetLeft` and `offsetWidth`: whole pixels.
             let to = (
-                f32::from(option.origin.x - group.origin.x).round(),
+                f32::from(option.origin.x).round(),
                 f32::from(option.size.width).round(),
             );
-            let (now, reduced) = (motion::now(cx), cx.reduce_motion());
-            let (at, moving) = kept.update(cx, |kept, _| {
+            Some(kept.update(cx, |kept, cx| {
                 let changed = kept.value != value;
                 kept.value = value.clone();
-                kept.draw(to, changed, now, reduced)
-            });
-            if moving {
-                window.request_animation_frame();
-            }
-            Some(at)
+                kept.draw(to, changed, window, cx)
+            }))
         });
 
         let choose: On<usize> = {
@@ -368,6 +351,7 @@ impl Segmented {
                 tab_stop: stop == Some(index),
                 group: group.clone(),
                 measure: measured[index].clone(),
+                within: group_box.clone(),
                 inline_padding: self.inline_padding,
             };
             match tip {
@@ -411,6 +395,7 @@ impl Segmented {
                 Measure {
                     child: group.observe().into_any_element(),
                     into: group_box,
+                    within: None,
                 }
                 .into_any_element()
             })
@@ -436,6 +421,8 @@ struct Part {
     after_selection: bool,
     group: Roving,
     measure: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// The group's, which it is placed in.
+    within: Rc<Cell<Option<Bounds<Pixels>>>>,
     inline_padding: Option<f32>,
 }
 
@@ -500,7 +487,7 @@ impl Part {
             }
         };
         let dot = dot_slot((id.clone(), "dot").into(), option.dot, window, cx);
-        let into = self.measure;
+        let (into, within) = (self.measure, Some(self.within));
         let part = el(&STYLES, "option")
             .tag("button")
             .when(option.icon.is_some(), |part| {
@@ -522,6 +509,7 @@ impl Part {
                         .observe()
                         .into_any_element(),
                     into,
+                    within,
                 }
                 .into_any_element()
             })
@@ -569,11 +557,14 @@ impl RenderOnce for Made {
     }
 }
 
-/// An element, its box kept as it is laid out, for the selection that lies behind the options. A box that changes
-/// asks for another frame, which places the selection where it now is.
+/// An element, its box kept as it is laid out, for the selection that lies behind the options. An option's is where it is in
+/// its group: one that is elsewhere there asks for the frame again, which places the selection where it now is, and a switch
+/// that only moves with what holds it asks for nothing.
 struct Measure {
     child: AnyElement,
     into: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// What it is placed in, kept before it; none for the group itself.
+    within: Option<Rc<Cell<Option<Bounds<Pixels>>>>>,
 }
 
 impl gpui_kit::Element for Measure {
@@ -607,8 +598,15 @@ impl gpui_kit::Element for Measure {
         window: &mut Window,
         cx: &mut App,
     ) {
-        if self.into.replace(Some(bounds)) != Some(bounds) {
-            window.refresh();
+        let held = self.within.as_ref().and_then(|within| within.get());
+        let here = held.map_or(bounds, |held| {
+            Bounds::new(bounds.origin - held.origin, bounds.size)
+        });
+        let was = self.into.replace(Some(here));
+        // The selection goes by where its option is laid out in this very frame, to the whole pixel.
+        let place = |here: Bounds<Pixels>| (here.origin.x.round(), here.size.width.round());
+        if held.is_some() && was.map(place) != Some(place(here)) {
+            window.refresh_before_shown();
         }
         self.child.prepaint(window, cx);
     }
@@ -702,9 +700,14 @@ fn dot_slot(id: ElementId, dot: Option<Dot>, window: &mut Window, cx: &mut App) 
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant};
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+        time::Duration,
+    };
 
     use althar_tokens as tokens;
+    use gpui_kit::{IntoElement as _, div};
 
     use super::{SegmentedKept, SegmentedOption, named};
 
@@ -721,63 +724,136 @@ mod tests {
         assert_eq!(named(&SegmentedOption::new("low", "Low")), "Low");
     }
 
+    /// A selection drawn on a clock the test moves: what it is asked to draw next, and where it drew it.
+    #[cfg(feature = "test-support")]
+    struct Selection<'a> {
+        kept: Rc<RefCell<SegmentedKept>>,
+        next: Rc<Cell<((f32, f32), bool)>>,
+        at: Rc<Cell<(f32, f32)>>,
+        cx: &'a mut gpui_kit::VisualTestContext,
+    }
+
+    #[cfg(feature = "test-support")]
+    impl<'a> Selection<'a> {
+        fn new(app: &'a mut gpui_kit::TestAppContext) -> Selection<'a> {
+            let kept = Rc::new(RefCell::new(SegmentedKept::default()));
+            let next = Rc::new(Cell::new(((2., 60.), true)));
+            let at = Rc::new(Cell::new((0., 0.)));
+            let (drawn, asked, said) = (kept.clone(), next.clone(), at.clone());
+            let cx = crate::harness::open(app, move |window, cx| {
+                let (to, changed) = asked.replace((asked.get().0, false));
+                said.set(drawn.borrow_mut().draw(to, changed, window, cx));
+                div().into_any_element()
+            });
+            Selection { kept, next, at, cx }
+        }
+
+        /// Another value's option at `to`, the person's choice or not, or the same value's option moved there.
+        fn to(&mut self, to: (f32, f32), chose: Option<bool>) -> (f32, f32) {
+            self.kept.borrow_mut().chose = chose == Some(true);
+            self.next.set((to, chose.is_some()));
+            crate::harness::frame(self.cx);
+            self.at.get()
+        }
+
+        fn after(&mut self, by: Duration) -> (f32, f32) {
+            crate::harness::after(by, self.cx);
+            self.at.get()
+        }
+
+        fn sliding(&self) -> bool {
+            self.kept.borrow().sliding
+        }
+    }
+
+    #[cfg(feature = "test-support")]
     #[test]
     fn the_selection_slides_only_when_the_person_chose() {
-        let start = Instant::now();
-        let mut kept = SegmentedKept::default();
+        let mut app = crate::harness::app();
+        let mut one = Selection::new(&mut app);
         // Placed at first, and placed again when the value arrives from elsewhere.
-        assert_eq!(kept.draw((2., 60.), true, start, false), ((2., 60.), false));
-        assert_eq!(
-            kept.draw((64., 40.), true, start, false),
-            ((64., 40.), false)
-        );
+        assert_eq!(one.at.get(), (2., 60.));
+        assert_eq!(one.to((64., 40.), Some(false)), (64., 40.));
+        assert!(!one.sliding());
         // Chosen: it slides from where it was, and lands.
-        kept.chose = true;
-        let (at, moving) = kept.draw((2., 60.), true, start, false);
-        assert_eq!(at, (64., 40.));
-        assert!(moving && kept.sliding);
-        let (partway, _) = kept.draw((2., 60.), false, start + tokens::SLIDE / 2, false);
+        assert_eq!(one.to((2., 60.), Some(true)), (64., 40.));
+        assert!(one.sliding());
+        let partway = one.after(tokens::SLIDE / 4);
         assert!(2. < partway.0 && partway.0 < 64.);
-        assert_eq!(
-            kept.draw((2., 60.), false, start + tokens::SLIDE, false),
-            ((2., 60.), false)
-        );
-        assert!(!kept.sliding);
+        assert_eq!(one.after(tokens::SLIDE), (2., 60.));
+        assert!(!one.sliding());
         // With less motion a choice is placed at once.
-        kept.chose = true;
-        assert_eq!(
-            kept.draw((64., 40.), true, start + Duration::from_secs(1), true),
-            ((64., 40.), false)
-        );
+        one.cx.update(|_, cx| cx.set_reduce_motion(true));
+        assert_eq!(one.to((64., 40.), Some(true)), (64., 40.));
     }
 
     /// A slide under way goes on where its option moves under the same value, and stops where another value
     /// arrives that the person didn't choose: the selection is placed there (a model's efforts, as the model changes).
+    #[cfg(feature = "test-support")]
     #[test]
     fn a_value_that_arrives_places_a_selection_that_was_sliding() {
-        let start = Instant::now();
-        let mut kept = SegmentedKept::default();
-        kept.draw((2., 60.), true, start, false);
-        kept.chose = true;
-        assert!(kept.draw((64., 40.), true, start, false).1);
+        let mut app = crate::harness::app();
+        let mut one = Selection::new(&mut app);
+        one.to((64., 40.), Some(true));
+        one.after(tokens::SLIDE / 4);
         // Its option moves under the same value: it goes on, to there.
-        let (_, moving) = kept.draw((70., 40.), false, start + tokens::SLIDE / 4, false);
-        assert!(moving && kept.sliding);
+        assert_ne!(one.to((70., 40.), None), (70., 40.));
+        assert!(one.sliding());
         // Another value arrives: placed, and no longer sliding.
-        assert_eq!(
-            kept.draw((30., 50.), true, start + tokens::SLIDE / 2, false),
-            ((30., 50.), false)
-        );
-        assert!(!kept.sliding);
+        assert_eq!(one.to((30., 50.), Some(false)), (30., 50.));
+        assert!(!one.sliding());
+    }
+
+    /// Chosen again on its way, it turns from where it is; its width, going where it went already, goes on as it was.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_width_that_stays_goes_on_as_another_is_chosen() {
+        let mut app = crate::harness::app();
+        let widths = [(2., 60.), (64., 60.)].map(|to| {
+            let mut one = Selection::new(&mut app);
+            one.to((140., 40.), Some(false));
+            one.to((64., 60.), Some(true));
+            one.after(tokens::SLIDE / 4);
+            one.to(to, Some(true));
+            one.after(tokens::SLIDE / 4).1
+        });
+        assert_eq!(widths[0], widths[1]);
+    }
+
+    /// A switch that goes along with what holds it is drawn once a frame: its options are where they were in it.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_switch_that_moves_whole_is_drawn_once_a_frame() {
+        use crate::harness::{app, frame, open};
+
+        let mut app = app();
+        let (left, drawn) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+        let (at, counts) = (left.clone(), drawn.clone());
+        let cx = open(&mut app, move |_, _| {
+            counts.set(counts.get() + 1);
+            let options = [("a", "First"), ("b", "Second")]
+                .map(|(value, label)| SegmentedOption::new(value, label))
+                .to_vec();
+            crate::css::El::new()
+                .style("margin-left", format!("{}px", at.get()))
+                .style("display", "flex")
+                .element(super::Segmented::new("view", options, Some("b".into())))
+                .into_any_element()
+        });
+        frame(cx);
+        for by in [7, 20, 90] {
+            left.set(left.get() + by);
+            let before = drawn.get();
+            frame(cx);
+            assert_eq!(drawn.get() - before, 1, "{by} px along");
+        }
     }
 
     /// Two options of one value are each their own: with the pointer on one it settles, and pressed, each hears its own keys.
     #[cfg(feature = "test-support")]
     #[test]
     fn two_options_of_one_value_settle_with_the_pointer_on_one() {
-        use std::{cell::Cell, rc::Rc};
-
-        use gpui_kit::{IntoElement as _, Modifiers};
+        use gpui_kit::Modifiers;
 
         use crate::harness::{after, app, nodes, open};
 

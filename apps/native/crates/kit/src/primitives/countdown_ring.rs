@@ -97,7 +97,7 @@ impl RenderOnce for CountdownRing {
                     |_, _, _| {},
                     move |bounds, _, window, _| {
                         let unit = f32::from(bounds.size.width) / SIDE;
-                        let centre = bounds.center();
+                        let centre = ring::middle(bounds, window);
                         ring::arc(
                             centre,
                             RADIUS * unit,

@@ -6,10 +6,14 @@ mod support;
 use althar_record::fields;
 use althar_record::json::Json;
 use althar_rt_store::artifacts::handed::{Keeper, PICTURE_KEPT, Place};
+use althar_rt_store::evidence::for_review::showed;
 use althar_rt_store::evidence::handing::{
     Captures, Refusal, built_ask, capture_of, captured, captures_named, evidence_files, given_in,
     keep_evidence, keep_shown, read_evidence, read_shown, unverified_of,
 };
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 
 use support::home::{Home, PROJECT, THREAD, list, text};
 use support::{Vector, vectors};
@@ -76,6 +80,50 @@ async fn shown(store: &Json, input: &Json) -> Json {
     home.said(&done)
 }
 
+/// What a lead's reports showed, as its reviewer is given it.
+async fn for_a_reviewer(store: &Json, input: &Json) -> Json {
+    let (home, folders, keeper, _) = case(store);
+    for (index, report) in list(input.get("reports")).iter().enumerate() {
+        let item_id = format!("item_{:032x}", 20 + index);
+        let given = report.get("given").map(|given| home.placed(given));
+        let given = given_in(given.as_ref());
+        let read = read_evidence(given, &folders, &Captures::new());
+        let read = read.unwrap_or_else(|Refusal(words)| panic!("{words}"));
+        let place = Place {
+            project_id: PROJECT.to_owned(),
+            item_id: item_id.clone(),
+            folders: Vec::new(),
+        };
+        let mut evidence = keep_evidence(&keeper, &place, read).await;
+        evidence.extend(list(report.get("kept")).iter().cloned());
+        let content = fields! {
+            "summary" => "Did it.",
+            "evidence" => evidence,
+            "unverified" if report.get("unverified").cloned(),
+        };
+        let kept = "INSERT INTO thread_items (id, project_id, thread_id, sequence, kind, step, content, created_at)
+            VALUES (?1, ?2, ?3, ?4, 'step_result', 'implement', ?5, '2026-11-02T09:00:00.000Z')";
+        let row = (&item_id, PROJECT, THREAD, 20 + index as i64, content.text());
+        home.beside.execute(kept, row).unwrap();
+    }
+    let folder = home.folder.join("evidence");
+    let away = input.get("away") == Some(&Json::Bool(true));
+    let showed = showed(&home.beside, THREAD).unwrap();
+    let said = showed.written(&home.artifacts, &folder, away).unwrap();
+    // Windows' paths, as the TypeScript's were written.
+    let said = said.replace(&*home.folder.to_string_lossy(), "$FOLDER");
+    let said = said.replace(r"$FOLDER\evidence\", "$FOLDER/evidence/");
+    let mut files: Vec<_> = std::fs::read_dir(&folder)
+        .map(|files| files.map(|file| file.unwrap().path()).collect())
+        .unwrap_or_default();
+    files.sort();
+    let files = files.iter().map(|file| {
+        let name = file.file_name().unwrap().to_string_lossy().into_owned();
+        Json::from(vec![name, STANDARD.encode(std::fs::read(file).unwrap())])
+    });
+    home.said(&fields! { "said" => said, "files" => Json::List(files.collect()) })
+}
+
 #[tokio::test]
 async fn keeps_and_refuses_what_a_lead_shows_as_the_typescript_does() {
     let mut all = vectors("evidence.json").into_iter();
@@ -93,6 +141,8 @@ async fn keeps_and_refuses_what_a_lead_shows_as_the_typescript_does() {
             evidence(&store, &input).await
         } else if name.starts_with("shown: ") {
             shown(&store, &input).await
+        } else if name.starts_with("for a reviewer: ") {
+            for_a_reviewer(&store, &input).await
         } else if name == "unverified" {
             let each = list(Some(&input)).iter();
             Json::List(each.map(|one| unverified_of(Some(one)).into()).collect())

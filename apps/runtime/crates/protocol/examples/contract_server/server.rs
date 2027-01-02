@@ -209,7 +209,9 @@ pub async fn main() {
                     device_id: DEVICE.into(),
                 },
                 admin_listener: true,
+                command_line: false,
                 behind,
+                authority: None,
             };
             serve(reader, writer, connection, router).await;
         });

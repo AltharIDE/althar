@@ -28,9 +28,9 @@ on:
         type: string
         default: ''
       systems:
-        description: With `feel` or `heads`, the systems, as a JSON list.
+        description: The systems to run on alone, as a JSON list, such as ["windows-2025"]. All where none is named; with `only` or `heads`, the Mac's.
         type: string
-        default: '["macos-15"]'
+        default: ''
       rates:
         description: With `feel`, on a Mac, each display to measure on, by its rate, as a JSON list; the runner's own is 60, and one of another rate is made for it (budget/display.m).
         type: string
@@ -43,6 +43,11 @@ on:
         description: Only what holds the native app's main thread on a Mac as `only`'s rows are taken, by the system's own sampler, with the app a run of native-specs built, by that run's id.
         type: string
         default: ''
+      runtime:
+        description: For the memory and the launch, the runtime the native app is on, the one in Rust (rust), built as it ships, or the TypeScript's (node).
+        type: choice
+        options: [rust, node]
+        default: rust
   push:
     branches: [claude/native-ci]
   schedule:
@@ -52,7 +57,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: native-budget-${{ github.ref }}${{ inputs.feel && '-feel' || '' }}${{ inputs.heads && github.run_id || '' }}
+  group: native-budget-${{ github.ref }}${{ inputs.feel && '-feel' || '' }}${{ (inputs.heads || inputs.systems) && github.run_id || '' }}
   cancel-in-progress: true
 
 jobs:
@@ -62,7 +67,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON((inputs.heads || inputs.only) && inputs.systems || '["macos-15", "windows-2025"]') }}
+        os: ${{ fromJSON(inputs.systems || (inputs.heads || inputs.only) && '["macos-15"]' || '["macos-15", "windows-2025"]') }}
     runs-on: ${{ matrix.os }}
     # Each of `heads` is a build more, 25 minutes on a Mac.
     timeout-minutes: ${{ inputs.heads && 170 || 75 }}
@@ -309,13 +314,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: ubuntu-24.04, scenario: thread-282 }
-          - { os: ubuntu-24.04, scenario: ten-tasks }
-          - { os: macos-15, scenario: ten-tasks }
-          - { os: windows-2025, scenario: ten-tasks }
+        os: ${{ fromJSON(inputs.systems || '["ubuntu-24.04", "macos-15", "windows-2025"]') }}
+        scenario: [ten-tasks, thread-282]
+        # Ten tasks alone off Linux, as a runner there costs far more.
+        exclude:
+          - { os: macos-15, scenario: thread-282 }
+          - { os: windows-2025, scenario: thread-282 }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    # The runtime in Rust is a build more, 50 to 75 minutes on Windows.
+    timeout-minutes: ${{ inputs.runtime == 'node' && 60 || 180 }}
     defaults:
       run:
         working-directory: apps/native
@@ -360,6 +367,17 @@ jobs:
       # Its folder for what is temporary is said by a short name on Windows (`RUNNER~1`), which git's own paths don't match.
       - if: runner.os == 'Windows'
         run: echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      # As it ships, with what the specs start its agents by, which the TypeScript's has in any build that isn't a package's.
+      - if: inputs.runtime != 'node'
+        run: |
+          bun scripts/package/program.ts runtime --features althar-runtime/testing
+          (cd ../../packages/runtime-conformance && bunx vp build --config vite.agent.config.ts)
+          {
+            echo "ALTHAR_RUNTIME_PROGRAM=${GITHUB_WORKSPACE//\\//}/target/dist/althar-runtime$EXE"
+            echo "ALTHAR_FAKE_AGENT=${GITHUB_WORKSPACE//\\//}/packages/runtime-conformance/dist/fakeAgent.js"
+          } >> "$GITHUB_ENV"
+        env:
+          EXE: ${{ runner.os == 'Windows' && '.exe' || '' }}
       # A Mac's window is never larger than its screen, which a runner's is small: both apps are asked for one that fits.
       - if: runner.os == 'macOS'
         run: system_profiler SPDisplaysDataType | grep -i resolution || true
@@ -430,3 +448,14 @@ jobs:
             ${{ runner.temp }}/althar-budget/**/profile/logs/*.log
           if-no-files-found: ignore
           retention-days: 14
+
+  # Whether a run was all of the memory, on what ships, and passed: what release.yml asks for by this job's name, as a run of how it feels, of
+  # some systems or on the TypeScript's runtime passes too.
+  whole:
+    name: The native budget, whole
+    needs: memory
+    if: ${{ !inputs.feel && !inputs.heads && !inputs.sampled && !inputs.systems && (inputs.runtime || 'rust') == 'rust' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: echo 'The native app was within its budget on every system.'

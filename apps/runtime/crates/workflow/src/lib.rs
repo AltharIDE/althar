@@ -4,13 +4,16 @@
 pub mod automations;
 pub mod busy;
 pub mod changes;
+pub mod chats;
 pub mod choices;
 pub mod conflicts;
 pub mod course;
 pub mod drafts;
+pub mod elsewhere;
 pub mod errands;
 pub mod failed;
 pub mod folders;
+pub mod integrations;
 pub mod line;
 pub mod model_moves;
 pub mod outward;

@@ -45,7 +45,9 @@ import type { Ledger } from '@althar/persistence-sqlite'
 
 import { contained } from '../store/instance/failures'
 import { type CliTool, Connectors } from '../store/instance/config'
+import { codeOf, saidOf } from '../kit/errors/errorCodes'
 import { NotFound } from '../kit/errors/errors'
+import { makeKeyedLock } from '../kit/background/keyedLock'
 import { forkOf } from '../kit/git/forks'
 import { git, namedRemotes } from '../kit/git/git'
 import { reachedRemote } from '../kit/git/sshHosts'
@@ -78,7 +80,12 @@ export class NotConnected extends Schema.TaggedError<NotConnected>()('NotConnect
   product: Schema.String,
   /** What it was for: a repository's remote, a link. */
   what: Schema.String,
-}) {}
+}) {
+  /** Its code's words, naming the product, so a pretty-printed cause, as a log's, says which after `NotConnected:`. */
+  override get message() {
+    return saidOf(codeOf(this) ?? { _tag: 'NotConnected' })
+  }
+}
 
 /** The product has no browser sign-in here: Althar's app isn't registered with it, so it takes a pasted token. */
 export class SignInUnavailable extends Schema.TaggedError<SignInUnavailable>()('SignInUnavailable', {
@@ -530,6 +537,8 @@ export class Connections extends Context.Service<
        * token another has just replaced or removed.
        */
       const writing = new Map<string, Semaphore.Semaphore>()
+      /** What makes or renews a connection, one at a time per account, so two sign-ins to it at once make one connection. */
+      const signingIn = makeKeyedLock()
 
       /**
        * What reads through a connection and acts on it holds a share of it
@@ -575,16 +584,20 @@ export class Connections extends Context.Service<
         Effect.gen(function* () {
           const row = yield* rowOf(connectionId)
           const made = (kept: Stored) => ({ credential: credentialFrom(row.product, kept), kept })
-          const kept = yield* stored(row)
-          if (kept.kind === 'token' || kept.expiresAt === null || kept.refreshToken === null) return made(kept)
           const now = yield* Clock.currentTimeMillis
-          if (Date.parse(kept.expiresAt) - now > Duration.toMillis(RENEW_BEFORE)) return made(kept)
+          // One that says no end, or has nothing to renew it by, is used as it is.
+          const good = (kept: Stored) =>
+            kept.kind === 'token' ||
+            kept.expiresAt === null ||
+            kept.refreshToken === null ||
+            Date.parse(kept.expiresAt) - now > Duration.toMillis(RENEW_BEFORE)
+          const kept = yield* stored(row)
+          if (good(kept)) return made(kept)
           return yield* writeLock(connectionId).withPermits(1)(
             Effect.gen(function* () {
-              // Another call may have renewed it while this one waited.
+              // Another call may have renewed it while this one waited, or its person signed it in again, with a pasted token too.
               const again = yield* stored(row)
-              if (again.kind === 'oauth' && again.expiresAt !== null && Date.parse(again.expiresAt) - now > Duration.toMillis(RENEW_BEFORE))
-                return made(again)
+              if (good(again)) return made(again)
               const clientId = connectors.clientIds[row.product]
               const tokenUrl = tokenUrlOf(row.product, row.webUrl)
               if (clientId === undefined || tokenUrl === undefined || again.kind !== 'oauth' || again.refreshToken === null)
@@ -941,80 +954,107 @@ export class Connections extends Context.Service<
           // The same account in the same workspace is renewed; in another, it is a connection beside it (ADR-059). One made
           // before Althar kept workspaces is this one's, and learns it.
           const workspace = account.workspace ?? null
-          const [existing] = yield* sql<Row>`
+          const standing = Effect.map(
+            sql<Row>`
             SELECT id, product, web_url, api_url, account_login, account_name, account_id, auth, cli, credential_ref, state, revision, workspace_key, workspace_name FROM connections
             WHERE device_id = ${instance.deviceId} AND product = ${input.product} AND web_url = ${webUrl} AND account_id = ${account.id}
               AND (workspace_key IS NULL OR workspace_key = ${workspace?.key ?? null}) AND state <> 'removed'
-            ORDER BY workspace_key IS NULL LIMIT 1`
+            ORDER BY workspace_key IS NULL LIMIT 1`,
+            ([row]) => row,
+          )
+          const replaced = yield* standing
           const kept = workspace === null ? {} : { workspaceKey: workspace.key, workspaceName: workspace.name }
           const where = workspace === null ? {} : { workspace: workspace.key }
           // A browser sign-in over a connection that works by another sign-in replaces it only where it loses nothing.
-          if (existing !== undefined && existing.state === 'ready' && input.auth !== 'token' && existing.auth !== input.auth)
-            yield* keepsReach(existing, { product: input.product, webUrl, apiUrl, credential, auth: input.auth })
-          const id = existing?.id ?? (yield* newId(Ids.connection))
-          const credentialRef = existing?.credentialRef ?? id
+          if (replaced !== undefined && replaced.state === 'ready' && input.auth !== 'token' && replaced.auth !== input.auth)
+            yield* keepsReach(replaced, { product: input.product, webUrl, apiUrl, credential, auth: input.auth })
           const movedOnFrom = input.still === undefined ? Effect.succeed(false) : movedOn(input.still)
           const expiresAt = 'accessToken' in input.secret ? input.secret.expiresAt : null
           const from = input.cli === null ? {} : { cli: input.cli }
-          yield* writeLock(id).withPermits(1)(
-            Effect.gen(function* () {
-              if (yield* movedOnFrom) return yield* new MovedOn()
-              yield* keep(credentialRef, input.secret)
-              yield* sql.withTransaction(
-                Effect.gen(function* () {
-                  if (yield* movedOnFrom) return yield* new MovedOn()
-                  if (existing === undefined) {
-                    yield* sql`INSERT INTO connections ${sql.insert({
-                      id,
-                      deviceId: instance.deviceId,
-                      product: input.product,
-                      webUrl,
-                      apiUrl,
-                      accountId: account.id,
-                      accountLogin: account.login,
-                      accountName: account.name,
-                      auth: input.auth,
-                      cli: input.cli ?? 'none',
-                      credentialRef,
-                      expiresAt,
-                      state: 'ready',
-                      createdAt: at,
-                      updatedAt: at,
-                      ...kept,
-                    })}`
-                    yield* fact({
-                      aggregateType: 'connection',
-                      aggregateId: id,
-                      revision: 1,
-                      type: 'connection.added',
-                      payload: { product: input.product, webUrl, account: account.login, auth: input.auth, ...where, ...from },
-                      actorId: input.actorId,
-                    })
-                    yield* adopt({ id, product: input.product, webUrl, accountId: account.id, workspaceKey: workspace?.key ?? null })
-                  } else {
-                    const revision = yield* change('connections', id, {
-                      state: 'ready',
-                      apiUrl,
-                      auth: input.auth,
-                      cli: input.cli ?? 'none',
-                      accountLogin: account.login,
-                      accountName: account.name,
-                      expiresAt,
-                      updatedAt: at,
-                      ...kept,
-                    })
-                    yield* fact({
-                      aggregateType: 'connection',
-                      aggregateId: id,
-                      revision,
-                      type: 'connection.renewed',
-                      payload: { product: input.product, auth: input.auth, ...where, ...from },
-                      actorId: input.actorId,
-                    })
-                  }
-                }),
-              )
-            }),
+          /** Puts the sign-in in its place: the connection it is now, or none where the one it renews was removed meanwhile. */
+          const put = Effect.gen(function* () {
+            const existing = yield* standing
+            const id = existing?.id ?? (yield* newId(Ids.connection))
+            const credentialRef = existing?.credentialRef ?? id
+            return yield* writeLock(id).withPermits(1)(
+              Effect.gen(function* () {
+                if (yield* movedOnFrom) return yield* new MovedOn()
+                if (existing !== undefined) {
+                  const [there] = yield* sql<{ state: string }>`SELECT state FROM connections WHERE id = ${id}`
+                  if (there === undefined || there.state === 'removed') return null
+                }
+                // The token and the record of whose it is go together, whatever becomes of who asked.
+                yield* Effect.uninterruptible(
+                  Effect.andThen(
+                    keep(credentialRef, input.secret),
+                    sql.withTransaction(
+                      Effect.gen(function* () {
+                        if (yield* movedOnFrom) return yield* new MovedOn()
+                        if (existing === undefined) {
+                          yield* sql`INSERT INTO connections ${sql.insert({
+                            id,
+                            deviceId: instance.deviceId,
+                            product: input.product,
+                            webUrl,
+                            apiUrl,
+                            accountId: account.id,
+                            accountLogin: account.login,
+                            accountName: account.name,
+                            auth: input.auth,
+                            cli: input.cli ?? 'none',
+                            credentialRef,
+                            expiresAt,
+                            state: 'ready',
+                            createdAt: at,
+                            updatedAt: at,
+                            ...kept,
+                          })}`
+                          yield* fact({
+                            aggregateType: 'connection',
+                            aggregateId: id,
+                            revision: 1,
+                            type: 'connection.added',
+                            payload: { product: input.product, webUrl, account: account.login, auth: input.auth, ...where, ...from },
+                            actorId: input.actorId,
+                          })
+                          yield* adopt({ id, product: input.product, webUrl, accountId: account.id, workspaceKey: workspace?.key ?? null })
+                        } else {
+                          const revision = yield* change('connections', id, {
+                            state: 'ready',
+                            apiUrl,
+                            auth: input.auth,
+                            cli: input.cli ?? 'none',
+                            accountLogin: account.login,
+                            accountName: account.name,
+                            expiresAt,
+                            updatedAt: at,
+                            ...kept,
+                          })
+                          yield* fact({
+                            aggregateType: 'connection',
+                            aggregateId: id,
+                            revision,
+                            type: 'connection.renewed',
+                            payload: { product: input.product, auth: input.auth, ...where, ...from },
+                            actorId: input.actorId,
+                          })
+                        }
+                      }),
+                    ),
+                  ),
+                )
+                return id
+              }),
+            )
+          })
+          const id = yield* signingIn.withLock(
+            `${input.product} ${webUrl} ${account.id}`,
+            // One removed meanwhile isn't brought back: this is another.
+            Effect.flatMap(put, (done) => (done === null ? put : Effect.succeed(done))).pipe(
+              Effect.flatMap((done) =>
+                done === null ? Effect.fail(new NotFound({ kind: 'connection', id: account.id })) : Effect.succeed(done),
+              ),
+            ),
           )
           adapterCache.delete(id)
           return toInfo(yield* rowOf(id))

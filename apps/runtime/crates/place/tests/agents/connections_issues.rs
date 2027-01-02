@@ -7,13 +7,14 @@ use std::time::Duration;
 
 use althar_connectors::errors::Reason;
 use althar_connectors::model::{
-    Account, ChangeEdit, LineComment, NewChange, NewReview, Product, Reply, ReviewEvent, Workspace,
+    Account, ChangeEdit, IssueQuery, LineComment, NewChange, NewReview, Product, Reply,
+    ReviewEvent, Workspace,
 };
 use althar_connectors::products::{Adapter, info_of};
 use althar_connectors::testing::{
     FakeFailure, FakeIssue, FakeService, FakeServiceOptions, by_token,
 };
-use althar_rt_place::connections::{Connectors, Offered, Pasted};
+use althar_rt_place::connections::{Connectors, FoundIssues, Next, Offered, Pasted, Within};
 use althar_web::Secret;
 use serde_json::{Value, json};
 
@@ -152,6 +153,63 @@ async fn are_none_of_a_code_hosts_other_repositories_for_a_project_on_no_code_ho
     connect(&case, Product::Linear, "made-up-meridian").await;
     assert_eq!(keys(&case, None).await, ["MER-231"]);
     assert!(!services.github.calls().contains(&"mine".to_owned()));
+}
+
+#[tokio::test]
+async fn a_search_goes_on_in_the_middle_of_a_page_its_limit_cut() {
+    let services = Services::new();
+    // Of two workspaces, in turns: FNT-12 at noon and MER-231 an hour before are there already.
+    issue(&services.linear, "MER-1", "2026-11-01T08:00:00.000Z");
+    issue(&services.fnt, "FNT-1", "2026-11-01T09:00:00.000Z");
+    let case = Case::with(&project(json!([])), |all| services.offered(all)).await;
+    connect(&case, Product::Linear, "made-up-meridian").await;
+    connect(&case, Product::Linear, "made-up-fnt").await;
+    let query = |limit: usize| -> IssueQuery {
+        serde_json::from_value(json!({ "state": "all", "limit": limit })).unwrap()
+    };
+    let keys = |found: &FoundIssues| -> Vec<String> {
+        let each = found.issues.iter().map(|(_, issue)| issue.key.clone());
+        each.collect()
+    };
+    let find = |query, from| {
+        let connections = &case.connections;
+        async move {
+            let found = connections.find_issues(PROJECT, None, &query, from);
+            found.await.unwrap()
+        }
+    };
+
+    let first = find(query(3), None).await;
+    assert_eq!(keys(&first), ["FNT-12", "MER-231", "FNT-1"]);
+    // Read on as an agent gives it back.
+    let cursor = first.next.unwrap().cursor();
+    let rest = find(query(3), Some(Next::read(&cursor).unwrap())).await;
+    assert_eq!(keys(&rest), ["MER-1"]);
+    assert!(rest.next.is_none());
+    // One at a time, each once.
+    let (mut all, mut from) = (Vec::new(), None);
+    loop {
+        let found = find(query(1), from).await;
+        all.extend(keys(&found));
+        from = found.next;
+        if from.is_none() {
+            break;
+        }
+    }
+    assert_eq!(all, ["FNT-12", "MER-231", "FNT-1", "MER-1"]);
+    // None that no search gave.
+    for none in ["not one of its own", "bm90IGpzb24", "eyJhIjp7ImF0IjoxfX0"] {
+        assert!(Next::read(none).is_none(), "{none}");
+    }
+
+    // Those asked for by their keys are in the order asked.
+    let within = Within {
+        keys: Some(["MER-1", "FNT-12"].map(str::to_owned).to_vec()),
+        ..Within::default()
+    };
+    let one = query(1);
+    let asked = (case.connections).search_issues(PROJECT, None, (&one, &within), None);
+    assert_eq!(keys(&asked.await.unwrap()), ["MER-1", "FNT-12"]);
 }
 
 /// A message of the person's in the project's coordinator thread, and what it says beside it.

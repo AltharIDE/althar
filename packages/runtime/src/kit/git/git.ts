@@ -228,6 +228,9 @@ export const gitOutcome = (
     })),
   )
 
+/** The files git names with `-z`, which writes each name as it is: without it, one with an accent comes quoted, and is found nowhere. */
+export const namesOf = (said: string) => said.split('\0').filter((name) => name !== '')
+
 /** A git command run with `env` over Althar's own: a commit written as someone (commitIdentity.ts). */
 export const gitWith = (
   env: Readonly<Record<string, string>>,
@@ -1135,6 +1138,22 @@ export const forgetGone = (repository: string, path: string, branch: string | nu
       })
     // Without `--force`: should a folder come back meanwhile, git removes it only with nothing uncommitted in it.
     return Effect.forEach(inTheWay, (place) => Effect.ignore(git(repository, 'worktree', 'remove', place)), { discard: true })
+  })
+
+/**
+ * The commit a worktree whose folder is gone was at, where it was on no branch: only git's record of the worktree has it,
+ * which `forgetGone` lets go of. Null where it was on one, whose branch stays, or git has no record of it.
+ */
+export const detachedGone = (repository: string, path: string) =>
+  Effect.map(git(repository, 'worktree', 'list', '--porcelain'), (listed) => {
+    const at = placeOf(path)
+    for (const entry of listed.split('\n\n').slice(1)) {
+      const lines = entry.split('\n')
+      const place = lines.find((line) => line.startsWith('worktree '))?.slice('worktree '.length)
+      if (place === undefined || placeOf(place) !== at || there(place) || !lines.includes('detached')) continue
+      return lines.find((line) => line.startsWith('HEAD '))?.slice('HEAD '.length) ?? null
+    }
+    return null
   })
 
 /** Puts back a worktree whose folder is gone, on the branch it had: git forgets the missing one first. */

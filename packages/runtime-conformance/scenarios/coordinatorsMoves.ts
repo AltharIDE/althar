@@ -593,4 +593,24 @@ export const coordinatorsMoves: ReadonlyArray<Scenario> = [
       { call: 'GetCoordinator', with: { projectId: '$project.id' } },
     ],
   },
+  {
+    name: 'a coordinator that holds a task, kept but for the record of it: neither thread has a line of its own',
+    seed: 'opened',
+    compared: ['database › thread_items ', 'database › record_events ', 'database › task_plans '],
+    turns: {
+      coordinator: [
+        [...planned('Name the months', 'name-the-months'), { say: 'It is planned.' }],
+        [{ ...task('hold_task', 'name-the-months'), ...refused }, { say: 'It waits.' }],
+      ],
+    },
+    steps: [
+      ...opened,
+      said('Plan it.'),
+      { do: 'advance', ms: 1_000 },
+      { beside: [{ refuses: 'INSERT', of: 'record_events', when: `NEW.type = 'task.moved'` }] },
+      said('Hold it.'),
+      { do: 'advance', ms: 1_000 },
+      { beside: [{ takes: 'record_events' }] },
+    ],
+  },
 ]

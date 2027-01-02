@@ -5,19 +5,20 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use althar_agents::processes::{Owned, SpawnOptions, clean_up, remove_fully};
+use althar_agents::processes::{Owned, SpawnOptions, StderrTail, clean_up, remove_fully};
 use althar_kit::background::{Latch, Loop, Scope};
 use althar_kit::errors::LaunchRefusedWhy;
 use althar_kit::files::FolderMark;
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, Lane, ReadError};
+use althar_rt_workers::execution::Started;
 use althar_rules::reach::RunCommand;
 use althar_rules::system::Platform;
 use tokio::process::{ChildStdin, ChildStdout};
 
 use super::launch::{Copied, Ended, Launch, Now, ShownLaunch, locked};
 use super::places::{Binding, Kept, refused};
-use super::preview::{preview_address, preview_port};
+use super::preview::{Preview, preview_address, preview_port};
 use super::printed::{Printed, read_output, serving_at};
 use super::recording::Over;
 use super::run_process::{COMPOSE, RUN, WORK, compose_of, line_of, run_spec, work_of};
@@ -49,6 +50,18 @@ pub(super) struct ToRun {
     pub at: String,
     /// What it runs a copy of, and the copy, its own, removed as it ends or is stopped.
     pub copy: Option<(Copied, PathBuf)>,
+    /// The worker it runs on, and its task's worktree here whose folder it runs in there.
+    pub worker: Option<(String, PathBuf)>,
+}
+
+/// What a run that was started runs as.
+pub(super) struct AsWhat {
+    pub pid: Option<u32>,
+    pub started_at: String,
+    pub stderr: StderrTail,
+    pub preview: Option<Preview>,
+    pub printed: Arc<Mutex<Printed>>,
+    pub process: Process,
 }
 
 /// A run being started: let go of before it is on its way, it is stopped and never was.
@@ -76,13 +89,23 @@ impl Drop for Starting {
     }
 }
 
+/// What a run runs as.
+pub(super) enum Process {
+    /// Althar's own, here.
+    Here {
+        owned: Owned,
+        /// Held open as long as it runs: a server that reads its input ends as that does.
+        stdin: ChildStdin,
+        stdout: ChildStdout,
+    },
+    /// A command in its task's folder on a worker.
+    There(Started),
+}
+
 /// A run's process, and what goes with it.
 struct Holding {
     launch: Arc<Launch>,
-    owned: Owned,
-    /// Held open as long as it runs: a server that reads its input ends as that does.
-    stdin: ChildStdin,
-    stdout: ChildStdout,
+    process: Process,
     /// Its own copy, and which folder that was as it started.
     copy: Option<(PathBuf, FolderMark)>,
 }
@@ -141,6 +164,9 @@ impl Launches {
     /// Starts a run in a folder, Althar's own process: recorded before it is spawned, its card in the thread it was asked
     /// for in, what it prints read for where it answers; a copy of its own goes as it does.
     pub(super) async fn launch_in(&self, asked: ToRun) -> Result<ShownLaunch, ActError> {
+        if let Some((worker_id, worktree)) = asked.worker.clone() {
+            return self.launch_there(asked, &worker_id, &worktree).await;
+        }
         let folder = asked.folder.clone();
         let copy = asked.copy.as_ref().map(|(_, copy)| copy.clone());
         let (mark, copy) = on_disk(move || {
@@ -212,9 +238,38 @@ impl Launches {
                 ReadError::unreadable("a run", "it was started with no output").into(),
             ));
         };
+        let pid = Some(owned.pid);
+        let stderr = owned.stderr_tail();
+        let process = Process::Here {
+            owned,
+            stdin,
+            stdout,
+        };
+        let as_what = AsWhat {
+            pid,
+            started_at,
+            stderr,
+            preview: None,
+            printed,
+            process,
+        };
+        let shown = self.goes(asked, as_what, mark, copy).await;
+        shown.map_err(with_id)
+    }
+
+    /// Has a run that was started on its way: held until it is over, on the list, and its card posted. Stopped, where its project is
+    /// gone meanwhile.
+    pub(super) async fn goes(
+        &self,
+        asked: ToRun,
+        as_what: AsWhat,
+        mark: FolderMark,
+        copy: Option<(PathBuf, FolderMark)>,
+    ) -> Result<ShownLaunch, ActError> {
         let launch = Arc::new(Launch {
             id: asked.id,
-            pid: owned.pid,
+            pid: as_what.pid,
+            worker_id: asked.worker.map(|(worker_id, _)| worker_id),
             project_id: asked.project_id,
             task_id: asked.task_id,
             runnable_id: asked.kept.id,
@@ -225,10 +280,10 @@ impl Launches {
             command: asked.run.command,
             folder: asked.folder,
             mark,
-            started_at,
-            stderr: owned.stderr_tail(),
-            preview: None,
-            printed,
+            started_at: as_what.started_at,
+            stderr: as_what.stderr,
+            preview: as_what.preview,
+            printed: as_what.printed,
             now: Mutex::new(Now::default()),
             stop: Latch::default(),
             posted: Latch::default(),
@@ -237,9 +292,7 @@ impl Launches {
         // From here what holds it has it stopped, whatever becomes of its start.
         self.hold(Holding {
             launch: launch.clone(),
-            owned,
-            stdin,
-            stdout,
+            process: as_what.process,
             copy,
         });
         let starting = Starting {
@@ -255,7 +308,7 @@ impl Launches {
             drop(starting);
             launch.closed.wait().await;
             let removed = || refused(LaunchRefusedWhy::ProjectRemoved);
-            return Err(with_id(there.map_or_else(ActError::from, |_| removed())));
+            return Err(there.map_or_else(ActError::from, |_| removed()));
         }
         if let Some(thread_id) = &asked.thread_id {
             self.post(&launch, thread_id).await;
@@ -281,11 +334,17 @@ impl Launches {
     async fn held(&self, holding: Holding, looping: Loop) {
         let Holding {
             launch,
-            mut owned,
-            stdin,
-            stdout,
+            process,
             copy,
         } = holding;
+        let (mut owned, stdin, stdout) = match process {
+            Process::Here {
+                owned,
+                stdin,
+                stdout,
+            } => (owned, stdin, stdout),
+            Process::There(started) => return self.held_there(&launch, started, looping).await,
+        };
         let parts = &self.0.parts;
         // What is done beside it goes with it.
         let beside = Scope::new();
@@ -343,7 +402,11 @@ impl Launches {
     }
 
     /// One ended by itself: it stays on the list, to say how. Nothing where it is being stopped, or never came to run.
-    async fn ended(&self, launch: &Arc<Launch>, exit: althar_agents::processes::ProcessExit) {
+    pub(super) async fn ended(
+        &self,
+        launch: &Arc<Launch>,
+        exit: althar_agents::processes::ProcessExit,
+    ) {
         if self.0.runs.get(&launch.id).is_none() {
             return;
         }
@@ -361,10 +424,16 @@ impl Launches {
             now.ended = Some(Ended {
                 at: at.clone(),
                 code,
+                signal: exit.signal.clone(),
             });
+            if launch.worker_id.is_some() {
+                now.url = None;
+            }
         }
         let ended = Over::Exited(exit);
-        if let Err(error) = self.recorded_over(&launch.id, at, ended).await {
+        if launch.pid.is_some()
+            && let Err(error) = self.recorded_over(&launch.id, at, ended).await
+        {
             tracing::warn!(%error, "Could not record how a run ended");
         }
         self.keep_card(launch).await;
@@ -372,19 +441,23 @@ impl Launches {
     }
 
     /// Reads what a run prints, now and then, until it says where it answers, or a while goes by.
-    async fn watch_serving(&self, launch: &Arc<Launch>, looping: Loop) {
+    pub(super) async fn watch_serving(&self, launch: &Arc<Launch>, looping: Loop) {
         for _ in 0..SERVING_TRIES {
             if let Some(url) = serving_at(&launch.printed()) {
                 // On a worker, what its window opens is its preview, on that port there.
-                let url = match &launch.preview {
-                    None => url,
+                let (url, reads) = match &launch.preview {
+                    None => (url, None),
                     Some(preview) => {
                         let Some(port) = preview_port(&url) else {
                             return;
                         };
                         let port = *preview.port.get_or_init(|| port);
                         tracing::debug!(port, "A run on a worker says where it answers");
-                        preview_address(&launch.project_id, &launch.id)
+                        let openings = &self.0.parts.openings;
+                        let reads = launch.worker_id.as_deref().map(|worker_id| {
+                            format!("{}:{port}", openings.called(&launch.project_id, worker_id))
+                        });
+                        (preview_address(&launch.project_id, &launch.id), reads)
                     }
                 };
                 let answers = async {
@@ -393,7 +466,10 @@ impl Launches {
                     if self.0.runs.get(&launch.id).is_none() {
                         return;
                     }
-                    launch.now().url = Some(url);
+                    {
+                        let mut now = launch.now();
+                        (now.url, now.reads) = (Some(url), reads);
+                    }
                     self.keep_card(launch).await;
                     self.0.runs.tell(&launch.project_id);
                 };
@@ -404,7 +480,7 @@ impl Launches {
     }
 
     /// Althar stops runs before removing their folders. This catches folders deleted or replaced outside it.
-    async fn watch_folder(&self, launch: &Arc<Launch>, looping: Loop) {
+    pub(super) async fn watch_folder(&self, launch: &Arc<Launch>, looping: Loop) {
         loop {
             looping.sleep(FOLDER_EVERY).await;
             let (mark, folder) = (launch.mark, launch.folder.clone());

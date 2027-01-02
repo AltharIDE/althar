@@ -44,11 +44,14 @@ tracing-subscriber = { version = "=0.3.23", default-features = false }
 # Networks: HTTP, WebSockets, gRPC with the workers, TLS.
 base64 = "=0.22.1"
 bytes = "=1.12.2"
+h2 = "=0.4.20"
 http = "=1.5.0"
 http-body-util = "=0.1.5"
 hyper = "=1.12.0"
 hyper-util = "=0.1.21"
 prost = "=0.14.6"
+prost-build = "=0.14.6"
+protoc-bin-vendored = "=3.3.0"
 # HTTP as a client: code hosts and trackers, a provider's usage, Copilot's models, the person's MCP servers (the plan's
 # 1.6). On rustls with ring as everything here is; 0.13.4 is the last on base64 0.22, which the rest of the lock has.
 reqwest = { version = "=0.13.4", default-features = false }
@@ -57,6 +60,15 @@ rustls = { version = "=0.23.46", default-features = false }
 # The certificates this computer trusts, a company's own among them, as Node's `--use-system-ca` trusts them; the native
 # app's own pin.
 rustls-native-certs = "=0.8.5"
+# A port of the workspace's that takes IPv4 and IPv6 alike on every system, as Node opens one; tokio's own.
+socket2 = "=0.6.5"
+# This computer's addresses on its networks, which a worker is told to reach it at.
+if-addrs = "=0.16.0"
+# The certificates a workspace makes itself for the devices that reach it, and reading them: `rcgen` as the relay's tests
+# have it, `x509-parser` as `rcgen` does, and `time` as both say when one ends.
+rcgen = { version = "=0.14.10", default-features = false, features = ["crypto", "pem", "ring", "x509-parser"] }
+time = { version = "=0.3.55", default-features = false }
+x509-parser = { version = "=0.18.1", features = ["verify"] }
 # A file's name in git, which is its SHA-1: a skill's files are checked against the commit they came from.
 sha1 = { version = "=0.11.0", default-features = false }
 sha2 = { version = "=0.11.3", default-features = false }
@@ -83,11 +95,21 @@ rmcp = { version = "=3.17.0", default-features = false }
 # The events `rmcp`'s HTTP client reads, by the crate it names them from.
 sse-stream = "=0.2.6"
 
+# Pictures made to fit what a code host takes: read, turned as they were taken, made smaller, written as JPEG.
+image = { version = "=0.25.10", default-features = false }
+
 # An agent's pinned archive, unpacked a file at a time (Antigravity's server), on the zlib written in Rust.
 zip = { version = "=9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
+# A release's archive, and a project's tools', read an entry at a time and never by the computer's own tar: what may come out
+# of one is decided before any of it does. On the same zlib written in Rust.
+flate2 = { version = "=1.2.0", default-features = false, features = ["zlib-rs"] }
+tar = { version = "=0.4.47", default-features = false }
+
 # Text the runtime reads and writes: settings files, patterns.
 regex = "=1.13.1"
+# Codex keeps its older conversations compressed with zstd, which the runtime reads as it brings one in.
+ruzstd = { version = "=0.9.1", default-features = false, features = ["std"] }
 # A pattern the person wrote, matched as JavaScript matches it: one that goes back over itself is given up after so many steps.
 fancy-regex = { version = "=0.22.0", default-features = false, features = ["std", "unicode", "variable-lookbehinds"] }
 # Whether a pattern of the person's reads as JavaScript's, which is how Claude Code reads a hook's matcher.
@@ -111,6 +133,55 @@ tempfile = "=3.27.0"
 # SQLite optimized even in a debug build: unoptimized, migrating a store takes seconds, and every store test migrates one.
 [profile.dev.package.libsqlite3-sys]
 opt-level = 3
+
+# The runtime as people have it (apps/native/scripts/package/program.ts): half the size of a plain release, for the same
+# answers in the same time (docs/plans/native/runtime.md, "The build people have"). It unwinds: a call that panics is
+# caught, and answered as failed. What carries out commands is most of the program and runs once a call at most, so it is
+# built for size; what reads, writes and encodes stays built for speed.
+[profile.dist]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+strip = true
+
+[profile.dist.package.althar-agents]
+opt-level = "s"
+
+[profile.dist.package.althar-connectors]
+opt-level = "s"
+
+[profile.dist.package.althar-git]
+opt-level = "s"
+
+[profile.dist.package.althar-rt-api]
+opt-level = "s"
+
+[profile.dist.package.althar-rt-coordinator]
+opt-level = "s"
+
+[profile.dist.package.althar-rt-place]
+opt-level = "s"
+
+[profile.dist.package.althar-rt-reach]
+opt-level = "s"
+
+[profile.dist.package.althar-rt-sessions]
+opt-level = "s"
+
+[profile.dist.package.althar-rt-workers]
+opt-level = "s"
+
+[profile.dist.package.althar-rt-workflow]
+opt-level = "s"
+
+[profile.dist.package.althar-runtime]
+opt-level = "s"
+
+[profile.dist.package.althar-skills]
+opt-level = "s"
+
+[profile.dist.package.althar-tools]
+opt-level = "s"
 
 # The access rules as WebAssembly for the workspaces' TypeScript (packages/access/scripts/build.ts): small, and no unwinding
 # to carry, since nothing there catches a panic.

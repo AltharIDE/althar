@@ -6,6 +6,12 @@ use std::time::Duration;
 /// is slow: connecting, `session/new`, and setting the model and effort.
 pub const SESSION_START_TIMEOUT: Duration = Duration::from_secs(120);
 
+/// How long an agent may take to start on a worker, beside what its folder's fetches there may.
+pub const REMOTE_START: Duration = Duration::from_secs(15 * 60);
+
+/// How long a worker's fetch of one repository from its host may take there, and a minute over (`REMOTE_FETCH_MS`).
+pub const REMOTE_FETCH: Duration = Duration::from_secs(61 * 60);
+
 /// How often, at most, a thread's agent is looked at while a round waits for it to be done.
 pub const IDLE_EVERY: Duration = Duration::from_millis(250);
 

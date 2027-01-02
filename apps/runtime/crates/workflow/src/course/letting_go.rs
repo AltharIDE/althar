@@ -206,8 +206,8 @@ fn stopped_output(output: Option<&str>) -> Result<String, ActError> {
     Ok(kept.text())
 }
 
-/// Lets go of the task's holds for Ship, left on its branches as it settled, or of `only` one folder's (`releaseHolds`,
-/// workflow/changes/shipping.ts).
+/// Lets go of the task's holds for Ship, left on its branches as it settled (`leaveHolds`, workflow/changes/shipping.ts), or
+/// of `only` one folder's (`releaseHolds`). A review, which only reads, has none of its own, and its card is left as it is.
 pub(crate) fn release_holds(
     writing: &Writing<'_>,
     instance: &Instance,

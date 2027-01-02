@@ -2,6 +2,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { backup, DatabaseSync } from 'node:sqlite'
+import { hostname } from 'node:os'
 import { MessageChannel } from 'node:worker_threads'
 import type { Duplex } from 'node:stream'
 import { isDeepStrictEqual } from 'node:util'
@@ -58,6 +59,8 @@ const opened = (database: string, worktreeRoot: string) =>
         worktreeRoot,
         appVersion: APP_VERSION,
         deviceName: 'Test Mac',
+        // The person's own, with its place for chats with no project, named as the Rust names the computer it runs on.
+        ownComputer: { name: hostname() },
         agents: fakeAgents({}),
         secrets: Secrets.memory(),
         connectors: fakeConnectors({}),
@@ -119,7 +122,8 @@ export const started = (
   [command, ...args]: readonly [string, ...ReadonlyArray<string>] = [program()],
 ) => {
   const child = spawn(command, args, {
-    stdio: ['ignore', 'pipe', 'pipe', 'pipe'],
+    // On Windows the runtime reads its pipe as the app opens it, for overlapped work; elsewhere this is a pipe as any.
+    stdio: ['ignore', 'pipe', 'pipe', 'overlapped'],
     env: {
       PATH: process.env.PATH,
       HOME: process.env.HOME,
@@ -144,7 +148,7 @@ export const started = (
     const one = message as (typeof said)[number]
     // A secret is sealed as it is, where the app's keychain would seal it.
     if (one.type === 'seal' || one.type === 'open')
-      return void channels.control.post({ type: 'sealed', requestId: one.requestId, value: one.value })
+      return channels.control.post({ type: 'sealed', requestId: one.requestId, value: one.value })
     said.push(one)
     heard()
   })

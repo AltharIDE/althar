@@ -5,16 +5,19 @@
 //! running. One a launch stopped under is left with an outcome nobody knows, and is never done again.
 
 use std::collections::HashMap;
+use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use althar_kit::background::{Background, Scope};
 use althar_kit::errors::{CommandRefusedWhy, ErrorCode};
+use althar_protocol::approval::Approval;
 use althar_record::json::sha256_hex;
 use althar_record::{Cause, Ledger, WriteError, fields, set, sql};
 use althar_rt_store::ActError;
 use althar_rt_store::reads::first;
 use althar_wire::generated::{ApiError, ClientIdentity};
 use althar_wire::server::{Answered, Answering, Failure};
+use futures_util::FutureExt as _;
 use serde_json::Value;
 use tokio::sync::watch;
 
@@ -31,10 +34,15 @@ pub struct Request {
     pub identity: ClientIdentity,
     /// Its name in the contract.
     pub method: &'static str,
-    /// Its payload as it came, its id in it.
+    /// Its own id.
+    pub command_id: String,
+    /// What it is told apart by from another of its id: its payload as it came, its id in it.
     pub payload: Value,
     /// What its answer is, as its receipt keeps it.
     pub gives: Gives,
+    /// The phone's approval it is made by, whose challenge admitting it uses up: taken as its receipt is, in turn with every
+    /// other command's, so a replay of the same command finds it gone.
+    pub approval: Option<Arc<Approval>>,
     /// What does it, once it is admitted.
     pub work: Box<dyn FnOnce() -> Answering + Send>,
 }
@@ -184,17 +192,21 @@ impl ApiCommands {
         let Request {
             identity,
             method,
+            command_id,
             payload,
             gives,
+            approval,
             work,
         } = request;
-        let command_id = payload["commandId"].as_str().unwrap_or_default().to_owned();
         if !is_command_id(&command_id) {
             return Err(refused(CommandRefusedWhy::BadId, "InvalidCommand"));
         }
         let digest = request_digest(method, &identity, &payload);
         let key = (identity.actor_id.clone(), command_id.clone());
         let _turn = self.admission.lock().await;
+        if let Some(approval) = approval {
+            approval.take()?;
+        }
         let room = {
             let running = self.running();
             let of_device = running.by_device.get(&identity.device_id);
@@ -230,7 +242,10 @@ impl ApiCommands {
         let this = self.clone();
         self.background
             .fork("ApiCommands.perform", &self.scope, async move {
-                let outcome = match work().await {
+                let work = AssertUnwindSafe(async { work().await });
+                let work = work.catch_unwind().await;
+                // The app has heard of the panic itself, and where it was.
+                let outcome = match work.unwrap_or_else(|_| Err(Failure::die("It panicked"))) {
                     Ok(answer) => Ok(answer),
                     Err(Failure::Fail(error)) => Err(error),
                     // What broke in the handler, whose outcome nobody can tell.

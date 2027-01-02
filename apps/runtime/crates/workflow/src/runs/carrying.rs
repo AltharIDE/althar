@@ -1,20 +1,26 @@
 //! A step that stopped, carried on (`carryOn`, `firstLead` and `endAttempt`,
 //! packages/runtime/src/workflow/runs/recovery.ts): told what to do, handed to another agent, or given up, as the person
-//! answered its call or as Althar does itself. The lead's steps, so far: a review's comes with the reviews.
+//! answered its call or as Althar does itself. The lead's steps here; a review's in `reviewing::carrying`.
+
+use std::sync::Arc;
 
 use althar_record::json::Json;
 use althar_record::rusqlite::Connection;
 use althar_record::{Envelope, fields};
+use althar_rt_read::standing::line::queue::Order;
 use althar_rt_sessions::sessions::errors::SessionError;
 use althar_rt_sessions::sessions::sending::{Message, Sender};
 use althar_rt_sessions::sessions::switching::HandedOn;
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, ReadError};
+use futures_util::future::BoxFuture;
 
+use super::capacity::OnStep;
 use super::kept_answers::{accounts_there, as_picked, on_accounts_there};
 use super::leading::Onto;
 use super::placing::Placing;
 use super::record::{Planned, Run};
+use super::reviewing::{open_findings, settling};
 use super::service::Inner;
 use super::steps::is_open;
 use super::stuck_info::{StepKind, StuckInfo};
@@ -101,6 +107,12 @@ pub(super) struct Carrying {
     pub effort: Option<Option<String>>,
     /// Why it carries on so, where Althar says: in place of the thread's own line for a switch.
     pub said: Option<(String, HandedOn)>,
+    /// Whose doing it is, which says where a review stands among what waits for a place.
+    pub by: Order,
+    /// Althar's own doing, at no press of the person's: what it ends is ended by Althar.
+    pub itself: bool,
+    /// What the record keeps of an agent that ended without its report, with the end of a step it is handed on by.
+    pub missed: Option<Json>,
 }
 
 impl Carrying {
@@ -113,6 +125,9 @@ impl Carrying {
             model: None,
             effort: None,
             said: None,
+            by: Order::Underway,
+            itself: false,
+            missed: None,
         }
     }
 }
@@ -129,15 +144,6 @@ fn ever_led(connection: &Connection, execution: &str) -> Result<bool, ReadError>
     let led = "SELECT 1 FROM nodes n JOIN node_attempts a ON a.node_id = n.id
       WHERE n.execution_id = ?1 AND a.provider_session_id IS NOT NULL LIMIT 1";
     Ok(first(connection, led, [execution], |_| Ok(()))?.is_some())
-}
-
-/// What isn't carried on here yet, of a step and what it is answered.
-pub(super) fn not_carried(step: StepKind, gives_up: bool) -> Option<ActError> {
-    match (step, gives_up) {
-        (StepKind::Review, _) => Some(ActError::owed("carrying a review on")),
-        (StepKind::Settle, false) => Some(ActError::owed("settling what a review found")),
-        _ => None,
-    }
 }
 
 /// What the lead is told as its step goes on, where nobody told it anything.
@@ -267,27 +273,40 @@ impl Inner {
         Ok(placed)
     }
 
-    /// Carries a lead's step on that stopped: its agent, or the one picked, on the task's thread, told again what the step is,
-    /// or what the person said; or gives it up.
-    pub(super) async fn carries_on(
+    /// Carries a step on that stopped: its agent, or the one picked, on its thread, told again what the step is, or what the
+    /// person said; or gives it up.
+    pub(super) fn carries_on<'a>(
+        self: &'a Arc<Self>,
+        run: &'a Run,
+        attempt_id: Option<&'a str>,
+        info: &'a StuckInfo,
+        mut carrying: Carrying,
+    ) -> BoxFuture<'a, Result<(), SessionError>> {
+        Box::pin(async move {
+            // Tried again on an agent that couldn't start, it goes on what was picked for it then, but for an account removed
+            // since.
+            let there = self.read(accounts_there).await?;
+            let answer = as_picked(info, carrying.answer);
+            let (info, answer) = on_accounts_there(info.clone(), answer, &there);
+            carrying.answer = answer;
+            match info.step() {
+                StepKind::Review => {
+                    Box::pin(self.carries_review_on(run, attempt_id, &info, carrying)).await
+                }
+                _ => Box::pin(self.carries_lead_on(run, attempt_id, &info, carrying)).await,
+            }
+        })
+    }
+
+    async fn carries_lead_on(
         &self,
         run: &Run,
         attempt_id: Option<&str>,
         info: &StuckInfo,
-        mut carrying: Carrying,
+        carrying: Carrying,
     ) -> Result<(), SessionError> {
-        // Tried again on an agent that couldn't start, it goes on what was picked for it then, but for an account removed since.
-        let there = self.read(accounts_there).await?;
-        let answer = as_picked(info, carrying.answer);
-        let (info, answer) = on_accounts_there(info.clone(), answer, &there);
-        carrying.answer = answer;
-        let info = &info;
         let step = info.step();
-        let gives_up = carrying.answer == StepAnswer::Abandon;
-        if let Some(owed) = not_carried(step, gives_up) {
-            return Err(owed.into());
-        }
-        if gives_up {
+        if carrying.answer == StepAnswer::Abandon {
             let actor = &carrying.envelope.actor_id;
             return Ok(self.gives_up(run, attempt_id, (step, actor)).await?);
         }
@@ -330,6 +349,24 @@ impl Inner {
             said: carrying.said.clone(),
             ..onto
         });
+        let starting = self.starts_told(run, (step, attempt_id), onto, carrying);
+        let starting: BoxFuture<'_, _> = Box::pin(starting);
+        if !(self.sessions.starting_told(&run.thread, starting)).await? {
+            return Ok(());
+        }
+        self.sessions.wake(&run.thread);
+        Ok(self.touched(run).await?)
+    }
+
+    /// The lead of a step carried on, started or kept, and told how: whether the step still goes on with it.
+    async fn starts_told(
+        &self,
+        run: &Run,
+        (step, attempt_id): (StepKind, Option<&str>),
+        onto: Option<Onto>,
+        carrying: Carrying,
+    ) -> Result<bool, SessionError> {
+        let tells = matches!(carrying.answer, StepAnswer::Tell { .. });
         let session = self.lead_on(run, onto).await?;
         // The words before the step says it runs, which is when it stops keeping them.
         if tells && self.still_open(run, attempt_id).await? {
@@ -340,28 +377,57 @@ impl Inner {
             if !self.begins(run, attempt_id, on, true).await?
                 || !self.still_open(run, Some(attempt_id)).await?
             {
-                return Ok(());
+                return Ok(false);
             }
         }
         if !tells {
-            self.tells(run, carrying).await?;
+            let words = match step {
+                StepKind::Settle => {
+                    let its = run.clone();
+                    let open = self.read(move |connection| open_findings(connection, &its));
+                    settling(&open.await?)
+                }
+                _ => carries_on_words(run).to_owned(),
+            };
+            let message = Message {
+                quiet: true,
+                ..Message::of(carrying.envelope, &run.thread, &words)
+            };
+            self.sessions.send(message).await?;
         }
-        self.sessions.wake(&run.thread);
-        Ok(self.touched(run).await?)
+        Ok(true)
     }
 
-    /// Tells the lead what the person said, or, where they said nothing, to carry on, quietly.
+    /// Tries a step again by itself on `lead`, on its model and effort, told to carry on by a command of this `payload`.
+    pub(super) async fn tried_again(
+        self: &Arc<Self>,
+        on: &OnStep,
+        asked: &StuckInfo,
+        (lead, payload): (Planned, Json),
+    ) -> Result<(), SessionError> {
+        let onto = Picked {
+            agent_id: lead.agent_id,
+            ..Picked::default()
+        };
+        let carrying = Carrying {
+            model: Some(lead.model),
+            effort: Some(lead.effort),
+            itself: true,
+            ..Carrying::of(StepAnswer::Retry(onto), self.sends_by(payload).await?, None)
+        };
+        self.carries_on(&on.run, Some(&on.attempt.id), asked, carrying)
+            .await
+    }
+
+    /// Tells the lead what the person said, where they said something.
     pub(super) async fn tells(&self, run: &Run, carrying: Carrying) -> Result<(), ActError> {
-        let message = match &carrying.answer {
-            StepAnswer::Tell { note, quiet } => Message {
-                sender: carrying.sender.unwrap_or(Sender::Internal),
-                quiet: *quiet,
-                ..Message::of(carrying.envelope, &run.thread, note)
-            },
-            _ => Message {
-                quiet: true,
-                ..Message::of(carrying.envelope, &run.thread, carries_on_words(run))
-            },
+        let StepAnswer::Tell { note, quiet } = &carrying.answer else {
+            return Ok(());
+        };
+        let message = Message {
+            sender: carrying.sender.unwrap_or(Sender::Internal),
+            quiet: *quiet,
+            ..Message::of(carrying.envelope, &run.thread, note)
         };
         self.sessions.send(message).await.map(drop)
     }

@@ -2,15 +2,20 @@
 //! packages/runtime/src/workflow/runs/runShipping.ts): a fresh press goes with what waits as the person presses, and so does one
 //! tried again where its lead mended the branch meanwhile, as after the commits it was to send were written again.
 
-use althar_kit::errors::ShipRefusal;
+use std::sync::Arc;
+
+use althar_kit::errors::{ErrorCode, ShipRefusal};
+use althar_record::ledger::Cause;
 use althar_record::rusqlite::Connection;
 use althar_record::{Writing, sql};
+use althar_rt_read::thread::ship::Route;
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, ReadError};
 
 use super::parameters::{Ship, has_review};
-use super::pressing::{refused, texts};
+use super::pressing::{Asked, Pressed, refused, texts};
 use super::records::Run;
+use super::recovery::Answering;
 use crate::changes::open_change::is_coming;
 use crate::changes::shipping::Heads;
 use crate::changes::turns::Listening;
@@ -54,11 +59,23 @@ impl Mended {
     }
 }
 
+/// What a Ship that couldn't go up does as the person tries it again.
+pub(super) enum Again {
+    /// What it was to send still goes, and no commit after it.
+    AsItWas,
+    Mended(Mended),
+    /// Its lead mended the branch since, and it has a review: a fresh Ship took its place, whose review reads that first.
+    Afresh(Box<Run>),
+}
+
 impl Listening {
-    /// What a Ship that couldn't go up is to send as the person tries it again, where what it was to can't go any more, as where
-    /// its lead mended the branch since: what waits as they press, as for a fresh press. None where that still goes, and no
-    /// commit after it. What was committed since is read first where it has a review, by an agent.
-    pub(super) async fn mended(&self, run: &Run) -> Result<Option<Mended>, Failed> {
+    /// What a Ship that couldn't go up does as the person tries it again. Where what it was to send can't go any more, as where
+    /// its lead mended the branch since, what waits as they press goes, as for a fresh press.
+    pub(super) async fn mended(
+        &self,
+        run: &Run,
+        (cause, answering): (&Cause, &Arc<Answering>),
+    ) -> Result<Again, Failed> {
         let (its, task) = (run.clone(), run.task.as_str());
         let read = self.read(move |connection| {
             let waits = ship_waits(connection, &its.id)?;
@@ -68,23 +85,33 @@ impl Listening {
             Ok((waits, its.plan(connection)?, threads, coming))
         });
         let (waits, plan, threads, coming) = read.await?;
-        let was = Ship::of(&plan).and_then(|ship| ship.heads);
-        let (Some(mut heads), true) = (was, waits) else {
-            return Ok(None);
+        let ship = Ship::of(&plan);
+        let was = ship.as_ref().and_then(|ship| ship.heads.clone());
+        let (Some(ship), Some(mut heads), true) = (ship, was, waits) else {
+            return Ok(Again::AsItWas);
         };
         let over = self.overtaken(task, &heads).await?;
         if over.is_empty() {
-            return Ok(None);
+            return Ok(Again::AsItWas);
         }
         if coming || self.is_at_work(&threads) {
             return Err(refused(ShipRefusal::Working).into());
         }
         self.on_its_branches(task).await?;
-        if has_review(&plan)
-            && (self.waits_on_open(task, None).await? > 0
-                || !self.unshipped_of(task).await?.is_empty())
-        {
-            return Err(ActError::owed("the review before a Ship").into());
+        if has_review(&plan) {
+            let asked = Asked {
+                at: self.heads_at_press(task).await?,
+                ..asked_as(ship, answering)
+            };
+            let admitting = self.admits(task, &cause.actor_id, &asked);
+            match cause.clone().over(Box::pin(admitting)).await {
+                Ok(Pressed::Admitted(run)) => return Ok(Again::Afresh(run)),
+                // What takes the place of a Ship that waits is always one of its own.
+                Ok(Pressed::Sent(_)) => return Ok(Again::AsItWas),
+                // All of it is there already, as where the lead pushed it: this one ends, saying so.
+                Err(failed) if is_nothing(&failed) => {}
+                Err(failed) => return Err(failed),
+            }
         }
         for (folder, now) in self.ship_heads(task, Some(&over)).await? {
             if let Some((_, head)) = heads.iter_mut().find(|(one, _)| *one == folder) {
@@ -92,6 +119,43 @@ impl Listening {
             }
         }
         let seen = self.seen_open(task).await?;
-        Ok(Some(Mended { heads, seen }))
+        Ok(Again::Mended(Mended { heads, seen }))
     }
+}
+
+/// A Ship as `ship` was asked, which answers the call on it.
+fn asked_as(ship: Ship, answering: &Arc<Answering>) -> Asked {
+    let merges = ship.merges.then(|| Route {
+        review: true,
+        far: "merge".to_owned(),
+    });
+    let next_heads = ship.next_heads.unwrap_or_default();
+    let next = ship.next;
+    let queued = ship.only.map(|only| {
+        let mut queued = vec![only.join(",")];
+        queued.extend(next);
+        queued
+    });
+    Asked {
+        route: ship.route.or(merges),
+        open_draft: ship.open_draft,
+        queued_heads: match queued {
+            Some(_) => next_heads,
+            None => Heads::default(),
+        },
+        queued,
+        pressed: true,
+        answers: Some(answering.clone()),
+        ..Asked::default()
+    }
+}
+
+fn is_nothing(failed: &Failed) -> bool {
+    let Failed::Act(ActError::Refused(code)) = failed else {
+        return false;
+    };
+    let nothing = ErrorCode::ShipRefused {
+        why: ShipRefusal::Nothing,
+    };
+    **code == nothing
 }

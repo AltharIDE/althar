@@ -8,6 +8,7 @@ use althar_agents::connection::answer_words;
 use althar_record::json::{Json, sha256_hex};
 use althar_record::rusqlite::Connection;
 use althar_record::{Envelope, Writing, fields, set};
+use althar_rt_store::follow_ups::{Decision, SetAside};
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, ReadError};
 
@@ -59,6 +60,34 @@ pub fn answer_envelope(
         device_id: device_id.to_owned(),
         aggregate_id: None,
         payload: fields! { "threadId" => thread_id, "answered" => attention_id },
+    }
+}
+
+/// What an agent that went on without the answer to a call is told, once the person gave it.
+pub fn aside_words(aside: &SetAside) -> String {
+    let title = &aside.title;
+    match aside.decision {
+        Decision::Allow => {
+            format!(
+                "The person allowed what you set aside: {title}. Make the call again; it goes through."
+            )
+        }
+        Decision::Reject => format!(
+            "The person declined what you set aside: {title}. Don't make it again; do it another way, or say in your report what it needed."
+        ),
+    }
+}
+
+/// The command it is told by, Althar's own word: its id is made of the call, so told again it is the same message.
+pub fn aside_envelope(
+    (system_id, device_id): (&str, &str),
+    (thread_id, attention_id): (&str, &str),
+    body: &str,
+) -> Envelope {
+    Envelope {
+        actor_id: system_id.to_owned(),
+        payload: fields! { "threadId" => thread_id, "body" => body },
+        ..answer_envelope(system_id, device_id, thread_id, attention_id)
     }
 }
 
@@ -207,5 +236,28 @@ impl Questions {
             follow_ups.release(owed);
         }
         ended
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_agent_that_went_on_without_an_answer_is_told_what_it_was() {
+        let words = |decision| {
+            aside_words(&SetAside {
+                title: "Run npm publish".to_owned(),
+                decision,
+            })
+        };
+        assert_eq!(
+            words(Decision::Allow),
+            "The person allowed what you set aside: Run npm publish. Make the call again; it goes through."
+        );
+        assert_eq!(
+            words(Decision::Reject),
+            "The person declined what you set aside: Run npm publish. Don't make it again; do it another way, or say in your report what it needed."
+        );
     }
 }

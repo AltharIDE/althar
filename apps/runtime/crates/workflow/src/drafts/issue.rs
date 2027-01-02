@@ -11,13 +11,15 @@ use althar_record::rusqlite::Connection;
 use althar_record::states::issue_drafts::move_issue_draft_from;
 use althar_record::states::{Move, MoveFrom};
 use althar_record::{Set, Writing, fields, set};
+use althar_rt_store::follow_ups::DraftAbout;
 use althar_rt_store::items::Content;
 use althar_rt_store::items::change_words::{Entry, lines_of};
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, ReadError, content};
 
+use super::told::{Of, owe_lead};
 use super::typed::Typed;
-use super::{Drafts, Of, record, show};
+use super::{Drafts, record, show};
 
 /// A draft, as its row has it.
 #[derive(Clone, Debug)]
@@ -58,7 +60,8 @@ impl Row {
         writing.read(|connection| Self::read(connection, id))
     }
 
-    fn read(connection: &Connection, id: &str) -> Result<Self, ActError> {
+    /// The same, off a reader.
+    pub fn read(connection: &Connection, id: &str) -> Result<Self, ActError> {
         let found = first(connection, ROW, [id], |row| {
             let its = Self {
                 id: row.get(0)?,
@@ -131,7 +134,7 @@ impl Row {
     }
 
     /// The card its item shows.
-    fn card(&self) -> Content {
+    pub fn card(&self) -> Content {
         let product = Product::from_text(&self.product);
         let one = product
             .and_then(tracker_capabilities)
@@ -159,7 +162,7 @@ impl Row {
     }
 
     /// Says what became of it, and shows it as it now stands: it then.
-    fn became(
+    pub fn became(
         &self,
         writing: &Writing<'_>,
         actor_id: &str,
@@ -227,7 +230,7 @@ pub struct IssueEdit {
 }
 
 /// Labels as a person means them: trimmed, without blanks, each once.
-fn labels_of(labels: &[String]) -> Vec<String> {
+pub(super) fn labels_of(labels: &[String]) -> Vec<String> {
     let mut kept: Vec<String> = Vec::new();
     for label in labels.iter().map(|label| trim(label)) {
         if !label.is_empty() && !kept.iter().any(|one| one == label) {
@@ -286,6 +289,7 @@ impl Drafts {
     /// Discards a draft: nothing is filed. While it waits its turn it still can be, and nothing is sent.
     pub async fn discard_issue(&self, actor_id: &str, draft_id: &str) -> Result<(), ActError> {
         let (actor, id) = (actor_id.to_owned(), draft_id.to_owned());
+        let follow_ups = self.0.follow_ups.clone();
         let discarding = move |writing: &Writing<'_>| {
             let row = Row::load(writing, &id)?;
             if !row.is_open() && row.state != State::Waiting {
@@ -311,32 +315,31 @@ impl Drafts {
                     AND type = 'issue_draft.uncertain' LIMIT 1";
                 first(connection, sql, [&row.id], |row| row.get(0)).map_err(ActError::from)
             })?;
-            Ok::<_, ActError>(Some((row, unsure.is_some())))
+            let title = &row.title;
+            let words = match unsure {
+                None => format!(
+                    "The person discarded your issue “{title}”: nothing was filed, so don't refer to it."
+                ),
+                Some(_) => format!(
+                    "The person discarded your issue “{title}” in Althar, but an attempt to file it ended unsure, so it may be on {}, in {}, all the same. Don't say it doesn't exist, and look for it with find_issues before you draft it again.",
+                    row.tracker, row.container_name
+                ),
+            };
+            owe_lead(writing, &follow_ups, of(&row), words)
         };
-        let Some((row, unsure)) = self.0.ledger.write(None, discarding).await? else {
-            return Ok(());
-        };
-        let title = &row.title;
-        let words = match unsure {
-            false => format!(
-                "The person discarded your issue “{title}”: nothing was filed, so don't refer to it."
-            ),
-            true => format!(
-                "The person discarded your issue “{title}” in Althar, but an attempt to file it ended unsure, so it may be on {}, in {}, all the same. Don't say it doesn't exist, and look for it with find_issues before you draft it again.",
-                row.tracker, row.container_name
-            ),
-        };
-        self.0.tell_lead(told(&row), words).await;
+        if let Some(owed) = self.0.ledger.write(None, discarding).await? {
+            self.0.follow_ups.release(owed);
+        }
         Ok(())
     }
 }
 
 /// Which draft its lead is told of.
-pub(super) fn told(row: &Row) -> Of<'_> {
+pub(super) fn of(row: &Row) -> Of<'_> {
     Of {
-        about: "issueDraft",
+        about: DraftAbout::IssueDraft,
         id: &row.id,
-        revision: row.revision,
+        project_id: &row.project_id,
         thread_id: &row.thread_id,
     }
 }

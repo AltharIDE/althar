@@ -22,15 +22,19 @@ use althar_rt_store::evidence::handing::{
 use althar_rt_store::evidence::{handed_as, handed_pictures};
 use althar_rt_store::items::{At, Content, Links, add_linked};
 use althar_rt_store::reads::{first, rows};
+use althar_rt_store::redact::redact_credentials;
 use althar_rt_store::{ActError, ReadError, content};
 use althar_tools::access::Access;
+use futures_util::future::BoxFuture;
 
 use super::descriptions::{Described, described_in};
+use super::settling::{Settled, settled_in, settles};
 use super::{Tools, not_kept, refuses};
 use crate::changes::Anew;
 use crate::course::shelves::asks_to_be_task;
 use crate::runs::quiet::{Why, back_where_it_was, round_of};
 use crate::runs::record::{Run, current_run};
+use crate::runs::reviewing::Reviewing;
 use crate::runs::service::Runs;
 use crate::runs::steps::Now;
 use crate::runs::worktrees::{Tree, worktrees_of};
@@ -38,7 +42,7 @@ use crate::runs::worktrees::{Tree, worktrees_of};
 /// How many files not committed it is told by name.
 const FILES_SHOWN: usize = 8;
 
-const DROPPED: &str = "That step was stopped, so Althar keeps nothing of this report.";
+pub(super) const DROPPED: &str = "That step was stopped, so Althar keeps nothing of this report.";
 
 const NO_STEP: &str = "No step is waiting on you, so Althar keeps no summary now.";
 
@@ -50,6 +54,8 @@ struct Finished {
     descriptions: Described,
     /// Its pictures read now, and kept once the step is taken.
     evidence: Vec<Read>,
+    /// When settling a review: what became of each finding.
+    findings: Vec<Settled>,
     unverified: Option<Vec<String>>,
     kept_views: Option<Vec<String>>,
     edit: Edit,
@@ -205,6 +211,13 @@ struct Step {
     answered: bool,
 }
 
+/// What the task's worktrees held as its lead was told to settle.
+fn before_settling(now: &Now) -> String {
+    let input = Json::parse(&now.input).ok();
+    let before = input.as_ref().and_then(|input| input.text_of("before"));
+    before.unwrap_or_default().to_owned()
+}
+
 impl Tools {
     /// It answers only once what it built has gone up, so a client that gave up waiting says it again: told what the first was,
     /// once that ended its step, with nothing kept twice.
@@ -247,6 +260,14 @@ impl Tools {
                 "Your step is waiting on an external condition. End your turn; do not finish it before the wait resolves.",
             ));
         }
+        // On a worker, what the lead did is there: it comes here first, as whether there is anything to review, what changed and what
+        // it built are read from the workspace's copy. Where it can't, the step goes on, and the lead hears why.
+        if let Some(refused) = self.runs.work_back.from_worker(&task_id, None).await? {
+            return Err(refuses(format!(
+                "Your step isn't finished: {} Call finish_step again once that's fixed.",
+                redact_credentials(&refused.words)
+            )));
+        }
         let worktrees = known.worktrees;
         let evidence = self
             .evidence_in(&access.thread_id, &given, &worktrees)
@@ -275,6 +296,7 @@ impl Tools {
             title: said(&given, "title"),
             descriptions: self.before.and(&access.thread_id, now),
             evidence,
+            findings: settled_in(given.get("findings")),
             unverified: unverified_of(given.get("unverified")),
             // Each once, as what it couldn't show; nothing where it named none.
             kept_views: unverified_of(given.get("kept_views")).filter(|views| !views.is_empty()),
@@ -457,12 +479,12 @@ impl Tools {
                 "You are waiting on the person’s answer: end your turn. Their answer starts you again; don’t call finish_step until the work is done.",
             ));
         }
-        if now.key == "settle" {
-            return Err(ActError::owed("settling what a review found"));
-        }
+        let settling = now.key == "settle";
         let changes = &self.runs.changes;
         // A round of work that made nothing new ends with its summary, and the task is back where it was.
-        let round = (run.plan.is_none()).then(|| round_of(&now.input)).flatten();
+        let round = (run.plan.is_none() && !settling)
+            .then(|| round_of(&now.input))
+            .flatten();
         let quiet = match &round {
             Some((_, start)) => !changes.made_since(&run.task, start).await?,
             None => false,
@@ -473,15 +495,17 @@ impl Tools {
             run,
             now,
         };
-        if its.finished.built.is_none() && !quiet && !its.plain {
-            return Err(refuses(built_ask(false)));
+        // Whether settling changed the work: then what the task built is said again, so its end is never older than its work.
+        let changed = match settling {
+            true => Some(changes.digest_all(&step.run.task).await? != before_settling(&step.now)),
+            false => None,
+        };
+        if its.finished.built.is_none() && !quiet && !its.plain && changed != Some(false) {
+            return Err(refuses(built_ask(settling)));
         }
         self.can_end(&its, &step, quiet).await?;
         // Nothing on its branch to read: no review runs, and the task goes on to its ending as it is.
-        let nothing = !quiet && changes.nothing_built(&step.run.task).await;
-        if !quiet && !nothing && step.run.steps()?.review.is_some() {
-            return Err(ActError::owed("reviewing what a step built"));
-        }
+        let nothing = !quiet && !settling && changes.nothing_built(&step.run.task).await;
         // Stopped while all this was looked at, or doing to the collection what it can't, nothing it shows is kept.
         if !self.still_keeps(&its, &step).await? {
             return Err(refuses(DROPPED));
@@ -506,14 +530,46 @@ impl Tools {
             );
             return Ok((said, anew));
         }
-        Box::pin(Runs(self.runs.clone()).conclude(&step.run)).await?;
-        let said = match nothing {
-            true => {
-                "Althar has your summary. Nothing was built, so there is nothing to review; the task is ready for the person."
+        let round = changed.map_or(0, |_| step.now.iteration + 1);
+        let goes_on = self.goes_on(&its, &step, (changed, nothing));
+        let said = match goes_on.await {
+            Ok(said) => said,
+            Err(error) => {
+                let asked = self.runs.asks_where_none(&step.run, (round, 0), error);
+                asked.await?;
+                "Althar has your summary. What follows it couldn’t start, so the person decides what comes next."
+                    .to_owned()
             }
-            false => "Althar has your summary. The task is ready for the person.",
         };
-        Ok((its.reply(said), anew))
+        Ok((said, anew))
+    }
+
+    /// Where a run goes from its lead's report, in the record by now: what the lead is told of it.
+    fn goes_on<'a>(
+        &'a self,
+        its: &'a Finishing,
+        step: &'a Step,
+        (changed, nothing): (Option<bool>, bool),
+    ) -> BoxFuture<'a, Result<String, ActError>> {
+        Box::pin(async move {
+            if let Some(changed) = changed {
+                let summary = &its.finished.summary;
+                let on = (&step.run, &step.now);
+                let goes_on = self.goes_on_from_settling(on, summary, changed);
+                return Ok(goes_on.await?.to_owned());
+            }
+            if nothing {
+                Runs(self.runs.clone()).conclude(&step.run).await?;
+                let said = "Althar has your summary. Nothing was built, so there is nothing to review; the task is ready for the person.";
+                return Ok(its.reply(said));
+            }
+            let review = self.runs.reviews(&step.run, 0, Reviewing::default());
+            let said = match review.await? {
+                None => "Althar has your summary. The task is ready for the person.",
+                Some(_) => "Althar has your summary. A review starts now; wait for its findings.",
+            };
+            Ok(its.reply(said))
+        })
     }
 
     /// Refuses a step whose task ends on its host with files its lead left uncommitted, or a pull request it hasn't described.
@@ -612,7 +668,7 @@ impl Tools {
             finished.expected,
             its.item_id.clone(),
         );
-        let thread = its.access.thread_id.clone();
+        let (thread, findings) = (its.access.thread_id.clone(), finished.findings.clone());
         let back = step.back.clone().filter(|_| quiet);
         let ending = self.write(move |writing| {
             if !run.keeps(writing, &system, &now.attempt.id, report)? {
@@ -626,6 +682,10 @@ impl Tools {
                 ..Links::default()
             };
             add_linked(writing, &run.at(), &content, links)?;
+            // What became of each finding, as the lead says: the input to the next round, and to what reviews learn.
+            if now.key == "settle" {
+                settles(writing, (&run, &system), &now.attempt.id, &findings)?;
+            }
             // A step that needed the person and reported after all no longer does.
             run.unstuck(writing, &system)?;
             let settled = match back {

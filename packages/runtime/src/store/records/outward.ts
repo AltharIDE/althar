@@ -61,14 +61,14 @@ export interface Outward<A, E, R, ES = never, RS = never> {
  * the request, was lost, or came back in a shape Althar couldn't read, which
  * a service that did it may send as well as one that didn't.
  */
-const lost = (error: unknown) =>
+export const answerLost = (error: unknown): error is ConnectorFailed =>
   error instanceof ConnectorFailed && error.undone !== true && (error.reason === 'unreachable' || error.reason === 'invalid_response')
 
 export const outward = <A, E, R, ES = never, RS = never>(action: Outward<A, E, R, ES, RS>) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const instance = yield* Instance
-    const begun = yield* sql.withTransaction(
+    const begin = sql.withTransaction(
       Effect.gen(function* () {
         const [earlier] = yield* sql<{ id: string; workItemId: string; state: string; response: string | null; createdAt: string }>`
           SELECT id, work_item_id, state, response, created_at FROM mutation_receipts
@@ -125,41 +125,50 @@ export const outward = <A, E, R, ES = never, RS = never>(action: Outward<A, E, R
         return { _tag: 'Begun', receiptId, workItemId } as const
       }),
     )
-    if (begun._tag === 'Done' && begun.answer !== undefined) return begun.answer
-    if (begun._tag !== 'Begun') return yield* Effect.fail(new OutwardUncertain({ operation: action.operation }))
-    const exit = yield* Effect.exit(action.perform)
-    yield* sql.withTransaction(
+    const end = (begun: { readonly receiptId: string; readonly workItemId: string }, exit: Exit.Exit<A, E>) =>
+      sql.withTransaction(
+        Effect.gen(function* () {
+          const at = yield* timestamp
+          const failure = exit._tag === 'Failure' ? Option.getOrUndefined(Cause.findErrorOption(exit.cause)) : undefined
+          // Cut short as it was asked, by a stop or a fault of Althar's own, nobody knows either whether its service did it.
+          const cut = exit._tag === 'Failure' && failure === undefined
+          const confirmed = Exit.isSuccess(exit) && (action.confirmed?.(exit.value) ?? true)
+          const state = Exit.isSuccess(exit) ? (confirmed ? 'confirmed' : 'uncertain') : cut || answerLost(failure) ? 'uncertain' : 'failed'
+          const revision = yield* change('mutation_receipts', begun.receiptId, {
+            state,
+            response: Exit.isSuccess(exit) ? JSON.stringify(action.encode(exit.value)) : null,
+            confirmedAt: confirmed ? at : null,
+          })
+          yield* change('work_items', begun.workItemId, {
+            state: confirmed ? 'done' : state,
+            claimedByInstanceId: null,
+            leaseExpiresAt: null,
+            lastError: failure === undefined ? null : String(failure instanceof Error ? failure.message : failure).slice(0, 500),
+            updatedAt: at,
+          })
+          yield* fact({
+            projectId: action.projectId,
+            aggregateType: 'mutation_receipt',
+            aggregateId: begun.receiptId,
+            revision,
+            type: `mutation_receipt.${state}`,
+            payload: { operation: action.operation },
+            actorId: instance.systemId,
+          })
+        }),
+      )
+    // What became of it is recorded though who asked is let go of meanwhile, and once its intent is, it is asked: only the
+    // asking itself is cut short.
+    return yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
-        const at = yield* timestamp
-        const failure = exit._tag === 'Failure' ? Option.getOrUndefined(Cause.findErrorOption(exit.cause)) : undefined
-        // Cut short as it was asked, by a stop or a fault of Althar's own, nobody knows either whether its service did it.
-        const cut = exit._tag === 'Failure' && failure === undefined
-        const confirmed = Exit.isSuccess(exit) && (action.confirmed?.(exit.value) ?? true)
-        const state = Exit.isSuccess(exit) ? (confirmed ? 'confirmed' : 'uncertain') : cut || lost(failure) ? 'uncertain' : 'failed'
-        const revision = yield* change('mutation_receipts', begun.receiptId, {
-          state,
-          response: Exit.isSuccess(exit) ? JSON.stringify(action.encode(exit.value)) : null,
-          confirmedAt: confirmed ? at : null,
-        })
-        yield* change('work_items', begun.workItemId, {
-          state: confirmed ? 'done' : state,
-          claimedByInstanceId: null,
-          leaseExpiresAt: null,
-          lastError: failure === undefined ? null : String(failure instanceof Error ? failure.message : failure).slice(0, 500),
-          updatedAt: at,
-        })
-        yield* fact({
-          projectId: action.projectId,
-          aggregateType: 'mutation_receipt',
-          aggregateId: begun.receiptId,
-          revision,
-          type: `mutation_receipt.${state}`,
-          payload: { operation: action.operation },
-          actorId: instance.systemId,
-        })
+        const begun = yield* restore(begin)
+        if (begun._tag === 'Done' && begun.answer !== undefined) return begun.answer
+        if (begun._tag !== 'Begun') return yield* Effect.fail(new OutwardUncertain({ operation: action.operation }))
+        const exit = yield* Effect.exit(restore(action.perform))
+        yield* end(begun, exit)
+        return yield* exit
       }),
     )
-    return yield* exit
   })
 
 /**

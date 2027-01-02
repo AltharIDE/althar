@@ -116,11 +116,11 @@ Bun.plugin({
     build.onLoad({ filter: /\.module\.css$/ }, ({ path }) => ({ loader: 'object', exports: { default: classes(path) } }))
     build.onLoad({ filter: /\.css$/ }, () => ({ loader: 'object', exports: {} }))
     // `?url`: the asset's path from the repository's root, where a port finds the file.
-    build.onResolve({ filter: /\?url$/ }, ({ path, importer }) => ({
-      path: join(dirname(importer), path.slice(0, -'?url'.length)),
-      namespace: 'url',
+    build.onResolve({ filter: /\?url$/ }, ({ path, importer }) => ({ path: join(dirname(importer), path.slice(0, -'?url'.length)) }))
+    build.onLoad({ filter: /\.(gif|png|jpg|webp|svg|webm|mp4)$/ }, ({ path }) => ({
+      loader: 'object',
+      exports: { default: posix(relative(root, path)) },
     }))
-    build.onLoad({ filter: /./, namespace: 'url' }, ({ path }) => ({ loader: 'object', exports: { default: posix(relative(root, path)) } }))
   },
 })
 
@@ -1013,4 +1013,5 @@ if (check) {
   )
 }
 // What the kit's modules left running (jsdom's timers, an animation's frame) would keep Bun from ending.
-process.exit(0)
+// A story file left out is a story nobody compares.
+process.exit(unread.length > 0 ? 1 : 0)

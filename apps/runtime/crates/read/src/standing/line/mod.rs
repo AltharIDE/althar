@@ -5,6 +5,7 @@
 
 pub mod at_work;
 pub mod minding;
+pub mod on_workers;
 pub mod queue;
 
 use std::collections::HashSet;
@@ -20,9 +21,10 @@ use serde_json::{Value, json};
 
 use self::at_work::Holder;
 use self::minding::{Capacity, Minding, Session};
+use self::on_workers::{Placed, enrolled_name, loads};
 
 /// The setting that says how many, where the person did.
-const KEY: &str = "agents_at_once";
+pub const KEY: &str = "agents_at_once";
 
 /// Which of a task's agents.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -52,6 +54,8 @@ pub struct Places {
     pub asides: HashSet<String>,
     /// The sessions on tasks' threads.
     pub sessions: Vec<Session>,
+    /// Which of the holders' tasks their plans placed on a worker, and on which.
+    pub placed: Placed,
     minding: Minding,
 }
 
@@ -66,10 +70,12 @@ impl Places {
         let minds = minding.now();
         let asides = at_work::asides(connection)?;
         let configured = configured(connection, machine)?;
-        let (holders, sessions) = at_work::holders(connection, minds, &on_their_way, &asides)?;
+        let (holders, sessions, placed) =
+            at_work::holders(connection, minds, &on_their_way, &asides)?;
         Ok(Self {
             holders,
             sessions,
+            placed,
             capacity: minds.capacity(configured),
             configured,
             online: minds.is_online(),
@@ -81,6 +87,11 @@ impl Places {
     /// Whether a task's next pull request is on its way, which Althar opens by itself.
     pub fn opens_next(&self, task_id: &str) -> bool {
         self.minding.opens_next(task_id)
+    }
+
+    /// Those at work on this computer: what runs on a worker takes none of its places.
+    pub fn here(&self) -> impl Iterator<Item = &Holder> {
+        (self.holders.iter()).filter(|holder| holder.worker_id.is_none())
     }
 
     /// The tasks with an agent of their own at work.
@@ -124,8 +135,11 @@ pub fn queued(
         return Ok(None);
     }
     let sessions = &places.sessions;
+    // Waiting for its worker, it waits for as many tasks at work there as the worker's own number.
+    let worker = places.minding.now().waits_for_worker(task_id);
     let mut holders = Vec::with_capacity(places.holders.len());
-    for holder in &places.holders {
+    let theirs = (places.holders.iter()).filter(|holder| holder.worker_id == worker);
+    for holder in theirs {
         let agent = &holder.agent;
         let title: Option<String> = first(
             connection,
@@ -153,11 +167,11 @@ pub fn queued(
             "kept": holder.is_kept(),
             "role": role,
             "reason": holder.reason.as_str(),
-            "running": running,
         });
         if let Some(on) = on {
             said["agentId"] = on.of.as_str().into();
         }
+        said["running"] = json!(running);
         holders.push(said);
     }
     let mut queued = json!({
@@ -167,7 +181,17 @@ pub fn queued(
         "offline": !places.online,
         "holders": holders,
     });
-    if let Some(why) = places.minding.now().held_back(task_id) {
+    if let Some(worker) = worker {
+        let loads = loads(connection, &places.minding, &places.holders)?;
+        let load = loads.get(&worker);
+        let there: HashSet<&str> = (places.holders.iter())
+            .filter(|holder| holder.worker_id.as_deref() == Some(&*worker))
+            .map(|holder| holder.agent.task_id.as_str())
+            .collect();
+        queued["busy"] = load.map_or(there.len(), |load| load.running.len()).into();
+        queued["atOnce"] = load.map_or(1, |load| load.at_once.count).into();
+        queued["worker"] = enrolled_name(places.minding.workers(), &worker).into();
+    } else if let Some(why) = places.minding.now().held_back(task_id) {
         queued["held"] = why.as_str().into();
     }
     Ok(Some(queued))

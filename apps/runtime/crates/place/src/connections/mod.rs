@@ -14,8 +14,10 @@ mod checking;
 pub mod connectivity;
 mod errors;
 pub mod fetches;
+mod forks;
 mod guarded;
 mod guide;
+mod issue_reading;
 mod issue_search;
 mod issues;
 mod kept;
@@ -49,12 +51,13 @@ use tokio::sync::{OwnedRwLockReadGuard, RwLock};
 pub use checking::{Check, PushCause};
 pub use errors::{ConnectionError, OtherAccount, WouldLoseReach, service_failed};
 pub use guide::{CliSignIn, CommitsAs, Found, Guide, TokenPage};
-pub use issue_search::{FoundIssues, Next};
+pub use issue_reading::{IssueRead, Unread};
+pub use issue_search::{FoundIssues, Next, Within, container_among};
 pub use offered::{
     Apps, Checks, CliTokens, CliTool, CliUnanswered, ClisHere, Connectors, Makes, Offered,
 };
 pub use places::{Place, page_of};
-pub use reaching::{CodeAt, HostOf, Linked, RemotePlace, Resolved, signed_remote};
+pub use reaching::{CodeAt, HostOf, Linked, RemotePlace, Resolved, git_target, signed_remote};
 pub use rows::{ConnectionInfo, State};
 pub use saving::{Pasted, TakenFrom};
 pub use sign_ins::{SignInAt, SignInStart, SignInState, Started, WhyEnded};
@@ -159,6 +162,8 @@ struct Shared {
     flows: Mutex<HashMap<String, sign_ins::Flow>>,
     /// What answered on the servers the remotes name, by service and host: asked once a launch.
     servers: Mutex<places::Servers>,
+    /// What hosts said of forks, and who can push there.
+    forks: forks::Said,
 }
 
 /// The connections on this device. Cloning it shares it.
@@ -220,6 +225,7 @@ impl Connections {
             looks: Mutex::default(),
             flows: Mutex::default(),
             servers: Mutex::default(),
+            forks: forks::Said::default(),
         }));
         if let Err(error) = this.adopt_all().await {
             tracing::warn!(%error, "Connections made again didn’t take over what they held");

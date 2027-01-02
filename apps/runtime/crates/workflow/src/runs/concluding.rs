@@ -18,6 +18,7 @@ use althar_rt_store::cards::touch_card;
 use althar_rt_store::plan_parameters::TaskEnd;
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, ReadError, content};
+use futures_util::future::BoxFuture;
 
 use super::admission::Attempt;
 use super::record::{Run, Steps};
@@ -108,7 +109,11 @@ impl Runs {
     /// A run whose work is done goes to its ending, and is over. What its step made is in the record by then: failed before its
     /// publishing could ask, or as it was kept, its run would read as going on with nothing under way. The person is asked, as
     /// of a publishing that failed.
-    pub(super) async fn conclude(&self, run: &Run) -> Result<(), ActError> {
+    pub(super) fn conclude<'a>(&'a self, run: &'a Run) -> BoxFuture<'a, Result<(), ActError>> {
+        Box::pin(self.ends_or_asks(run))
+    }
+
+    async fn ends_or_asks(&self, run: &Run) -> Result<(), ActError> {
         let Err(error) = self.concludes(run).await else {
             return Ok(());
         };
@@ -133,7 +138,9 @@ impl Runs {
             return Ok(());
         }
         if steps.ships {
-            return Err(ActError::owed("ending a Ship its review sent back"));
+            let shipping: BoxFuture<'_, ()> = Box::pin(inner.changes.carry_ship_on(run));
+            shipping.await;
+            return Ok(());
         }
         // But for the round a quick task was made a change in, which ends as the person asked.
         if run.plan.is_none() && !steps.publishes {
@@ -176,7 +183,7 @@ impl Runs {
         }
         // Only a task that had a pull request, in any of its repositories: one whose project leaves its work on its branch, or on
         // no host, stays so, and so does one whose plan ends with its branch now (it dropped its pull request).
-        let had = inner.changes.has_any(&run.task).await.unwrap_or(false);
+        let had = inner.changes.has_any(&run.task).await?;
         let end = match had && steps.end.as_deref() != Some("none") {
             false => None,
             true => {

@@ -7,6 +7,7 @@
 
 mod done;
 pub(crate) mod letting_go;
+mod putting_away;
 mod reopening;
 pub(crate) mod shelves;
 mod stopping;
@@ -30,12 +31,15 @@ use althar_rt_place::worktrees::local::Local;
 use althar_rt_read::Queries;
 use althar_rt_read::standing::built_nothing;
 use althar_rt_store::cards::touch_card;
+use althar_rt_store::follow_ups::FollowUps;
 use althar_rt_store::reads::first;
 use althar_rt_store::replied::replied_at;
-use althar_rt_store::{ActError, Instance, Lane, ReadError};
+use althar_rt_store::{ActError, Instance, Lane, Live, ReadError};
 
+use crate::changes::ship::kept::KeptShips;
 use crate::tasks::see;
 use letting_go::{LettingGo, Why, release_holds};
+pub(crate) use putting_away::quiet_chat;
 pub use shelves::shelve;
 
 /// What a task's course is steered with.
@@ -47,6 +51,11 @@ pub struct Parts {
     pub folders: Arc<Folders>,
     pub setups: Setups,
     pub going: Arc<dyn Going>,
+    /// What follows once an aside is made a task: its lead, waiting only for that, carries on.
+    pub follow_ups: FollowUps,
+    pub live: Live,
+    /// The Ships leads asked for in their turns, let go of as their task is stopped.
+    pub kept_ships: KeptShips,
 }
 
 /// The tasks' courses.
@@ -58,6 +67,9 @@ pub struct Course {
     folders: Arc<Folders>,
     setups: Setups,
     going: Arc<dyn Going>,
+    follow_ups: FollowUps,
+    live: Live,
+    kept_ships: KeptShips,
     /// A task's course changes one at a time, through stopping its agents and starting them.
     turns: KeyedLock,
     /// The tasks being settled now, each as often as it is.
@@ -176,9 +188,17 @@ impl Course {
             folders: parts.folders,
             setups: parts.setups,
             going: parts.going,
+            follow_ups: parts.follow_ups,
+            live: parts.live,
+            kept_ships: parts.kept_ships,
             turns: KeyedLock::new(),
             stopping: Arc::default(),
         }
+    }
+
+    /// Does something of a task's course one at a time with its stopping and its settling.
+    pub async fn in_turn<T>(&self, task_id: &str, work: impl Future<Output = T>) -> T {
+        self.turns.with_lock(task_id, work).await
     }
 
     /// The tasks whose settling is asked for or under way here, and those with something of theirs still at work: what a
@@ -364,16 +384,9 @@ fn marked_done(
         return Ok(Marked::Settled(true));
     }
     let clears = done == Done::Clears;
-    let (unbegun, ready) = writing.read(|connection| {
-        let unbegun = clears && done::holds_for_checkout(connection, task_id)?;
-        let ready = done::doneable(connection, task_id, nothing_built)?;
-        Ok::<_, ActError>((unbegun, ready))
+    let ready = writing.read(|connection| {
+        done::doneable(connection, task_id, nothing_built).map_err(ActError::from)
     })?;
-    if unbegun {
-        return Err(ActError::owed(
-            "taking back an aside that waits for its checkout",
-        ));
-    }
     // An aside its lead is at work on is let go of rather than settled as it stands: Done would leave its lead to end its
     // turn, at work on it until then, its pill back over the conversation.
     let at_work =

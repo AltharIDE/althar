@@ -8,23 +8,28 @@ export const folders = {
   // What the harness's GitHub keeps of it: where a push there goes.
   kestrel: { git: 'started' },
 } as const
+/** The same, with the repository's own instructions for its reviewers. */
+export const instructed = {
+  ...folders,
+  api: { ...folders.api, files: { ...folders.api.files, 'REVIEW.md': 'Every migration needs a down step.\n' } },
+} as const
 export const at = '2026-12-01T09:00:00.000Z'
 const worktree = '$worktrees/api/retry-checkout/api'
 
 /** The person's own git reaches it too. */
 export const reached = { git: ['remote', 'set-url', '--push', 'origin', '$made.kestrel'], at: '$made.api' }
 /**
- * A commit made in the task's worktree, of a file that says `text`: of a date of its own, written and committed, where that is
+ * A commit made in the task's worktree, or in another folder where that is said, of a file that says `text`: of a date of its own, written and committed, where that is
  * said, or in place of the last one.
  */
 export const commits = (
   file: string,
   text: string,
-  { dated, amend }: { readonly dated?: string; readonly amend?: true } = {},
+  { dated, amend, at = worktree }: { readonly dated?: string; readonly amend?: true; readonly at?: string } = {},
 ): ReadonlyArray<ByHand> => [
-  { write: `${worktree}/${file}`, text: `${text}\n` },
-  { git: ['add', '-A'], at: worktree },
-  { git: ['commit', '-q', ...(amend ? ['--amend'] : []), '-m', text], at: worktree, ...(dated === undefined ? {} : { dated }) },
+  { write: `${at}/${file}`, text: `${text}\n` },
+  { git: ['add', '-A'], at },
+  { git: ['commit', '-q', ...(amend ? ['--amend'] : []), '-m', text], at, ...(dated === undefined ? {} : { dated }) },
 ]
 
 /** A project with a task at work in a worktree of its own. */
@@ -150,11 +155,11 @@ export const started: ReadonlyArray<ByHand> = [
   { git: ['push', '-q', '$made.kestrel', 'main'], at: '$made.api' },
 ]
 /** A worktree beside the task's first, on a branch of its own from main, and its row, as its lead's tool starts a change. */
-const beside = (folder: string) => `$worktrees/api/retry-checkout/${folder}`
-const change = (folder: string): ReadonlyArray<ByHand> => [
+export const beside = (folder: string) => `$worktrees/api/retry-checkout/${folder}`
+export const change = (folder: string): ReadonlyArray<ByHand> => [
   { git: ['worktree', 'add', '-q', '-b', `althar/${folder}`, beside(folder), 'main'], at: '$made.api' },
 ]
-const changeRow = (id: string, name: string): Put => ({
+export const changeRow = (id: string, name: string): Put => ({
   into: 'folders',
   row: {
     id: `ws_${id.repeat(32)}`,
@@ -199,6 +204,26 @@ export const pushes: ReadonlyArray<Scenario> = [
       { byHand: commits('c.txt', 'three', { amend: true }) },
       { commitAt: worktree, keep: 'three' },
       { call: 'PushBranch', with: { taskId: '$task.id', heads: [{ repository: 'api', head: '$three' }] }, refused: true },
+    ],
+  },
+  {
+    name: 'a task’s branch with no pull request, its remote asked where it is as the person looks, never pushed and then pushed elsewhere',
+    seed: 'fresh',
+    folders,
+    // Not the fresh reads' own answers: the remote is asked beside them, and may say before they are over or after.
+    compared: ['answers › 9 ', 'answers › 11 ', 'answers › 15 ', 'database'],
+    steps: [
+      ...atWork,
+      { byHand: commits('a.txt', 'one') },
+      // Read as it is known here, then as the remote says it: that it has no such branch.
+      { call: 'GetThread', with: { threadId: '$task.threadId' } },
+      { call: 'GetThread', with: { threadId: '$task.threadId', fresh: true } },
+      { call: 'GetThread', with: { threadId: '$task.threadId' } },
+      // Pushed with nothing here to note it, then one more commit.
+      { byHand: [{ git: ['push', '-q', '$made.kestrel', 'HEAD:refs/heads/althar/retry-checkout'], at: worktree }] },
+      { byHand: commits('b.txt', 'two') },
+      { call: 'GetThread', with: { threadId: '$task.threadId', fresh: true } },
+      { call: 'GetThread', with: { threadId: '$task.threadId' } },
     ],
   },
   {
@@ -387,7 +412,7 @@ export const pushes: ReadonlyArray<Scenario> = [
       { call: 'Push', with: { taskId: '$task.id', head: '$theirs' }, refused: true },
       { byHand: [{ git: ['checkout', '-q', 'althar/retry-checkout'], at: worktree }] },
       { call: 'Merge', with: { taskId: '$task.id', head: '$theirs' }, refused: true },
-      { call: 'Merge', with: { taskId: '$task.id', head: 'head-1' } },
+      { call: 'Merge', with: { taskId: '$task.id', head: '$one' } },
       { do: 'advance', ms: 30_000 },
     ],
   },

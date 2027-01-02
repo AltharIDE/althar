@@ -7,15 +7,19 @@ use althar_connectors::products::product_info;
 use althar_git::GitFailed;
 use althar_git::redact::redacted;
 use althar_kit::errors::{
-    ChangedSinceSeenWhat, ChangesClosedState, CommandRefusedWhy, DocumentRefusedWhy,
-    DraftChangedWhat, DraftClosedState, ErrorCode as Code, FolderRefusal, GitSystem, Gone,
-    InstructionsRefusedWhy, LaunchRefusedWhy, MergeReviewRefusedWhy, NoteRefusedWhy,
-    PresetRefusedWhy, ProjectRefusal, PushRefusal, RepositoryRefusedWhy, ReviewDraftClosedState,
-    ReviewDraftIncompleteMissing, RuleOnAnotherListList, TaskRefusal, gone,
+    BranchRefusedWhy, ChangedSinceSeenWhat, ChangesClosedState, CloneRefusal, CommandRefusedWhy,
+    DocumentRefusedWhy, DraftChangedWhat, DraftClosedState, ErrorCode as Code, FolderRefusal,
+    GitSystem, Gone, InstructionsRefusedWhy, LaunchRefusedWhy, MergeReviewRefusedWhy,
+    NoteRefusedWhy, OpenElsewhereAgent, PhonesRefusedWhy, PresetRefusedWhy, ProjectRefusal,
+    PublishRefusal, PushRefusal, RepositoryRefusedWhy, ReviewDraftClosedState,
+    ReviewDraftIncompleteMissing, RuleOnAnotherListList, TableRefusedWhy, TaskRefusal, gone,
 };
 use althar_record::WriteError;
 use althar_rt_place::agents::tools::SkillActError;
+use althar_rt_place::cloud::CloudRefusal;
 use althar_rt_place::connections::{ConnectionError, service_failed};
+use althar_rt_place::elsewhere::conversations::Agent;
+use althar_rt_reach::ReachError;
 use althar_rt_store::device::this_device;
 use althar_rt_store::{ActError, ReadError};
 use althar_rt_workflow::failed::{Failed, PushRefused};
@@ -25,16 +29,30 @@ use althar_wire::generated::{
     ErrorCodeSnapshotRequiredWhy,
 };
 use althar_wire::server::Failure;
-use althar_words::args::{Folder, Launch};
+use althar_words::args::{Branch, Folder, Launch, Remote};
 use althar_words::words;
 use serde_json::Value;
 
 use crate::{
-    agent_words, change_words, connection_words, git_words, session_words, tool_words, work_words,
+    agent_words, change_words, connection_words, git_words, reach_words, session_words, tool_words,
+    work_words,
 };
 
 /// What is said of a failure there are no other words for.
-const UNSAID: &str = "Althar's runtime couldn't do that. Its log has the details.";
+pub(crate) const UNSAID: &str = "Althar's runtime couldn't do that. Its log has the details.";
+
+/// A call whose handler panicked, as the window gets it: what it said is for the log and the app's report, never for the person.
+pub(crate) fn panicked() -> Failure {
+    ApiError::new("Unknown", UNSAID).into()
+}
+
+/// What of a failure Althar didn't expect, which has no words of its own: what kind it is.
+pub(crate) fn unexpected(failure: &Failure) -> Option<&str> {
+    match failure {
+        Failure::Fail(error) if error.message == UNSAID => Some(&error.reason),
+        _ => None,
+    }
+}
 
 /// The reason a call not served yet is refused with.
 pub const NOT_YET_SERVED: &str = "NotYetServed";
@@ -150,7 +168,12 @@ fn own_way(what: Gone) -> Option<&'static str> {
         Gone::OfferedModel => Some(
             "No account this project uses offers that model. Allow the account that does in the project’s settings, or pick another model.",
         ),
+        Gone::Picture => Some("This picture isn’t kept here."),
         Gone::Preview => Some("This worker preview connection is unavailable."),
+        Gone::Snapshot => Some("This folder snapshot is unavailable."),
+        Gone::Worker => Some("This workspace has no such worker."),
+        Gone::WorkerFile => Some("This worker file is unavailable."),
+        Gone::ProjectHere => Some("That project isn’t in this workspace."),
         _ => None,
     }
 }
@@ -163,11 +186,16 @@ fn code_words(code: &Code) -> Option<String> {
     let said = match code {
         Code::CommandIdReused => general.command_id_reused,
         Code::NothingToClear => general.nothing_to_clear,
+        Code::NotHeld => general.not_held,
         Code::NoRoom { free, needed } => return Some(general.no_room(*free, *needed)),
         Code::NotFound {
             what: Some(Gone::Terminal),
             name: Some(id),
         } => return Some(errors.general.gone_own_way.terminal(id)),
+        Code::NotFound {
+            what: Some(Gone::TaskFile),
+            name: Some(path),
+        } => return Some(errors.general.gone_own_way.task_file(path)),
         Code::DocumentRefused { why } => {
             let table = &errors.project.document_refused;
             match why {
@@ -175,6 +203,18 @@ fn code_words(code: &Code) -> Option<String> {
                 DocumentRefusedWhy::Outside => table.outside,
                 DocumentRefusedWhy::TooLarge => table.too_large,
                 DocumentRefusedWhy::Unknown => return None,
+            }
+        }
+        Code::TableRefused { why, line } => {
+            let table = &errors.project.table_refused;
+            match why {
+                TableRefusedWhy::NotTable => table.not_table,
+                TableRefusedWhy::Outside => table.outside,
+                TableRefusedWhy::TooLarge => table.too_large,
+                TableRefusedWhy::Broken => {
+                    return Some(table.broken(line.map(|line| line as f64)));
+                }
+                TableRefusedWhy::Unknown => return None,
             }
         }
         Code::GitMissing { on } => {
@@ -213,9 +253,20 @@ fn code_words(code: &Code) -> Option<String> {
         }
         Code::FolderRefused { .. }
         | Code::RepositoryRefused { .. }
+        | Code::CloneRefused { .. }
+        | Code::PublishRefused { .. }
+        | Code::BranchRefused { .. }
         | Code::NotARepository { .. }
         | Code::RepositoriesNeeded { .. }
         | Code::BranchNotFound { .. } => return repository_words(code),
+        Code::OpenElsewhere { agent } => {
+            let tool = match agent {
+                OpenElsewhereAgent::ClaudeCode => "Claude Code",
+                OpenElsewhereAgent::Codex => "Codex",
+                OpenElsewhereAgent::Unknown => return None,
+            };
+            return Some(errors.general.codes.open_elsewhere(tool));
+        }
         Code::NoteRefused { why, most } => {
             let table = &errors.project.note_refused;
             return match (why, most) {
@@ -256,9 +307,9 @@ fn code_words(code: &Code) -> Option<String> {
             repositories,
             task,
             runnable,
+            worker,
             on,
             port,
-            ..
         } => {
             let has: Vec<&str> = (repositories.iter().flatten().map(String::as_str)).collect();
             let of = Launch {
@@ -267,7 +318,7 @@ fn code_words(code: &Code) -> Option<String> {
                 in_task: *task == Some(true),
                 runnable: runnable.as_deref().unwrap_or_default(),
                 on: on.as_deref(),
-                ..Launch::default()
+                worker: worker.as_deref().unwrap_or_default(),
             };
             let table = &errors.work.launch_refused;
             return match why {
@@ -280,11 +331,14 @@ fn code_words(code: &Code) -> Option<String> {
                 LaunchRefusedWhy::NoWayToRun => Some(table.no_way_to_run(&of)),
                 LaunchRefusedWhy::ProjectRemoved => Some(table.project_removed()),
                 LaunchRefusedWhy::OtherRepository => Some(table.other_repository(&of)),
+                LaunchRefusedWhy::WhichRepository => Some(table.which_repository(&of)),
                 LaunchRefusedWhy::WhichRepositoryIn => Some(table.which_repository_in(&of)),
                 LaunchRefusedWhy::PreviewStopped => Some(table.preview_stopped()),
                 LaunchRefusedWhy::PreviewUnreached => {
                     Some(table.preview_unreached(port.unwrap_or_default() as f64))
                 }
+                LaunchRefusedWhy::WorkerTaken => Some(table.worker_taken(&of)),
+                LaunchRefusedWhy::NoWorktreeForWorker => Some(table.no_worktree_for_worker()),
                 LaunchRefusedWhy::ProjectOffComputer => Some(table.project_off_computer()),
                 LaunchRefusedWhy::TaskOffComputer => Some(table.task_off_computer()),
                 _ => None,
@@ -380,7 +434,8 @@ fn code_words(code: &Code) -> Option<String> {
                 .or_else(|| change_words::code_words(code))
                 .or_else(|| session_words::code_words(code))
                 .or_else(|| tool_words::code_words(code))
-                .or_else(|| work_words::code_words(code));
+                .or_else(|| work_words::code_words(code))
+                .or_else(|| reach_words::code_words(code));
         }
     };
     Some(said.to_owned())
@@ -429,6 +484,53 @@ fn repository_words(code: &Code) -> Option<String> {
                 RepositoryRefusedWhy::Unknown => None,
             }
         }
+        Code::CloneRefused { why, remote, host } => {
+            let table = &errors.project.clone_refused;
+            let of = Remote { remote, host };
+            Some(match why {
+                CloneRefusal::Sso => table.sso(&of),
+                CloneRefusal::NotFound => table.not_found(&of),
+                CloneRefusal::Unreachable => table.unreachable(&of),
+                CloneRefusal::Failed => table.failed(&of),
+                CloneRefusal::Unknown => return None,
+            })
+        }
+        Code::PublishRefused { why, remote, host } => {
+            let table = &errors.project.publish_refused;
+            let host = host.as_deref().unwrap_or_default();
+            let of = Remote { remote, host };
+            Some(match why {
+                PublishRefusal::HasRemote => table.has_remote(&of),
+                PublishRefusal::Taken => table.taken(&of),
+                PublishRefusal::PushFailed => table.push_failed(&of),
+                PublishRefusal::Unknown => return None,
+            })
+        }
+        Code::BranchRefused {
+            why,
+            repository,
+            branch,
+            r#where,
+            said,
+        } => {
+            let table = &errors.work.branch_refused;
+            let of = Branch {
+                repository: repository.as_deref().unwrap_or_default(),
+                branch: branch.as_deref().unwrap_or_default(),
+                r#where: r#where.as_deref().unwrap_or_default(),
+                said: said.as_deref().unwrap_or_default(),
+            };
+            Some(match why {
+                BranchRefusedWhy::NoClone => table.no_clone(&of),
+                BranchRefusedWhy::BadName => table.bad_name(&of),
+                BranchRefusedWhy::NotConnected => table.not_connected(&of),
+                BranchRefusedWhy::Unreachable => table.unreachable(&of),
+                BranchRefusedWhy::BranchesUnread => table.branches_unread(&of),
+                BranchRefusedWhy::Unread => table.unread(&of),
+                BranchRefusedWhy::NotTaken => table.not_taken(&of),
+                BranchRefusedWhy::Unknown => return None,
+            })
+        }
         Code::NotARepository { path } => Some(general.not_a_repository(path)),
         Code::RepositoriesNeeded { unknown, choices } => {
             let table = &errors.project.repositories_needed;
@@ -465,10 +567,13 @@ pub(crate) fn coded_with(reason: &str, code: &Code, said: Option<String>) -> Box
     });
     // The contract's own type of it: one that didn't read there would be said by its message.
     let said = serde_json::to_value(code).ok();
-    // A folder refused says why beside its code too, for a client from before codes to offer what puts it right.
-    // So does a merge that can't be, with what it is about.
+    // A folder, clone or publish refused says why beside its code too, for a client from before codes to offer what puts it right.
+    // So does a merge that can't be, with what it is about, and a conversation another tool has open, whose it is.
     let (why, detail) = match code {
         Code::FolderRefused { why, .. } => (Some(why.as_str().to_owned()), None),
+        Code::CloneRefused { why, .. } => (Some(why.as_str().to_owned()), None),
+        Code::PublishRefused { why, .. } => (Some(why.as_str().to_owned()), None),
+        Code::OpenElsewhere { agent } => (Some(agent.as_str().to_owned()), None),
         Code::CantMerge { why, detail, .. } => {
             (Some(why.as_str().to_owned()), Some(detail.clone()))
         }
@@ -482,6 +587,15 @@ pub(crate) fn coded_with(reason: &str, code: &Code, said: Option<String>) -> Box
         code: said.and_then(|code| serde_json::from_value(code).ok()),
         ..ApiError::default()
     })
+}
+
+/// What a message to a conversation another tool still has open says.
+pub fn still_open(agent: Agent) -> Failure {
+    let agent = match agent {
+        Agent::ClaudeCode => OpenElsewhereAgent::ClaudeCode,
+        Agent::Codex => OpenElsewhereAgent::Codex,
+    };
+    Failure::Fail(coded(&Code::OpenElsewhere { agent }))
 }
 
 /// What an act that wasn't done says, as the window gets it.
@@ -531,6 +645,11 @@ pub fn change_said(failed: Failed) -> String {
     }
 }
 
+/// A refusal's code in the words its call says, with no secret in them: for a task's card, or an agent's answer.
+pub fn code_said(code: &Code) -> String {
+    redacted(&coded(code).message)
+}
+
 /// A push refused: why, beside its code too, and all git said, for Details.
 fn push_refused(refused: &PushRefused) -> Box<ApiError> {
     let code = change_words::push_refused(refused);
@@ -564,6 +683,41 @@ pub fn skill_act_failed(tag: &'static str) -> impl Fn(SkillActError) -> Failure 
     }
 }
 
+/// What something of who reaches the workspace that wasn't done says, as the window gets it.
+pub fn reach_failed(tag: &'static str) -> impl Fn(ReachError) -> Failure {
+    move |error| match error {
+        ReachError::Refused { reason, code } => Failure::Fail(coded_as(reason, &code)),
+        ReachError::Ruled(refusal, call) => Failure::Fail(refusal.error(&call)),
+        ReachError::Lacks(call) => {
+            let mut error = coded(&Code::WorkspaceLacks { call: call.clone() });
+            error.detail = Some(call);
+            Failure::Fail(error)
+        }
+        ReachError::Failed => Failure::Fail(coded(&Code::RequestFailed)),
+        ReachError::PortTaken(port) => {
+            let why = PhonesRefusedWhy::PortTaken;
+            let said = words().main.processes.phones.port_taken(port.into());
+            let code = Code::PhonesRefused { why };
+            Failure::Fail(coded_with("PhonesCantReach", &code, Some(said)))
+        }
+        ReachError::Act(error) => act_failed(tag)(error),
+    }
+}
+
+/// What Althar Cloud refused, or couldn't be asked, as the window says it: why in its code.
+pub fn cloud_refused(refusal: CloudRefusal) -> Failure {
+    let CloudRefusal { why, handle } = refusal;
+    Failure::Fail(coded(&Code::CloudRefused { why, handle }))
+}
+
+/// What a client that may ask nothing any more is refused each call with.
+pub fn client_refused(error: ReachError) -> Box<ApiError> {
+    match reach_failed("the client's check")(error) {
+        Failure::Fail(error) => error,
+        Failure::Die(_) => coded(&Code::RequestFailed),
+    }
+}
+
 /// What a service's refusal says, for the window to say it where it happened.
 fn connector_failed(failed: &ConnectorFailed) -> Box<ApiError> {
     let mut error = coded(&service_failed(failed));
@@ -581,6 +735,11 @@ pub fn connection_failed(tag: &'static str) -> impl Fn(ConnectionError) -> Failu
         };
         Failure::Fail(match &error {
             ConnectionError::Failed(failed) => connector_failed(failed),
+            ConnectionError::Refused { code, detail } => {
+                let mut error = coded(code);
+                error.detail.clone_from(detail);
+                error
+            }
             ConnectionError::Secrets(away) if away.keyring && !away.reason.is_empty() => {
                 ApiError::new("SecretsUnavailable", &away.reason)
             }

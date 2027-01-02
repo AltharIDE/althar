@@ -2,7 +2,7 @@
 //! changes.ts): one whose last news is a while past is asked about less often, and one that can't be asked waits.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
 use althar_connectors::dates::date_parse;
 use althar_connectors::errors::Reason;
@@ -13,9 +13,11 @@ use althar_record::rusqlite::Connection;
 use althar_record::{Cause, Ledger};
 use althar_rt_place::agents::Agents;
 use althar_rt_place::code_hosts::credit_branch::Memory;
+use althar_rt_place::code_hosts::recorded_remotes::RecordedRemotes;
 use althar_rt_place::connections::Connections;
 use althar_rt_place::going::Going;
 use althar_rt_place::policy::revisions::Policies;
+use althar_rt_place::workers::back::WorkBack;
 use althar_rt_place::worktrees::local::Local;
 use althar_rt_read::Queries;
 use althar_rt_read::standing::{Folder, worktree_of};
@@ -24,14 +26,19 @@ use althar_rt_store::reads::rows;
 use althar_rt_store::{ActError, Instance, Lane, ReadError, Reads};
 
 use super::after_end::Ends;
+use super::after_look::Done;
 use super::conflicts::{How, Looks};
 use super::keeping;
 use super::lead::Lead;
 use super::pace::{Listened, listen_due};
 use super::records::{Link, links_of};
-use super::{Catalog, Says};
+use super::resolving::Rounds;
+use super::{Catalog, Inner, Says};
+use crate::busy::Busy;
+use crate::drafts::Drafts;
 use crate::failed::Failed;
 use crate::outward::Outside;
+use crate::reviews::after_merge::MergeReviews;
 
 /// How many turns running a pull request whose host hasn't worked out whether it conflicts is asked again each turn.
 const UNKNOWN_TURNS: u32 = 5;
@@ -134,8 +141,21 @@ pub(super) struct Listening {
     /// What waits for a lead to be done after its turn, and what was said of it.
     pub ends: Ends,
     pub pace: PaceKept,
+    /// The remotes kept for the repositories, read again from their clones.
+    pub remotes: Arc<RecordedRemotes>,
     /// What looks for conflicts remember.
     pub looks: Looks,
+    /// What reads the work that merged with no review of it, made with the sessions; none where nothing reads it.
+    pub merge_reviews: Arc<OnceLock<MergeReviews>>,
+    /// What moves a task's issues on with its pull requests, made with the cards of changes to them; none where nothing does.
+    pub drafts: Arc<OnceLock<Drafts>>,
+    /// The places among the agents at work, which a lead asked to resolve one takes.
+    pub busy: Busy,
+    /// Tasks' work on their workers, brought back and pushed from there.
+    pub work_back: WorkBack,
+    pub rounds: Rounds,
+    /// What this is of, for what goes on after what began it.
+    pub itself: Weak<Inner>,
 }
 
 /// The pace of listening, shared by its turns.
@@ -257,23 +277,23 @@ impl Listening {
     }
 
     /// One turn of listening to a change, taking its task to itself as it asks the host, at once: what is new there shows, and is
-    /// kept and told, however long git takes. What it goes into is fetched after that with the task let go, so a remote that hangs
-    /// keeps no push or Ship of its waiting, and then the task is taken again to look for a conflict.
+    /// kept, however long git takes. Where a conflict is to be looked for on what must be fetched first, that is with the task let
+    /// go, so a remote that hangs keeps no push or Ship of its waiting, and then the task is taken again for it.
     pub(super) async fn listen(&self, link: &Link, how: How) -> Result<bool, Failed> {
         let task = &link.task_id;
         let looking = self.listens(link, How { apart: true, ..how });
-        let happened = self.locks.with_lock(task, looking).await?;
+        let Done { happened, rest } = self.locks.with_lock(task, looking).await?;
+        let Some(rest) = rest else {
+            return Ok(happened);
+        };
         let how = How {
             answered: Some(self.begins().began),
             ..how
         };
         let of = (link.id.as_str(), task.as_str());
         self.fetches_first(of, how).await;
-        let looking = Box::pin(self.merged_here(of, how));
-        let looked = contained(self.locks.with_lock(task, looking)).await;
-        if let Some(Err(error)) = looked {
-            tracing::warn!(%error, "Could not look for a conflict to resolve");
-        }
+        let finishing = Box::pin(self.finish_look(of, how, rest));
+        self.locks.with_lock(task, finishing).await?;
         Ok(happened)
     }
 
@@ -288,12 +308,13 @@ impl Listening {
             pace.polled_at.insert(link.id.clone(), now);
         }
         let looked = self.listens(link, self.begins()).await;
+        let looked = looked.map(|done| done.happened);
         let answered = looked.is_ok();
         self.looked(link, now, looked);
         answered
     }
 
-    async fn listens(&self, link: &Link, how: How) -> Result<bool, Failed> {
+    async fn listens(&self, link: &Link, how: How) -> Result<Done, Failed> {
         // A stop may have held the lock while this turn chose its links. Honour it before asking the host.
         let task = link.task_id.clone();
         let links = self
@@ -302,7 +323,7 @@ impl Listening {
         let still = links.iter().find(|one| one.id == link.id && one.listening);
         match still {
             Some(link) => self.look_so(link, how).await,
-            None => Ok(false),
+            None => Ok(Done::quiet()),
         }
     }
 

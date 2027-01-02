@@ -1,5 +1,17 @@
 import { type ChildProcess, execFile, spawn } from 'node:child_process'
-import { appendFileSync, closeSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import {
+  appendFileSync,
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
@@ -336,6 +348,8 @@ export interface FakeAgentOptions {
    * config option that ignores being set.
    */
   readonly modes?: 'config' | 'legacy' | 'none' | 'stuck'
+  /** What its modes are called, as an agent it stands for calls them: the one that asks, the one that only reads and the one that asks nothing. */
+  readonly modeNames?: readonly [ask: string, readOnly: string, bypass: string]
   /** Answer `initialize` with the protocol version and nothing else. */
   readonly bare?: boolean
   /** Called when a session is closed with `session/close`. */
@@ -382,6 +396,8 @@ export interface FakeAgentOptions {
    * `[lead:wait]` does, never ends by itself either way: the turn is stopped, or the test opens its hold.
    */
   readonly holds?: Holds
+  /** Where it keeps what outlasts its session: its process, or files where each agent is a process of its own. */
+  readonly keeps?: Keeps
   /**
    * Its connection, asked as each prompt starts: while it is down, every
    * prompt ends as the agents' did when theirs was (`recorded.ts`): offline
@@ -488,8 +504,12 @@ interface SessionState {
   cwd: string
   /** What the test holds it at, if it does. */
   holds: Holds | undefined
+  /** What the agents before it in its worktree left it. */
+  keeps: Keeps
   /** Althar's tools, when the session was given them over HTTP. */
   tools: { readonly url: string; readonly headers: Record<string, string> } | undefined
+  /** Every server it was given at an address, by its name. */
+  servers: ReadonlyMap<string, { readonly url: string; readonly headers: Record<string, string> }>
   /** The role markers the session has been given, in any turn. */
   markers: Set<string>
   /** Markers it has played once already, such as `[lead:hang-once]`. */
@@ -670,30 +690,54 @@ const EXPLORED = [
   'docs/payments.md',
 ]
 
-/** Worktrees where a lead has stopped answering once: started afresh, it answers. Kept across sessions, as a restart makes a new one. */
-const wedgedIn = new Set<string>()
-
 /**
- * The tools a lead was told in words to call (`[lead:call <tool> <json>]`), by its worktree: each call once, so a lead handed
- * the thread so far, as a new lead is, doesn't call again what the one before it called.
+ * What the agents of one runtime keep of a worktree across their sessions, as a restart makes a new one there:
+ * - `wedged`, a lead has stopped answering once: started afresh, it answers;
+ * - `lost`, a lead's session has been lost once (`[lead:lost-once]`): a fresh session there carries on;
+ * - `gone`, how many more times a lead goes on its own, as `[lead:gone-once]` and `[lead:gone-twice]` say;
+ * - `called`, the tools a lead was told in words to call (`[lead:call <tool> <json>]`): each call once, so a lead handed the
+ *   thread so far, as a new lead is, doesn't call again what the one before it called.
  */
-const calledIn = new Map<string, Set<string>>()
+export interface Kept {
+  readonly wedged?: true
+  readonly lost?: true
+  readonly gone?: number
+  readonly called?: ReadonlyArray<string>
+}
 
-/** Worktrees where a lead's session has been lost once (`[lead:lost-once]`): a fresh session there carries on. */
-const lostIn = new Set<string>()
+/** Where they keep it: in their own process, or in files where each agent is one (`keptIn`). */
+export interface Keeps {
+  readonly of: (worktree: string) => Kept
+  readonly keep: (worktree: string, kept: Kept) => void
+}
 
-/** How many more times a lead goes on its own in each worktree, as `[lead:gone-once]` and `[lead:gone-twice]` say: kept across sessions. */
-const goneLeft = new Map<string, number>()
+const inProcess = new Map<string, Kept>()
+const keptHere: Keeps = {
+  of: (worktree) => inProcess.get(worktree) ?? {},
+  keep: (worktree, kept) => void inProcess.set(worktree, { ...inProcess.get(worktree), ...kept }),
+}
+
+/** What agents that are each a process keep, a file for each worktree in `folder`. */
+export const keptIn = (folder: string): Keeps => {
+  const fileOf = (worktree: string) => join(folder, `${createHash('sha256').update(worktree).digest('hex').slice(0, 32)}.json`)
+  const of = (worktree: string): Kept => {
+    const file = fileOf(worktree)
+    return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as Kept) : {}
+  }
+  return {
+    of,
+    keep: (worktree, kept) => {
+      mkdirSync(folder, { recursive: true })
+      writeFileSync(fileOf(worktree), JSON.stringify({ ...of(worktree), ...kept }))
+    },
+  }
+}
 
 const goesOnItsOwn = (session: SessionState) => {
-  if (!goneLeft.has(session.cwd)) {
-    if (session.markers.has('[lead:gone-once]')) goneLeft.set(session.cwd, 1)
-    else if (session.markers.has('[lead:gone-twice]')) goneLeft.set(session.cwd, 2)
-    else return false
-  }
-  const left = goneLeft.get(session.cwd) ?? 0
+  const said = session.markers.has('[lead:gone-once]') ? 1 : session.markers.has('[lead:gone-twice]') ? 2 : 0
+  const left = session.keeps.of(session.cwd).gone ?? said
   if (left === 0) return false
-  goneLeft.set(session.cwd, left - 1)
+  session.keeps.keep(session.cwd, { gone: left - 1 })
   return true
 }
 
@@ -724,16 +768,19 @@ const playStall = async (
   }
   // Its first session in its worktree is lost, as claude-agent-acp drops one whose Claude Code process died, and it answers
   // the prompt as that did on 2 November 2026; the coordinator that plans it only passes the marker on.
-  if (session.markers.has(session.role === 'coordinator' ? '[coordinator:lost-once]' : '[lead:lost-once]') && !lostIn.has(session.cwd)) {
-    lostIn.add(session.cwd)
+  if (
+    session.markers.has(session.role === 'coordinator' ? '[coordinator:lost-once]' : '[lead:lost-once]') &&
+    session.keeps.of(session.cwd).lost !== true
+  ) {
+    session.keeps.keep(session.cwd, { lost: true })
     throw new acp.RequestError(-32002, 'Resource not found', { sessionId: 'lost' })
   }
   if (session.markers.has('[lead:refuse]')) return { stopReason: 'refusal' }
   // The coordinator that plans it only passes the marker on.
   if (session.markers.has('[lead:signed-out]') && session.role !== 'coordinator') throw acp.RequestError.authRequired()
   if (once('[lead:long-once]')) return { stopReason: 'max_tokens' }
-  if (session.markers.has('[lead:wedge-once]') && !wedgedIn.has(session.cwd)) {
-    wedgedIn.add(session.cwd)
+  if (session.markers.has('[lead:wedge-once]') && session.keeps.of(session.cwd).wedged !== true) {
+    session.keeps.keep(session.cwd, { wedged: true })
     return await hang(true)
   }
   if (session.markers.has('[lead:explore]')) {
@@ -1115,6 +1162,8 @@ const playTurn = async (
     readonly serve: (as: true | 'quietly' | 'exits' | 'apart' | 'kept' | 'apart-kept') => Promise<void>
     /** Asks permission for a tool call: the option chosen, or `cancelled` or `withdrawn`. */
     readonly ask: (toolCall: acp.ToolCallUpdate, offered: Array<acp.PermissionOption>) => Promise<string>
+    /** Asks the person a plain question: what it was answered, in words. */
+    readonly question: () => Promise<string>
   },
 ): Promise<acp.PromptResponse> => {
   script.given.push({ role, prompt: given })
@@ -1123,6 +1172,18 @@ const playTurn = async (
   // settles a turn only once a result answers them.
   const steering: SteeredTurn = { steered: [], refuses: false, refused: 0 }
   session.turn = steering
+  /** Calls a tool of Althar's, or of a server of the person's own that the session was given. */
+  const calls = async (of: string | undefined, althars: Client, call: Parameters<Client['callTool']>[0]) => {
+    if (of === undefined) return await althars.callTool(call)
+    const server = session.servers.get(of)
+    if (server === undefined) throw acp.RequestError.internalError({ details: `No server ${of} to call` })
+    const theirs = await toolsClient(server)
+    try {
+      return await theirs.callTool(call)
+    } finally {
+      await theirs.close()
+    }
+  }
   let asked = 0
   try {
     for (const act of turn) {
@@ -1160,7 +1221,7 @@ const playTurn = async (
             continue
           }
         }
-        const result = await client.callTool({ name: act.call, arguments: { ...input } })
+        const result = await calls(act.of, client, { name: act.call, arguments: { ...input } })
         const content = Array.isArray(result.content) ? result.content : []
         const answer = content
           .map((part) => (typeof part === 'object' && part !== null && 'text' in part ? String(part.text) : ''))
@@ -1187,6 +1248,12 @@ const playTurn = async (
           { optionId: 'cancel', name: 'No, and tell Codex what to do differently', kind: 'reject_once' },
         ])
         const allowed = chosen.startsWith('allow') || chosen.startsWith('accept')
+        for (const data of allowed ? (act.prints?.match(/[^\n]*\n|[^\n]+$/g) ?? []) : [])
+          await aloud.update({
+            sessionUpdate: 'tool_call_update',
+            toolCallId: toolCall.toolCallId,
+            _meta: { terminal_output_delta: { terminal_id: toolCall.toolCallId, data } },
+          })
         await aloud.update({ sessionUpdate: 'tool_call_update', toolCallId: toolCall.toolCallId, status: allowed ? 'completed' : 'failed' })
         script.answered.push({ role, call: act.run, answer: chosen, refused: !allowed })
         if (allowed === (act.refused === true))
@@ -1215,7 +1282,10 @@ const playTurn = async (
       else if ('leaves' in act) appendFileSync(join(session.cwd, act.leaves), 'later\n')
       else if ('deletes' in act) rmSync(join(session.cwd, act.deletes))
       else if ('merge' in act) await resolveIn(session.cwd, act.merge)
-      else if ('reconnects' in act) {
+      else if ('question' in act) {
+        await aloud.say(await aloud.question())
+        if (session.cancelled || session.closed) return { stopReason: 'cancelled' }
+      } else if ('reconnects' in act) {
         await aloud.update(recorded.codex.waiting)
         while (!session.cancelled && !session.closed) await pause(10)
         return { stopReason: 'cancelled' }
@@ -1399,12 +1469,12 @@ const playRole = async (
       // with those arguments, as an agent does what the person said, once each, and says what each answered.
       const calls = [...text.matchAll(/\[lead:call ([a-z_]+)(?: (\{.*?\}))?\]/g)]
       if (calls.length > 0) {
-        const done = calledIn.get(session.cwd) ?? new Set<string>()
-        calledIn.set(session.cwd, done)
+        const done = new Set(session.keeps.of(session.cwd).called)
         const answers: Array<string> = []
         for (const [marker, name, args] of calls) {
           if (name === undefined || done.has(marker) || !available.has(name)) continue
           done.add(marker)
+          session.keeps.keep(session.cwd, { called: [...done] })
           answers.push(await call(name, args === undefined ? {} : (JSON.parse(args) as Record<string, unknown>)))
         }
         // With `[lead:wait]` too, it works on after its calls, as a lead does with a helper beside it.
@@ -1956,7 +2026,7 @@ const playRole = async (
   }
 }
 
-const MODES = ['ask', 'read-only', 'bypass']
+const MODES = ['ask', 'read-only', 'bypass'] as const
 const MODELS = ['small', 'large']
 /** How hard the fake thinks, as agents offer it: a select in the `thought_level` category. */
 const EFFORTS = ['low', 'medium', 'high']
@@ -1967,13 +2037,13 @@ const VARIANTS: Readonly<Record<string, ReadonlyArray<string>>> = {
   huge: ['high', 'max', 'default'],
 }
 
-const modeOption = (session: SessionState): acp.SessionConfigOption => ({
+const modeOption = (session: SessionState, names: ReadonlyArray<string>): acp.SessionConfigOption => ({
   id: 'mode',
   name: 'Mode',
   category: 'mode',
   type: 'select',
   currentValue: session.mode,
-  options: MODES.map((value) => ({ value, name: value })),
+  options: names.map((value) => ({ value, name: value })),
 })
 
 const allowAllOption = (value: string): acp.SessionConfigOption => ({
@@ -2070,6 +2140,7 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
   const now = options.now ?? Date.now
   const script = options.script === undefined || 'take' in options.script ? options.script : playing(options.script)
   const modes = options.modes ?? 'config'
+  const names: readonly [string, string, string] = options.modeNames ?? MODES
   const variants = options.variants === true
   /** The effort levels of the model a session is on. */
   const levelsOf = (model: string) => (variants ? (VARIANTS[model] ?? []) : EFFORTS)
@@ -2078,7 +2149,7 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
     const effort = levels.length === 0 ? [] : [effortOption(session, levels)]
     const allowAll = session.allowAll === undefined ? [] : [allowAllOption(session.allowAll)]
     return modes === 'config' || modes === 'stuck'
-      ? [modeOption(session), modelOption(session, variants, options.models), ...effort, ...allowAll]
+      ? [modeOption(session, names), modelOption(session, variants, options.models), ...effort, ...allowAll]
       : [modelOption(session, variants, options.models), ...effort, ...allowAll]
   }
   const sessions = new Map<string, SessionState>()
@@ -2125,7 +2196,7 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
       created += 1
       const sessionId = `fake-${created}`
       const session: SessionState = {
-        mode: 'bypass',
+        mode: names[2],
         model: options.models?.[0]?.id ?? 'small',
         effort: variants ? '' : 'medium',
         cancelled: false,
@@ -2139,6 +2210,7 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
         meta: params._meta ?? undefined,
         cwd: params.cwd,
         holds: options.holds,
+        keeps: options.keeps ?? keptHere,
         tools: (() => {
           const server = params.mcpServers.find(
             (candidate) => 'type' in candidate && candidate.type === 'http' && candidate.name === 'althar',
@@ -2147,6 +2219,13 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
             ? undefined
             : { url: server.url, headers: Object.fromEntries(server.headers.map((header) => [header.name, header.value])) }
         })(),
+        servers: new Map(
+          params.mcpServers.flatMap((one) =>
+            'url' in one
+              ? [[one.name, { url: one.url, headers: Object.fromEntries(one.headers.map(({ name, value }) => [name, value])) }] as const]
+              : [],
+          ),
+        ),
         markers: new Set(),
         played: new Set(),
         contextSize: CONTEXT_SIZE,
@@ -2194,12 +2273,12 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
       return {
         sessionId,
         configOptions: configOptions(session),
-        ...(modes === 'legacy' ? { modes: { currentModeId: session.mode, availableModes: MODES.map((id) => ({ id, name: id })) } } : {}),
+        ...(modes === 'legacy' ? { modes: { currentModeId: session.mode, availableModes: names.map((id) => ({ id, name: id })) } } : {}),
       }
     })
     .onRequest(acp.methods.agent.session.setMode, ({ params }) => {
       const session = sessionOf(params.sessionId)
-      if (!MODES.includes(params.modeId)) throw acp.RequestError.invalidParams(params, `No mode ${params.modeId}`)
+      if (!names.includes(params.modeId)) throw acp.RequestError.invalidParams(params, `No mode ${params.modeId}`)
       if (session.leftForGood) throw acp.RequestError.internalError({ details: 'It stays where it went' })
       session.mode = params.modeId
       return {}
@@ -2211,7 +2290,7 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
         options.optionAsked?.(params.configId, value)
         while (options.holdsSets?.() === true && !session.closed) await pause(10)
       }
-      if (params.configId === 'mode' && MODES.includes(value)) session.mode = modes === 'stuck' ? session.mode : value
+      if (params.configId === 'mode' && names.includes(value)) session.mode = modes === 'stuck' ? session.mode : value
       else if (params.configId === 'model' && options.failsOnce?.includes(value) && !failedOnce.has(value)) {
         failedOnce.add(value)
         throw acp.RequestError.internalError({ details: `Couldn't confirm model "${value}" with the API. Try again.` })
@@ -2381,6 +2460,89 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
         return answer.outcome.outcome === 'selected' ? answer.outcome.optionId : 'cancelled'
       }
 
+      /**
+       * Asks the person: one plain question, as an MCP server's form asks it; or, as Claude Code asks,
+       * one or two in a form, each option with what it means. Cancelling the turn withdraws it.
+       */
+      const askPerson = async (form: 'plain' | 'one' | 'two'): Promise<string> => {
+        const database = {
+          type: 'string',
+          title: 'Database',
+          description: 'Which database should the cache use?',
+          oneOf: [
+            {
+              const: 'Postgres',
+              title: 'Postgres',
+              description: 'What production already runs: the cache is one more table, backed up with the rest.',
+            },
+            {
+              const: 'SQLite',
+              title: 'SQLite',
+              description: 'One file beside the service, with no server to run, but nothing shared between instances.',
+            },
+          ],
+        }
+        const checks = {
+          type: 'array',
+          title: 'Checks',
+          description: 'Which checks should run before it lands?',
+          items: {
+            anyOf: [
+              { const: 'Unit tests', title: 'Unit tests', description: 'Fast, and already run on every push.' },
+              { const: 'Lint', title: 'Lint', description: 'Catches what the type checker doesn’t, in seconds.' },
+              { const: 'End-to-end', title: 'End-to-end', description: 'Drives the app as a person would; takes a few minutes.' },
+            ],
+          },
+        }
+        const request: acp.CreateElicitationRequest =
+          form === 'plain'
+            ? {
+                sessionId: params.sessionId,
+                mode: 'form',
+                message: 'Which database?',
+                requestedSchema: {
+                  type: 'object',
+                  properties: { database: { type: 'string', enum: ['postgres', 'sqlite'] } },
+                  required: ['database'],
+                },
+              }
+            : {
+                sessionId: params.sessionId,
+                toolCallId: 'ask-1',
+                mode: 'form',
+                message: form === 'one' ? database.description : 'Please answer the following questions.',
+                requestedSchema: {
+                  type: 'object',
+                  properties: {
+                    question_0: database,
+                    question_0_custom: { type: 'string', title: 'Other' },
+                    ...(form === 'two' ? { question_1: checks, question_1_custom: { type: 'string', title: 'Other' } } : {}),
+                  },
+                } as acp.ElicitationSchema,
+              }
+        if (form !== 'plain') {
+          // What it says before asking: why, the way Claude Code does before AskUserQuestion.
+          await say(WHY)
+          await update({
+            sessionUpdate: 'tool_call',
+            toolCallId: 'ask-1',
+            title: 'Asking for your input',
+            kind: 'other',
+            status: 'pending',
+            rawInput: {},
+          })
+        }
+        const answer = await client
+          .request<acp.CreateElicitationResponse, acp.CreateElicitationRequest>(acp.methods.client.elicitation.create, request, {
+            cancellationSignal: (session.abort = new AbortController()).signal,
+          })
+          .catch((): acp.CreateElicitationResponse => ({ action: 'cancel' }))
+        session.abort = undefined
+        return answer.action === 'accept'
+          ? `answer=${JSON.stringify((answer as { readonly content?: unknown }).content)}`
+          : `answer=${answer.action}`
+      }
+
       // Who it is, by the tools it is offered; then the turn the test scripted for that role, if any, whatever it was sent.
       await learnRole(session, options.offered)
       const { role } = session
@@ -2389,6 +2551,7 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
         return await playTurn(session, role, scripted, prompted, script, {
           ...aloud,
           ask,
+          question: () => askPerson('plain'),
           // As a process of its own it exits, as closing its connection there would leave it running, saying nothing.
           gone: () => (options.exit === undefined ? connections.get(shared(client))?.close() : options.exit()),
           // Asked for what no client has, Althar says so once it has read what came before.
@@ -2566,89 +2729,6 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
       // What files it was sent, in order: each linked one opened by its path, as an agent reads one with its own tools.
       const sent = params.prompt.flatMap((block) => (block.type === 'resource_link' || block.type === 'resource' ? [block] : []))
       if (sent.length > 0) await say(`saw files: ${sent.map(sawFile).join('; ')}\n\n`)
-
-      /**
-       * Asks the person: one plain question, as an MCP server's form asks it; or, as Claude Code asks,
-       * one or two in a form, each option with what it means. Cancelling the turn withdraws it.
-       */
-      const askPerson = async (form: 'plain' | 'one' | 'two'): Promise<string> => {
-        const database = {
-          type: 'string',
-          title: 'Database',
-          description: 'Which database should the cache use?',
-          oneOf: [
-            {
-              const: 'Postgres',
-              title: 'Postgres',
-              description: 'What production already runs: the cache is one more table, backed up with the rest.',
-            },
-            {
-              const: 'SQLite',
-              title: 'SQLite',
-              description: 'One file beside the service, with no server to run, but nothing shared between instances.',
-            },
-          ],
-        }
-        const checks = {
-          type: 'array',
-          title: 'Checks',
-          description: 'Which checks should run before it lands?',
-          items: {
-            anyOf: [
-              { const: 'Unit tests', title: 'Unit tests', description: 'Fast, and already run on every push.' },
-              { const: 'Lint', title: 'Lint', description: 'Catches what the type checker doesn’t, in seconds.' },
-              { const: 'End-to-end', title: 'End-to-end', description: 'Drives the app as a person would; takes a few minutes.' },
-            ],
-          },
-        }
-        const request: acp.CreateElicitationRequest =
-          form === 'plain'
-            ? {
-                sessionId: params.sessionId,
-                mode: 'form',
-                message: 'Which database?',
-                requestedSchema: {
-                  type: 'object',
-                  properties: { database: { type: 'string', enum: ['postgres', 'sqlite'] } },
-                  required: ['database'],
-                },
-              }
-            : {
-                sessionId: params.sessionId,
-                toolCallId: 'ask-1',
-                mode: 'form',
-                message: form === 'one' ? database.description : 'Please answer the following questions.',
-                requestedSchema: {
-                  type: 'object',
-                  properties: {
-                    question_0: database,
-                    question_0_custom: { type: 'string', title: 'Other' },
-                    ...(form === 'two' ? { question_1: checks, question_1_custom: { type: 'string', title: 'Other' } } : {}),
-                  },
-                } as acp.ElicitationSchema,
-              }
-        if (form !== 'plain') {
-          // What it says before asking: why, the way Claude Code does before AskUserQuestion.
-          await say(WHY)
-          await update({
-            sessionUpdate: 'tool_call',
-            toolCallId: 'ask-1',
-            title: 'Asking for your input',
-            kind: 'other',
-            status: 'pending',
-            rawInput: {},
-          })
-        }
-        const answer = await client
-          .request<acp.CreateElicitationResponse, acp.CreateElicitationRequest>(acp.methods.client.elicitation.create, request, {
-            cancellationSignal: (session.abort = new AbortController()).signal,
-          })
-          .catch((): acp.CreateElicitationResponse => ({ action: 'cancel' }))
-        session.abort = undefined
-        return answer.action === 'accept'
-          ? `answer=${JSON.stringify((answer as { readonly content?: unknown }).content)}`
-          : `answer=${answer.action}`
-      }
 
       if (judges(session)) {
         const reply =
@@ -2907,7 +2987,7 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
           await say('Done after a retry')
           return ended()
         case scenarios.leaveMode:
-          session.mode = 'ask'
+          session.mode = names[0]
           session.leftForGood = options.leavesForGood === true
           // As its kind says it: a mode option moved, or, with legacy modes alone, the session's current mode.
           await update(

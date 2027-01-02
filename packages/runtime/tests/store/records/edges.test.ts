@@ -344,6 +344,9 @@ describe('the tools, as agents call them', () => {
         taskId: created.taskId,
       }
       assert.match(yield* callTool(lead, 'read_pull_request', {}), /no pull request yet/)
+      // So too where it names one.
+      for (const tool of ['read_check_log', 'rerun_check', 'edit_pull_request'])
+        assert.match(yield* callTool(lead, tool, { check: 'unit', title: 'Round', pull_request: 'api#3' }), /no pull request yet/)
     }).pipe(Effect.provide(runtimeWith({})))
   })
 })

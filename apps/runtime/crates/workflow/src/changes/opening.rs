@@ -5,6 +5,7 @@
 
 use althar_connectors::model::{ChangeRequest, ChangeState, NewChange, NewLink, Product};
 use althar_domain::{AggregateType, kinds};
+use althar_kit::js::trim;
 use althar_record::json::Json;
 use althar_record::rusqlite::Connection;
 use althar_record::states::links::{Seen, keep_snapshot, seen as with_snapshot};
@@ -23,6 +24,7 @@ use super::publishing::{After, Going, Of, Row};
 use super::records::{Snapshot, word_of};
 use super::review_record;
 use super::turns::Listening;
+use crate::drafts::Came;
 use crate::failed::Failed;
 use crate::outward::Action;
 
@@ -63,22 +65,28 @@ impl Opened {
 }
 
 /// An issue a task came from.
-pub(super) struct IssueLink {
+pub struct IssueLink {
     pub id: String,
     pub project_id: String,
-    product: String,
+    pub product: String,
     pub key: String,
     pub url: String,
     pub reference: String,
-    connection_id: Option<String>,
+    pub connection_id: Option<String>,
     pub part_of: bool,
 }
 
+impl IssueLink {
+    /// Whether what was typed names it: its key, its page, or what its tracker calls it, in any case, or its tie's id.
+    pub fn is_named(&self, typed: &str) -> bool {
+        let wanted = trim(typed).to_lowercase();
+        let its = [&self.key, &self.url, &self.reference, &self.id];
+        !wanted.is_empty() && its.into_iter().any(|one| one.to_lowercase() == wanted)
+    }
+}
+
 /// Each issue a task came from, as a pull request names and links it, in the order they were tied to it.
-pub(super) fn issues_of(
-    connection: &Connection,
-    task_id: &str,
-) -> Result<Vec<IssueLink>, ReadError> {
+pub fn issues_of(connection: &Connection, task_id: &str) -> Result<Vec<IssueLink>, ReadError> {
     rows(
         connection,
         "SELECT id, product, key, url, ref, connection_id, part_of = 1, project_id FROM external_links WHERE task_id = ?1 AND kind = 'issue'
@@ -342,6 +350,8 @@ impl Listening {
             .iter()
             .filter(|issue| !is_there(issue, product, path));
         self.link_issues(of.project_id, elsewhere, &link).await?;
+        // And is moved on to review.
+        self.issues_follow(of.task_id, Came::Opened, &seen);
         let task = of.task_id.to_owned();
         let touching = move |writing: &Writing<'_>| touch_card(writing, &task);
         self.ledger.write(None, touching).await?;

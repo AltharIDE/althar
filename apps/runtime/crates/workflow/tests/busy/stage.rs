@@ -18,14 +18,21 @@ use althar_rt_sessions::sessions::ports::PlaceAsked;
 use althar_rt_store::ActError;
 use althar_rt_store::follow_ups::{End, FollowUps, SessionEnd};
 use althar_rt_store::live::{LeftShown, Live, LiveEvent};
+use althar_rt_workers::enrolled::{Enrolled, Listed, Resume, WorkersHere};
 use althar_rt_workflow::busy::agents::{Agents, OnTask};
 use althar_rt_workflow::busy::{self, Busy, Hold, Starts};
+use althar_wire::generated::PlacesWhy;
 use futures_util::future::BoxFuture;
 
 use crate::support::home::{Home, PERSON, PROJECT};
 
 const AT: &str = "2026-11-02T08:00:00.000Z";
 const DEVICE: &str = "dev_00000000000000000000000000000001";
+
+pub const MACHINE: Size = Size {
+    cores: 8,
+    memory: 32 << 30,
+};
 
 pub fn task(n: u32) -> String {
     format!("task_{n:032}")
@@ -72,9 +79,53 @@ impl Agents for Stand {
         self.woken.lock().unwrap().push(thread_id.to_owned());
     }
 
+    fn retire_idle<'a>(&'a self, thread_id: &'a str, session_id: &'a str) -> BoxFuture<'a, bool> {
+        let mut on = self.on.lock().unwrap();
+        let before = on.len();
+        on.retain(|one| one.session.thread_id != thread_id || one.session.session_id != session_id);
+        Box::pin(std::future::ready(on.len() < before))
+    }
+
     fn start_last<'a>(&'a self, thread_id: &'a str) -> BoxFuture<'a, Result<bool, SessionError>> {
         self.started.lock().unwrap().push(thread_id.to_owned());
         Box::pin(async { Ok(false) })
+    }
+}
+
+/// The workspace's workers, as a test has them.
+#[derive(Default)]
+pub struct Workers {
+    pub enrolled: Mutex<Vec<Enrolled>>,
+    /// The folders a returning task can go on in, by worker.
+    pub joins: Mutex<Vec<(String, String)>>,
+}
+
+impl WorkersHere for Workers {
+    fn enrolled(&self) -> Option<Vec<Enrolled>> {
+        Some(self.enrolled.lock().unwrap().clone())
+    }
+
+    fn list(&self, _: &str) -> Vec<Listed> {
+        Vec::new()
+    }
+
+    fn resume_of(&self, worker_id: &str, folder_id: &str) -> Option<Resume> {
+        let joins = self.joins.lock().unwrap();
+        let is_one =
+            |(worker, folder): &(String, String)| worker == worker_id && folder == folder_id;
+        joins.iter().any(is_one).then_some(Resume::Ready)
+    }
+
+    fn addresses(&self) -> Option<Vec<String>> {
+        None
+    }
+
+    fn adds(&self) -> bool {
+        true
+    }
+
+    fn release(&self) -> Option<String> {
+        None
     }
 }
 
@@ -104,14 +155,26 @@ pub struct Stage {
     pub steps: Arc<Steps>,
     pub online: Connectivity,
     pub live: Live,
-    pub level: Arc<Mutex<MemoryLevel>>,
+    /// What the computer says of its memory; none while it can't be asked.
+    pub level: Arc<Mutex<Option<MemoryLevel>>>,
     pub ends: FollowUps,
+    pub workers: Arc<Workers>,
+    pub minding: Minding,
     scope: Scope,
 }
 
 impl Stage {
     /// One where as many agents work at once as `most` says.
     pub async fn of(most: i64) -> Self {
+        let stage = Self::launching(most).await;
+        stage.busy.launched();
+        stage.ends.resume().await;
+        stage.home.background.settled().await;
+        stage
+    }
+
+    /// As `of`, its launch still under way: what a restart stopped may not wait again yet.
+    pub async fn launching(most: i64) -> Self {
         let home = Home::of(&Json::Null);
         home.beside
             .execute_batch(&format!(
@@ -124,20 +187,22 @@ impl Stage {
             .unwrap();
         let (stand, steps) = (Arc::new(Stand::default()), Arc::new(Steps::default()));
         let (online, live) = (Connectivity::default(), Live::new());
-        let level = Arc::new(Mutex::new(MemoryLevel::Normal));
+        let level = Arc::new(Mutex::new(Some(MemoryLevel::Normal)));
         let (asked, clock) = (level.clone(), home.background.clock().clone());
         let read = Mutex::new(0.0);
+        let (minding, workers) = (Minding::default(), Arc::new(Workers::default()));
+        minding.workers_are(workers.clone());
         let busy = Busy::new(busy::Parts {
             ledger: home.ledger.clone(),
-            machine: Size {
-                cores: 8,
-                memory: 32 * 1024 * 1024 * 1024,
-            },
+            machine: MACHINE,
             connectivity: online.clone(),
-            minding: Minding::default(),
+            minding: minding.clone(),
             agents: stand.clone(),
             gives: true,
             pressure: Some(Arc::new(move || {
+                let Some(level) = *asked.lock().unwrap() else {
+                    return Box::pin(async { None });
+                };
                 let mut total = read.lock().unwrap();
                 *total += 1000.0;
                 let reading = PressureReading {
@@ -151,7 +216,7 @@ impl Stage {
                         used: 50.0,
                         total: 100.0,
                     }),
-                    level: Some(*asked.lock().unwrap()),
+                    level: Some(level),
                     contention: Some(0.5),
                 };
                 Box::pin(async move { Some(reading) })
@@ -166,7 +231,6 @@ impl Stage {
             "rt_00000000000000000000000000000001".to_owned(),
         );
         busy.begin(&home.background, &scope, &live, &ends);
-        ends.resume().await;
         let stage = Self {
             home,
             busy,
@@ -176,6 +240,8 @@ impl Stage {
             live,
             level,
             ends,
+            workers,
+            minding,
             scope,
         };
         stage.home.background.settled().await;
@@ -234,6 +300,28 @@ impl Stage {
         ));
     }
 
+    /// A task's accepted plan places it on a worker.
+    pub fn placed(&self, n: u32, worker_id: &str) {
+        self.run(&format!(
+            "INSERT INTO task_plans (id, project_id, task_id, workflow_version_id, parameters, proposed_by_actor_id, state, proposed_at,
+                 decided_at)
+               VALUES ('plan_{n:032}', '{PROJECT}', '{task}', 'wver_00000000000000000000000000000001',
+                 '{{\"workerId\":\"{worker_id}\"}}', '{PERSON}', 'accepted', '{AT}', '{AT}');",
+            task = task(n),
+        ));
+    }
+
+    /// A task's folder, as a worker keeps it under its id.
+    pub fn has_folder(&self, n: u32) -> String {
+        let folder = format!("ws_{n:032}");
+        self.run(&format!(
+            "INSERT INTO folders (id, project_id, task_id, binding_id, device_id, access, path, base_ref, branch, state, created_at)
+               VALUES ('{folder}', '{PROJECT}', '{task}', 'bind_{n:032}', '{DEVICE}', 'write', '/work/{n}', 'main', 'task-{n}', 'ready', '{AT}');",
+            task = task(n),
+        ));
+        folder
+    }
+
     /// An agent of a task has had a turn: it is under way.
     pub fn turn_reached(&self, n: u32) {
         self.run(&format!(
@@ -275,6 +363,14 @@ impl Stage {
             on.len() - 1
         });
         change(&mut on[at].session);
+    }
+
+    /// How many sessions are on a task's thread.
+    pub fn sessions_on(&self, n: u32) -> usize {
+        let on = self.stand.on.lock().unwrap();
+        on.iter()
+            .filter(|one| one.session.thread_id == thread(n))
+            .count()
     }
 
     pub fn gone(&self, n: u32) {
@@ -340,6 +436,13 @@ impl Stage {
             .iter()
             .map(|(one, _)| one.agent.task_id.clone())
             .collect()
+    }
+
+    /// The tasks held back for this computer's memory, of the first nine.
+    pub fn held_back(&self) -> Vec<String> {
+        let minds = self.minding.now();
+        let held = |task: &String| minds.held_back(task) == Some(PlacesWhy::Memory);
+        (1..10).map(task).filter(held).collect()
     }
 
     /// What was started is under way: its place is its step's.

@@ -321,6 +321,16 @@ impl<T> Default for TransitionState<T> {
     }
 }
 
+impl<T: Clone> TransitionState<T> {
+    /// A handle of its own that stands where this one does, where a clone shares its clock: to go back to, where a
+    /// target sampled toward turns out to be another.
+    pub fn fork(&self) -> Self {
+        Self {
+            state: Rc::new(RefCell::new(self.state.borrow().clone())),
+        }
+    }
+}
+
 impl<T: Interpolate + PartialEq + 'static> TransitionState<T> {
     /// Returns the current value toward `target`, as [`transition_with_status`]
     /// does, and requests the next animation frame while the status is

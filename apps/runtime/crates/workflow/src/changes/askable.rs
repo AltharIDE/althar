@@ -9,6 +9,7 @@ use althar_record::rusqlite::Connection;
 use althar_rt_store::ReadError;
 use althar_rt_store::reads::first;
 
+use super::resolving::STOPPED_MIDWAY;
 use super::turns::Listening;
 use crate::conflicts::rounds::worktree_of;
 use crate::failed::Failed;
@@ -17,9 +18,6 @@ use crate::failed::Failed;
 const OFF_FOR_TASK: &str = "“Resolve conflicts automatically” is off for this task.";
 const OFF_FOR_PROJECT: &str =
     "“Resolve merge conflicts automatically” is off in the project’s settings.";
-
-/// How a round that ended as Althar stopped failed.
-const STOPPED_MIDWAY: &str = "Althar stopped while the lead was resolving it.";
 
 /// What a task's conflict waits for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -243,7 +241,7 @@ impl Listening {
     }
 
     /// Where the task's branch of each of these repositories is now; empty where that can't be read.
-    async fn heads_of(
+    pub(super) async fn heads_of(
         &self,
         task_id: &str,
         slugs: Vec<String>,

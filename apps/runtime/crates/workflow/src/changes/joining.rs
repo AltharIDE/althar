@@ -5,6 +5,8 @@
 //! Unlike the TypeScript's, one whose folder is the person's own checkout is refused, and commits carried onto a change whose
 //! other folder then won't go are taken off it again, as the words that refuse it say.
 
+mod leaving;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -216,7 +218,7 @@ impl Listening {
         let folder = row.id.clone();
         let sql =
             "SELECT c.pull_request_url, coalesce(l.state = 'open', 0) FROM repository_changes c
-            LEFT JOIN external_links l ON l.url = c.pull_request_url AND l.kind = 'change'
+            LEFT JOIN external_links l ON l.url = c.pull_request_url AND l.kind = 'change' AND l.task_id = (SELECT task_id FROM folders WHERE id = c.folder_id)
             WHERE c.folder_id = ?1 AND c.pull_request_url IS NOT NULL";
         self.read(move |connection| {
             rows(connection, sql, [folder], |row| {
@@ -333,6 +335,7 @@ impl Listening {
             actor_id: Some(by_actor.to_owned()),
             thread_id,
             about: ("heard", row.id.clone()),
+            attempt: None,
             body,
             note: true,
         };

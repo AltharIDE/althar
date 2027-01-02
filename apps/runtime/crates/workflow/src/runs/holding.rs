@@ -57,14 +57,14 @@ struct Held {
     held_for: For,
 }
 
-/// The steps held so, of runs that go on. A review's waits until reviews are led here.
+/// The steps held so, of runs that go on.
 fn held(connection: &Connection) -> Result<Vec<Held>, ReadError> {
     let held = "SELECT r.task_id, r.project_id, a.id, n.node_key, n.iteration, a.output, a.hold_reason
         FROM runs r JOIN workflow_executions e ON e.run_id = r.id JOIN nodes n ON n.execution_id = e.id
         JOIN node_attempts a ON a.node_id = n.id
         JOIN tasks k ON k.id = r.task_id JOIN projects p ON p.id = r.project_id
         WHERE r.state = 'running' AND a.state = 'held' AND a.hold_reason IN ('usage_limit', 'agent_unavailable')
-          AND n.node_key = 'implement' AND k.state IN ('draft', 'open') AND p.archived_at IS NULL";
+          AND k.state IN ('draft', 'open') AND p.archived_at IS NULL";
     type Row = (String, String, String, String, i64, Option<String>, String);
     let kept: Vec<Row> = rows(connection, held, [], |row| {
         Ok((
@@ -104,7 +104,14 @@ fn held(connection: &Connection) -> Result<Vec<Held>, ReadError> {
             hold,
         })
     };
-    Ok(kept.into_iter().filter_map(read).collect())
+    let each = kept.into_iter().filter_map(|row| {
+        let held = read(row);
+        if held.is_none() {
+            tracing::warn!(place = "Runs.held", "Could not read why a step is held");
+        }
+        held
+    });
+    Ok(each.collect())
 }
 
 /// A card about a cause on this computer whose path the disk can show.
@@ -205,7 +212,7 @@ impl Runs {
                     }
                     Ok(next) => next.map(|(at, _)| at),
                     Err(error) => {
-                        tracing::warn!(%error, "Could not read what is held");
+                        tracing::warn!(place = "Runs.holds", %error, "Could not read what is held");
                         Some(now + NOT_READ)
                     }
                 };
@@ -305,7 +312,7 @@ impl Runs {
             }
             Err(error) if error.is_quit() => {}
             Err(error) => {
-                tracing::warn!(%error, "What was held couldn't go on");
+                tracing::warn!(place = "Runs.resume", %error, "What was held couldn't go on");
                 known.tried.failed(due.key(), self.0.now_millis());
             }
         }
@@ -327,7 +334,7 @@ impl Runs {
             return Ok(());
         };
         let resuming = &held.resuming;
-        Ok(self.0.resumes(&run, resuming, (failing, false)).await?)
+        self.0.resumes(&run, resuming, (failing, false)).await
     }
 
     /// A step held for its service: where that answers, it carries on; where it doesn't yet, though the computer says it is
@@ -409,6 +416,7 @@ impl Runs {
             said: StuckSaid::Goes(again),
             sender: None,
             from: DecidedFrom::althar(),
+            again: false,
         };
         Box::pin(self.answer_stuck(answering)).await
     }

@@ -147,7 +147,7 @@ export const localSession = (
     const answering = <A, E>(attentionId: string, decision: 'allow' | 'reject', answer: Effect.Effect<A, E>) =>
       Effect.andThen(
         Effect.sync(() => {
-          out.answering(attentionId, true)
+          out.answering(attentionId, true, decision)
           tell({ _tag: 'Answered', decision })
         }),
         answer.pipe(

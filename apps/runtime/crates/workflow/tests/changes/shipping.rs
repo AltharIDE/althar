@@ -9,7 +9,6 @@ use althar_record::{Envelope, fields};
 use althar_rt_place::policy::revisions::starting_rules;
 use althar_rt_place::settings::NewProjectDefaults;
 use althar_rt_read::thread::ship::Route;
-use althar_rt_store::ActError;
 use althar_rt_store::decided_from::Sender;
 use althar_rt_workflow::changes::ship::recovery::StuckAnswer;
 use althar_rt_workflow::failed::Failed;
@@ -138,6 +137,25 @@ impl Ready {
 
 fn again() -> StuckAnswer {
     StuckAnswer::Retry(fields! { "kind" => "retry", "agentId" => "codex" })
+}
+
+#[tokio::test]
+async fn one_that_stands_open_and_can_t_be_read_is_sent_nothing_once_its_plan_steps_back() {
+    let on = Ready::held().await;
+    let theirs = on.there(BRANCH);
+    on.stage.run(&format!(
+        "UPDATE runs SET parameters = json_set(parameters, '$.end', 'none');
+         INSERT INTO task_plans (id, project_id, task_id, workflow_version_id, state, parameters, proposed_by_actor_id, proposed_at)
+           SELECT '{}', project_id, id, (SELECT id FROM workflow_versions LIMIT 1), 'accepted', '{{\"keptOpen\":true,\"end\":\"none\"}}', created_by_actor_id, created_at FROM tasks WHERE id = '{TASK}';
+         CREATE TRIGGER unread AFTER INSERT ON runs BEGIN
+           UPDATE external_links SET snapshot = json_remove(snapshot, '$.words') WHERE kind = 'change';
+         END",
+        id("plan", 7),
+    ));
+    on.ship("push").await.unwrap();
+    assert_eq!(on.there(BRANCH), theirs);
+    assert_eq!(on.stage.column::<String>(CALLS), [""; 0]);
+    assert_eq!(on.said(), "Kept here: nothing went up.");
 }
 
 #[tokio::test]
@@ -289,20 +307,15 @@ async fn crashed_on_twice_in_a_row_it_needs_the_person() {
 }
 
 #[tokio::test]
-async fn its_review_first_is_refused_before_anything_of_it_begins() {
+async fn its_review_first_sends_nothing_until_it_is_over() {
     let review = r#",{"key":"review","agentId":"claude","model":null,"skipped":false}"#;
     let on = Ready::merged_with(&[("c.txt", "three")]).await;
     let on = on.with_plan(review);
-    let owed = on.ships(None, None).await.unwrap_err();
-    assert!(
-        !matches!(owed, Failed::Act(ActError::Refused(ref code)) if matches!(**code, ErrorCode::ShipRefused { .. })),
-        "{owed:?}"
-    );
-    assert_eq!(on.stage.column::<String>(RUNS), ["succeeded"]);
+    on.ships(None, None).await.unwrap();
+    on.stage.home.background.settled().await;
+    // Its run waits on the review, which the runs begin: nothing is pushed, nor opened.
+    assert_eq!(on.stage.column::<String>(RUNS), ["succeeded", "running"]);
     assert_eq!(on.opened().len(), 1);
-    // Without it, as the route says, it goes.
-    on.ship("push").await.unwrap();
-    assert_eq!(on.opened().len(), 2);
 }
 
 #[tokio::test]

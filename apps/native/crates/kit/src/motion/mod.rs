@@ -43,7 +43,7 @@ pub mod typed_title;
 mod ended;
 
 pub use ended::{end_all, once_ended};
-pub use moved::{Moved, Transform, moved};
+pub use moved::{FromItsCorner, Moved, Transform, from_its_corner, moved};
 pub use popped::{Popped, Popping};
 
 use std::cell::Cell;

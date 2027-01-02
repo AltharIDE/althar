@@ -98,6 +98,39 @@ describe('signing in inside Althar, when it goes otherwise', () => {
     expect(wordless.said).toEqual([{ kind: 'failed', message: 'Couldn’t sign in.', detail: 'Codex refused.' }])
   })
 
+  it('passes over a line that is JSON and no message, and takes an error of null for none', async () => {
+    const noise = `process.stdout.write('null\\n7\\n"said"\\n');`
+    const answered = { initialize: { result: {}, error: null }, 'account/login/start': { ...STARTED, error: null }, later: [SIGNED_IN] }
+    const account = { result: { account: { email: 'you@meridian.dev', planType: 'plus' } }, error: null }
+    const agent = codex({})
+    const args = ['-e', `${noise}${CODEX({ ...answered, 'account/read': account })}`]
+    const signedIn = await run(
+      {
+        ...agent,
+        signIn: { ...agent.signIn, inApp: { kind: 'codex-app-server', ways: ['browser'], run: () => ({ command: 'bun', args }) } },
+      },
+      { way: 'browser' },
+    )
+    expect(signedIn.said.at(-1)).toMatchObject({ kind: 'done', who: 'you@meridian.dev' })
+    const acp = await run(
+      {
+        ...agents.antigravity,
+        signIn: {
+          ...agents.antigravity.signIn,
+          inApp: {
+            kind: 'acp-authenticate',
+            ways: ['browser'],
+            run: () => ({ command: 'bun', args: ['-e', `${noise}${CODEX({ initialize: answered.initialize, authenticate: account })}`] }),
+            method: 'oauth-personal',
+            link: /never said (\S+)/,
+          },
+        },
+      },
+      { way: 'browser' },
+    )
+    expect(acp.said).toEqual([{ kind: 'done', who: null, plan: null }])
+  })
+
   it('says why Codex didn’t start signing in: its words, nothing at all, or no way to sign in', async () => {
     const initialize = { result: {} }
     const refused = await run(codex({ initialize, 'account/login/start': { error: { message: 'Sign-in is turned off' } } }), {

@@ -5,13 +5,14 @@ use althar_wire::generated::{
     ClosePullRequestSuccess, DropChangePayload, JoinChangesPayload, LeaveMergeLinePayload,
     LeaveOutCommitsPayload, LookForConflictsPayload, MarkReadyPayload, MergeHerePayload,
     MergeNotePayload, MergeNoteSuccess, MergePayload, MergePayloadHow, MergeWhenGreenPayload,
-    OpenChangePayload, PushBranchPayload, PushHerePayload, PushPayload, RefreshTaskPayload,
-    ReplacePullRequestPayload, ResolveConflictsNowPayload, RouteShipPayload, ShipPayload,
-    ShipRoute, StopListeningPayload,
+    OpenChangePayload, PostScreenshotsPayload, PushBranchPayload, PushFromWorkerPayload,
+    PushHerePayload, PushPayload, RefreshTaskPayload, ReplacePullRequestPayload,
+    ResolveConflictsNowPayload, RouteShipPayload, ShipPayload, ShipRoute, StopListeningPayload,
 };
 use althar_wire::server::Answered;
 
 use althar_kit::errors::{ChangeRefusedWhy, ErrorCode};
+use althar_record::fields;
 use althar_rt_read::thread::ship::Route;
 use althar_rt_store::ActError;
 use althar_rt_workflow::changes::ship::MergeHow;
@@ -94,13 +95,23 @@ pub async fn mark_ready(asked: Commanded<MarkReadyPayload>) -> Answered<()> {
     marked.await.map_err(change_failed(asked.caller.rules.tag))
 }
 
+/// `PostScreenshots`.
+pub async fn post_screenshots(asked: Commanded<PostScreenshotsPayload>) -> Answered<()> {
+    let cause = asked.cause();
+    let given = asked.payload;
+    let changes = &asked.services.changes;
+    let posted = changes.post_screenshots(cause, given.task_id, given.url, given.left_out);
+    posted.await.map_err(change_failed(asked.caller.rules.tag))
+}
+
 /// `Push`.
 pub async fn push(asked: Commanded<PushPayload>) -> Answered<()> {
     let cause = asked.cause();
     let given = asked.payload;
     let changes = &asked.services.changes;
     let pushed = changes.push(cause, given.task_id, given.head, given.url);
-    pushed.await.map_err(change_failed(asked.caller.rules.tag))
+    let pushed = pushed.await.map(drop);
+    pushed.map_err(change_failed(asked.caller.rules.tag))
 }
 
 /// `ReplacePullRequest`.
@@ -131,13 +142,21 @@ pub async fn merge_note(asked: Commanded<MergeNotePayload>) -> Answered<MergeNot
     })
 }
 
+/// `PushFromWorker`.
+pub async fn push_from_worker(asked: Commanded<PushFromWorkerPayload>) -> Answered<()> {
+    let cause = asked.cause();
+    let brought = (asked.services.changes).push_from_worker(cause, asked.payload.task_id);
+    brought.await.map_err(change_failed("PushFromWorker"))
+}
+
 /// `PushBranch`.
 pub async fn push_branch(asked: Commanded<PushBranchPayload>) -> Answered<()> {
     let cause = asked.cause();
     let PushBranchPayload { task_id, heads, .. } = asked.payload;
     let heads = heads.into_iter().map(|one| (one.repository, one.head));
     let pushed = (asked.services.changes).push_branch(cause, task_id, heads.collect());
-    pushed.await.map_err(change_failed(asked.caller.rules.tag))
+    let pushed = pushed.await.map(drop);
+    pushed.map_err(change_failed(asked.caller.rules.tag))
 }
 
 /// `MergeHere`.
@@ -211,9 +230,12 @@ pub async fn ship(asked: Commanded<ShipPayload>) -> Answered<()> {
 /// `RouteShip`.
 pub async fn route_ship(asked: Commanded<RouteShipPayload>) -> Answered<()> {
     let cause = asked.cause();
-    let (changes, given) = (&asked.services.changes, asked.payload);
-    let routed = changes.route_ship(cause, given.task_id, route(&given.route));
-    routed.await.map_err(change_failed(asked.caller.rules.tag))
+    let payload = fields! { "taskId" => asked.payload.task_id.as_str() };
+    let said = asked.envelope("task.route_ship", payload);
+    let (runs, given) = (&asked.services.runs, asked.payload);
+    let routed = runs.route_ship(cause, given.task_id, (route(&given.route).into(), said));
+    let routed = routed.await.map(drop);
+    routed.map_err(change_failed(asked.caller.rules.tag))
 }
 
 /// `MergeWhenGreen`: the pull request waits in line at the head the person saw, and merges once its checks pass.

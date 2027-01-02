@@ -25,6 +25,7 @@ import { SqlClient, type SqlError } from 'effect/sql'
 import type { Account, Accounts } from '../agents/accounts/accounts'
 import { heldSkillsFor, serversFor } from '../agents/tools/agentTools'
 import { touchCard } from '../store/threads/cards'
+import { contentOf } from '../store/threads/itemContent'
 import { type AgentEntry, RuntimeConfig, type RuntimeOptions, SIGNED_OUT_GIT_CONFIG } from '../store/instance/config'
 import { redact } from '../store/artifacts/diagnostics'
 import { SessionFailed } from '../kit/errors/errors'
@@ -475,6 +476,24 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
   })
 
   /**
+   * Whether the thread says already that its lead couldn't start, in just these words, in the wait under way: a step held for
+   * its agent's reset that Althar tries again by itself, every while, until it starts. Said once, unless what is said differs.
+   */
+  const saidInThisWait = (thread: ThreadContext, notice: { readonly title: string; readonly description?: string }) =>
+    Effect.gen(function* () {
+      if (thread.role === 'coordinator') return false
+      const sql = yield* SqlClient.SqlClient
+      const since = yield* sql<{ content: string }>`
+        SELECT i.content FROM thread_items i WHERE i.thread_id = ${thread.threadId} AND i.kind = 'notice'
+          AND NOT EXISTS (SELECT 1 FROM turn_deliveries d WHERE d.thread_id = i.thread_id AND d.requested_at > i.created_at)
+          AND EXISTS (SELECT 1 FROM node_attempts a JOIN nodes n ON n.id = a.node_id JOIN workflow_executions e ON e.id = n.execution_id
+            JOIN runs r ON r.id = e.run_id WHERE r.task_id = ${thread.taskId} AND r.state = 'running' AND a.state = 'held')
+        ORDER BY i.sequence DESC`
+      const last = since.map(({ content }) => contentOf('notice', content)).find((said) => said?.startFailed !== undefined)
+      return last !== undefined && last.title === notice.title && last.description === notice.description
+    })
+
+  /**
    * Starts the agent and its session, in the mode that asks, and records
    * its process. The session stays `starting`: it takes over the thread
    * only when `activate` runs, so a failed start leaves the thread as it was.
@@ -681,7 +700,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           providerSessionId: sessionId,
           purpose: 'agent',
           executable: transport.spec.command,
-          argsRedacted: JSON.stringify(transport.spec.args),
+          argsRedacted: JSON.stringify(transport.spec.args.map(redact)),
           controllerGeneration: 1,
           state: 'launching',
           launchedAt: yield* timestamp,
@@ -1162,14 +1181,16 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           }),
         )
         // The thread says why nothing happened, as well as the call that asked.
-        yield* addItem({ projectId: thread.projectId, threadId: thread.threadId, sessionId }, 'notice', {
+        const unstarted = {
           source: 'runtime',
           severity: 'error',
           title: `${definition.name} couldn't start.`,
           ...(summary === '' ? {} : { description: summary }),
           // What it was started on: what waits for it is unsent, and Try again starts it so again (read/queries/queries.ts, sessions.ts).
           startFailed: { agentId: definition.id, model: model ?? null, effort: effort ?? null },
-        })
+        } as const
+        if (!(yield* saidInThisWait(thread, unstarted)))
+          yield* addItem({ projectId: thread.projectId, threadId: thread.threadId, sessionId }, 'notice', unstarted)
         return yield* new SessionFailed({
           agentId: definition.id,
           reason,
@@ -1179,89 +1200,102 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           ...(model !== undefined && !signInEnded && modelRefused(started.cause, entry.definition) ? { modelRefused: model } : {}),
         })
       }
-      const { connection, agent, unavailableMcp } = started.value
-      yield* Effect.logInfo('Agent started').pipe(
-        Effect.annotateLogs({
-          agent: definition.id,
-          session: sessionId,
-          thread: thread.threadId,
-          ...(connection.process === undefined ? {} : { pid: connection.process.pid }),
-          adapter: `${connection.info.name} ${connection.info.version ?? ''}`.trim(),
-        }),
-      )
-      if (processId !== undefined && connection.process !== undefined) {
-        yield* change('processes', processId, {
-          pid: connection.process.pid,
-          processGroupId: connection.process.pid,
-          osStartedAt: connection.process.osStartedAt ?? null,
-          environmentDigest: connection.process.environmentDigest,
-          state: 'running',
-        })
-      }
-      // What went to the worker, and how much: only what's new to the history it keeps, or the history too.
-      const sent = remote?.sent
-      if (selectedWorker !== null && sent !== undefined) {
-        yield* addItem({ projectId: thread.projectId, threadId: thread.threadId, sessionId }, 'notice', {
-          source: 'runtime',
-          severity: 'info',
-          title: sentWords(sent, placedOn === undefined ? workerNameOf(selectedWorker) : workerName(placedOn)),
-        })
-      }
-      // Servers the worker lacks are said as a quiet line, each with why, once: again only where the worker, the set or a why
-      // changes.
-      yield* sayMissingMcp(
-        { projectId: thread.projectId, threadId: thread.threadId, sessionId },
-        selectedWorker,
-        selectedWorker === null ? '' : placedOn === undefined ? workerNameOf(selectedWorker) : workerName(placedOn),
-        unavailableMcp,
-      )
-      const skillsUnable = selectedWorker !== null && !workerCanLoadSkills && (skills?.given.length ?? 0) > 0
-      if (setUp.failed !== undefined || skillsUnable) {
-        yield* addItem({ projectId: thread.projectId, threadId: thread.threadId, sessionId }, 'notice', {
-          source: 'runtime',
-          severity: 'warning',
-          title: `${definition.name} started without its skills.`,
-          // On a worker, an agent that takes its skills from an environment variable has none, whatever the worker's version.
-          description:
-            setUp.failed ?? 'It can’t load skills on a worker. To give it its skills, run it on the workspace, or choose another lead.',
-        })
-      }
-      // A skill this agent can't use is shown as a difference from the others, not hidden.
-      if (skills !== undefined && skills.omitted.length > 0) {
-        yield* addItem({ projectId: thread.projectId, threadId: thread.threadId, sessionId }, 'notice', {
-          source: 'runtime',
-          severity: 'info',
-          title: `${definition.name} wasn't given ${skills.omitted.length === 1 ? 'a skill' : `${skills.omitted.length} skills`} it can't use.`,
-          description: skills.omitted.map(({ id, missing }) => `${id} needs ${missing.join(', ')}`).join('; '),
-        })
-      }
-      // Where its launch made it a temp folder of its own, the rules read `$TMPDIR` in its commands as that.
-      const temp = connection.process?.temp
-      if (temp !== undefined && held.rules.role === 'task')
-        held = { ...held, rules: { ...held.rules, context: { ...held.rules.context, temp } } }
-      // Where its agent records where its shell is, the rules read a relative path from there, not from where it started.
-      if (definition.shellFolder !== undefined && held.rules.role === 'task')
-        held = {
-          ...held,
-          shell: definition.shellFolder(
-            accounts.env(account)[definition.home.variable] ?? definition.home.usual(process.env, homedir()),
-            cwdOf(thread),
-            agent.sessionId,
-          ),
+      // Started, it runs until something holds it: where what comes of it can't be recorded, nothing would, so it is stopped.
+      return yield* Effect.gen(function* () {
+        const { connection, agent, unavailableMcp } = started.value
+        yield* Effect.logInfo('Agent started').pipe(
+          Effect.annotateLogs({
+            agent: definition.id,
+            session: sessionId,
+            thread: thread.threadId,
+            ...(connection.process === undefined ? {} : { pid: connection.process.pid }),
+            adapter: `${connection.info.name} ${connection.info.version ?? ''}`.trim(),
+          }),
+        )
+        if (processId !== undefined && connection.process !== undefined) {
+          yield* change('processes', processId, {
+            pid: connection.process.pid,
+            processGroupId: connection.process.pid,
+            osStartedAt: connection.process.osStartedAt ?? null,
+            environmentDigest: connection.process.environmentDigest,
+            state: 'running',
+          })
         }
-      return {
-        sessionId,
-        entry,
-        account,
-        thread,
-        connection,
-        agent,
-        scope,
-        revokeTools: tools.revoke,
-        requestContext: held,
-        skills: skillsUnable ? undefined : skills,
-        upFront,
-      }
+        // What went to the worker, and how much: only what's new to the history it keeps, or the history too.
+        const sent = remote?.sent
+        if (selectedWorker !== null && sent !== undefined) {
+          yield* addItem({ projectId: thread.projectId, threadId: thread.threadId, sessionId }, 'notice', {
+            source: 'runtime',
+            severity: 'info',
+            title: sentWords(sent, placedOn === undefined ? workerNameOf(selectedWorker) : workerName(placedOn)),
+          })
+        }
+        // Servers the worker lacks are said as a quiet line, each with why, once: again only where the worker, the set or a why
+        // changes.
+        yield* sayMissingMcp(
+          { projectId: thread.projectId, threadId: thread.threadId, sessionId },
+          selectedWorker,
+          selectedWorker === null ? '' : placedOn === undefined ? workerNameOf(selectedWorker) : workerName(placedOn),
+          unavailableMcp,
+        )
+        const skillsUnable = selectedWorker !== null && !workerCanLoadSkills && (skills?.given.length ?? 0) > 0
+        if (setUp.failed !== undefined || skillsUnable) {
+          yield* addItem({ projectId: thread.projectId, threadId: thread.threadId, sessionId }, 'notice', {
+            source: 'runtime',
+            severity: 'warning',
+            title: `${definition.name} started without its skills.`,
+            // On a worker, an agent that takes its skills from an environment variable has none, whatever the worker's version.
+            description:
+              setUp.failed ?? 'It can’t load skills on a worker. To give it its skills, run it on the workspace, or choose another lead.',
+          })
+        }
+        // A skill this agent can't use is shown as a difference from the others, not hidden.
+        if (skills !== undefined && skills.omitted.length > 0) {
+          yield* addItem({ projectId: thread.projectId, threadId: thread.threadId, sessionId }, 'notice', {
+            source: 'runtime',
+            severity: 'info',
+            title: `${definition.name} wasn't given ${skills.omitted.length === 1 ? 'a skill' : `${skills.omitted.length} skills`} it can't use.`,
+            description: skills.omitted.map(({ id, missing }) => `${id} needs ${missing.join(', ')}`).join('; '),
+          })
+        }
+        // Where its launch made it a temp folder of its own, the rules read `$TMPDIR` in its commands as that.
+        const temp = connection.process?.temp
+        if (temp !== undefined && held.rules.role === 'task')
+          held = { ...held, rules: { ...held.rules, context: { ...held.rules.context, temp } } }
+        // Where its agent records where its shell is, the rules read a relative path from there, not from where it started.
+        if (definition.shellFolder !== undefined && held.rules.role === 'task')
+          held = {
+            ...held,
+            shell: definition.shellFolder(
+              accounts.env(account)[definition.home.variable] ?? definition.home.usual(process.env, homedir()),
+              cwdOf(thread),
+              agent.sessionId,
+            ),
+          }
+        return {
+          sessionId,
+          entry,
+          account,
+          thread,
+          connection,
+          onWorker: selectedWorker !== null,
+          agent,
+          scope,
+          revokeTools: tools.revoke,
+          requestContext: held,
+          skills: skillsUnable ? undefined : skills,
+          upFront,
+        }
+      }).pipe(
+        Effect.onError(() =>
+          Effect.gen(function* () {
+            yield* Scope.close(scope, Exit.void)
+            yield* tools.revoke
+            if (processId !== undefined)
+              yield* Effect.ignore(Effect.flatMap(timestamp, (endedAt) => change('processes', processId, { state: 'unknown', endedAt })))
+          }),
+        ),
+      )
     })
 
   /**
@@ -1548,7 +1582,8 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
     const stoppedFirst = stoppedStart(connected.entry.definition.id)
     return Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
-      const { sessionId, entry, account, thread, connection, agent, scope, revokeTools, requestContext, skills, upFront } = connected
+      const { sessionId, entry, account, thread, connection, onWorker, agent, scope, revokeTools, requestContext, skills, upFront } =
+        connected
       // How long it took to start, from its row to now: what its first turn counts as starting or handing over.
       const [made] = yield* sql<{ startedAt: string }>`SELECT started_at FROM provider_sessions WHERE id = ${sessionId}`
       const opened = made === undefined ? 0 : Math.max(0, (yield* Clock.currentTimeMillis) - Date.parse(made.startedAt))
@@ -1588,6 +1623,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
         thread,
         agent,
         connection,
+        onWorker,
         scope,
         wake: yield* Queue.sliding<void>(1),
         delivering: yield* Semaphore.make(1),

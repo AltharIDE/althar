@@ -68,13 +68,15 @@ const sentTo = (call: Call) =>
     .flatMap((frame) => (frame.case === 'helperInput' ? [Buffer.from(frame.value.data).toString()] : []))
     .join('')
 
-const hello = (call: Call, detachedRuns: ReadonlyArray<string> = []) =>
+const hello = (call: Call, detachedRuns: ReadonlyArray<string> = [], version = 1) =>
   send(call, {
     case: 'hello',
     value: {
-      version: 1,
+      version,
       workerId,
       journalId: `wjn_${'6'.repeat(32)}`,
+      // From version 2 a worker names its connection too.
+      ...(version >= 2 ? { connectionId: `wcn_${'6'.repeat(32)}` } : {}),
       sideBySide: true,
       capabilities: [
         { projectId, providerId: 'claude-code', folderRuns: true, keptHelpers: true, managedCommands: true, helperAgents: true },
@@ -84,7 +86,7 @@ const hello = (call: Call, detachedRuns: ReadonlyArray<string> = []) =>
   })
 
 /** A workspace with a worker, its task's folder open there and its lead at work in it, as the runtime opens them. */
-const openFolder = async () => {
+const openFolder = async (version = 1) => {
   const outstanding: Array<AgentRunAssignment> = []
   const lost: Array<string> = []
   const pool = makeAgentWorkerPool(
@@ -109,7 +111,7 @@ const openFolder = async () => {
   pool.keepRuns({ wants: () => undefined, taken: () => undefined, lost: (_workerId, runId) => void lost.push(runId) })
   const first = new Call()
   pool.connect(first as never, `home_${'5'.repeat(32)}`, () => workerId)
-  hello(first)
+  hello(first, [], version)
   expect(last(first, 'hello').value.keepsHelpers).toBe(true)
   const opening = pool.start(workerId, { projectId, providerId: '', folderId }, { keep: true })
   await vi.waitFor(() => expect(frames(first).some((frame) => frame.case === 'start')).toBe(true))
@@ -237,6 +239,18 @@ it('stops a kept lead the worker came back without, and keeps the rest of its ru
   send(second, { case: 'resumed', value: { runId, workspacePath: '/private/worker/workspace' } })
   await expect(agent.exit).rejects.toThrow('without this agent')
   expect(folder.away?.()).toBe(false)
+})
+
+it('tells a kept lead its worker holds its folder no more, rather than that its folder ended', async () => {
+  const { pool, agent, runId, first } = await openFolder(2)
+  first.emit('close')
+  const second = new Call()
+  pool.connect(second as never, `home_${'5'.repeat(32)}`, () => workerId)
+  hello(second, [runId], 2)
+  // Its worker started again: asked to take the folder up, it can't say how it ended.
+  expect(last(second, 'resume').value.runId).toBe(runId)
+  send(second, { case: 'exit', value: { runId, outcome: AgentRunOutcome.UNCONFIRMED } })
+  await expect(agent.exit).rejects.toThrow(KEPT_RUN_GONE)
 })
 
 it('lets a kept lead go where it is stopped while the worker is away, for the worker to stop as it comes back', async () => {

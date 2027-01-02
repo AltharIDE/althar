@@ -13,6 +13,7 @@ use althar_rt_store::{ActError, Lane, ReadError, content};
 use super::Core;
 use super::errors::SessionError;
 use super::starting::{Asked, Starts};
+use super::worker_waits::{KeptAsk, PICK_CHANGED, kept_ask};
 use crate::lead_choice::LeadChoice;
 use crate::stand_in::{StandIn, StandsInWhy, is_back, stand_in_of};
 use crate::team_lead::{HeldLead, as_step, team_leads_of};
@@ -24,12 +25,23 @@ struct Last {
     project_id: String,
     account_id: Option<String>,
     lead: LeadChoice,
+    started_at: String,
+}
+
+/// Who starts a thread again.
+enum Found {
+    /// No agent was ever on it, nor asked for.
+    Nobody,
+    /// The agent a start that waited for its worker was asked for.
+    Asked(Asked, Option<KeptAsk>),
+    /// The last on it, on the team it is on now, and whether a plan names one; with what such a start kept.
+    Last(Box<(Last, LeadChoice, bool)>, Option<KeptAsk>),
 }
 
 fn last_of(connection: &Connection, thread_id: &str) -> Result<Option<Last>, ReadError> {
     first(
         connection,
-        "SELECT s.id, s.project_id, s.agent_id, s.account_id, s.model, s.effort
+        "SELECT s.id, s.project_id, s.agent_id, s.account_id, s.model, s.effort, s.started_at
         FROM provider_sessions s
         WHERE s.thread_id = ?1
         ORDER BY (SELECT max(f.sequence) FROM record_events f WHERE f.aggregate_type = 'provider_session' AND f.aggregate_id = s.id) DESC,
@@ -40,6 +52,7 @@ fn last_of(connection: &Connection, thread_id: &str) -> Result<Option<Last>, Rea
                 session_id: row.get(0)?,
                 project_id: row.get(1)?,
                 account_id: row.get(3)?,
+                started_at: row.get(6)?,
                 lead: LeadChoice {
                     agent_id: row.get(2)?,
                     model: row.get(4)?,
@@ -84,6 +97,7 @@ fn planned_of(
 
 impl Core {
     /// Starts the agent last on the thread again, on the team every view shows; false where none ever was.
+    /// Read again from the start where the agent the person asked for changed between reading it and starting.
     pub(super) async fn start_last(
         self: &Arc<Self>,
         thread_id: &str,
@@ -92,14 +106,44 @@ impl Core {
         goes_on: bool,
         since: u64,
     ) -> Result<bool, SessionError> {
+        loop {
+            let again = recovering.clone();
+            let started = self.start_last_once(thread_id, again, goal_revision, goes_on, since);
+            if let Some(started) = started.await? {
+                return Ok(started);
+            }
+        }
+    }
+
+    /// The same, once: none where what it read had changed as it started.
+    async fn start_last_once(
+        self: &Arc<Self>,
+        thread_id: &str,
+        recovering: Option<String>,
+        goal_revision: Option<i64>,
+        goes_on: bool,
+        since: u64,
+    ) -> Result<Option<bool>, SessionError> {
         let held = self.held_lead(thread_id);
         let thread = thread_id.to_owned();
         let read = self.reads.run(Lane::Interactive, move |connection| {
-            let Some(last) = last_of(connection, &thread)? else {
-                return Ok(None);
-            };
+            let last = last_of(connection, &thread)?;
             let planned = planned_of(connection, &thread)?;
             let has_plan = planned.is_some();
+            // A start that waited for its worker starts with the agent it was asked for, unless its lead was changed since.
+            let kept = kept_ask(connection, &thread)?;
+            let changed = planned.as_ref().and_then(|(_, at)| at.as_ref());
+            let newest = kept.as_ref().filter(|kept| {
+                let since = last.as_ref().is_none_or(|last| kept.at >= last.started_at);
+                since && changed.is_none_or(|changed| kept.at >= *changed)
+            });
+            // The first on its thread too, which no session was on before.
+            if let Some(asked) = newest.and_then(|kept| kept.asked(&thread)) {
+                return Ok(Found::Asked(asked, kept));
+            }
+            let Some(last) = last else {
+                return Ok(Found::Nobody);
+            };
             let leads = match planned {
                 Some((step, at)) => {
                     team_leads_of(connection, &thread, step, at.as_deref(), held.as_ref())?
@@ -128,25 +172,39 @@ impl Core {
                 model: leads.next.model,
                 effort: leads.next.effort,
             };
-            Ok::<_, ReadError>(Some((last, on, has_plan)))
+            Ok::<_, ReadError>(Found::Last(Box::new((last, on, has_plan)), kept))
         });
-        let Some((last, on, has_plan)) = read.await? else {
-            return Ok(false);
+        let (kept, asked, last) = match read.await? {
+            Found::Nobody => return Ok(Some(false)),
+            Found::Asked(asked, kept) => (kept, Some(asked), None),
+            Found::Last(last, kept) => (kept, None, Some(*last)),
         };
-        let starts = |lead: LeadChoice, stands_in| Starts {
-            asked: Asked {
-                thread_id: thread_id.to_owned(),
-                agent_id: lead.agent_id,
-                model: lead.model,
-                effort: lead.effort,
-                account_id: None,
-            },
+        let starting = |asked, stands_in| Starts {
+            asked,
             recovering: recovering.clone(),
             goal_revision,
             goes_on,
             since,
             stands_in,
+            again: Some(kept.clone()),
             ..Starts::default()
+        };
+        if let Some(asked) = asked {
+            let started = self.start(starting(asked, None)).await?;
+            return Ok((started != PICK_CHANGED).then_some(true));
+        }
+        let Some((last, on, has_plan)) = last else {
+            return Ok(Some(false));
+        };
+        let starts = |lead: LeadChoice, stands_in| {
+            let asked = Asked {
+                thread_id: thread_id.to_owned(),
+                agent_id: lead.agent_id,
+                model: lead.model,
+                effort: lead.effort,
+                account_id: None,
+            };
+            starting(asked, stands_in)
         };
         // The last lead stood in for the one a usage limit stopped: that one leads again where it has usage again, after a stop
         // or a restart too; else the stand-in carries on standing in.
@@ -168,14 +226,18 @@ impl Core {
                     model: given.model.clone(),
                     effort: given.effort.clone(),
                 };
-                self.start(starts(lead, None)).await?;
+                if self.start(starts(lead, None)).await? == PICK_CHANGED {
+                    return Ok(None);
+                }
                 self.say_back(thread_id, &last, &given).await?;
             }
             standing => {
-                self.start(starts(on, standing)).await?;
+                if self.start(starts(on, standing)).await? == PICK_CHANGED {
+                    return Ok(None);
+                }
             }
         }
-        Ok(true)
+        Ok(Some(true))
     }
 
     /// Who a session stands in for, while it does.

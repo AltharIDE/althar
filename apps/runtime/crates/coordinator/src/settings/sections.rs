@@ -618,8 +618,11 @@ const PROJECT: Whose = Whose::Project;
 const ALTHAR: Whose = Whose::Althar;
 const IN_THE_WINDOW: &str = "Kept in the window on this computer: the person sets these there.";
 
-/// Every section, in the order the screens have them. The person's Althar account is one only while accounts are on, which
-/// this runtime doesn't have yet.
+/// The person's Althar account.
+const ACCOUNT: &str = "althar/account";
+
+/// Every section, in the order the screens have them. The person's Althar account is one an agent
+/// reads only while accounts are on ([`shown`]).
 pub static SECTIONS: LazyLock<Vec<Section>> = LazyLock::new(|| {
     let section = |id, title, whose, note, fields| Section {
         id,
@@ -767,6 +770,13 @@ pub static SECTIONS: LazyLock<Vec<Section>> = LazyLock::new(|| {
             Vec::new(),
         ),
         section(
+            ACCOUNT,
+            "Your account",
+            ALTHAR,
+            Some("The person’s Althar account: they sign in and out there, in their browser."),
+            Vec::new(),
+        ),
+        section(
             "althar/about",
             "About Althar",
             ALTHAR,
@@ -809,8 +819,13 @@ pub fn section_of(id: &str) -> Option<&'static Section> {
     SECTIONS.iter().find(|one| one.id == id)
 }
 
-/// Every section's address, as a refusal lists them.
-pub fn all_ids() -> String {
-    let ids: Vec<&str> = SECTIONS.iter().map(|one| one.id).collect();
+/// The sections an agent reads: the person's Althar account only while accounts are on (`accounts`).
+pub fn shown(accounts: bool) -> impl Iterator<Item = &'static Section> {
+    (SECTIONS.iter()).filter(move |section| accounts || section.id != ACCOUNT)
+}
+
+/// The sections' addresses, as a refusal lists them.
+pub fn all_ids(accounts: bool) -> String {
+    let ids: Vec<&str> = shown(accounts).map(|one| one.id).collect();
     ids.join(", ")
 }

@@ -466,6 +466,8 @@ struct Place {
     text_style: TextStyle,
     rem_size: Pixels,
     paint_scale: PaintScale,
+    /// The corner it is put on whole pixels from, from its own ([`Window::with_paint_from`]): the same wherever both go.
+    from: Option<Point<Pixels>>,
     /// What moves its hitboxes.
     carried: Option<Rc<Carried>>,
     opacity: (f32, f32),
@@ -479,6 +481,8 @@ struct Place {
 struct Painted {
     opacity: (f32, f32),
     rotation: crate::TransformationMatrix,
+    /// How far what is scaled is drawn from there, and whether what isn't is ([`Window::with_paint_corner`]).
+    shifts: (Option<Point<Pixels>>, bool),
     content_mask: ContentMask<Pixels>,
     rounded_mask: Option<(Bounds<Pixels>, Corners<Pixels>)>,
     text_style: TextStyle,
@@ -690,7 +694,7 @@ pub(crate) struct Keeping {
     /// The entities notified since the last frame, views or not.
     pub(crate) notified: FxHashSet<EntityId>,
     /// The parts that turned out, as they were painted from the last frame, to have to be drawn anew.
-    again: SmallVec<[EntityId; 2]>,
+    pub(crate) again: SmallVec<[EntityId; 2]>,
     /// Those that turned out to be under the pointer now, or not to be any more: the next frame's to draw.
     lit: SmallVec<[EntityId; 2]>,
     /// How many parts were drawn anew, and how many from the last frame, since the window opened.
@@ -711,6 +715,11 @@ pub(crate) struct Keeping {
     states: Vec<Range<usize>>,
     /// Whether the frame can't be shown, and is drawn whole in its place.
     pub(crate) unsound: bool,
+    /// Who asked that the frame be drawn again in its place ([`Window::refresh_before_shown`]), and whom that was said of.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) asked_anew: Vec<&'static std::panic::Location<'static>>,
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) said_anew: Vec<&'static std::panic::Location<'static>>,
     /// How what is being copied goes from where it was.
     pub(crate) travel: Option<Travel>,
     /// The parts put where they weren't drawn, when the last was, and what draws them there once they rest.
@@ -791,6 +800,9 @@ impl Place {
             text_style: window.text_style(),
             rem_size: window.rem_size(),
             paint_scale: window.paint_scale(),
+            // As near as layout has it: what is left of a sum of floats isn't another place.
+            from: (window.paint_from)
+                .map(|from| (from - bounds.origin).map(|by| px((by.0 * 256.).round() / 256.))),
             carried: window.carried.clone(),
             opacity: window.opacities(),
             pointer_events: window.pointer_events,
@@ -2622,6 +2634,12 @@ impl Window {
         Painted {
             opacity: self.opacities(),
             rotation: self.rotation(),
+            shifts: {
+                // What is left of a sum of floats is no other shift.
+                let (shift, on_pixel) = self.paint_shifts();
+                let near = |by: Pixels| px((by.0 * 1024.).round() / 1024.);
+                (shift.map(|shift| shift.map(near)), on_pixel)
+            },
             content_mask: self.content_mask(),
             rounded_mask: self.rounded_mask,
             text_style: self.text_style(),
@@ -2776,6 +2794,10 @@ impl Window {
             masks: mem::replace(&mut self.content_mask_stack, vec![place.content_mask]),
             rounded: mem::replace(&mut self.rounded_mask, place.rounded_mask),
             scale: mem::replace(&mut self.paint_scale, place.paint_scale),
+            from: mem::replace(
+                &mut self.paint_from,
+                place.from.map(|from| from + place.bounds.origin),
+            ),
             carried: mem::replace(&mut self.carried, place.carried.clone()),
             opacity: self.set_opacities(place.opacity),
             pointer_events: mem::replace(&mut self.pointer_events, place.pointer_events),
@@ -2788,6 +2810,7 @@ impl Window {
         (self.cut, self.next_frame.scene.cut) = before.cut;
         self.rounded_mask = before.rounded;
         self.paint_scale = before.scale;
+        self.paint_from = before.from;
         self.carried = before.carried;
         self.set_opacities(before.opacity);
         self.pointer_events = before.pointer_events;
@@ -2997,10 +3020,12 @@ impl Window {
             let opacity = window.set_opacities(painted.opacity);
             let through = window.next_frame.scene.paint_through(painted.through);
             let rotation = window.set_rotation(painted.rotation);
+            let shifts = window.set_paint_shifts(painted.shifts);
             match &mut element {
                 Some(element) => window.paint_part(&part, element, cx),
                 None => window.paint_of_a_box(&part, bars, cx),
             }
+            window.set_paint_shifts(shifts);
             window.set_rotation(rotation);
             window.next_frame.scene.paint_through(through);
             window.set_opacities(opacity);
@@ -3228,6 +3253,7 @@ struct PlaceBefore {
     cut: (Option<ContentMask<Pixels>>, Option<Bounds<ScaledPixels>>),
     rounded: Option<(Bounds<Pixels>, Corners<Pixels>)>,
     scale: PaintScale,
+    from: Option<Point<Pixels>>,
     carried: Option<Rc<Carried>>,
     opacity: (f32, f32),
     pointer_events: bool,

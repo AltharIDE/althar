@@ -13,7 +13,7 @@ import type {
 } from '@althar/connectors'
 import { Ids, type ProjectId, newId } from '@althar/domain'
 import type { Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
-import { Clock, Duration, Effect, Option, type Schema, type Scope } from 'effect'
+import { Clock, Duration, Effect, Option, type Queue, Schema, type Scope } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 import {
@@ -32,8 +32,9 @@ import {
 } from './changeRecords'
 import { LOGS_TO_LEAD, logForLead, queueDetailOf, readLog } from '../../connections/codeHosts/checkLogs'
 import { RuntimeConfig } from '../../store/instance/config'
-import type { FailedChecks } from '../conflicts/conflicts'
+import { Ended, type FailedChecks } from '../conflicts/conflicts'
 import type { Bases, HowLooked } from '../conflicts/bases'
+import type { Loop } from '../../kit/background/background'
 import type { Connections } from '../../connections/connections'
 import { envelope } from '../../store/records/envelope'
 import type { PushRefused } from '../../kit/errors/errors'
@@ -93,6 +94,30 @@ import { spanOf } from '../../sessions/stalls/stallWatch'
 import { nowUntil } from '../../kit/git/standsOn'
 import { addItem } from '../../store/threads/threads'
 import { summarize } from '../../store/words/words'
+
+/**
+ * Listens in turns, one `every` so long to everything, and sooner to a task that asks (null asks for everything): its own look takes
+ * none of the rest's time, so tasks opened one after another never keep the others from being asked about.
+ */
+export const inTurns = <E, R>(
+  loop: Pick<Loop, 'take' | 'round'>,
+  wake: Queue.Dequeue<string | null>,
+  every: Duration.Duration,
+  listen: (only: string | null) => Effect.Effect<unknown, E, R>,
+): Effect.Effect<never, E, R> =>
+  Effect.gen(function* () {
+    const turn = Duration.toMillis(every)
+    let due = (yield* Clock.currentTimeMillis) + turn
+    return yield* Effect.forever(
+      Effect.gen(function* () {
+        // Never longer than a turn is, though the clock was set back since the last.
+        const left = Math.min(due - (yield* Clock.currentTimeMillis), turn)
+        const only = left <= 0 ? null : Option.getOrNull(yield* loop.take(wake, Duration.millis(left)))
+        yield* loop.round(listen(only))
+        if (only === null) due = (yield* Clock.currentTimeMillis) + turn
+      }),
+    )
+  })
 
 /** One run of a check, by its name and when it ended. */
 export const runOf = (check: Check) => `${check.name}@${check.completedAt ?? ''}`
@@ -211,6 +236,7 @@ export interface ChangeListeningDependencies {
     snapshot: Snapshot,
     by: string,
     set?: Readonly<Record<string, unknown>>,
+    beside?: Effect.Effect<void, SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict, Store>,
   ) => Effect.Effect<void, SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict, Store>
   readonly saveSnapshot: (
     link: LinkRow,
@@ -426,6 +452,20 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
         return lines.join('\n\n')
       })
 
+    /**
+     * Whether something heard already was heard by a look that never ended, as one cut short before the lead was told: what it
+     * asked of the lead is taken up again, though its thread shows it already.
+     */
+    const unfinished = (link: LinkRow, kind: string, id: string) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const since = yield* sql<{ payload: string }>`
+          SELECT o.payload FROM observations o JOIN external_links l ON l.id = o.subject_id
+          WHERE o.subject_type = 'external_link' AND o.subject_id = ${link.id} AND o.kind = ${kind}
+            AND (l.polled_at IS NULL OR o.observed_at > l.polled_at)`
+        return since.some((one) => (JSON.parse(one.payload) as { readonly id?: string }).id === id)
+      })
+
     /** Records something heard once; whether it was new. */
     const heard = (link: LinkRow, kind: string, id: string, payload: Readonly<Record<string, unknown>>) =>
       Effect.gen(function* () {
@@ -469,6 +509,21 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
         if (thread !== undefined)
           yield* addItem({ projectId: link.projectId, threadId: thread.id }, 'arrival', { source: link.product, ...content })
       })
+
+    /**
+     * Something heard once, shown in the task's thread in the same write; whether it was new. Kept with nothing shown, the next
+     * look would take it as shown already.
+     */
+    const heardShown = (
+      link: LinkRow,
+      kind: string,
+      id: string,
+      payload: Readonly<Record<string, unknown>>,
+      content: Readonly<Record<string, unknown>>,
+    ) =>
+      Effect.flatMap(SqlClient.SqlClient, (sql) =>
+        sql.withTransaction(Effect.tap(heard(link, kind, id, payload), (fresh) => (fresh ? arrive(link, content) : Effect.void))),
+      )
 
     /** Tells the task's lead, if one is running, what it should hear. */
     /**
@@ -941,6 +996,24 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
         return row !== undefined
       })
 
+    const decodeEnded = Schema.decodeUnknownEffect(Schema.fromJsonString(Ended))
+
+    /**
+     * Whether a round that is over left the pull request's branch at `head` for the person to push: its merge or fix had more
+     * with it than Althar sends, or its lead was stopped or couldn't resolve it. Only that head: what is committed on it since
+     * goes as any commit does.
+     */
+    const leftToPush = (taskId: string, url: string, head: string) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const over = yield* sql<{ ended: string }>`
+            SELECT ended FROM conflict_resolutions
+            WHERE task_id = ${taskId} AND settled_at IS NOT NULL AND ended IS NOT NULL AND pushed_head IS NOT ${head}
+              AND (pull_request_url = ${url} OR state = 'failed')`
+        const left = yield* Effect.forEach(over, (round) => decodeEnded(round.ended))
+        return left.some((ended) => ended.some((one) => one.head === head))
+      })
+
     /**
      * Whether the checks on this commit ran again after they failed (ADR-041),
      * the latest time: Althar's own once, `rerun:<sha>`, and each the lead
@@ -1137,7 +1210,18 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
      * with its next turn. So is all of it for a task merged or settled, or
      * a pull request merged or closed: nothing Althar says starts its lead.
      */
-    const tellLead = (link: LinkRow, parts: ReadonlyArray<string>, wake = false, how: 'turn' | 'note' = 'turn') =>
+    const tellLead = (
+      link: LinkRow,
+      parts: ReadonlyArray<string>,
+      wake = false,
+      how: 'turn' | 'note' = 'turn',
+      /** Done as soon as its message is kept, before its lead is started for it: a start that fails doesn't have it told twice. */
+      told: Effect.Effect<
+        void,
+        SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict,
+        SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom
+      > = Effect.void,
+    ) =>
       Effect.gen(function* () {
         if (parts.length === 0) return true
         const sql = yield* SqlClient.SqlClient
@@ -1156,6 +1240,7 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
           quiet: true,
           note,
         })
+        yield* told
         // Which message told it this pull request's checks failed, by this link, not its words: another repository's pull
         // request can have the same number (`toldSince`), and a hand-off withdraws it (`withdrawChecks`).
         if (parts.some((part) => part.startsWith('Checks failed')))
@@ -1175,8 +1260,8 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
      */
     const bringTogether = (link: LinkRow, head: string | null, url: string) =>
       Effect.gen(function* () {
-        // Only a commit, as the card tells one moved: a head that is none can't be fetched to merge.
-        if (head === null || !/^[0-9a-f]{40,64}$/.test(head) || head === (yield* sentTo(link.projectId, url))) return
+        // Only a commit, as the card tells one moved: a head that is none can't be fetched to merge. Bitbucket Cloud says one short.
+        if (head === null || !/^[0-9a-f]{7,64}$/.test(head) || (yield* sentTo(link.projectId, url))?.startsWith(head)) return
         const folder = yield* worktreeOf(link.taskId, url)
         if (folder === undefined || (yield* onHead(folder.path, head)) || (yield* roundUnderWay(link.taskId))) return
         const sql = yield* SqlClient.SqlClient
@@ -1186,7 +1271,10 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
         if (told !== undefined) return
         // Fetched first, so the lead has the commits to merge; a fetch that fails is tried again on the next turn.
         const { note } = yield* mergeNote(link.taskId, url)
-        if (yield* heard(link, 'parted', `parted:${head}`, { sha: head })) yield* tellLead(link, [note], true)
+        // Kept as told once its message is, so one that couldn't be told is told by the next look.
+        const kept = Effect.asVoid(heard(link, 'parted', `parted:${head}`, { sha: head }))
+        yield* tellLead(link, [note], true, 'turn', kept)
+        yield* kept
       })
 
     /**
@@ -1439,33 +1527,35 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
           // Advance even when this observation already exists: a previous poll may have recorded it and then failed before
           // saving its snapshot. Reusing that observation repairs the snapshot without delivering the result twice.
           if (transitioned) checksRevision += 1
+          // The failed checks' logs, read once: the card shows their ends, or why there are none, and the lead is told the same.
+          const reads =
+            transitioned && sum.outcome === 'failed'
+              ? yield* Effect.forEach(
+                  ran.filter((candidate) => candidate.state === 'failed' && counts(candidate.name)).slice(0, LOGS_TO_LEAD),
+                  (check) => readLog(host, repository, check),
+                )
+              : []
           if (
             transitioned &&
-            (yield* heard(link, 'checks', `checks:${sum.sha}:${own.outcome}:${checksRevision}${reran?.again ?? ''}`, {
-              ...own,
-              ...(counted.optional.length > 0 ? { optional: counted.optional } : {}),
-            }))
+            (yield* heardShown(
+              link,
+              'checks',
+              `checks:${sum.sha}:${own.outcome}:${checksRevision}${reran?.again ?? ''}`,
+              { ...own, ...(counted.optional.length > 0 ? { optional: counted.optional } : {}) },
+              {
+                kind: 'checks',
+                from: null,
+                where: name,
+                passed: sum.passed,
+                failed: own.failed,
+                failing: own.failing,
+                ...(counted.optional.length > 0 ? { optional: counted.optional } : {}),
+                logs: reads.map((read) => ({ name: read.name, url: read.url, log: read.log, missing: read.missing })),
+                url: now.url,
+              },
+            ))
           ) {
             happened = true
-            // The failed checks' logs, read once: the card shows their ends, or why there are none, and the lead is told the same.
-            const reads =
-              sum.outcome === 'failed'
-                ? yield* Effect.forEach(
-                    ran.filter((candidate) => candidate.state === 'failed' && counts(candidate.name)).slice(0, LOGS_TO_LEAD),
-                    (check) => readLog(host, repository, check),
-                  )
-                : []
-            yield* arrive(link, {
-              kind: 'checks',
-              from: null,
-              where: name,
-              passed: sum.passed,
-              failed: own.failed,
-              failing: own.failing,
-              ...(counted.optional.length > 0 ? { optional: counted.optional } : {}),
-              logs: reads.map((read) => ({ name: read.name, url: read.url, log: read.log, missing: read.missing })),
-              url: now.url,
-            })
             // A failure its lead is to see through, whether or not the person has looked (ADR-070), is run again once before the
             // lead is told: it may have failed by chance. Not the checks on a merge a conflict round pushed: the round sees those
             // through itself. Nor where the pull request conflicts: the lead is asked for both at once, and the merge's checks run
@@ -1578,28 +1668,31 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
           const bot = voice === 'bot' ? yield* botOf(review) : null
           // A trusted bot's bare approval asks nothing: it isn't passed on, and its card doesn't say it was.
           const passes = bot?.trusted === true && (review.verdict !== 'approved' || review.body.trim() !== '')
-          if (
-            voice === 'althar' ||
-            !(yield* heard(link, 'review', `review:${review.id}`, {
+          if (voice === 'althar') continue
+          const fresh = yield* heardShown(
+            link,
+            'review',
+            `review:${review.id}`,
+            {
               author: review.author.login,
               verdict: review.verdict,
               sha: now.headSha,
-            }))
+            },
+            {
+              kind: 'review',
+              from: review.author.login,
+              verdict: review.verdict,
+              where: name,
+              text: review.body,
+              url: review.url,
+              outsider: voice === 'outsider',
+              ...(bot === null || !(passes || (!bot.trusted && bot.first))
+                ? {}
+                : { bot: { login: bot.login, name: bot.name, trusted: bot.trusted } }),
+            },
           )
-            continue
+          if (!fresh && !(yield* unfinished(link, 'review', `review:${review.id}`))) continue
           happened = true
-          yield* arrive(link, {
-            kind: 'review',
-            from: review.author.login,
-            verdict: review.verdict,
-            where: name,
-            text: review.body,
-            url: review.url,
-            outsider: voice === 'outsider',
-            ...(bot === null || !(passes || (!bot.trusted && bot.first))
-              ? {}
-              : { bot: { login: bot.login, name: bot.name, trusted: bot.trusted } }),
-          })
           if ((yield* asked(review)) && review.verdict !== 'approved') forNote.push(reviewForLead(review, name))
           else if ((voice === 'person' || voice === 'member') && review.verdict !== 'approved') {
             addressed = true
@@ -1613,19 +1706,25 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
           const bot = voice === 'bot' ? yield* botOf(comment) : null
           // A bot the project doesn't trust stays quiet; one Althar recognises as a reviewer is shown once, to be trusted.
           if (bot !== null && !bot.trusted && !bot.first) continue
-          if (!(yield* heard(link, 'comment', `comment:${comment.id}`, { author: comment.author.login }))) continue
+          const fresh = yield* heardShown(
+            link,
+            'comment',
+            `comment:${comment.id}`,
+            { author: comment.author.login },
+            {
+              kind: 'comment',
+              from: comment.author.login,
+              where: name,
+              text: comment.body,
+              path: comment.path,
+              line: comment.line,
+              url: comment.url,
+              outsider: voice === 'outsider',
+              ...(bot === null ? {} : { bot: { login: bot.login, name: bot.name, trusted: bot.trusted } }),
+            },
+          )
+          if (!fresh && !(yield* unfinished(link, 'comment', `comment:${comment.id}`))) continue
           happened = true
-          yield* arrive(link, {
-            kind: 'comment',
-            from: comment.author.login,
-            where: name,
-            text: comment.body,
-            path: comment.path,
-            line: comment.line,
-            url: comment.url,
-            outsider: voice === 'outsider',
-            ...(bot === null ? {} : { bot: { login: bot.login, name: bot.name, trusted: bot.trusted } }),
-          })
           if (yield* asked(comment)) forNote.push(commentForLead(comment, name))
           else if (voice === 'person' || voice === 'member') {
             addressed = true
@@ -1648,6 +1747,14 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
         // queued, for the host to confirm it or name the right one: told once, it is never told again.
         const waits = leaving && now.queueUnconfirmed === true && (before.queueWaits ?? 0) < QUEUE_WAITS
         const leftQueue = leaving && !waits
+        // Told of a send-back an earlier look kept and never ended, its lead still is.
+        const untold =
+          !leaving &&
+          before.queued !== true &&
+          before.leftQueue !== undefined &&
+          now.state === 'open' &&
+          now.queued === false &&
+          (yield* unfinished(link, 'queue_left', `queue_left:${before.leftQueue}`))
         const unsaid = before.queued === true && now.state === 'open' && now.queued === undefined
         const entered = before.queued !== true && now.state === 'open' && now.queued === true
         // What merging needs, read again where anything happened on it, its head moved, or it was read a while ago (DEV-204).
@@ -1675,14 +1782,14 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
         // While it is in the queue, it is worth asking about often: it lands, or comes back, as soon as the queue's checks end.
         if (after.queued === true) happened = true
         if (entered) yield* sayOn(link, queuedNote(name, now.target))
-        if (leftQueue) {
+        if (leftQueue || untold) {
           // Sent back for failing checks, or with no reason the host gives: what the merge-group build failed, read again as its
           // host has it, with the default branch on the same jobs.
           const queued =
             now.leftQueue === 'checks' || ((now.leftQueue === 'other' || now.leftQueue == null) && now.queueSha != null)
               ? yield* queueDetailOf(host, repository, now.queueSha, now.queueError, now.queueUnconfirmed === true)
               : null
-          yield* heard(link, 'queue_left', `queue_left:${after.leftQueue}`, {
+          const sentBack = {
             reason: now.leftQueue ?? 'other',
             sha: now.headSha,
             ...(queued === null
@@ -1694,7 +1801,7 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
                   ...(queued.main === null ? {} : { main: queued.main }),
                   ...(queued.jobs === undefined ? {} : { jobs: queued.jobs }),
                 }),
-          })
+          }
           happened = true
           const head = leftQueueNote(name, now.leftQueue)
           const said = leftQueueForLead(name, now.leftQueue, queued)
@@ -1705,7 +1812,7 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
           // The person's line names what failed, each linked to its page, and folds the logs' ends under it; what the lead is told
           // (the logs as text, their framing, its tools) stays the lead's. Where the build couldn't be read, the host's answer folds.
           const taken = leftQueueLinked(name, now.url, now.leftQueue, queued)
-          yield* sayOn(
+          const shown = sayOn(
             link,
             taken.title,
             own || now.leftQueue === 'removed' ? undefined : leftQueueUnclaimed(now.leftQueue, queued, repository.defaultBranch),
@@ -1715,6 +1822,10 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
               details: queued !== null && queued.failing.length === 0 && queued.logs.length > 0 ? queued.logs.join('\n\n') : undefined,
             },
           )
+          // Kept and shown together, once, however many looks its lead being told takes.
+          yield* (yield* SqlClient.SqlClient).withTransaction(
+            Effect.flatMap(heard(link, 'queue_left', `queue_left:${after.leftQueue}`, sentBack), (fresh) => (fresh ? shown : Effect.void)),
+          )
           if (own) {
             // Not a conflict: an update from its target is update_branch or the queue, not a new round.
             const hint = now.leftQueue === 'conflict' ? [] : [sendBackHint(now.target ?? 'the target branch')]
@@ -1722,24 +1833,40 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
             addressed = true
           } else forNote.push(now.leftQueue === 'removed' ? head : leftQueueNoteForLead(name, now.leftQueue, queued))
         }
-        if (after.state !== before.state) {
-          if (after.state === 'merged' || after.state === 'closed')
-            yield* heard(link, after.state, `${after.state}:${now.headSha}`, { sha: now.headSha })
-          happened = true
-          if (after.state === 'merged') yield* arrive(link, { kind: 'merged', from: null, where: name, url: now.url })
-          if (after.state === 'closed') yield* arrive(link, { kind: 'closed', from: null, where: name, url: now.url })
-        } else if (before.draft && !after.draft) {
-          happened = true
-          yield* arrive(link, { kind: 'ready', from: null, where: name, url: now.url })
-        }
+        // What became of it, shown as it is kept: shown by itself, a look that then failed would show it again.
+        const became = Effect.gen(function* () {
+          if (after.state !== before.state) {
+            if (after.state === 'merged' || after.state === 'closed')
+              yield* heard(link, after.state, `${after.state}:${now.headSha}`, { sha: now.headSha })
+            if (after.state === 'merged') yield* arrive(link, { kind: 'merged', from: null, where: name, url: now.url })
+            if (after.state === 'closed') yield* arrive(link, { kind: 'closed', from: null, where: name, url: now.url })
+          } else if (before.draft && !after.draft) yield* arrive(link, { kind: 'ready', from: null, where: name, url: now.url })
+        })
+        if (after.state !== before.state || (before.draft && !after.draft)) happened = true
         const settled = after.state !== 'open'
         const merged = after.state === 'merged'
-        const save = before.state === 'open' && after.state === 'closed' ? dependencies.saveClosed : saveSnapshot
-        yield* save(link, after, 'changeListening.poll', {
-          cursor: activity.cursor === '' ? link.cursor : activity.cursor,
-          polledAt: yield* timestamp,
-          // One merged is listened to until what follows it is done (`mergeFollows`).
-          ...(settled ? { listening: merged ? 1 : 0 } : {}),
+        // One merged is listened to until what follows it is done (`mergeFollows`).
+        const kept = merged ? { listening: 1 } : {}
+        if (before.state === 'open' && after.state === 'closed')
+          yield* dependencies.saveClosed(link, after, 'changeListening.poll', kept, became)
+        else
+          yield* (yield* SqlClient.SqlClient).withTransaction(
+            Effect.andThen(became, saveSnapshot(link, after, 'changeListening.poll', kept)),
+          )
+        /**
+         * The look over, its lead told: where the next starts from, and, closed, that it is listened to no more. Only now: until
+         * it is written, a look cut short is taken up again (`unfinished`).
+         */
+        let over = false
+        const ended = Effect.suspend(() => {
+          if (over) return Effect.void
+          over = true
+          return Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient
+            const cursor = activity.cursor === '' ? link.cursor : activity.cursor
+            yield* sql`UPDATE external_links SET polled_at = ${yield* timestamp}, cursor = ${cursor},
+              listening = CASE WHEN ${settled && !merged ? 1 : 0} THEN 0 ELSE listening END WHERE id = ${link.id}`
+          })
         })
         // Merged or closed, it takes no more pushes: what the lead asked to push to it is closed.
         if (settled) for (const asked of yield* askedOf(link.taskId, before.url)) yield* settleAsked(asked, 'closed')
@@ -1784,7 +1911,9 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
               theirs ? parts.filter((part) => !ofChecks(part)) : parts,
               addressed || (after.state === 'open' && alone && !theirs && parts.some(ofChecks)),
               after.state === 'open' ? 'turn' : 'note',
+              ended,
             )
+            yield* ended
             // Failing checks its lead was to see through but was never told, as when an earlier look heard them and ended before
             // it told the lead: told now, or handed to the person, never neither.
             if (now.state === 'open' && !held && failedNow === null && !rerunning && !rounds && !forShip)
@@ -1814,7 +1943,10 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
             link,
             forLead.filter((part) => !ofChecks(part)),
             addressed,
+            'turn',
+            ended,
           )
+          yield* ended
           yield* together
           const look = Effect.gen(function* () {
             const its = (yield* linksOf(link.taskId)).find((one) => one.id === link.id)
@@ -1848,6 +1980,7 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
       publishing,
       ranAgain,
       read,
+      leftToPush,
       roundUnderWay,
       redOn,
       runAgainYet,

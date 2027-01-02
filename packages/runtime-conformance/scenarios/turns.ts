@@ -1,11 +1,12 @@
 import type { Scenario } from '../src/index'
+import { folders as hosted, started } from './pushes'
 import { programs } from './tools'
 
 /** What is said to a project's coordinator, and what becomes of its turns. */
 export const coordinator = '$listed.projects.1.coordinatorThreadId'
 
 /** One dot, as a PNG. */
-const PICTURE = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+export const DOT_PICTURE = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
 
 export type Step = Scenario['steps'][number]
 
@@ -35,6 +36,26 @@ export const goesBy: Step = { do: 'advance', ms: 60_000 }
 
 /** A minute goes by, and the turn that began waits for words. */
 export const works: Step = { do: 'advance', ms: 60_000, during: true }
+
+/** Said to the coordinator of a project of one repository on the harness's GitHub, past the time its copies are taken for fresh, and its turn. */
+const saidLater = (body: string): ReadonlyArray<Step> => [
+  { do: 'advance', ms: 20 * 60_000 },
+  { call: 'Send', with: { threadId: '$project.coordinatorThreadId', body, disposition: 'after_current' } },
+  goesBy,
+]
+
+/** The harness's GitHub, where the person's own git reaches it: a commit of theirs there. */
+const theirs = (file: string): Step => ({
+  byHand: [
+    { write: `$made.api/${file}`, text: `${file}\n` },
+    { git: ['add', '-A'], at: '$made.api' },
+    { git: ['commit', '-q', '-m', file], at: '$made.api' },
+    { git: ['push', '-q', 'origin', 'main'], at: '$made.api' },
+  ],
+})
+
+/** What usage data the app was told of all this, once the record's last changes were read. */
+export const usageTold: ReadonlyArray<Step> = [{ do: 'advance', ms: 1_000 }, { app: 'told' }]
 
 /** A person's messages, an agent's turns and what stops one, on the thread every project has. */
 export const turns: ReadonlyArray<Scenario> = [
@@ -370,7 +391,7 @@ export const turns: ReadonlyArray<Scenario> = [
           threadId: coordinator,
           body: 'What is this?',
           disposition: 'after_current',
-          images: [{ data: PICTURE, name: 'dot.png' }],
+          images: [{ data: DOT_PICTURE, name: 'dot.png' }],
           dictated: true,
         },
       },
@@ -434,6 +455,37 @@ export const turns: ReadonlyArray<Scenario> = [
       { call: 'RemoveProject', with: { projectId: '$listed.projects.1.id' } },
       { do: 'advance', ms: 6000 },
       { call: 'GetHome' },
+    ],
+  },
+  {
+    name: 'a coordinator whose copy’s host answers, then the person’s git alone not, then never, then again: told once as of when it is',
+    folders: hosted,
+    turns: { coordinator: Array.from({ length: 6 }, () => [{ say: 'Read.' }]) },
+    steps: [
+      { call: 'GrantWorkspaceFolder', with: { path: '$made.api' }, keep: 'folder' },
+      { call: 'OpenProject', with: { grant: '$folder.grant' }, keep: 'project' },
+      { watch: ['$project.coordinatorThreadId'] },
+      {
+        byHand: [
+          ...started,
+          { git: ['config', 'include.path', 'reached'], at: '$made.api' },
+          { write: '$made.api/.git/reached', text: '[url "<run>/folders/kestrel"]\n\tinsteadOf = https://github.test/kestrel/api.git\n' },
+        ],
+      },
+      { call: 'ConnectToken', with: { product: 'github', token: 'made-up-for-a-test' } },
+      ...saidLater('Hello.'),
+      theirs('one.txt'),
+      ...saidLater('Is one there?'),
+      // The person's git reaches it no more, and Althar's own sign-in does.
+      theirs('two.txt'),
+      { byHand: [{ erase: '$made.api/.git/reached' }] },
+      ...saidLater('Is two there?'),
+      // Nor does that.
+      { byHand: [{ move: '$made.kestrel', to: '$made.api/../away' }] },
+      ...saidLater('And now?'),
+      ...saidLater('And still?'),
+      { byHand: [{ move: '$made.api/../away', to: '$made.kestrel' }] },
+      ...saidLater('And again?'),
     ],
   },
 ]

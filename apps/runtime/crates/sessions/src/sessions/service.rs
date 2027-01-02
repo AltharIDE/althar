@@ -3,7 +3,8 @@
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
-use althar_kit::background::{Exit, Scope};
+use althar_agents::connection::{PermissionDecision, PermissionRequest};
+use althar_kit::background::{Exit, Loop, Over, Scope};
 use althar_kit::errors::ErrorCode;
 use althar_record::{Cause, Envelope};
 use althar_rt_place::policy::questions::Questions;
@@ -18,6 +19,7 @@ use super::recovering::Recovery;
 use super::running::{Held, Running, StopReason, StopRequest, Summary};
 use super::sending::{Accepted, Message};
 use super::starting::{Asked, Starts};
+use super::worker_waits::WAITS;
 use super::{Core, Parts};
 use crate::input::batches::InputBatches;
 use crate::lead_choice::LeadChoice;
@@ -139,6 +141,21 @@ impl Sessions {
         self.0.on(thread_id)
     }
 
+    /// Asks leave for a command Althar would run for the agent on a thread, under the rules its own go by, as `call` names it:
+    /// none where no session runs there, or its request went with it.
+    pub async fn ask_permission(
+        &self,
+        thread_id: &str,
+        call: String,
+        command: &str,
+    ) -> Option<PermissionDecision> {
+        let running = self.on(thread_id)?;
+        let request = PermissionRequest::for_command(&running.session_id, call, command);
+        (self.0.permissions)
+            .decide(running.request.clone(), request)
+            .await
+    }
+
     /// What agents ask the person.
     pub fn questions(&self) -> &Questions {
         &self.0.questions
@@ -160,6 +177,12 @@ impl Sessions {
     /// Accepts what `preparing` makes ready on a thread, in the order it was asked for, its burst held open meanwhile.
     pub async fn accepting<F: Future>(&self, thread_id: &str, preparing: F) -> F::Output {
         self.0.batches.accepting(thread_id, preparing).await
+    }
+
+    /// Starts an agent on a thread and tells it something, as `telling` does, no turn starting before it is over: its first
+    /// would go on its brief alone, without what it is told.
+    pub async fn starting_told<F: Future>(&self, thread_id: &str, telling: F) -> F::Output {
+        self.0.batches.starting(thread_id, telling).await
     }
 
     /// Takes a message back, by its thread's item, while it waits.
@@ -269,6 +292,60 @@ impl Sessions {
         })
     }
 
+    /// The person's own start, answered without waiting for a worker another run holds: with its session's id once that is
+    /// recorded, or none in it once it waits for its worker, the thread saying for whom; it goes on behind. One that fails
+    /// before it made a session is said in the thread, in `words`, so what waits for it shows as unsent and Try again starts
+    /// it so again; and is the answer, where none was given yet.
+    pub async fn start_aside(
+        &self,
+        asked: Asked,
+        words: impl FnOnce(&SessionError) -> String + Send + 'static,
+    ) -> Result<String, SessionError> {
+        let agent_id = asked.agent_id.clone();
+        let (call, since) = self.0.calls.asked(&asked.thread_id);
+        let starts = Starts {
+            asked: asked.clone(),
+            since,
+            ..Starts::default()
+        };
+        let on_worker = self.0.is_on_worker(&asked.thread_id).await?;
+        let (core, aside) = (self.0.clone(), starts.clone());
+        // On a worker, it is answered from the moment it waits or its session is there: what follows is Althar's own.
+        let answered = aside.clone();
+        let still =
+            move || !on_worker || !(answered.recorded.is_open() || answered.waiting.is_open());
+        let starting = |looping: Loop| {
+            let starts = Starts {
+                looping: Some(looping.clone()),
+                ..starts
+            };
+            Cause::carried_while(still, async move {
+                let _call = call;
+                looping.round(core.starts_aside(&starts, words)).await
+            })
+        };
+        let starting = (self.0.background).run("Sessions.startAside", &self.0.closing, starting);
+        let started = async {
+            match starting.join().await {
+                Exit::Done(started) => started,
+                // Cut off as the runtime closes.
+                Exit::Interrupted => {
+                    Err(SessionFailed::stopped(&agent_id, STOPPED_STARTING).into())
+                }
+                Exit::Panicked(said) => Err(panicked_starting(&agent_id, &said).into()),
+            }
+        };
+        if !on_worker {
+            return started.await;
+        }
+        tokio::select! {
+            biased;
+            started = started => started,
+            () = aside.recorded.wait() => Ok(aside.made.get().cloned().unwrap_or_default()),
+            () = aside.waiting.wait() => Ok(WAITS.to_owned()),
+        }
+    }
+
     /// The project's code host moved, as Althar saw: its coordinator's copies are made fresh again.
     pub fn host_moved(&self, project_id: &str) {
         let here = self.0.running().values().any(|running| {
@@ -295,6 +372,24 @@ impl Sessions {
             Exit::Interrupted => Ok(false),
             Exit::Panicked(said) => Err(panicked_starting("", &said).into()),
         }
+    }
+
+    /// Lets go of a session at rest, as one whose worker is waited for or a helper's: whether it went. What is said to it next
+    /// starts it again. By work of its own, so a caller that gives up never leaves it half stopped.
+    pub async fn retire_idle(&self, thread_id: &str, session_id: &str) -> bool {
+        let (core, thread, session) = (self.0.clone(), thread_id.to_owned(), session_id.to_owned());
+        let retiring = async move {
+            let retired = core.retires_idle(&thread, &session).await;
+            retired.unwrap_or_else(|error| {
+                tracing::warn!(%error, "Could not let an idle session go");
+                false
+            })
+        };
+        let work = self
+            .0
+            .background
+            .fork("Sessions.retireIdle", &self.0.closing, retiring);
+        matches!(work.join().await, Exit::Done(true))
     }
 
     /// The person's start that failed before its session was recorded, as where the model asked for isn't offered: said in the
@@ -335,6 +430,11 @@ impl Sessions {
         if let Some(running) = &on {
             running.now().leaving = true;
         }
+        let held = core.call_off_held(thread_id).await;
+        let held = held.unwrap_or_else(|error| {
+            tracing::warn!(%error, "Could not call off a start waiting for its worker");
+            false
+        });
         let (stopping, thread) = (core.clone(), thread_id.to_owned());
         let stop = async move {
             if with_goal {
@@ -354,7 +454,7 @@ impl Sessions {
                     .await;
                 true
             };
-            stopping.locks.with_lock(&thread, stop).await
+            stopping.locks.with_lock(&thread, stop).await || held
         };
         let stop = core.background.fork("Sessions.stop", &core.closing, stop);
         match stop.join().await.done() {
@@ -364,8 +464,9 @@ impl Sessions {
     }
 
     /// Stops every session as quitting does, the way `stop` does: each start is called off, each turn ends, each process
-    /// stops, and all of it is recorded, for the next launch to carry on. Nothing starts from here on.
-    pub async fn stop_all(&self) {
+    /// stops, and all of it is recorded, for the next launch to carry on. Nothing starts from here on. Only once the scope of what
+    /// stands on the sessions is over: anything there still would take their stop for an end of theirs, and act on it.
+    pub async fn stop_all(&self, _what_stands_on_them: Over) {
         let core = &self.0;
         core.reserve.leaving();
         let quit = async {

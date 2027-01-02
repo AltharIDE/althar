@@ -51,8 +51,8 @@ impl KeyedLock {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Runs `work` once no other on `key` is running, then lets the next go.
-    pub async fn with_lock<F: Future>(&self, key: &str, work: F) -> F::Output {
+    /// One more user of a key's lock, which doesn't hold it yet.
+    fn user<'a>(&'a self, key: &'a str) -> User<'a> {
         let lock = {
             let mut map = self.map();
             let held = map.entry(key.to_owned()).or_insert_with(|| Held {
@@ -62,11 +62,23 @@ impl KeyedLock {
             held.users += 1;
             held.lock.clone()
         };
-        let user = User {
+        User {
             locks: self,
             key,
             lock,
-        };
+        }
+    }
+
+    /// Runs `work` where no other on `key` is running or waits to; else does none of it.
+    pub async fn if_free<F: Future>(&self, key: &str, work: F) -> Option<F::Output> {
+        let user = self.user(key);
+        let _turn = user.lock.try_lock().ok()?;
+        Some(work.await)
+    }
+
+    /// Runs `work` once no other on `key` is running, then lets the next go.
+    pub async fn with_lock<F: Future>(&self, key: &str, work: F) -> F::Output {
+        let user = self.user(key);
         let done = {
             let _turn = user.lock.lock().await;
             work.await

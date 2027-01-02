@@ -4,6 +4,7 @@
 #[path = "../common/mod.rs"]
 mod common;
 mod credit;
+mod reading;
 mod scripted;
 
 use althar_connectors::errors::ConnectorFailed;
@@ -31,7 +32,11 @@ use scripted::{Told, failed};
 const PR: &str = "PR #12";
 
 fn case(name: &str) -> (Json, Json) {
-    let all = vectors("codeHosts.json");
+    case_in("codeHosts.json", name)
+}
+
+fn case_in(file: &str, name: &str) -> (Json, Json) {
+    let all = vectors(file);
     let found = all.into_iter().find(|case| case.name == name);
     let found = found.unwrap_or_else(|| panic!("no case {name}"));
     (found.input, found.output)
@@ -40,7 +45,12 @@ fn case(name: &str) -> (Json, Json) {
 /// What each input of a case answers.
 #[track_caller]
 fn holds<A: DeserializeOwned>(name: &str, answer: impl Fn(A) -> Json) {
-    let (input, output) = case(name);
+    holds_in("codeHosts.json", name, answer);
+}
+
+#[track_caller]
+fn holds_in<A: DeserializeOwned>(file: &str, name: &str, answer: impl Fn(A) -> Json) {
+    let (input, output) = case_in(file, name);
     let asked = list(Some(&input));
     assert!(!asked.is_empty(), "{name}");
     for (asked, theirs) in asked.iter().zip(list(Some(&output))) {

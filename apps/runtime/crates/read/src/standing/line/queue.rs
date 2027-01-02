@@ -11,6 +11,7 @@ use rusqlite::Connection;
 use super::Agent;
 use super::at_work::is_chatting;
 use super::minding::{Minds, Standings};
+use super::on_workers::{Placed, placed_on, worker_of};
 use crate::json::{parse, text_or_none};
 use crate::standing::runs::waiting;
 
@@ -68,6 +69,8 @@ pub struct Waiter {
     pub since: String,
     /// The session that waits to give a turn, which only what runs here knows: none for one a restart left on its thread.
     pub session_id: Option<String>,
+    /// The worker it is given its place on; none on this computer, or while it has none.
+    pub worker: Option<String>,
 }
 
 /// Where something waiting stands: by its rank, within it work under way before new work, then a time.
@@ -175,6 +178,7 @@ fn kept(connection: &Connection, project: Option<&str>) -> Result<Vec<Waiter>, R
             how: starts,
             since: since.unwrap_or_default(),
             session_id: None,
+            worker: None,
         })
     })
 }
@@ -225,6 +229,11 @@ pub fn rank(
     all: Vec<Waiter>,
 ) -> Result<Vec<Ranked>, ReadError> {
     let tasks = tasks_of(connection, &all)?;
+    // Where what waits runs, read only where a task is owed a place: it is owed it only where its agent held it.
+    let placed = match standings.owed.is_empty() {
+        true => Placed::new(),
+        false => placed_on(connection, all.iter().map(|one| one.agent.task_id.as_str()))?,
+    };
     /// One of them, with where the person put it, and whether it takes a place in its project's order.
     struct Each {
         ranked: Ranked,
@@ -238,7 +247,11 @@ pub fn rank(
         // An aside's lead starts at once, outside the task line, as does what of a task the person started anyway.
         let at_once = is_chatting(agent, asides) || standings.anyway.contains(&agent.task_id);
         let asked = if at_once { Order::Person } else { waiter.order };
-        let owes = asked != Order::Person && standings.owed.contains(&agent.task_id);
+        let owed = || {
+            let runs = worker_of(agent, &placed).map(str::to_owned);
+            (standings.owed.get(&agent.task_id)).is_some_and(|owed| owed.contains(&runs))
+        };
+        let owes = asked != Order::Person && owed();
         let theirs = asked != Order::Person && agent.helper.is_none();
         let line = theirs && !agent.review && task.untouched;
         let order = match asked {

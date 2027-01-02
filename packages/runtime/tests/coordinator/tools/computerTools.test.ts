@@ -165,6 +165,33 @@ describe('computer use in a task’s turn', () => {
     }).pipe(Effect.provide(withComputer(fake)))
   })
 
+  it.live('lets go of what an earlier turn held as the task’s next asks for the computer', () => {
+    const fake = fakeComputer()
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const { projectId } = yield* used
+      yield* until(
+        Effect.sync(() => fake.calls.map((one) => one.call.op)),
+        (ops) => ops.includes('release'),
+      )
+      const first = yield* after(projectId, fake.calls[0]?.owner as ComputerOwner)
+      // Its turn told to be under way again, and then over as the next asks, before anything looks at who holds the computer.
+      yield* sql`UPDATE turn_deliveries SET state = 'delivered' WHERE id = ${first.turnId ?? ''}`
+      const request = { op: 'request', reason: 'Look again' }
+      yield* callTool(first, 'computer', request)
+      assert.deepStrictEqual(fake.ended, [])
+      const [turn] = yield* sql<Record<string, string | number | null>>`SELECT * FROM turn_deliveries WHERE id = ${first.turnId ?? ''}`
+      const next = `turn_${'f'.repeat(32)}`
+      yield* sql`UPDATE turn_deliveries SET state = 'completed' WHERE id = ${first.turnId ?? ''}`
+      yield* sql`INSERT INTO turn_deliveries ${sql.insert({ ...turn, id: next })}`
+      yield* callTool({ ...first, turnId: next }, 'computer', request)
+      assert.deepStrictEqual(
+        fake.ended.map((one) => one.turnId),
+        [first.turnId],
+      )
+    }).pipe(Effect.provide(withComputer(fake)))
+  })
+
   it.live('says where the screenshot it would keep isn’t a picture Althar can keep', () => {
     const fake = fakeComputer({ evidence: { data: Buffer.from('not a picture').toString('base64'), mimeType: 'image/png' } })
     return Effect.gen(function* () {

@@ -17,40 +17,35 @@ story that changed fails for its old data. Take the web on a quiet machine: two 
 Four of them were a fault of the web's own and are mended since: the small pictures of what an account brings (`screens-accountdoor`,
 `screens-accountdoor-cloudaccountpanel--signed-out`) were cut off, as two rules of one weight went by which file loaded last.
 
-## The gallery's, not the app's (3)
-
-- `primitives-hovercard--citation`: a link the story puts in a line by hand is a box of the line's height natively, so its card stands 2 px higher. The
-  app's own citation (`thread-inline`) agrees.
-- `screens-newproject--all-states`: its screens are drawn at `zoom: 0.62`, where Chromium rounds each font's height and each border at the smaller size:
-  1.03 px by the foot, where 1 may be. The screen at its own size agrees.
-- `screens-welcome--coordinator`: the same words in the same place, given by native a word at a time and by the web a line at a time.
+On 2 January the 23 stories of these that still differed, but `thread-question--long-words`, were gone through: 18 agree since, and 5 are accepted, as neither side is wrong
+in them.
 
 ## A line broken a letter apart (1)
 
 - `thread-question--long-words`: a word of 200 letters has one letter more in its third line on the web, which runs it 0.02 px past its room. Both allow a
   64th of a pixel; where the rest comes from wasn't looked for.
 
-## A frame early or late, or a part one side doesn't name (16)
+## What they were
 
-Judged by their numbers, not by eye. Where no cause is said, it wasn't looked for.
+Faults of the app's own, mended wherever the kit had them:
 
-- `screens-projectrules--removing-a-command`, `--removing-an-outside-command`: the command's × is still drawn in the first frame natively; the web's has gone.
-- `setup-phones-phonelist--approval-on`: Remove has faded further natively at 200 ms.
-- `setup-plansandreviews--changed`: the content is 1 px down in one frame of the web's.
-- `primitives-segmented--choosing-by-keyboard`, `setup-taskpreviews-planpreview--changing-the-setting`: the segments glide by up to 4 px and by a
-  thirtieth of one otherwise, on their way.
-- `outputs-shipbutton--guide-edits`, `--guide-no-reviewer`: the guide's switch glides 0.16 px otherwise and its options a step behind.
-- `screens-whatsnew--narrow`: two bars of the log are half a pixel narrower.
-- `outputs-whatitmade--amended-feature`, `setup-agenttabs--turned-off`, `setup-taskfolders--remove-asks-first`, `thread-code--on-the-workbench`: native goes on
-  naming a part that the web has let go.
-- `screens-welcome--makers`, `--review`, `setup-projectpulse--rolling`: the web names moving parts of the picture that native doesn't.
+- A row's free space was given out a 64th of a pixel or two apart from Chromium's (`setup-taskpreviews-planpreview--changing-the-setting`, `primitives-segmented--choosing-by-keyboard`).
+- A selection that slides turned a frame late as another was chosen on its way, and its width began again though it went where it went already (`primitives-segmented`).
+- Remove showed for a moment and faded as its question was cancelled (`setup-taskfolders--remove-asks-first`).
+- A picture already shown faded in again elsewhere, and two of one name faded as one (`outputs-whatitmade--amended-feature`).
+- The ring round a button's glyph, a countdown's and the context's were drawn between two pixels (`primitives-iconbutton--all-states`).
+- The words of the release's picture stood a pixel high at some sizes (`screens-whatsnew--from-two-before`).
+- "Got it" became "Close" at once, where it is one button that changes (`outputs-shipbutton--guide-no-reviewer`).
+- A command after the one removed eased from where it stood before (`screens-projectrules--removing-a-command`, `--removing-an-outside-command`).
+- The words of the welcome's reply were boxes of their own as they faded in, not a line (`screens-welcome--coordinator`), and its scenes were measured in parts of a pixel (`--review`, `--makers`).
 
-## Faint spots (4)
+Of the gallery and the comparison: parts a component places that native didn't name (`screens-welcome`, `setup-projectpulse--rolling`), one said to be sized that isn't
+(`thread-code--on-the-workbench`), a play that went on where the web's stops (`setup-agenttabs--turned-off`), a wait for a dialog nobody saw
+(`setup-phones-phonelist--approval-on`), a link drawn as a box in its line (`primitives-hovercard--citation`), and, on the web's side, where a part that has gone rested in
+something that shrinks (`outputs-shipbutton--guide-edits`).
 
-About 10 parts in 255 apart, in a few pixels; in the switch, four pixels of its edge by more.
-
-- `browser-pagepanel--in-a-tab`, `primitives-iconbutton--all-states` (light), `primitives-switch--turning`, `screens-whatsnew--from-two-before` (light): edges of
-  small drawings and letters, smoothed otherwise.
+Accepted, each with its reason in `accepted.json`: `browser-pagepanel--in-a-tab`, `primitives-switch--turning`, `screens-newproject--all-states`, `screens-whatsnew--narrow`
+and `setup-plansandreviews--changed`.
 
 ## At 1.1x, 1.25x and 1.5x
 

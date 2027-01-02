@@ -1,18 +1,20 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 
 import { ConnectorFailed } from '@althar/connectors'
 import { type FakeService, makeFakeService } from '@althar/connectors/testing'
+import { removeTreeSync } from '@althar/testing'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect, Layer, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Changes } from '../../../src/workflow/changes/changes'
 import { Connections } from '../../../src/connections/connections'
-import { coordinatorFolder } from '../../../src/workspace/worktrees/coordinatorFolder'
+import { coordinatorFolder, coordinatorFolderAt } from '../../../src/workspace/worktrees/coordinatorFolder'
 import { type Failure, failureOf, Failures } from '../../../src/store/instance/failures'
+import { RuntimeConfig } from '../../../src/store/instance/config'
 import { Instance } from '../../../src/store/instance/instance'
 import { Plans } from '../../../src/workflow/plans/plans'
 import { Policies } from '../../../src/policy/policies'
@@ -170,6 +172,34 @@ describe('opening a folder', () => {
       assert.strictEqual(lastSession()?.cwd, join(task.worktree, 'packages', 'api'))
       const [brief] = yield* until(turns(task.threadId), (rows) => rows.length > 0)
       assert.include(brief?.prompt ?? '', 'The project is its folder packages/api: start there')
+    }).pipe(Effect.provide(runtime())),
+  )
+})
+
+describe("a link in the place of the coordinator's folder", () => {
+  it.live.skipIf(process.platform === 'win32')('goes, and never leads to what it points at', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const config = yield* RuntimeConfig
+      const root = repository()
+      const { projectId } = yield* open(root)
+      const [project] = yield* sql<{ slug: string }>`SELECT slug FROM projects WHERE id = ${projectId}`
+      const [binding] = yield* sql<{ slug: string }>`SELECT slug FROM repository_bindings WHERE project_id = ${projectId}`
+      // Where the link leads is a repository of the person's by the same name as the copy, with work not yet committed.
+      const elsewhere = mkdtempSync(join(tmpdir(), 'althar-elsewhere-'))
+      const theirs = join(elsewhere, binding!.slug)
+      mkdirSync(join(theirs, '.git'), { recursive: true })
+      writeFileSync(join(theirs, '.git', 'kept'), 'their history')
+      writeFileSync(join(theirs, 'work.md'), 'not committed')
+      const folder = coordinatorFolderAt(config.worktreeRoot, project!.slug)
+      mkdirSync(dirname(folder), { recursive: true })
+      removeTreeSync(folder)
+      symlinkSync(elsewhere, folder)
+      const made = yield* coordinatorFolder(projectId)
+      assert.isTrue(lstatSync(folder).isDirectory())
+      assert.isTrue(existsSync(join(made.repositories[0]!.root, '.git')))
+      assert.strictEqual(readFileSync(join(theirs, '.git', 'kept'), 'utf8'), 'their history')
+      assert.strictEqual(readFileSync(join(theirs, 'work.md'), 'utf8'), 'not committed')
     }).pipe(Effect.provide(runtime())),
   )
 })

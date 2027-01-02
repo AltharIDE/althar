@@ -940,7 +940,17 @@ export class Sessions extends Context.Service<
       /** Records a new session, still starting, on the account it runs on. */
       /** A session, starting; on the model asked for, so it is named by it from the first. */
       /** `standsIn`: who it stands in for, where a usage limit handed it the thread (standIn.ts). */
-      const createSession = (thread: ThreadContext, agentId: string, account: Account, model?: string, standsIn?: StandIn) =>
+      /** `effort`: as it was asked for, so a start that fails is made again on it; the one it takes is kept as it starts. */
+      const createSession = (
+        thread: ThreadContext,
+        agentId: string,
+        account: Account,
+        {
+          model,
+          effort,
+          standsIn,
+        }: { readonly model?: string | undefined; readonly effort?: string | undefined; readonly standsIn?: StandIn | undefined },
+      ) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           const sessionId = yield* newId(Ids.providerSession)
@@ -958,6 +968,7 @@ export class Sessions extends Context.Service<
                 controllerGeneration: 1,
                 state: 'starting',
                 ...(model === undefined ? {} : { model }),
+                ...(effort === undefined ? {} : { effort }),
                 startedAt: yield* timestamp,
               })}`
               yield* sessionFact(thread, sessionId, 1, 'provider_session.starting', {
@@ -1653,7 +1664,7 @@ export class Sessions extends Context.Service<
               // the agent starts, which takes longer, so the person's first words to it wait for neither twice.
               const briefing =
                 thread.role === 'coordinator' ? yield* Effect.forkChild(openingBrief(thread, { kind: 'start' }, false)) : undefined
-              const sessionId = yield* createSession(thread, entry.definition.id, account, input.model, input.standsIn).pipe(
+              const sessionId = yield* createSession(thread, entry.definition.id, account, input).pipe(
                 Effect.onError(() => (briefing === undefined ? Effect.void : Fiber.interrupt(briefing))),
               )
               if (created !== undefined) yield* Deferred.succeed(created, sessionId)
@@ -1788,12 +1799,7 @@ export class Sessions extends Context.Service<
           return yield* Effect.gen(function* () {
             let said: string | undefined
             for (;;) {
-              if (yield* Deferred.isDone(calledOff))
-                return yield* new SessionFailed({
-                  agentId,
-                  reason: 'Stopped while it waited for its worker.',
-                  summary: 'Stopped while it waited for its worker.',
-                })
+              if (yield* Deferred.isDone(calledOff)) return yield* stoppedStart(agentId, 'Stopped while it waited for its worker.')
               yield* notAbandoned(threadId)
               const hold = holdOn(platform, row.projectId, workerId, folder?.id)
               const waited = (yield* Clock.currentTimeMillis) - since
@@ -2353,7 +2359,11 @@ export class Sessions extends Context.Service<
             // What the person said with it, once that waits in the thread.
             let saidInput: string | undefined
             return yield* Effect.gen(function* () {
-              const sessionId = yield* createSession(thread, entry.definition.id, account, input.model, standsIn)
+              const sessionId = yield* createSession(thread, entry.definition.id, account, {
+                model: input.model,
+                effort: input.effort,
+                standsIn,
+              })
               const connected = yield* connectSession(thread, sessionId, entry, account, input.model, input.effort, call).pipe(
                 Effect.catchTag('WorkerTaken', takenWords),
               )
@@ -2512,7 +2522,11 @@ export class Sessions extends Context.Service<
               previous.nextLead,
             )
             holder = to
-            const sessionId = yield* createSession(thread, fresh.entry.definition.id, fresh.account, fresh.model, standsIn)
+            const sessionId = yield* createSession(thread, fresh.entry.definition.id, fresh.account, {
+              model: fresh.model,
+              effort: fresh.effort,
+              standsIn,
+            })
             const connected = yield* connectSession(thread, sessionId, fresh.entry, fresh.account, fresh.model, fresh.effort, call).pipe(
               Effect.catchTag('WorkerTaken', takenWords),
             )
@@ -2903,7 +2917,8 @@ export class Sessions extends Context.Service<
           const sql = yield* SqlClient.SqlClient
           const [thread] = yield* sql<{ projectId: ProjectId }>`SELECT project_id FROM threads WHERE id = ${threadId}`
           if (thread === undefined) return
-          yield* addItem({ projectId: thread.projectId, threadId, sessionId }, 'notice', {
+          // One that waits for its worker has no session yet.
+          yield* addItem({ projectId: thread.projectId, threadId, ...(sessionId === '' ? {} : { sessionId }) }, 'notice', {
             source: 'runtime',
             severity: said.includes('a different model') || said.includes('no other agent') ? 'warning' : 'info',
             title: said,
@@ -2928,7 +2943,12 @@ export class Sessions extends Context.Service<
             WHERE s.thread_id = ${threadId}
             ORDER BY (SELECT max(f.sequence) FROM record_events f WHERE f.aggregate_type = 'provider_session' AND f.aggregate_id = s.id) DESC,
               s.started_at DESC, s.rowid DESC LIMIT 1`
-          if (last === undefined) return false
+          // A start that waited for its worker starts with the agent it was asked for, the first on its thread too, unless its
+          // lead was changed since.
+          const kept = yield* keptOf(threadId)
+          const again = { seen: kept }
+          const asked = askedOf(kept)
+          if (last === undefined && asked === undefined) return false
           // Start on the same effective team every view shows, including a pick made after a prior change to its plan.
           const [changed] = yield* sql<{ at: string | null; agentId: string | null; model: string | null; effort: string | null }>`
             SELECT coalesce(json_extract(p.parameters, '$.leadChanged'), p.proposed_at) AS at, json_extract(s.value, '$.agentId') AS agent_id,
@@ -2937,11 +2957,11 @@ export class Sessions extends Context.Service<
               json_each(p.parameters, '$.steps') s
             WHERE t.id = ${threadId} AND t.kind = 'task' AND json_extract(s.value, '$.key') = 'implement'
             ORDER BY p.proposed_at DESC LIMIT 1`
-          // A start that waited for its worker starts with the agent it was asked for, unless its lead was changed since.
-          const kept = yield* keptOf(threadId)
-          const again = { seen: kept }
-          const asked = askedOf(kept)
-          if (asked !== undefined && asked.at >= last.startedAt && (changed?.at == null || asked.at >= changed.at)) {
+          if (
+            asked !== undefined &&
+            (last === undefined || asked.at >= last.startedAt) &&
+            (changed?.at == null || asked.at >= changed.at)
+          ) {
             if (
               (yield* start({
                 threadId,
@@ -2959,6 +2979,7 @@ export class Sessions extends Context.Service<
               return PICK_CHANGED
             return true
           }
+          if (last === undefined) return false
           const live = threads.get(threadId)
           const planned = changed?.agentId != null
           // With no plan to name one, the last on the thread, on what was picked of it that it never took: a session that ended

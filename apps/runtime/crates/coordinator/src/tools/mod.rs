@@ -4,21 +4,36 @@
 
 mod accepting;
 mod acting;
+pub mod app;
 mod artifacts;
 mod automations;
 mod buttons;
+mod canvases;
 mod changing;
+pub mod computer;
 mod drafting;
+mod fetching;
 mod goals;
+mod helpers;
 mod in_place;
+mod issues;
 mod leads;
 mod models;
 mod notes;
+mod offering;
+mod pages;
+mod parts;
 pub mod planner;
 mod proposing;
+mod pull_requests;
 mod releading;
+mod reviewing;
+mod running;
 mod settings;
+mod setups;
+mod shipping;
 mod starting;
+mod task_reviews;
 mod tuning;
 mod whereabouts;
 pub mod words;
@@ -58,6 +73,7 @@ pub fn handlers<A>(parts: &Parts, planning: &Planning) -> Handlers<A> {
     let [overview, keep, drop, presets, usable] = std::array::from_fn(|_| parts.clone());
     let [drafts, proposes, starts, draws, renames, sets] =
         std::array::from_fn(|_| planning.clone());
+    let [parts_of, adds] = std::array::from_fn(|_| planning.clone());
     let [changes, passes, retries, compacts, tunes, releads] =
         std::array::from_fn(|_| planning.clone());
     Handlers::default()
@@ -89,6 +105,12 @@ pub fn handlers<A>(parts: &Parts, planning: &Planning) -> Handlers<A> {
         .with("compact_lead", move |call| {
             leads::compact_lead(compacts.clone(), call)
         })
+        .with("set_part_of_issue", move |call| {
+            issues::set_part_of_issue(parts_of.clone(), call)
+        })
+        .with("add_issue", move |call| {
+            issues::add_issue(adds.clone(), call)
+        })
         .with("change_lead", move |call| {
             releading::change_lead(releads.clone(), call)
         })
@@ -107,8 +129,58 @@ pub fn handlers<A>(parts: &Parts, planning: &Planning) -> Handlers<A> {
             models::list_models(usable.clone(), call)
         })
         .and(steering(planning))
+        .and(reviews(planning))
+        .and(parts_and_work(planning))
+        .and(folders(planning))
+        .and(of_the_app(planning))
         .and(settings(planning))
         .and(automations(planning))
+        .and(helping(planning))
+        .and(canvases::handlers(planning))
+}
+
+/// The folders work is done in, and what runs in them.
+fn folders<A>(planning: &Planning) -> Handlers<A> {
+    let [installs, records, fetches] = std::array::from_fn(|_| planning.clone());
+    let [runs, stops, ways, keeps] = std::array::from_fn(|_| planning.clone());
+    Handlers::default()
+        .with("install_dependencies", move |call| {
+            setups::install_dependencies(installs.clone(), call)
+        })
+        .with("record_setup", move |call| {
+            setups::record_setup(records.clone(), call)
+        })
+        .with("fetch_from_remote", move |call| {
+            fetching::fetch_from_remote(fetches.clone(), call)
+        })
+        .with("run_project", move |call| {
+            running::run_project(runs.clone(), call)
+        })
+        .with("stop_project", move |call| {
+            running::stop_project(stops.clone(), call)
+        })
+        .with("set_run_command", move |call| {
+            running::set_run_command(ways.clone(), call)
+        })
+        .with("keep_run", move |call| {
+            running::keep_run(keeps.clone(), call)
+        })
+}
+
+/// What the app does for agents: pages, and this computer's apps.
+fn of_the_app<A>(planning: &Planning) -> Handlers<A> {
+    let [shots, drives] = std::array::from_fn(|_| planning.clone());
+    let others = Handlers::default()
+        .with("screenshot", move |call| {
+            pages::screenshot(shots.clone(), call)
+        })
+        .with("computer", move |call| {
+            computer::computer(drives.clone(), call)
+        });
+    pages::PAGE_TOOLS.into_iter().fold(others, |tools, name| {
+        let planning = planning.clone();
+        tools.with(name, move |call| pages::page(planning.clone(), call))
+    })
 }
 
 /// What the Settings screens show, read and changed.
@@ -120,6 +192,37 @@ fn settings<A>(planning: &Planning) -> Handlers<A> {
         })
         .with("change_settings", move |call| {
             settings::change_settings(changes.clone(), call)
+        })
+}
+
+/// The reviews of others' pull requests, and those a task is offered.
+fn reviews<A>(planning: &Planning) -> Handlers<A> {
+    let [starts, adds, offers, runs] = std::array::from_fn(|_| planning.clone());
+    Handlers::default()
+        .with("review_pull_request", move |call| {
+            reviewing::review_pull_request(starts.clone(), call)
+        })
+        .with("add_review", move |call| {
+            reviewing::add_review(adds.clone(), call)
+        })
+        .with("offer_review", move |call| {
+            offering::offer_review(offers.clone(), call)
+        })
+        .with("run_it", move |call| reviewing::run_it(runs.clone(), call))
+}
+
+/// The agents a lead starts beside it.
+fn helping<A>(planning: &Planning) -> Handlers<A> {
+    let [starts, asks, stops] = std::array::from_fn(|_| planning.clone());
+    Handlers::default()
+        .with("start_helper", move |call| {
+            helpers::start_helper(starts.clone(), call)
+        })
+        .with("ask_helper", move |call| {
+            helpers::ask_helper(asks.clone(), call)
+        })
+        .with("stop_helper", move |call| {
+            helpers::stop_helper(stops.clone(), call)
         })
 }
 
@@ -148,7 +251,9 @@ fn automations<A>(planning: &Planning) -> Handlers<A> {
 fn steering<A>(planning: &Planning) -> Handlers<A> {
     let [stops, holds, restarts, settles] = std::array::from_fn(|_| planning.clone());
     let [accepts, pushes] = std::array::from_fn(|_| planning.clone());
-    let [waits, answers, fronts, anyway, unfollows] = std::array::from_fn(|_| planning.clone());
+    let [waits, answers, fronts, anyway, unfollows, attaches] =
+        std::array::from_fn(|_| planning.clone());
+    let [skips, after_merge, found] = std::array::from_fn(|_| planning.clone());
     Handlers::default()
         .with("stop_task", move |call| {
             acting::stop_task(stops.clone(), call)
@@ -174,14 +279,67 @@ fn steering<A>(planning: &Planning) -> Handlers<A> {
         .with("answer_stuck_step", move |call| {
             buttons::answer_stuck_step(answers.clone(), call)
         })
+        .with("skip_review", move |call| {
+            task_reviews::skip_review(skips.clone(), call)
+        })
+        .with("review_after_merge", move |call| {
+            task_reviews::review_after_merge(after_merge.clone(), call)
+        })
+        .with("answer_review_after_merge", move |call| {
+            task_reviews::answer_review_after_merge(found.clone(), call)
+        })
         .with("move_to_front", move |call| {
             buttons::move_to_front(fronts.clone(), call)
         })
         .with("start_anyway", move |call| {
             buttons::start_anyway(anyway.clone(), call)
         })
+        .with("attach_pull_request", move |call| {
+            pull_requests::attach_pull_request(attaches.clone(), call)
+        })
         .with("stop_following", move |call| {
             buttons::stop_following(unfollows.clone(), call)
+        })
+}
+
+/// A task's parts, and its work on its way out.
+fn parts_and_work<A>(planning: &Planning) -> Handlers<A> {
+    let [starts, joins, adds, changes, removes, points] = std::array::from_fn(|_| planning.clone());
+    let [pushes, ships, finds, opens, sends, resolves] = std::array::from_fn(|_| planning.clone());
+    Handlers::default()
+        .with("start_change", move |call| {
+            parts::start_change(starts.clone(), call)
+        })
+        .with("join_changes", move |call| {
+            shipping::join_changes(joins.clone(), call)
+        })
+        .with("add_part", move |call| parts::add_part(adds.clone(), call))
+        .with("change_part", move |call| {
+            parts::change_part(changes.clone(), call)
+        })
+        .with("remove_part", move |call| {
+            parts::remove_part(removes.clone(), call)
+        })
+        .with("work_toward", move |call| {
+            shipping::work_toward(points.clone(), call)
+        })
+        .with("push_task", move |call| {
+            shipping::push_task(pushes.clone(), call)
+        })
+        .with("ship_task", move |call| {
+            shipping::ship_task(ships.clone(), call)
+        })
+        .with("find_base_again", move |call| {
+            shipping::find_base_again(finds.clone(), call)
+        })
+        .with("open_task_pull_request", move |call| {
+            shipping::open_task_pull_request(opens.clone(), call)
+        })
+        .with("push_task_branch", move |call| {
+            shipping::push_task_branch(sends.clone(), call)
+        })
+        .with("resolve_conflicts", move |call| {
+            shipping::resolve_conflicts(resolves.clone(), call)
         })
 }
 

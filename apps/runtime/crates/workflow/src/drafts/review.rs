@@ -23,7 +23,7 @@ use althar_rt_place::reviewing::review_of;
 use althar_rt_store::cards::touch_card;
 use althar_rt_store::items::Content;
 use althar_rt_store::reads::first;
-use althar_rt_store::{ActError, ReadError, content};
+use althar_rt_store::{ActError, Lane, ReadError, content};
 use serde::{Deserialize, Serialize};
 
 use super::typed::Typed;
@@ -32,13 +32,13 @@ use crate::failed::Failed;
 
 /// A comment on a line of the change, as its draft keeps it.
 #[derive(Clone, Debug, Serialize, Deserialize)]
-struct Comment {
-    id: String,
-    path: String,
-    line: u32,
-    body: String,
-    severity: String,
-    kept: bool,
+pub(super) struct Comment {
+    pub id: String,
+    pub path: String,
+    pub line: u32,
+    pub body: String,
+    pub severity: String,
+    pub kept: bool,
 }
 
 /// One of the repository's own instructions its lead was given as it drafted it.
@@ -164,7 +164,7 @@ impl Row {
     }
 
     /// The card its item shows, with whether its pull request came from a fork.
-    fn card(&self, fork: bool) -> Content {
+    pub fn card(&self, fork: bool) -> Content {
         let posted = match (self.state, &self.review_url, &self.decided_at) {
             (State::Posted, Some(url), Some(at)) => {
                 Some(fields! { "url" => url.as_str(), "at" => at.as_str() })
@@ -348,6 +348,16 @@ pub struct ReviewEdit {
     pub comments: Vec<CommentEdit>,
 }
 
+/// Why a review an agent was asked to post wasn't, as far as is known.
+pub(crate) enum Unposted {
+    /// It can't be posted now: nothing was sent.
+    Unsent(ActError),
+    /// Its host refused it, in these words.
+    Refused(String),
+    /// It may have been posted.
+    Lost(String),
+}
+
 /// A review as its host took it, with what it was posted as.
 struct Posted {
     review: PostedReview,
@@ -360,7 +370,7 @@ fn typed_of(writing: &Writing<'_>, draft_id: &str) -> Result<Typed, ActError> {
     writing.read(|connection| Typed::of(connection, of, draft_id).map_err(ActError::from))
 }
 
-fn written(comments: &[Comment]) -> String {
+pub(super) fn written(comments: &[Comment]) -> String {
     serde_json::to_string(comments).unwrap_or_default()
 }
 
@@ -485,6 +495,68 @@ impl Drafts {
             self.0.going.task_settled(project_id, task_id, false).await;
         }
         Ok(())
+    }
+
+    /// Posts a draft as `verdict`, as the person asked an agent to, on the card they would have pressed: that card, once it is
+    /// posted.
+    pub(crate) async fn posts_asked(
+        &self,
+        draft_id: &str,
+        verdict: String,
+    ) -> Result<String, Unposted> {
+        let actor = self.0.instance.person_id.as_str();
+        let edit = ReviewEdit {
+            verdict: Some(verdict),
+            ..ReviewEdit::default()
+        };
+        let changed = self.change_review(actor, draft_id, edit).await;
+        changed.map_err(Unposted::Unsent)?;
+        let posted = self.post_review(actor, draft_id, None).await;
+        posted.map_err(Unposted::Unsent)?;
+        let lost = |words: Option<String>| {
+            Unposted::Lost(
+                words.unwrap_or_else(|| "The review was not confirmed posted.".to_owned()),
+            )
+        };
+        let Ok((state, error, card)) = self.review_card(draft_id).await else {
+            return Err(lost(None));
+        };
+        match state {
+            State::Posted => Ok(card),
+            State::Failed => {
+                Err(Unposted::Refused(error.unwrap_or_else(|| {
+                    "The host refused the review.".to_owned()
+                })))
+            }
+            _ => Err(lost(error)),
+        }
+    }
+
+    /// A draft's card as it stands, in JSON: none that isn't posted.
+    pub(crate) async fn posted_card(&self, draft_id: &str) -> Result<Option<String>, ActError> {
+        let (state, _, card) = self.review_card(draft_id).await?;
+        Ok((state == State::Posted).then_some(card))
+    }
+
+    async fn review_card(
+        &self,
+        draft_id: &str,
+    ) -> Result<(State, Option<String>, String), ActError> {
+        let id = draft_id.to_owned();
+        let read = self.0.reads.run(Lane::Background, move |connection| {
+            let row = match Row::read(connection, &id) {
+                Ok(row) => row,
+                Err(error) => return Ok(Err(error)),
+            };
+            let review = review_of(connection, &row.task_id)?;
+            let fork = review.is_some_and(|review| review.reviewed.fork.is_some());
+            Ok(Ok((
+                row.state,
+                row.error.clone(),
+                row.card(fork).json().text(),
+            )))
+        });
+        read.await?
     }
 
     /// Discards a draft: nothing is posted.

@@ -339,8 +339,9 @@ impl RenderOnce for ShipGuide {
             }
             _ => {
                 let close = close.clone();
+                // The same button as Close, as on the web: changed, it eases from the one's look to the other's.
                 vec![
-                    Button::new((id.clone(), "got-it"), t.got_it)
+                    Button::new((id.clone(), "close"), t.got_it)
                         .variant(ButtonVariant::Signal)
                         .on_click(move |_, window, cx| close(window, cx))
                         .into_any_element(),

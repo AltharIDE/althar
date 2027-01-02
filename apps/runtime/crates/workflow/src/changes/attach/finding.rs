@@ -15,11 +15,11 @@ use althar_kit::errors::AttachRefusedWhy as Why;
 use althar_kit::js::{self, patterns};
 use althar_record::rusqlite::Connection;
 use althar_rt_place::connections::HostOf;
+use althar_rt_place::connections::git_target;
 use althar_rt_store::ReadError;
 use althar_rt_store::reads::first;
 
 use super::super::guarded::others_build_on;
-use super::super::pushed::git_target;
 use super::super::reaching::own_sign_in;
 use super::super::records::{Snapshot, same_path, word_of};
 use super::super::turns::Listening;

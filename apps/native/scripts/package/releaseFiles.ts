@@ -145,6 +145,8 @@ const gather = (arches: ReadonlyArray<string>) => {
     const kept = join(native, 'out', 'symbols')
     const held = readdirSync(kept).filter((name) => name === build || name.startsWith(`${build}.`))
     if (held.length !== 1) throw new Error(`${kept} holds ${held.length} builds' symbols for ${arch}, not one.`)
+    // The runtime in Rust's beside them, where the package carries it (runtimes.ts).
+    held.push(...readdirSync(kept).filter((name) => name === `${build}-runtime` || name.startsWith(`${build}-runtime.`)))
     // By a relative name: Windows' tar takes a drive's letter for another computer.
     execFileSync('tar', ['-czf', `../release/${symbolsOf(platform, arch)}`, ...held], { cwd: kept, stdio: 'inherit' })
   }

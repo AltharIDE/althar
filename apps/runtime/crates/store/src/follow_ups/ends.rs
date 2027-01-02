@@ -30,8 +30,8 @@ pub struct TurnEnd {
     /// Who stopped it, where it was interrupted and something said.
     #[serde(default, deserialize_with = "stopper")]
     pub stopped_by: Option<String>,
-    /// The refusal that ended it, where one did. It is kept and never read again, as the TypeScript reads none.
-    #[serde(skip)]
+    /// The refusal that ended it, where one did.
+    #[serde(default, deserialize_with = "said")]
     pub refused: Option<String>,
 }
 
@@ -148,6 +148,42 @@ pub struct AsideMade {
     pub attention_id: Option<String>,
 }
 
+/// What a draft of a lead's was of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DraftAbout {
+    /// An issue.
+    IssueDraft,
+    /// Changes to issues.
+    IssueChanges,
+}
+
+impl DraftAbout {
+    /// Its word, as what its lead is told names the draft by.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::IssueDraft => "issueDraft",
+            Self::IssueChanges => "issueChanges",
+        }
+    }
+}
+
+/// What became of a draft of a lead's, in the words it is told: told by the command it keeps, so once.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DraftTold {
+    /// Its thread.
+    pub thread_id: String,
+    /// What was drafted.
+    pub about: DraftAbout,
+    /// The draft.
+    pub draft_id: String,
+    /// The command it is told by.
+    pub command_id: String,
+    /// What it is told.
+    pub words: String,
+}
+
 /// What something follows from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum End {
@@ -165,6 +201,8 @@ pub enum End {
     ChangeClosed(ChangeClosed),
     /// An aside was made a task.
     AsideMade(AsideMade),
+    /// A lead is told what became of a draft of its.
+    DraftTold(DraftTold),
 }
 
 /// The kinds of work item an end owes, one for each.
@@ -184,11 +222,13 @@ pub enum EndKind {
     ChangeClosed,
     /// `aside_made`.
     AsideMade,
+    /// `draft_told`.
+    DraftTold,
 }
 
 impl EndKind {
     /// Every kind.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::TurnEnded,
         Self::SessionEnded,
         Self::AttentionClosed,
@@ -196,6 +236,7 @@ impl EndKind {
         Self::TurnStarted,
         Self::ChangeClosed,
         Self::AsideMade,
+        Self::DraftTold,
     ];
 
     /// The work item's kind.
@@ -208,6 +249,7 @@ impl EndKind {
             Self::TurnStarted => "turn_started",
             Self::ChangeClosed => "change_closed",
             Self::AsideMade => "aside_made",
+            Self::DraftTold => "draft_told",
         }
     }
 
@@ -232,11 +274,13 @@ impl EndKind {
                 "Changes.afterEnd",
                 "Helpers.afterEnd",
                 "Busy.sessionEnded",
+                "MergeReviews.watched",
             ],
             Self::AttentionClosed => &["Situations.answered"],
             Self::PersonSaid | Self::TurnStarted => &["Runs.followUp"],
             Self::ChangeClosed => &["Changes.followUpstream"],
             Self::AsideMade => &["Shelves.carryOn"],
+            Self::DraftTold => &["Drafts.tellLead"],
         }
     }
 
@@ -248,7 +292,7 @@ impl EndKind {
             Self::AttentionClosed => "attention_request",
             Self::PersonSaid => "user_input",
             Self::ChangeClosed => "external_link",
-            Self::AsideMade => "thread",
+            Self::AsideMade | Self::DraftTold => "thread",
         }
     }
 
@@ -262,6 +306,7 @@ impl EndKind {
             Self::TurnStarted => "a turn’s start",
             Self::ChangeClosed => "a pull request closed",
             Self::AsideMade => "an aside made a task",
+            Self::DraftTold => "what became of a draft",
         }
     }
 
@@ -275,6 +320,7 @@ impl EndKind {
             Self::TurnStarted => "turns’ starts",
             Self::ChangeClosed => "pull requests closed",
             Self::AsideMade => "asides made tasks",
+            Self::DraftTold => "drafts whose lead is told",
         }
     }
 }
@@ -331,6 +377,7 @@ impl End {
             Self::TurnStarted(_) => EndKind::TurnStarted,
             Self::ChangeClosed(_) => EndKind::ChangeClosed,
             Self::AsideMade(_) => EndKind::AsideMade,
+            Self::DraftTold(_) => EndKind::DraftTold,
         }
     }
 
@@ -344,6 +391,7 @@ impl End {
             Self::TurnStarted(end) => &end.thread_id,
             Self::ChangeClosed(end) => &end.thread_id,
             Self::AsideMade(end) => &end.thread_id,
+            Self::DraftTold(end) => &end.thread_id,
         }
     }
 
@@ -357,6 +405,7 @@ impl End {
             Self::TurnStarted(end) => &end.turn_id,
             Self::ChangeClosed(end) => &end.link_id,
             Self::AsideMade(end) => &end.thread_id,
+            Self::DraftTold(end) => &end.thread_id,
         }
     }
 
@@ -416,6 +465,13 @@ impl End {
                 "commandId" => end.command_id.as_str(),
                 "attentionId" => end.attention_id.as_deref(),
             },
+            Self::DraftTold(end) => fields! {
+                "threadId" => end.thread_id.as_str(),
+                "about" => end.about.as_str(),
+                "draftId" => end.draft_id.as_str(),
+                "commandId" => end.command_id.as_str(),
+                "words" => end.words.as_str(),
+            },
         }
     }
 
@@ -433,6 +489,7 @@ impl End {
             EndKind::TurnStarted => Self::TurnStarted(serde_json::from_str(payload)?),
             EndKind::ChangeClosed => Self::ChangeClosed(serde_json::from_str(payload)?),
             EndKind::AsideMade => Self::AsideMade(serde_json::from_str(payload)?),
+            EndKind::DraftTold => Self::DraftTold(serde_json::from_str(payload)?),
         })
     }
 }

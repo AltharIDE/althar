@@ -103,6 +103,8 @@ pub struct Processes {
     background: Background,
     parent: Arc<Variables>,
     owners: Arc<Owners>,
+    /// Agents run below what the person waits on.
+    agents_behind: bool,
     #[cfg(target_os = "linux")]
     groups: ResourceGroups,
 }
@@ -143,9 +145,24 @@ impl Processes {
                 instance: format!("{}-{now}", std::process::id()),
                 anonymous: Mutex::new(0),
             }),
+            agents_behind: true,
             #[cfg(target_os = "linux")]
             groups: ResourceGroups::default(),
         }
+    }
+
+    /// The same, whose agents run at Althar's own priority: a test's stand-ins, which play for agents that answer, however
+    /// busy it makes the computer.
+    pub fn with_agents_in_front(self) -> Self {
+        Self {
+            agents_behind: false,
+            ..self
+        }
+    }
+
+    /// Whether agents run in the background.
+    pub(crate) fn agents_behind(&self) -> bool {
+        self.agents_behind
     }
 
     /// The registry its work runs in.
@@ -373,7 +390,7 @@ fn private_temp(spec: &LaunchSpec) -> std::io::Result<Option<Temp>> {
     if !spec.private_temp {
         return Ok(None);
     }
-    let made = tempfile::Builder::new().prefix("althar-agent-").tempdir()?;
+    let made = althar_kit::files::private_temp("althar-agent-")?;
     Ok(Some(Temp(made.keep())))
 }
 

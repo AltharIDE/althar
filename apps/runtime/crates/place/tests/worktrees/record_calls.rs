@@ -85,7 +85,7 @@ fn launch(git: &Git, file: &Path, worktree_root: PathBuf, rows: &[String]) -> La
         git: git.clone(),
         ledger: ledger.clone(),
         instance: instance.clone(),
-        worktree_root: worktree_root.clone(),
+        worktree_root: worktree_root.clone().into(),
         clock: clock.clone(),
     });
     let scope = Scope::new();
@@ -97,12 +97,13 @@ fn launch(git: &Git, file: &Path, worktree_root: PathBuf, rows: &[String]) -> La
         git: git.clone(),
         ledger: ledger.clone(),
         instance: instance.clone(),
-        worktree_root: worktree_root.clone(),
+        worktree_root: worktree_root.clone().into(),
         room: Room::default(),
     }));
     let setups = Setups::new(setups::Parts {
         ledger: ledger.clone(),
         instance: instance.clone(),
+        workers: std::sync::Arc::new(althar_rt_workers::enrolled::NoWorkers),
         launch: "rt_00000000000000000000000000000001".into(),
         processes: Processes::new(&background, Variables::of_this_process()),
         shell: None,
@@ -115,7 +116,7 @@ fn launch(git: &Git, file: &Path, worktree_root: PathBuf, rows: &[String]) -> La
         git: git.clone(),
         ledger: ledger.clone(),
         instance: instance.clone(),
-        worktree_root,
+        worktree_root: worktree_root.into(),
         room: Room::default(),
         folders: folders.clone(),
         setups,
@@ -141,7 +142,7 @@ impl OnRecord {
             git: git.clone(),
             ledger: on.ledger.clone(),
             instance: on.instance.clone(),
-            worktree_root: PathBuf::new(),
+            worktree_root: PathBuf::new().into(),
             room,
         }));
     }

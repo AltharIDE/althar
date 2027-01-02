@@ -15,6 +15,7 @@ use althar_agents::processes::clean_up;
 use althar_agents::registry::{Agent, NoLaunch, Role, SessionOptions};
 use althar_kit::js::patterns;
 use althar_record::WriteError;
+use althar_rt_store::redact::redact;
 
 use super::Models;
 use super::offered::{Offered, walk};
@@ -78,8 +79,7 @@ impl Models {
         let made = off_thread(move || {
             let root = root.map_or_else(std::env::temp_dir, std::path::PathBuf::from);
             std::fs::create_dir_all(&root)?;
-            let mut making = tempfile::Builder::new();
-            making.prefix("althar-models-").tempdir_in(root)
+            althar_kit::files::private_temp_in(&root, "althar-models-")
         });
         let folder = made.await?;
         let cwd = folder.path().to_string_lossy().into_owned();
@@ -103,7 +103,8 @@ impl Models {
         let mut transport = self.reaches().reach(agent.clone(), start()).await?;
         let recorded = match &transport {
             Transport::Process { spec, .. } => {
-                let args = serde_json::to_string(&spec.args).unwrap_or_default();
+                let args = spec.args.iter().map(|one| redact(one)).collect::<Vec<_>>();
+                let args = serde_json::to_string(&args).unwrap_or_default();
                 Some(recorded(self.base(), spec.command.clone(), args).await?)
             }
             Transport::InProcess { .. } | Transport::Remote { .. } => None,

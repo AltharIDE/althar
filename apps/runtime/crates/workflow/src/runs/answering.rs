@@ -2,6 +2,8 @@
 //! packages/runtime/src/workflow/runs/recovery.ts): their call closes with it, and its step goes on as they said, once its lead
 //! has a place. Never half applied: where carrying on fails before the step is under way, the call is open again.
 
+use std::sync::Arc;
+
 use althar_domain::{AggregateType, AttentionState, NodeAttemptState, kinds};
 use althar_kit::errors::ErrorCode;
 use althar_kit::js::date_parse;
@@ -12,6 +14,7 @@ use althar_record::states::Move;
 use althar_record::states::attention::move_attention;
 use althar_record::states::node_attempts::{move_attempt, reopen_attempt};
 use althar_record::{Envelope, Fact, Writing, fields, set};
+use althar_rt_place::agents::accounts::limits::Choice;
 use althar_rt_place::agents::accounts::limits::words::{capitalized, when_words};
 use althar_rt_read::standing::line::queue::Order;
 use althar_rt_sessions::sessions::errors::SessionError;
@@ -22,10 +25,11 @@ use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, ReadError, content};
 
 use super::capacity::out_step;
-use super::carrying::{Carrying, Picked, StepAnswer, not_carried};
+use super::carrying::{Carrying, Picked, StepAnswer};
 use super::record::{Run, current_run};
 use super::service::{Inner, Runs};
 use super::stuck_info::{StepKind, StuckInfo};
+use super::tools::refuses;
 use crate::busy::Entering;
 
 const BY: &str = "runRecovery.answerStuck";
@@ -69,6 +73,8 @@ pub struct Answering {
     pub sender: Option<Sender>,
     /// What kind of client gave it, for the decision.
     pub from: DecidedFrom,
+    /// Given again by a launch after the one it was given to, which may have stopped before its step went on: it goes on now.
+    pub again: bool,
 }
 
 /// A call that waits on the person.
@@ -126,6 +132,23 @@ pub fn waits_on_person(
     Ok(waits.then(|| (id, info.detail().unwrap_or_default().to_owned())))
 }
 
+/// Whether a call was answered by a command whose step still waits to go on.
+fn cut_short(
+    connection: &Connection,
+    call: &Call,
+    (attention_id, command_id): (&str, &str),
+) -> Result<bool, ReadError> {
+    let cut = "SELECT 1 FROM node_attempts a JOIN record_events e ON e.aggregate_type = 'attention_request'
+          AND e.aggregate_id = ?1 AND e.type = 'attention_request.answered' AND e.command_id = ?2
+        WHERE a.id = ?3 AND a.state = 'waiting_attention' LIMIT 1";
+    let of = [
+        Some(attention_id),
+        Some(command_id),
+        call.attempt.as_deref(),
+    ];
+    Ok(first(connection, cut, of, |_| Ok(()))?.is_some())
+}
+
 /// Closes the call with the answer, and the decision it is.
 fn answers(
     writing: &Writing<'_>,
@@ -134,23 +157,30 @@ fn answers(
         attention_id,
         said,
         from,
+        again,
         ..
     }: &Answering,
+    unfit: Option<&str>,
 ) -> Result<(Call, Option<Run>), ActError> {
     let call =
         writing.read(|connection| call_of(connection, attention_id).map_err(ActError::from))?;
     let call = call.ok_or_else(|| ActError::not_found("attention_request", attention_id))?;
     if call.state != "open" {
+        // Answered by this very command as Althar stopped, before its step went on.
+        let command = &envelope.command_id;
+        let cut = *again
+            && writing.read(|connection| {
+                cut_short(connection, &call, (attention_id, command)).map_err(ActError::from)
+            })?;
+        if cut {
+            let run = writing
+                .read(|connection| current_run(connection, &call.task).map_err(ActError::from))?;
+            return Ok((call, run));
+        }
         return Err(ErrorCode::AttentionClosed.into());
     }
-    let run = writing.read(|connection| {
-        let run = current_run(connection, &call.task)?;
-        let gives_up = *said == StuckSaid::Goes(StepAnswer::Abandon);
-        match not_carried(call.info.step(), gives_up).filter(|_| run.is_some()) {
-            Some(owed) => Err(owed),
-            None => Ok::<_, ActError>(run),
-        }
-    })?;
+    let run =
+        writing.read(|connection| current_run(connection, &call.task).map_err(ActError::from))?;
     // Only a reset that is known can be waited for.
     if *said == StuckSaid::Waits && resets_at(&call.info).is_none() {
         return Err(ErrorCode::NothingToWaitFor.into());
@@ -169,6 +199,10 @@ fn answers(
         if owner.as_deref() != Some(agent_id) {
             return Err(ActError::not_found("account", account));
         }
+    }
+    // Nor does it close for an agent its worker can't start.
+    if let Some(why) = unfit {
+        return Err(refuses(why));
     }
     let at = writing.timestamp()?;
     let answered = Move {
@@ -238,35 +272,35 @@ impl Runs {
             actor_id: answering.envelope.actor_id.clone(),
             command_id: Some(answering.envelope.command_id.clone()),
         });
+        let mut unfit = None;
         if let StuckSaid::Goes(answer) = &answering.said {
             let id = answering.attention_id.clone();
             let call = inner.read(move |connection| call_of(connection, &id));
-            let publishes =
-                |call: &Call| call.state == "open" && call.info.step() == StepKind::Publish;
-            if let Some(call) = call.await?.filter(publishes) {
-                inner.while_lead_rests(&call.task, answer).await?;
+            if let Some(call) = call.await?.filter(|call| call.state == "open") {
+                if call.info.step() == StepKind::Publish {
+                    inner.while_lead_rests(&call.task, answer).await?;
+                }
+                let of = (call.project.as_str(), call.task.as_str());
+                unfit = inner.unfit_there(of, call.info.step(), answer).await?;
             }
         }
         let given = answering.clone();
-        let answered = move |writing: &Writing<'_>| answers(writing, &given);
+        let answered = move |writing: &Writing<'_>| answers(writing, &given, unfit.as_deref());
         let (call, run) = inner.ledger.write(Some(cause), answered).await?;
         let Some(run) = run else {
             return Ok(());
         };
         let attempt = call.attempt.as_deref();
-        let answer = match answering.said.clone() {
-            StuckSaid::Waits => {
+        let carried = match (answering.said.clone(), call.info.step()) {
+            (StuckSaid::Waits, _) => {
                 let waits = inner.waits_for_reset(&run, attempt, &call.info, answering.envelope);
-                return waits.await;
+                waits.await
             }
-            StuckSaid::Goes(answer) => answer,
-        };
-        let carried = match call.info.step() {
-            StepKind::Publish => {
+            (StuckSaid::Goes(answer), StepKind::Publish) => {
                 let answered = self.publishing_answered(&run, attempt, &answering, &answer);
                 answered.await.map_err(SessionError::from)
             }
-            _ => {
+            (StuckSaid::Goes(answer), _) => {
                 let carrying = Carrying::of(answer, answering.envelope, answering.sender);
                 let carried = inner.carries_on_placed(&run, attempt, &call.info, carrying);
                 carried.await
@@ -287,6 +321,28 @@ impl Runs {
 }
 
 impl Inner {
+    /// Why the worker a task's lead runs on can't start who a step of its is handed to; none where it can, or it runs here
+    /// (`checkWorkerRetry`, packages/runtime/src/workflow/runs/recovery.ts).
+    pub(super) async fn unfit_there(
+        &self,
+        (project_id, task_id): (&str, &str),
+        step: StepKind,
+        answer: &StepAnswer,
+    ) -> Result<Option<String>, ActError> {
+        let leads = matches!(step, StepKind::Implement | StepKind::Settle);
+        let (Some(picked), Some(choices)) = (answer.picked().filter(|_| leads), &self.workers)
+        else {
+            return Ok(None);
+        };
+        let worker = choices.of(project_id, task_id).await?;
+        Ok(worker.and_then(|worker| {
+            worker.refuses(Choice {
+                agent_id: &picked.agent_id,
+                model: picked.model.as_deref(),
+            })
+        }))
+    }
+
     /// A stuck call whose answer failed to carry on, open again with its step waiting on it: a review the hand-over had ended is
     /// waiting again. Left alone where the step is under way, or its run stopped.
     async fn reopens(
@@ -346,12 +402,17 @@ impl Inner {
     /// this computer: without one, the step is held with the answer, and carries on as answered once one frees, after a
     /// restart too. Giving it up takes none.
     pub(super) async fn carries_on_placed(
-        &self,
+        self: &Arc<Self>,
         run: &Run,
         attempt_id: Option<&str>,
         info: &StuckInfo,
         carrying: Carrying,
     ) -> Result<(), SessionError> {
+        // As the person answered: at once.
+        let carrying = Carrying {
+            by: Order::Person,
+            ..carrying
+        };
         let leads = matches!(info.step(), StepKind::Implement | StepKind::Settle);
         let Some(attempt) = attempt_id.filter(|_| leads && carrying.answer != StepAnswer::Abandon)
         else {
@@ -365,7 +426,6 @@ impl Inner {
         };
         let (of, waits, admits) = (run.clone(), attempt.to_owned(), self.own());
         let placed = self.write(move |writing| {
-            // As the person answered: at once.
             let asked = Entering {
                 order: Order::Person,
                 ..Entering::first(&of.task)
@@ -388,7 +448,7 @@ impl Inner {
     /// A step a usage limit stopped, held until the reset as the person said: at it, the same agent carries it on, as for a
     /// project that waits. A reset already past by the answer carries it on now.
     async fn waits_for_reset(
-        &self,
+        self: &Arc<Self>,
         run: &Run,
         attempt_id: Option<&str>,
         info: &StuckInfo,

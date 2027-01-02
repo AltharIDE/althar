@@ -1,6 +1,7 @@
 import type { Scenario } from '../src/index'
 import { goesOn, looked, MADE, onHost, reports, tells, under } from './finishing'
 import { folders as hosted } from './pushes'
+import { finds, fixed, half, passes, settles } from './reviewing'
 import type { Step } from './turns'
 
 type With = Readonly<Record<string, unknown>>
@@ -53,6 +54,24 @@ const inIt = (words: string): ReadonlyArray<Step> => [...goesOn(1), { call: 'Get
 /** All but the feed: which step hears a turn begin is a matter of how long starting an agent takes. */
 const APART = ['answers ›', 'database ›', 'disk ›']
 
+/** What a review of a pull request did and said: not how often its host was looked at, which is each runtime's own. */
+const READ = [
+  'answers',
+  'agents',
+  'disk',
+  ...[
+    'record_events',
+    'external_links',
+    'repository_changes',
+    'node_attempts',
+    'runs',
+    'task_plans',
+    'tasks',
+    'thread_items',
+    'user_inputs',
+  ].map((table) => `database › ${table} `),
+]
+
 const commits = { commit: 'one.ts', message: 'Round the amounts' } as const
 const nowhere = { taskId: 'task_no_such' }
 
@@ -71,6 +90,45 @@ const seen: ReadonlyArray<Step> = [
   { call: 'GetThread', with: { threadId: '$task.threadId' } },
   { call: 'GetBoard', with: { projectId: '$listed.projects.1.id' } },
 ]
+
+const thread: Step = { call: 'GetThread', with: { threadId: '$task.threadId' } }
+
+/** The plan it goes by, as written past Althar. */
+const planned = (parameters: With, more: With = {}): Step =>
+  ({ beside: [{ last: 'task_plans', set: { parameters: { reason: null, ...parameters } } }], ...more }) as Step
+
+/** A review of it under way, as written past Althar: what a skip has to stop. */
+const reviewsBeside: Step = {
+  beside: [
+    {
+      into: 'nodes',
+      row: {
+        id: `node_${'4'.repeat(32)}`,
+        project_id: '$project.id',
+        execution_id: { lastOf: 'workflow_executions' },
+        node_key: 'review',
+        type: 'agent',
+        added_in_revision: 1,
+        state: 'running',
+        created_at: '2026-12-01T09:00:00.000Z',
+      },
+    },
+    {
+      into: 'node_attempts',
+      row: {
+        id: `natt_${'4'.repeat(32)}`,
+        project_id: '$project.id',
+        node_id: `node_${'4'.repeat(32)}`,
+        attempt_number: 1,
+        run_attempt_id: { lastOf: 'run_attempts' },
+        controller_generation: 1,
+        state: 'running',
+        admitted_at: '2026-12-01T09:00:00.000Z',
+      },
+    },
+  ],
+  during: true,
+}
 
 /** Who does a task, how its work is checked and how it ends, each changed at any time. */
 export const teams: ReadonlyArray<Scenario> = [
@@ -132,7 +190,11 @@ export const teams: ReadonlyArray<Scenario> = [
     seed: 'opened',
     steps: [
       preset('At hand', { folder: 'local', end: 'none' }),
+      preset('By nobody', { folder: 'local', checked: 'before', end: 'none', shelf: 'scratch', reviewer: 'codex/no-such-model' }),
       ...waiting([implement, review], { end: 'draft' }),
+      // Who reviews it is settled first: nothing of the preset is on it.
+      shape('By nobody', { refused: true }),
+      ...seen,
       shape('no such preset', { refused: true }),
       shape('Review a PR', { refused: true }),
       shape('prototype', { as: 'actor', refused: true }),
@@ -153,6 +215,61 @@ export const teams: ReadonlyArray<Scenario> = [
       { call: 'ShapeTask', with: { ...nowhere, preset: 'Change' }, refused: true },
       { call: 'AbandonTask', with: its },
       shape('Prototype', { refused: true }),
+    ],
+  },
+  {
+    name: 'a task on a worker made no preset’s that works Local, nor one that reads someone else’s any other’s',
+    seed: 'opened',
+    // Nothing brings a card up to a plan written past Althar: only what the thread shows is asked for.
+    steps: [
+      preset('At hand', { folder: 'local', end: 'none' }),
+      ...waiting([implement, review], { end: 'draft' }),
+      planned({ steps: [implement, review], end: 'draft', workerId: `wrk_${'3'.repeat(32)}` }),
+      shape('At hand', { refused: true }),
+      thread,
+      planned({ steps: [implement], reads: true }),
+      shape('Review a PR', { refused: true }),
+      shape('Change', { refused: true }),
+      thread,
+    ],
+  },
+  {
+    name: 'a task’s lead changed with its review taken off takes over though the review can’t be, and is told again where it wasn’t',
+    seed: 'opened',
+    compared: APART,
+    folders: MADE,
+    turns: { lead: [[{ say: 'I am on it.' }, { steered: 'takes' }]] },
+    steps: [
+      ...under(['ledger'], { steps: [implement, review] }),
+      ...until('I am on it.'),
+      reviewsBeside,
+      { beside: [{ refuses: 'INSERT', of: 'record_events', when: "NEW.type = 'run.review_skipped'" }], during: true },
+      team([step('implement', 'codex'), off], { refused: true }),
+      ...looked,
+      { beside: [{ takes: 'record_events' }], during: true },
+      // Its plan changed since, and its session told of nobody, as a change cut short between the two left it.
+      planned({ steps: [step('implement', 'claude-code', 'large'), off], leadChanged: '2026-12-01T09:30:00.000Z' }, { during: true }),
+      team([step('implement', 'claude-code', 'large'), off]),
+      ...looked,
+      team([step('implement', 'claude-code', 'large'), off]),
+      { call: 'StopTask', with: its },
+      ...looked,
+    ],
+  },
+  {
+    name: 'a task’s lead its session was never told of, kept by a client on the socket that would take its review off: refused, and told',
+    seed: 'opened',
+    compared: APART,
+    folders: MADE,
+    turns: { lead: [[{ say: 'I am on it.' }, { steered: 'takes' }]] },
+    steps: [
+      ...under(['ledger'], { steps: [implement, review] }),
+      ...until('I am on it.'),
+      planned({ steps: [step('implement', 'claude-code', 'large'), review], leadChanged: '2026-12-01T09:30:00.000Z' }, { during: true }),
+      team([step('implement', 'claude-code', 'large'), off], { as: 'actor', refused: true }),
+      ...looked,
+      { call: 'StopTask', with: its },
+      ...looked,
     ],
   },
   {
@@ -292,6 +409,10 @@ export const teams: ReadonlyArray<Scenario> = [
       ...until('It is on its way.'),
       ...goesOn(2),
       shape('Fast lane', { as: 'actor', refused: true }),
+      // Its host is asked first: where it doesn't mark it ready, the task stays as it was.
+      { host: [{ act: 'fail', method: 'markReady', reason: 'rejected', message: 'Not now.' }] },
+      shape('Fast lane', { refused: true }),
+      ...looked,
       shape(' fast LANE '),
       ...looked,
       shape('Fast lane', { as: 'actor' }),
@@ -305,5 +426,41 @@ export const teams: ReadonlyArray<Scenario> = [
       team([off]),
       ...looked,
     ],
+  },
+  {
+    name: 'a review put on a task whose pull request is open reads what is up there, once, and passes it',
+    seed: 'opened',
+    compared: READ,
+    looksInOwnTime: true,
+    folders: hosted,
+    turns: {
+      lead: [[commits, reports({ descriptions: [{ text: 'Rounds each amount to a whole cent.' }] }), { say: 'It is on its way.' }]],
+      reviewer: [passes('Each amount is rounded as it says.')],
+    },
+    steps: [
+      ...onHost(true),
+      ...until('It is on its way.'),
+      ...goesOn(2),
+      ...looked,
+      team([review], { command: 'put' }),
+      team([review], { command: 'put' }),
+      ...goesOn(6),
+      ...looked,
+    ],
+  },
+  {
+    name: 'a review put on a task whose pull request is open finds something: its lead settles it, and the fix waits for Ship',
+    seed: 'opened',
+    compared: READ,
+    looksInOwnTime: true,
+    folders: hosted,
+    turns: {
+      lead: [
+        [commits, reports({ descriptions: [{ text: 'Rounds each amount to a whole cent.' }] }), { say: 'It is on its way.' }],
+        settles('two.ts', [fixed]),
+      ],
+      reviewer: [finds(half), passes('It holds.')],
+    },
+    steps: [...onHost(true), ...until('It is on its way.'), ...goesOn(2), team([review]), ...goesOn(12), ...looked],
   },
 ]

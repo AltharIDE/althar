@@ -350,7 +350,7 @@ describe('the selection', () => {
     })
   })
 
-  it('splits the runtime’s tests into up to six parts on Windows, and four on Linux', () => {
+  it('splits the runtime’s tests into up to six parts, on Linux and Windows both', () => {
     const files: Record<string, string> = {
       ...FILES,
       ...Object.fromEntries(
@@ -360,7 +360,7 @@ describe('the selection', () => {
     const at = { files: Object.keys(files), read: (path: string) => files[path] ?? '' }
     const parts = (workflow: 'harness' | 'windows') =>
       plan(['packages/runtime/src/git.ts'], at, workflow).jobs.filter((job) => job.name.startsWith('packages/runtime')).length
-    expect(parts('harness')).toBe(4)
+    expect(parts('harness')).toBe(6)
     expect(parts('windows')).toBe(6)
   })
 
@@ -785,10 +785,10 @@ describe('this repository', () => {
    * Illustrative code isn't part of the import graph: samples a story shows, a file a spec, the worktrees' vectors
    * or the native windows' seed writes into a test repository, prototypes, the small repositories of this file, the stress plan's, the night's
    * tending's and the mover's, the modules the runtime's structure test and the lint rules' cases give those rules to read,
-   * and the native kit's highlighting corpus, which is code to colour.
+   * the program the runtimes' comparison stands in for one, and the native kit's highlighting corpus, which is code to colour.
    */
   const sample = (one: string) =>
-    /^(?:packages\/ui\/src\/fixtures\/|apps\/native\/crates\/kit\/tests\/syntax\/corpus\/|packages\/ui\/prototypes\/|apps\/desktop\/e2e\/outputs\.spec\.ts:|apps\/native\/conformance\/windows\/seed\.ts:|packages\/testing\/tests\/(?:ci\/select|ci\/stress|quarantine\/tend|lintRules|structureMove)\.test\.ts:|packages\/runtime\/tests\/(?:structure|workspace\/worktrees\/vectors\/worktreeVectors)\.test\.ts:)/.test(
+    /^(?:packages\/ui\/src\/fixtures\/|apps\/native\/crates\/kit\/tests\/syntax\/corpus\/|packages\/ui\/prototypes\/|apps\/desktop\/e2e\/outputs\.spec\.ts:|apps\/desktop\/tests\/scripts\/nativeRuntimes\.test\.ts:|apps\/native\/conformance\/windows\/seed\.ts:|packages\/testing\/tests\/(?:ci\/select|ci\/stress|quarantine\/tend|lintRules|structureMove)\.test\.ts:|packages\/runtime-conformance\/tests\/processRuntime\.test\.ts:|packages\/runtime\/tests\/(?:structure|workspace\/worktrees\/vectors\/worktreeVectors)\.test\.ts:)/.test(
       one,
     )
 

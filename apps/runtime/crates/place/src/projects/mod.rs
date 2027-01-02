@@ -1,7 +1,7 @@
 //! Projects (packages/runtime/src/workspace/projects; docs/architecture/01). Opening a folder makes it a project
 //! ([`opening`]): of the repository it is, of a folder inside one (one package of a monorepo, say), or of the repositories
 //! directly inside it, as many as the person keeps ([`reading`]); a folder is got ready for it ([`folder_setup`]), or a new
-//! repository made ([`new_repository`]). Its repositories are read, added and set ([`repositories`], [`setting`]), and it is
+//! repository made ([`new_repository`]), or cloned ([`cloning`]); one only here is put on a host ([`publishing`]). Its repositories are read, added and set ([`repositories`], [`setting`]), and it is
 //! removed from Althar and brought back ([`removing`], [`opening`]).
 //!
 //! And here what the person changes of a project that is only its own rows: its name, its ink, the tracker it is bound to,
@@ -9,13 +9,17 @@
 //!
 //! Git runs outside the store's transactions: the facts are read first.
 
+pub mod cloning;
 pub mod contents;
 pub mod folder_setup;
 pub mod found;
 pub mod grants;
 pub mod names;
+pub mod new_branch;
+pub mod new_change;
 pub mod new_repository;
 pub mod opening;
+pub mod publishing;
 pub mod reading;
 pub mod removing;
 pub mod repositories;

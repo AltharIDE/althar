@@ -577,27 +577,16 @@ fn part_keys(published: &Published) -> Vec<Key> {
 /// out of it, as the web's capture reads every element not `display: none`.
 fn read(published: &Published) -> Vec<(Key, Row)> {
     let mut read = Vec::new();
-    for node in &published.nodes {
-        read.push((
-            Key::Node(node.id),
-            Row {
-                bounds: node.bounds,
-                opacity: node.opacity,
-                looped: None,
-                colours: node.said.as_ref().map(|said| (said.background, said.color)),
-                alias: node.said.as_ref().and_then(|said| said.part),
-                laid: node.laid,
-                moves: node.said.as_ref().and_then(|said| said.moves),
-                styled: false,
-            },
-        ));
-    }
     // One hidden isn't painted: it is as faded as what it is in, as the web reads it.
     let around = |mut above: Option<observe::Above>| {
         while let Some(at) = above {
             match at {
                 observe::Above::Node(at) => {
-                    return published.nodes.get(at).map(|node| node.opacity);
+                    let node = published.nodes.get(at)?;
+                    if node.painted {
+                        return Some(node.opacity);
+                    }
+                    above = node.above;
                 }
                 observe::Above::Part(at) => {
                     let part = published.parts.get(at)?;
@@ -610,6 +599,24 @@ fn read(published: &Published) -> Vec<(Key, Row)> {
         }
         None
     };
+    for node in &published.nodes {
+        read.push((
+            Key::Node(node.id),
+            Row {
+                bounds: node.bounds,
+                opacity: match node.painted {
+                    true => node.opacity,
+                    false => around(node.above).unwrap_or(node.opacity),
+                },
+                looped: None,
+                colours: node.said.as_ref().map(|said| (said.background, said.color)),
+                alias: node.said.as_ref().and_then(|said| said.part),
+                laid: node.laid,
+                moves: node.said.as_ref().and_then(|said| said.moves),
+                styled: false,
+            },
+        ));
+    }
     for (part, key) in published.parts.iter().zip(part_keys(published)) {
         read.push((
             key,
@@ -892,11 +899,12 @@ fn file(
         .enumerate()
         .map(|(at, node)| (node.id, at))
         .collect();
-    // The part a node goes by, from any sample that drew it.
+    // The part a node goes by, as it was last drawn.
     let alias = |key: &Key| {
         recorder
             .samples
             .iter()
+            .rev()
             .find_map(|(_, read)| read.get(key).and_then(|row| row.alias))
     };
     // The web numbers parts of one name among those that move (`handle::after`, `handle::after#2`), in the order
@@ -908,7 +916,7 @@ fn file(
     for key in &recorder.seen {
         let base = match key {
             Key::Part(_) => match recorder.names.get(key) {
-                Some(name) => (*name).to_owned(),
+                Some(name) => of_its_host(recorder, key, name),
                 None => continue,
             },
             // A node gone by the end isn't one of the case's: the web names it as a part, by its class, where the kit
@@ -1068,7 +1076,12 @@ fn file(
             .unwrap_or(&recorder.rest);
         moving.push((key, rest, held, stays));
     }
-    if items.is_empty() {
+    // Nothing moved, or only what a script's style puts elsewhere, which alone has the web take no motion of a story.
+    let scripted = |key: &Key| {
+        let mut rows = (recorder.samples.iter()).filter_map(|(_, read)| read.get(key));
+        rows.any(|row| row.moves.is_some_and(|moves| moves.scripted))
+    };
+    if moving.iter().all(|(key, ..)| scripted(key)) {
         return None;
     }
     let keyed = |key: &Key| match key {
@@ -1130,7 +1143,7 @@ fn file(
                                 own * looped.starts.unwrap_or(1.)
                             }
                             // Where the clock stopped for good, against the size its round had got to there.
-                            Some(own) if recorder.held && !looped.pseudo => {
+                            Some(own) if recorder.held => {
                                 let stopped = rest.looped.and_then(|looped| looped.scale);
                                 own / stopped.filter(|scale| *scale > 0.).unwrap_or(1.)
                             }
@@ -1165,7 +1178,7 @@ fn file(
                                 false => (row.laid.size, Size::default()),
                             };
                             // Where the clock stopped for good, it rests wherever its round had got to.
-                            let stopped = (recorder.held)
+                            let stopped = (recorder.held && *stays)
                                 .then(|| rest.looped.and_then(|looped| looped.shift))
                                 .flatten()
                                 .unwrap_or_default();
@@ -1269,6 +1282,19 @@ fn file(
         motion["treeDiffers"] = json!(true);
     }
     Some(motion)
+}
+
+/// A pseudo-element's name, which goes by its element's as that was last drawn, though it went before its element's classes
+/// changed: the sheen of a step since done (`now i::after`) is `done i::after`.
+fn of_its_host(recorder: &Recorder, key: &Key, name: &str) -> String {
+    let host = (recorder.parents.get(key)).and_then(|host| recorder.names.get(host));
+    if let (Some((was, pseudo)), Some(host)) = (name.split_once("::"), host)
+        && let (Some((_, tag)), Some((_, same))) = (was.rsplit_once(' '), host.rsplit_once(' '))
+        && tag == same
+    {
+        return format!("{host}::{pseudo}");
+    }
+    name.to_owned()
 }
 
 /// Whether a thing moved by its own opacity or transform, not only with a node around it, as the web lists what moves:
@@ -1510,6 +1536,29 @@ fn moves_as_styled(pairs: &[(&Row, Option<&Row>)], node: bool) -> Option<bool> {
     let near = |one: f32, two: f32| (one - two).abs() < 0.0005;
     if said.iter().any(|(moves, _)| moves.plays) {
         return Some(true);
+    }
+    // What its component places by its style: put elsewhere in what holds it, or sized otherwise, at once or not.
+    if said.iter().any(|(moves, _)| moves.scripted) {
+        let places = pairs.iter().map(|(row, parent)| {
+            let within = parent.map_or_else(Default::default, |parent| parent.laid.origin);
+            (row.laid.origin - within, row.laid.size)
+        });
+        let places: Vec<_> = places.collect();
+        let styles = said.windows(2).any(|two| {
+            let (one, other) = (two[0].0, two[1].0);
+            (one.shift, one.scale, one.turns) != (other.shift, other.scale, other.turns)
+        });
+        let apart = |one: Pixels, two: Pixels| (one - two).abs() >= px(0.05);
+        let moved = places.windows(2).any(|two| {
+            let ((a, one), (b, other)) = (two[0], two[1]);
+            apart(a.x, b.x)
+                || apart(a.y, b.y)
+                || apart(one.width, other.width)
+                || apart(one.height, other.height)
+        });
+        if moved || styles {
+            return Some(true);
+        }
     }
     let ran = said.iter().any(|(moves, _)| moves.ran);
     let (first, row) = said.first()?;

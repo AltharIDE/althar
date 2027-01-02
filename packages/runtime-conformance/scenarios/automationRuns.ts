@@ -1,5 +1,7 @@
 import type { Scenario } from '../src/index'
-import { goesBy, type Step } from './turns'
+import { works } from './reviewing'
+import { APART, reading } from './reviewsCut'
+import { goesBy, type Step, usageTold } from './turns'
 
 const projectId = '$books.id'
 const coordinator = '$books.coordinatorThreadId'
@@ -181,6 +183,7 @@ export const automationRuns: ReadonlyArray<Scenario> = [
       page,
       of('TurnOnAutomation'),
       page,
+      ...usageTold,
     ],
   },
   {
@@ -229,5 +232,22 @@ export const automationRuns: ReadonlyArray<Scenario> = [
     leftAtWork: true,
     turns: { lead: [goesOn] },
     steps: [...opened, make(), ...read, runs({}, { during: true }), minutes(30), settles, page, minutes(20), settles, page, board],
+  },
+  {
+    name: 'a run whose reviewer worked past its minutes: its review stops, not its task, which goes on without one',
+    seed: 'opened',
+    compared: APART,
+    folders,
+    turns: { lead: [works], reviewer: [reading] },
+    steps: [
+      ...opened,
+      make({ work: { kind: 'task', review: { agentId: 'claude-code', model: null }, end: null }, minutes: 5 }),
+      ...read,
+      runs({}, { during: true }),
+      ...Array.from({ length: 7 }, (): Step => ({ do: 'advance', ms: 60_000, during: true })),
+      goesBy,
+      page,
+      board,
+    ],
   },
 ]

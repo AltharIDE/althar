@@ -1,5 +1,5 @@
 //! What the person says to a thread, of the `threads` area (`Send` and `TakeBack`, packages/runtime/src/api/threads.ts): a
-//! message with its images, its files and its comments on a canvas, accepted in its place in the thread's line, and one
+//! message with its images, its files and its comments on a diff or a canvas, accepted in its place in the thread's line, and one
 //! taken back while it waits; and what they say to the agent they hand a thread to (`SwitchAgent`, api/models.ts).
 //!
 //! What is said to a project's coordinator starts it where none runs; a task kept for later is back as it is written to.
@@ -7,10 +7,12 @@
 
 use althar_record::json::{Json, sha256_hex};
 use althar_record::{Cause, Envelope, fields};
+use althar_rt_read::code::comments_made_on;
 use althar_rt_sessions::input::files::{InputFile, SentFile as File};
 use althar_rt_sessions::input::images::{
     ImageSource, InputImage, SentImage as Picture, keep_images,
 };
+use althar_rt_sessions::input::line_comments::KeptLineComment;
 use althar_rt_sessions::sessions::Asked;
 use althar_rt_sessions::sessions::errors::SessionError;
 use althar_rt_sessions::sessions::sending::{Message, Sender};
@@ -20,14 +22,15 @@ use althar_rt_store::canvas_comments::SentComment;
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, Lane, ReadError};
 use althar_wire::generated::{
-    ClientIdentity, ClientRole, Disposition as WireDisposition, SendPayload, SentCanvasComment,
-    SentFile, SentImage, SwitchAgentPayload, TakeBackPayload,
+    CanvasAnchor, ClientIdentity, ClientRole, Disposition as WireDisposition, LineComment,
+    SendPayload, SentCanvasComment, SentFile, SentImage, SwitchAgentPayload, TakeBackPayload,
 };
 use althar_wire::server::Answered;
 use serde::Serialize;
 
 use crate::Services;
 use crate::commanded::Commanded;
+use crate::errors::still_open;
 use crate::goals::said_goal;
 use crate::sessions::session_failed;
 
@@ -91,17 +94,67 @@ async fn files_copied(
     files.keep(thread_id, sent.collect()).await
 }
 
+/// The comments sent with a message on a task's diff, each with the files as they are now, so a commit since can be told to
+/// change their lines.
+async fn comments_kept(
+    services: &Services,
+    thread_id: &str,
+    comments: &[LineComment],
+) -> Result<Vec<KeptLineComment>, ActError> {
+    if comments.is_empty() {
+        return Ok(Vec::new());
+    }
+    let paths: Vec<&str> = comments.iter().map(|one| one.path.as_str()).collect();
+    let made = comments_made_on(&services.queries, thread_id, &paths).await?;
+    let kept = comments
+        .iter()
+        .zip(made)
+        .map(|(comment, made)| KeptLineComment {
+            comment: comment.clone(),
+            tree: made.tree,
+            head: made.head,
+        });
+    Ok(kept.collect())
+}
+
 /// Something of a call's as the record keeps it.
 fn as_sent(of: &impl Serialize) -> Json {
     let text = serde_json::to_string(of).unwrap_or_default();
     Json::parse(&text).unwrap_or(Json::Null)
 }
 
+/// Where a comment points, its fields in the contract's order, as the TypeScript keeps them.
+fn anchored(anchor: &CanvasAnchor) -> Json {
+    match anchor {
+        CanvasAnchor::Whole(_) => fields! { "kind" => "whole" },
+        CanvasAnchor::Passage(at) => fields! {
+            "kind" => "passage",
+            "text" => at.text.as_str(),
+            "heading" => at.heading.clone(),
+        },
+        CanvasAnchor::Area(at) => fields! {
+            "kind" => "area",
+            "x" => f64::from(at.x),
+            "y" => f64::from(at.y),
+            "width" => f64::from(at.width),
+            "height" => f64::from(at.height),
+        },
+        CanvasAnchor::Element(at) => fields! {
+            "kind" => "element",
+            "selector" => at.selector.as_str(),
+            "label" => at.label.as_str(),
+            "text" => at.text.as_str(),
+            "page" if at.page.clone(),
+            "board" if at.board.clone(),
+        },
+    }
+}
+
 fn canvas_comment(comment: &SentCanvasComment) -> SentComment {
     SentComment {
         canvas_id: comment.canvas_id.clone(),
         version: comment.version.0 as i64,
-        anchor: as_sent(&comment.anchor),
+        anchor: anchored(&comment.anchor),
         body: comment.body.clone(),
     }
 }
@@ -114,6 +167,15 @@ pub async fn send(asked: Commanded<SendPayload>) -> Answered<()> {
     sessions.accepting(&thread_id, sending(asked)).await
 }
 
+/// Refused, before anything of it is kept, while another process has a conversation brought into the thread open: the window
+/// puts the message back in the composer, and the person sends it again once it is closed.
+async fn closed_elsewhere(services: &Services, thread_id: &str) -> Answered<()> {
+    match services.elsewhere.open_elsewhere(thread_id).await {
+        None => Ok(()),
+        Some(agent) => Err(still_open(agent)),
+    }
+}
+
 async fn sending(asked: Commanded<SendPayload>) -> Answered<()> {
     let services = &asked.services;
     let given = &asked.payload;
@@ -121,6 +183,7 @@ async fn sending(asked: Commanded<SendPayload>) -> Answered<()> {
     if said_goal(&asked).await.map_err(asked.failed())? {
         return Ok(());
     }
+    closed_elsewhere(services, thread_id).await?;
     // Asked before anything of it is kept.
     (services.sessions.may_run(thread_id).await).map_err(asked.failed())?;
     let words = Words {
@@ -133,7 +196,7 @@ async fn sending(asked: Commanded<SendPayload>) -> Answered<()> {
         images: given.images.as_deref(),
         files: given.files.as_deref(),
         dictated: given.dictated == Some(true),
-        comments: given.comments.as_ref().map_or(0, Vec::len),
+        comments: given.comments.as_deref().unwrap_or_default(),
         canvas_comments: given.canvas_comments.as_deref().unwrap_or_default(),
     };
     let message = words.said(&asked, asked.command_id.clone()).await;
@@ -185,8 +248,8 @@ struct Words<'a> {
     images: Option<&'a [SentImage]>,
     files: Option<&'a [SentFile]>,
     dictated: bool,
-    /// How many comments on a task's diff go with it.
-    comments: usize,
+    /// Its comments on the task's diff.
+    comments: &'a [LineComment],
     canvas_comments: &'a [SentCanvasComment],
 }
 
@@ -195,15 +258,14 @@ impl Words<'_> {
     /// command's transaction: one that can't be sent refuses the message.
     async fn said<P>(&self, asked: &Commanded<P>, command_id: String) -> Result<Message, ActError> {
         let (services, thread_id) = (&asked.services, self.thread_id);
-        if self.comments > 0 {
-            return Err(ActError::owed("comments on a task's diff"));
-        }
         let images = images_kept(services, thread_id, self.images).await?;
         let files = files_copied(services, thread_id, self.files).await?;
+        let comments = comments_kept(services, thread_id, self.comments).await?;
         let digests: Vec<Json> = (images.iter())
             .map(|image| Json::from(image.sha256.as_str()))
             .collect();
-        // The command says its images by their digests, never their bytes, and how many files, never their paths.
+        // The command says its images by their digests, never their bytes, and how many files and comments, never their
+        // paths.
         let payload = fields! {
             "threadId" => thread_id,
             "body" => self.body,
@@ -213,6 +275,7 @@ impl Words<'_> {
             },
             "images" if (!digests.is_empty()).then_some(digests),
             "files" if (!files.is_empty()).then_some(files.len() as i64),
+            "comments" if (!comments.is_empty()).then_some(comments.len() as i64),
             "dictated" if self.dictated.then_some(true),
             "canvasComments" if (!self.canvas_comments.is_empty()).then(|| as_sent(&self.canvas_comments)),
         };
@@ -225,6 +288,7 @@ impl Words<'_> {
             images,
             files,
             dictated: self.dictated,
+            comments,
             canvas_comments: self.canvas_comments.iter().map(canvas_comment).collect(),
             sender: sender(&asked.caller.identity),
             ..Message::of(envelope, thread_id, self.body)
@@ -237,6 +301,10 @@ pub async fn switch_agent(asked: Commanded<SwitchAgentPayload>) -> Answered<Stri
     let services = &asked.services;
     let given = &asked.payload;
     let thread_id = given.thread_id.as_str();
+    // Handed over with words, it waits as a send does.
+    if given.body.is_some() {
+        closed_elsewhere(services, thread_id).await?;
+    }
     // Asked before anything of it is kept.
     (services.sessions.may_run(thread_id).await).map_err(asked.failed())?;
     let message = match &given.body {
@@ -249,7 +317,7 @@ pub async fn switch_agent(asked: Commanded<SwitchAgentPayload>) -> Answered<Stri
                 images: given.images.as_deref(),
                 files: given.files.as_deref(),
                 dictated: given.dictated == Some(true),
-                comments: given.comments.as_ref().map_or(0, Vec::len),
+                comments: given.comments.as_deref().unwrap_or_default(),
                 canvas_comments: &[],
             };
             // Under a command of its own, made of the switch's: a retry of the switch is a retry of it too.

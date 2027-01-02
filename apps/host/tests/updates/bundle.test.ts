@@ -253,6 +253,30 @@ describe('locked host dependency bundles', () => {
     expect(JSON.parse(readFileSync(join(destination, 'package.json'), 'utf8'))).toMatchObject({ name: '@althar/worker-release' })
     for (const workspace of ['dist/althar-host.js', 'node_modules/sharp'])
       expect(existsSync(join(destination, workspace)), workspace).toBe(false)
+    // On the Rust runtime, the program and what starts it in place of the JavaScript, with its notices, and none of what only
+    // the JavaScript needs of npm.
+    const runtime = join(root, 'runtime')
+    mkdirSync(runtime)
+    for (const file of ['althar-runtime', 'althar-host.js', 'althar-worker.js', 'LICENSE', 'THIRD_PARTY_NOTICES.txt'])
+      writeFileSync(join(runtime, file), `runtime's ${file}`)
+    for (const [name, assemble] of [
+      ['althar-host.js', assembleBundle],
+      ['althar-worker.js', assembleWorkerBundle],
+    ] as const) {
+      const made = join(temporary(), 'release')
+      await assemble({ ...source, runtime }, made)
+      for (const [file, from] of [
+        ['bin/althar-runtime', 'althar-runtime'],
+        [`dist/${name}`, name],
+        ['LICENSE', 'LICENSE'],
+        ['THIRD_PARTY_NOTICES.txt', 'THIRD_PARTY_NOTICES.txt'],
+      ] as const)
+        expect(readFileSync(join(made, file), 'utf8'), file).toBe(`runtime's ${from}`)
+      expect(statSync(join(made, 'bin/althar-runtime')).mode & 0o777).toBe(0o700)
+      expect(existsSync(join(made, 'node_modules/@agentclientprotocol/codex-acp'))).toBe(true)
+      for (const gone of ['sharp', 'node-pty']) expect(existsSync(join(made, 'node_modules', gone)), gone).toBe(false)
+      await expect(assemble({ ...source, runtime: join(root, 'no runtime') }, join(temporary(), 'release'))).rejects.toThrow()
+    }
     // Without its native program, its commands or its tools, it isn't a worker's release.
     for (const missing of ['worker', 'workerTools', 'workerEntry'] as const)
       await expect(assembleWorkerBundle({ ...source, [missing]: undefined }, join(temporary(), 'release'))).rejects.toThrow()

@@ -44,7 +44,9 @@ export const workersForProfile = (
       },
       catch: () => 'Could not read the worker configuration directory.',
     }).pipe(Effect.catch((message) => Effect.as(Effect.logWarning(message), false)))
-    const scope = yield* Effect.scope
+    // Made before the runtime, so it closes after it: a session that stops as the runtime does stops its agent on a worker, and
+    // hears that it has, over the workers' own connections.
+    const scope = yield* Scope.fork(yield* Effect.scope, 'sequential')
     let workspace: Workspace | undefined
     let execution: WorkerExecutionPlatform | undefined
     // The workspace's names at Althar's relay, as the runtime gave them last, for a worker transport that loads after.
@@ -121,7 +123,8 @@ export const workersForProfile = (
       // Not loaded: the profile keeps no worker configuration, so the workspace adds them itself.
       adds: () => execution?.adds?.() ?? true,
       revoke: (workerId) => (execution?.revoke === undefined ? Effect.fail(said().workers.takesNone) : execution.revoke(workerId)),
-      update: (workerId) => (execution?.update === undefined ? Effect.fail(said().workers.takesNone) : execution.update(workerId)),
+      update: (workerId, anyway) =>
+        execution?.update === undefined ? Effect.fail(said().workers.takesNone) : execution.update(workerId, anyway),
       cancelUpdate: (workerId) =>
         execution?.cancelUpdate === undefined ? Effect.fail(said().workers.takesNone) : execution.cancelUpdate(workerId),
       // Not loaded, no worker is connected: the workspace names no release to bring them to.
@@ -190,6 +193,6 @@ export const workersForProfile = (
             }),
           )
           return listening.port
-        }),
+        }).pipe(Scope.provide(scope)),
     }
   })

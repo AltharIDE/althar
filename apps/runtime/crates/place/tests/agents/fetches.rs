@@ -204,6 +204,12 @@ async fn come_through_the_connection_a_branch_as_the_remotes_and_a_forks_by_the_
     let named = Wanted::Branch(" feature/find-a-pro ".to_owned());
     let branch = fetches.fetch(&hosted.here, &named).await.unwrap();
     assert_eq!(branch.commit, hosted.branch);
+    assert_eq!(
+        (branch.remote, own.remote),
+        ("origin".into(), "origin".into())
+    );
+    let title = own.pull_request.and_then(|pull| pull.title);
+    assert_eq!(title.as_deref(), Some("Add a services directory"));
     // Only refs came: no branch here moved, and nothing was checked out.
     assert_eq!(git(&hosted.here, &["branch", "--list"]), "* main");
     assert_eq!(git(&hosted.here, &["status", "--porcelain"]), "");

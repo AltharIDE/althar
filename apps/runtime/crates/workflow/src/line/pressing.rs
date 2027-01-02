@@ -142,7 +142,7 @@ impl MergeLine {
         if let Some(refusal) = refusal {
             return Err(refused(refusal));
         }
-        line.changes.is_here(&pressed.task_id).await?;
+        line.changes.back_first(&pressed.task_id).await?;
         let pressed = Pressed { url, ..pressed };
         let noted = pressed.clone();
         let noting = move |writing: &Writing<'_>| say(writing, &noted, "asked", Said::default());
@@ -581,7 +581,7 @@ impl Line {
         let left = match self.read(move |connection| cut_short(connection, at)).await {
             Ok(left) => left,
             Err(error) => {
-                tracing::warn!(%error, "Could not read the presses a stop cut short");
+                tracing::warn!(place = "MergeLine.takeUp", %error, "Could not read the presses a stop cut short");
                 return;
             }
         };

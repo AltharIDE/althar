@@ -24,8 +24,7 @@ pub async fn get_places((services, caller, _): Asked<NoPayload>) -> Answered<Pla
             at_once: now.capacity.count,
             why: now.capacity.why,
             waiting: now.waiting,
-            // No workspace's worker takes agents here yet.
-            on_workers: Some(0),
+            on_workers: Some(now.on_workers),
             extra: Default::default(),
         })
     });

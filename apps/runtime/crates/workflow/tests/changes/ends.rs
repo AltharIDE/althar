@@ -25,7 +25,7 @@ const CHANGES: &str =
     "SELECT coalesce(name, '-') || ' ' || branch || ' ' || state FROM folders ORDER BY rowid";
 const LISTENED: &str = "SELECT key || ' ' || listening FROM external_links ORDER BY key";
 
-fn turn_ended(state: &str) -> End {
+pub fn turn_ended(state: &str) -> End {
     End::TurnEnded(TurnEnd {
         thread_id: id("thr", 1),
         turn_id: id("turn", 1),
@@ -39,7 +39,7 @@ fn turn_ended(state: &str) -> End {
     })
 }
 
-fn session_lost() -> End {
+pub fn session_lost() -> End {
     End::SessionEnded(SessionEnd {
         thread_id: id("thr", 1),
         session_id: id("sess", 1),
@@ -50,7 +50,7 @@ fn session_lost() -> End {
 }
 
 /// Time goes by until all that follows from an end is over.
-async fn over(stage: &Stage) {
+pub async fn over(stage: &Stage) {
     let settled = stage.home.background.settled();
     tokio::pin!(settled);
     loop {
@@ -63,7 +63,7 @@ async fn over(stage: &Stage) {
     }
 }
 
-async fn ends(stage: &Stage, end: &End) {
+pub async fn ends(stage: &Stage, end: &End) {
     stage.follow_ups.unowed(end);
     over(stage).await;
 }
@@ -270,7 +270,7 @@ async fn told() -> Stage {
 }
 
 /// All that waits on its thread was in a turn that ended.
-fn taken(stage: &Stage) {
+pub fn taken(stage: &Stage) {
     turn(stage);
     stage.run(&format!(
         "INSERT INTO turn_delivery_inputs (project_id, delivery_id, user_input_id, position)

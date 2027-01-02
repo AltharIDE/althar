@@ -1,12 +1,12 @@
 import type { Put, Scenario } from '../src/index'
 
 const path = ['kestrel', 'api']
-const folders = {
+export const folders = {
   api: { git: 'committed', files: { 'README.md': '# api\n' }, remotes: { origin: 'https://github.test/kestrel/api.git' } },
 } as const
 
 /** The task's pull request `n` on the harness's GitHub, followed as if Althar had opened it. */
-const follows = (n: number): Put => {
+export const follows = (n: number): Put => {
   const url = `https://github.test/kestrel/api/pull/${n}`
   const at = `2026-12-01T09:00:0${n}.000Z`
   const words = { noun: 'pull request', short: 'PR', prefix: '#' }
@@ -19,16 +19,17 @@ const follows = (n: number): Put => {
 }
 
 const its = (n: number, press: string) => ({ taskId: '$task.id', url: `https://github.test/kestrel/api/pull/${n}`, press })
-const merges = (n: number, press: string, head = `head-${n}`) => ({ call: 'MergeWhenGreen', with: { ...its(n, press), head } }) as const
-const leaves = (n: number, press: string) => ({ call: 'LeaveMergeLine', with: its(n, press) }) as const
+export const merges = (n: number, press: string, head = `head-${n}`) =>
+  ({ call: 'MergeWhenGreen', with: { ...its(n, press), head } }) as const
+export const leaves = (n: number, press: string) => ({ call: 'LeaveMergeLine', with: its(n, press) }) as const
 /** Half the time between two turns: a press begins the line's anew, so its turns and those that listen to the host take turns. */
-const half = { do: 'advance', ms: 15_000 } as const
-const sweeps = [half, half] as const
-const checks = (n: number, state: 'running' | 'passed' | 'failed') =>
+export const half = { do: 'advance', ms: 15_000 } as const
+export const sweeps = [half, half] as const
+export const checks = (n: number, state: 'running' | 'passed' | 'failed') =>
   ({ host: [{ act: 'checks', number: n, checks: [{ name: 'build', state }] }] }) as const
 
 /** A task with two pull requests into main, their checks running. */
-const two = [
+export const two = [
   { watch: [] },
   { call: 'ConnectToken', with: { product: 'github', token: 'made-up-for-a-test' }, keep: 'connection' },
   {

@@ -146,11 +146,7 @@ pub fn reviewing_of(
         params![task_id, device_id],
         |row| row.get(0),
     )?;
-    let trust = match trusted.flatten().as_deref() {
-        Some("safe") => Some(Trust::Safe),
-        Some("full") => Some(Trust::Full),
-        _ => None,
-    };
+    let trust = trusted.flatten().as_deref().and_then(Trust::of);
     Ok(Some((review.reviewed, trust)))
 }
 

@@ -7,10 +7,14 @@ use std::sync::{Mutex, PoisonError};
 
 use serde::Deserialize;
 
-use super::{By, FakeCheck, FakeComment, FakeFailure, FakeIssue, FakePullRequest, FakeService};
+use super::{
+    By, FakeCheck, FakeComment, FakeFailure, FakeGate, FakeIssue, FakePullRequest, FakeRun,
+    FakeService,
+};
+use crate::code_hosts::releases::GateKind;
 use crate::errors::Reason;
 use crate::json::Num;
-use crate::model::{ChangeState, CheckState, ChecksOverall, LeftQueue, Verdict};
+use crate::model::{ChangeState, CheckState, ChecksOverall, ForkedFrom, LeftQueue, Verdict};
 
 /// A check, as an act gives it.
 #[derive(Deserialize)]
@@ -20,6 +24,15 @@ struct ActedCheck {
     state: CheckState,
     log: Option<String>,
     url: Option<String>,
+}
+
+/// A gate a run waits on, as an act gives it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ActedGate {
+    name: String,
+    kind: Option<GateKind>,
+    approvable: Option<bool>,
 }
 
 fn member() -> bool {
@@ -91,6 +104,12 @@ enum HostAct {
         number: u64,
         yes: bool,
     },
+    /// Its target branch moves on, so its branch is behind; in `conflicts`, both changed the same.
+    Behind {
+        number: u64,
+        #[serde(default)]
+        conflicts: Vec<String>,
+    },
     Push {
         number: u64,
         head: Option<String>,
@@ -129,10 +148,48 @@ enum HostAct {
         #[serde(default)]
         assigned: bool,
     },
+    Fork {
+        path: Vec<String>,
+        of: Vec<String>,
+        can_push: bool,
+    },
     Queues {},
     Requires {
         checks: Vec<String>,
     },
+    MoveBranch {
+        path: Vec<String>,
+        branch: String,
+        commit: String,
+    },
+    Tag {
+        path: Vec<String>,
+        name: String,
+        commit: String,
+    },
+    StartRun {
+        path: Vec<String>,
+        #[serde(rename = "ref")]
+        reference: String,
+        name: Option<String>,
+        state: Option<CheckState>,
+        #[serde(default)]
+        gates: Vec<ActedGate>,
+    },
+    FinishRun {
+        id: String,
+        state: CheckState,
+    },
+    DraftRelease {
+        path: Vec<String>,
+        tag: String,
+        #[serde(default)]
+        files: Vec<String>,
+    },
+    Hold {
+        method: String,
+    },
+    LetGo {},
     Fail {
         method: String,
         reason: Reason,
@@ -144,6 +201,10 @@ enum HostAct {
         #[serde(default)]
         undone: bool,
     },
+}
+
+fn strs(all: &[String]) -> Vec<&str> {
+    all.iter().map(String::as_str).collect()
 }
 
 impl FakeService {
@@ -220,6 +281,10 @@ impl FakeService {
             }
             HostAct::ChecksAt { sha, state } => self.checks_at(&sha, state),
             HostAct::Conflict { number, yes } => self.conflict(number, Some(yes)),
+            HostAct::Behind { number, conflicts } => {
+                let conflicts: Vec<_> = conflicts.iter().map(String::as_str).collect();
+                self.fall_behind(number, &conflicts);
+            }
             HostAct::Push { number, head } => {
                 self.push_to(number, head.as_deref());
             }
@@ -243,8 +308,49 @@ impl FakeService {
                 };
                 self.add_issue_with(issue, |issue| issue.labels = labels);
             }
+            HostAct::Fork { path, of, can_push } => {
+                let (path, of): (Vec<&str>, Vec<&str>) = (
+                    path.iter().map(String::as_str).collect(),
+                    of.iter().map(String::as_str).collect(),
+                );
+                self.add_repository(&of);
+                self.let_push(&of, can_push);
+                self.fork_from(&path, Some(ForkedFrom::at(&of)));
+            }
             HostAct::Queues {} => self.merge_queue(),
             HostAct::Requires { checks } => self.requires(checks),
+            HostAct::MoveBranch {
+                path,
+                branch,
+                commit,
+            } => self.move_branch(&strs(&path), &branch, &commit),
+            HostAct::Tag { path, name, commit } => self.tag_by_hand(&strs(&path), &name, &commit),
+            HostAct::StartRun {
+                path,
+                reference,
+                name,
+                state,
+                gates,
+            } => {
+                let gates = gates.into_iter().map(|gate| FakeGate {
+                    name: gate.name,
+                    kind: gate.kind,
+                    approvable: gate.approvable != Some(false),
+                });
+                let run = FakeRun {
+                    reference,
+                    name,
+                    state,
+                    gates: gates.collect(),
+                };
+                self.start_run(&strs(&path), run);
+            }
+            HostAct::FinishRun { id, state } => self.finish_run(&id, state),
+            HostAct::DraftRelease { path, tag, files } => {
+                self.draft_release(&strs(&path), &tag, &strs(&files));
+            }
+            HostAct::Hold { method } => self.hold(method),
+            HostAct::LetGo {} => self.let_go(),
             HostAct::Fail {
                 method,
                 reason,

@@ -22,7 +22,9 @@ use super::fetching::Fetching;
 use super::frames::{
     decode, encode, kind_in, read_channel, read_frame, write_channel, write_frame,
 };
-use super::launch::{self, Pipe, Process, find_bundle, find_node, launching, leaves_no_core};
+use super::launch::{
+    self, Pipe, Process, bundle_of, find_node, find_program, launching, leaves_no_core,
+};
 use super::log::RuntimeLog;
 use super::proxy;
 use super::restarts::{AfterExit, Exited, Restarts};
@@ -154,7 +156,8 @@ impl Runtime {
         let first = options();
         // Found at once, so an app with no Node or no bundle hears so from here, not from the first launch.
         find_node(first.node.as_deref())?;
-        find_bundle(first.bundle.as_deref())?;
+        let program = find_program(first.program.as_deref());
+        bundle_of(program.as_deref(), first.bundle.as_deref())?;
         let (events, received) = mpsc::channel();
         let shared = Arc::new(Shared {
             log: RuntimeLog::open(&first.logs, resources::folder().is_none())?,
@@ -700,16 +703,21 @@ fn start(
     own: &Sender<Command>,
 ) -> io::Result<(Arc<Launch>, Process)> {
     let node = find_node(options.node.as_deref())?;
-    let bundle = find_bundle(options.bundle.as_deref())?;
+    let program = find_program(options.program.as_deref());
+    let bundle = bundle_of(program.as_deref(), options.bundle.as_deref())?;
     #[cfg(target_os = "linux")]
     let inherited: Vec<(OsString, OsString)> = crate::system::graphics::given().collect();
     #[cfg(not(target_os = "linux"))]
     let inherited: Vec<(OsString, OsString)> = std::env::vars_os().collect();
     let system = proxy::system(&|name| std::env::var(name).ok());
-    let (ours, mut process) = launch::start(
+    let (ours, mut process) = launch::start(launching(
+        options,
         &node,
-        launching(options, &node, &bundle, &inherited, system),
-    )?;
+        &bundle,
+        program.as_deref(),
+        &inherited,
+        system,
+    ))?;
     keeps_process(shared, number, &options.profile, process.pid());
     let (stdout, stderr) = process.outputs();
     for (output, tag, name) in [

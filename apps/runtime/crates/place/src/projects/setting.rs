@@ -125,52 +125,32 @@ impl By<'_> {
 }
 
 impl Projects {
-    /// Sets what is said of a repository, each part on its own, in the order the TypeScript has them: one refused leaves
-    /// those before it set.
+    /// Sets what is said of a repository: each part is looked at before any is written, and they are written together, so one
+    /// refused changes nothing. `said_by` is the command its events name: a setup brought in names none.
     pub async fn set_repository(
         &self,
         cause: &Cause,
+        said_by: Option<&str>,
         project_id: &str,
         repository_id: &str,
         change: SetRepository,
     ) -> Result<(), ActError> {
-        let SetRepository {
-            role,
-            change_target,
-            not_now,
-            setup,
-            work_toward,
-        } = change;
-        let parts = [
-            SetRepository {
-                work_toward,
-                ..SetRepository::default()
-            },
-            SetRepository {
-                setup,
-                ..SetRepository::default()
-            },
-            SetRepository {
-                role,
-                change_target,
-                not_now,
-                ..SetRepository::default()
-            },
-        ];
-        for part in parts {
-            for step in self.setting(project_id, repository_id, part).await? {
-                let (project_id, command_id) = (project_id.to_owned(), cause.command_id.clone());
-                let write = move |writing: &Writing<'_>, instance: &Instance| {
-                    let by = By {
-                        instance,
-                        command_id: command_id.as_deref(),
-                    };
-                    by.set_repository(writing, &project_id, step)
-                };
-                self.write(cause, write).await?;
-            }
+        let steps = self.setting(project_id, repository_id, change).await?;
+        if steps.is_empty() {
+            return Ok(());
         }
-        Ok(())
+        let (project_id, command_id) = (project_id.to_owned(), said_by.map(str::to_owned));
+        let write = move |writing: &Writing<'_>, instance: &Instance| {
+            let by = By {
+                instance,
+                command_id: command_id.as_deref(),
+            };
+            for step in steps {
+                by.set_repository(writing, &project_id, step)?;
+            }
+            Ok(())
+        };
+        self.write(cause, write).await
     }
 
     /// A change to a repository, each part of it looked at and none written: refused as it would be made.

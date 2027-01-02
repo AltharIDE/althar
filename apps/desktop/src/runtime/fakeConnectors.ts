@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 import {
   type Access,
@@ -25,7 +26,8 @@ import { Duration, Effect, Layer } from 'effect'
  * ALTHAR_FAKE_REMOTE_WEB is set, with the pull requests ALTHAR_FAKE_PULLS
  * lists for a test to review, its token said to reach only some of the
  * account's where ALTHAR_FAKE_LIMITED is set; what is pushed to one goes to the bare
- * repository ALTHAR_FAKE_REMOTE_API or _WEB names, else ALTHAR_FAKE_REMOTE, and its commits have the checks
+ * repository ALTHAR_FAKE_REMOTE_API or _WEB names, else ALTHAR_FAKE_REMOTE, where a pull request's head follows its branch, and
+ * its commits have the checks
  * ALTHAR_FAKE_CHECKS names, where it does, passed once the file
  * ALTHAR_FAKE_CHECKS_PASS names is there, where it names one; a merge into
  * main requires what ALTHAR_FAKE_RULES says, where it does, and goes into its
@@ -61,6 +63,38 @@ const refusedBy = JSON.parse(process.env.ALTHAR_FAKE_REFUSED ?? '{}') as Readonl
 const untilThere = (gate: string): Effect.Effect<void> =>
   Effect.suspend(() => (existsSync(gate) ? Effect.void : Effect.andThen(Effect.sleep(Duration.millis(20)), untilThere(gate))))
 
+/** What was done on it, read again while it holds the method (`hold`), as a slow host does. */
+const doneOn = (method: string): Effect.Effect<void> =>
+  Effect.suspend(() => {
+    acted?.()
+    return github.isHeld(method) ? Effect.andThen(Effect.sleep(Duration.millis(20)), doneOn(method)) : Effect.void
+  })
+
+/** What a file holds; none where it isn't there. */
+const heldIn = (path: string) => {
+  try {
+    return readFileSync(path, 'utf8')
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * The commit a branch is at in a repository on this computer, bare or not, read from git's own files: as a host knows a push
+ * the moment it lands. Null for one over HTTP, or a branch that isn't there.
+ */
+const branchAt = (remote: string, branch: string): string | null => {
+  if (remote === '' || /^https?:/.test(remote)) return null
+  const git = existsSync(join(remote, '.git')) ? join(remote, '.git') : remote
+  const ref = `refs/heads/${branch}`
+  const loose = heldIn(join(git, ref))?.trim()
+  if (loose !== undefined && loose !== '') return loose
+  const packed = heldIn(join(git, 'packed-refs'))
+    ?.split('\n')
+    .find((line) => line.endsWith(` ${ref}`))
+  return packed?.split(' ')[0] ?? null
+}
+
 /** What other people have done on it since it was last asked, where a test says (ALTHAR_FAKE_HOST_ACTS). */
 const acted = process.env.ALTHAR_FAKE_HOST_ACTS === undefined ? undefined : actsFrom(process.env.ALTHAR_FAKE_HOST_ACTS, () => github)
 
@@ -68,6 +102,7 @@ const acted = process.env.ALTHAR_FAKE_HOST_ACTS === undefined ? undefined : acts
 const github: FakeService = makeFakeService({
   webUrl: HOST,
   pushUrl: (path) => process.env[`ALTHAR_FAKE_REMOTE_${(path.at(-1) ?? '').toUpperCase()}`] ?? process.env.ALTHAR_FAKE_REMOTE ?? '',
+  branchAt,
   ...(namedChecks === undefined
     ? {}
     : {
@@ -81,9 +116,8 @@ const github: FakeService = makeFakeService({
     const gate = held[method]
     const refuses = refusedBy[method]
     return Effect.andThen(
-      gate === undefined ? Effect.void : untilThere(gate),
+      Effect.andThen(gate === undefined ? Effect.void : untilThere(gate), doneOn(method)),
       Effect.sync(() => {
-        acted?.()
         if (refuses !== undefined && existsSync(refuses))
           github.failNext(method, 'rejected', undefined, 405, { message: readFileSync(refuses, 'utf8') })
       }),

@@ -64,7 +64,7 @@ const handedOver: ReadonlyArray<Step> = [
 ]
 
 /** The lead has no agent to start on, and its call says a limit stopped it, which is over at a time. */
-const stoppedByLimit: ReadonlyArray<Step> = [
+export const stoppedByLimit: ReadonlyArray<Step> = [
   ...waiting,
   turned('claude-code', true),
   turned('codex', true),
@@ -133,6 +133,48 @@ export const holds: ReadonlyArray<Scenario> = [
         with: { attentionId: '$shown.attention.0.id', answer: { kind: 'retry', agentId: 'claude-code' } },
         during: true,
       },
+      works,
+      ...looked,
+    ],
+  },
+  {
+    name: 'a step held for a reset by an earlier Althar, naming no account or model: it goes on at it, as its agent picks',
+    seed: 'opened',
+    // All but the feed: which step tells of the card is a matter of when it is read again after the hold is written beside.
+    compared: ['answers ›', 'database ›', 'disk ›'],
+    folders: MADE,
+    turns: { lead: [reading] },
+    leftAtWork: true,
+    steps: [
+      ...waiting,
+      {
+        beside: [
+          {
+            last: 'node_attempts',
+            set: { hold_reason: 'usage_limit', output: { heldFor: 'claude-code', until: RESETS, why: 'waits', choices: [], left: 4 } },
+          },
+        ],
+      },
+      { online: true },
+      minutes(10),
+      ...looked,
+      minutes(15),
+      works,
+      ...looked,
+    ],
+  },
+  {
+    name: 'a step whose wait for a place can’t be read: its plan can’t be changed, and it goes on as after a restart',
+    seed: 'opened',
+    folders: MADE,
+    turns: { lead: [reading] },
+    leftAtWork: true,
+    steps: [
+      ...waiting,
+      { beside: [{ last: 'node_attempts', set: { output: null } }] },
+      // Answered, and nothing changes: only a step that waits to start for the first time has its plan changed.
+      planned('checkout'),
+      { online: true },
       works,
       ...looked,
     ],

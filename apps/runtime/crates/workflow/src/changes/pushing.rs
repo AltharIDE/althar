@@ -182,13 +182,13 @@ impl Listening {
 
     /// Pushes the task's branch to its open pull request, up to `seen`, as the person says: it takes the change into their hands,
     /// so from here its lead's fixes wait for them (ADR-040). Held for Ship, it isn't theirs to take: Ship sends what waits, after
-    /// its review.
+    /// its review. The pull request's address.
     pub(super) async fn push(
         &self,
         task_id: &str,
         seen: &str,
         url: Option<&str>,
-    ) -> Result<(), Failed> {
+    ) -> Result<String, Failed> {
         let (task, device) = (task_id.to_owned(), self.instance.device_id.clone());
         let (kept_open, held) = self
             .read(move |connection| {
@@ -200,7 +200,7 @@ impl Listening {
         if kept_open {
             return Err(Failed::Refused(KEPT_OPEN.into()));
         }
-        self.is_here(task_id).await?;
+        self.back_first(task_id).await?;
         // One a Ship never sends waits for none of what is held elsewhere in the task.
         if held && !self.is_theirs(task_id, url).await {
             return Err(ErrorCode::ShipRefused {
@@ -209,20 +209,21 @@ impl Listening {
             .into());
         }
         self.takes(task_id).await?;
-        if !is_commit(seen) {
-            return Err(changed(Some(ChangedSinceSeenWhat::Branch)));
-        }
         self.bases_found(task_id).await?;
         let mut unheld = self.hold_before_push(task_id).await?;
         let of = self.pushing_to(task_id, url).await?;
         unheld.of(&of.folder.id)?;
+        if !is_commit(seen) {
+            return Err(changed(Some(ChangedSinceSeenWhat::Branch)));
+        }
         if of.folder.held_at.is_some() {
             return Err(ErrorCode::ShipRefused {
                 why: ShipRefusal::Held,
             }
             .into());
         }
-        self.push_up(task_id, &of, seen, Sent::Asked).await
+        self.push_up(task_id, &of, seen, Sent::Asked).await?;
+        Ok(of.on.seen.url().to_owned())
     }
 
     async fn is_theirs(&self, task_id: &str, url: Option<&str>) -> bool {
@@ -241,7 +242,8 @@ impl Listening {
         self.out_of_queue(task_id, url).await?;
         let of = self.pushing_to(task_id, Some(url)).await?;
         self.not_onto_theirs(task_id, &of).await?;
-        self.push_up(task_id, &of, head, Sent::Asked).await
+        self.push_up(task_id, &of, head, Sent::Asked).await?;
+        Ok(())
     }
 
     /// Pushes a commit its lead left on the task's branch to one of its open pull requests, as Althar's own: whether it went, as
@@ -270,14 +272,36 @@ impl Listening {
         Ok(true)
     }
 
-    /// Sends what was seen of a branch, credited, to its pull request, as a plain push, and keeps that it went.
+    /// Pushes what its lead made for a round of resolving a conflict to that pull request, which leaves it in Althar's hands:
+    /// the commit that went. Held for Ship, nothing goes.
+    pub(super) async fn push_made(
+        &self,
+        task_id: &str,
+        head: &str,
+        url: &str,
+    ) -> Result<String, Failed> {
+        let mut unheld = self.hold_before_push(task_id).await?;
+        let of = self.pushing_to(task_id, Some(url)).await?;
+        unheld.of(&of.folder.id)?;
+        self.not_onto_theirs(task_id, &of).await?;
+        if of.folder.held_at.is_some() {
+            return Err(ErrorCode::ShipRefused {
+                why: ShipRefusal::Held,
+            }
+            .into());
+        }
+        self.push_up(task_id, &of, head, Sent::Asked).await
+    }
+
+    /// Sends what was seen of a branch, credited, to its pull request, as a plain push, and keeps that it went: the commit that
+    /// did.
     async fn push_up(
         &self,
         task_id: &str,
         of: &Pushing,
         seen: &str,
         by: Sent<'_>,
-    ) -> Result<(), Failed> {
+    ) -> Result<String, Failed> {
         let path = of.folder.path.as_path();
         let tip = self.tip_before_push(of).await?;
         let (tip, [sent, last]) = (tip.as_deref(), of.known());
@@ -291,7 +315,8 @@ impl Listening {
         self.push_plain(of, &credited.head).await?;
         credited.settle().await;
         self.pushed_to(task_id, of, [seen, &credited.head], by)
-            .await
+            .await?;
+        Ok(credited.head)
     }
 
     /// Pushes a commit onto a pull request's own branch, where it adds to what is there. Refused, it says why in a sentence, not
@@ -303,11 +328,13 @@ impl Listening {
             onto: Some(of.onto()),
             lease: None,
         };
-        let mut pushed = self.git.push_to(path, &of.to, branch, push).await;
+        let back = &self.work_back;
+        let task_id = &of.on.link.task_id;
+        let mut pushed = back.push_to(task_id, path, &of.to, branch, push).await;
         if let Err(failed) = &pushed
             && let Some(own) = own_sign_in(of.is_contributors(), &of.to, failed)
         {
-            pushed = self.git.push_to(path, &own, branch, push).await;
+            pushed = back.push_to(task_id, path, &own, branch, push).await;
         }
         pushed.map_err(|failed| PushRefused::of(of.on.seen.name(), &failed, None))?;
         Ok(())
@@ -325,15 +352,15 @@ impl Listening {
         replaces: &str,
         url: Option<&str>,
     ) -> Result<(), Failed> {
-        self.is_here(task_id).await?;
+        self.back_first(task_id).await?;
         self.takes(task_id).await?;
         if !WHOLE_ID.test(replaces) {
             return Err(changed(None));
         }
+        let of = self.pushing_to(task_id, url).await?;
         if !is_commit(seen) {
             return Err(changed(Some(ChangedSinceSeenWhat::Branch)));
         }
-        let of = self.pushing_to(task_id, url).await?;
         let to = of.on.seen.name();
         let refused = |why| Err(PushRefused::unsent(why, &to).into());
         if of.is_contributors() {
@@ -356,8 +383,8 @@ impl Listening {
             lease: Some(replaces),
         };
         let pushed = self
-            .git
-            .push_to(path, &of.to, &of.folder.branch, push)
+            .work_back
+            .push_to(task_id, path, &of.to, &of.folder.branch, push)
             .await;
         pushed.map_err(|failed| match STALE.test(&failed.stderr) {
             true => PushRefused::unsent(PushRefusal::Moved, &to),

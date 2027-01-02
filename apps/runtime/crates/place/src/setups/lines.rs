@@ -45,6 +45,8 @@ pub(super) struct Line<'a> {
     pub within: Duration,
     /// The task's folder, which names the Compose stack of what starts in it.
     pub task_folder: Option<&'a Path>,
+    /// What its environment has over Althar's own.
+    pub env: &'a [(&'a str, &'a str)],
 }
 
 /// How a line's process is over, as its row says.
@@ -69,6 +71,9 @@ impl Inner {
         let stack = (asked.task_folder).and_then(|folder| compose_of(&folder.to_string_lossy()));
         if let Some(stack) = stack {
             spec.env.set(COMPOSE, stack);
+        }
+        for (name, value) in asked.env {
+            spec.env.set(*name, *value);
         }
         let id = self.recorded(asked.project_id, &spec).await?;
         // An install or a build is agents' work: in the background, as a lead runs.

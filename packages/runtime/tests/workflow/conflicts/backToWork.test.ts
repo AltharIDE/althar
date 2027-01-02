@@ -72,9 +72,10 @@ const linkOf = (taskId: string) =>
 
 /**
  * The task's pull request as PR #1007 was left: its checks heard failing on its head, by a look that ended before it told the
- * lead. The host's next read of it is held (`hold`), so no look tells the lead until the test lets it go.
+ * lead. The host's next read of it is held (`hold`), so no look tells the lead until the test lets it go; its checks fail on
+ * the host (`fail`) only once a read is held, as a look under way before it would hear them, and tell the lead, itself.
  */
-const untoldFailure = (github: { readonly calls: ReadonlyArray<string> }, taskId: string, hold: () => void) =>
+const untoldFailure = (github: { readonly calls: ReadonlyArray<string> }, taskId: string, hold: () => void, fail: () => void) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const reads = () => github.calls.filter((method) => method === 'change').length
@@ -84,6 +85,7 @@ const untoldFailure = (github: { readonly calls: ReadonlyArray<string> }, taskId
       Effect.sync(() => [reads()]),
       ([now]) => (now ?? 0) > before,
     )
+    fail()
     const link = yield* linkOf(taskId)
     const [row] = yield* sql<{
       head: string
@@ -340,10 +342,16 @@ describe('failed checks alone', () => {
     })
     return Effect.gen(function* () {
       const { projectId, taskId, threadId } = yield* opened(working, '[lead:fix]')
-      yield* untoldFailure(github, taskId, () => {
-        held = true
-        broken = true
-      })
+      yield* untoldFailure(
+        github,
+        taskId,
+        () => {
+          held = true
+        },
+        () => {
+          broken = true
+        },
+      )
       yield* Effect.sleep('600 millis')
       // Past the moment a look had to tell the lead, nobody is on them: not Fixing the checks, nor under way.
       const untold = yield* cardOf(projectId)
@@ -397,6 +405,7 @@ describe('failed checks alone', () => {
   it.live('go to the person with a line where the lead can’t be started to be told them', () => {
     const { working, bare } = hosted()
     let held = false
+    let staged = false
     // Only the head the failure is staged on fails: none before it, nor what the lead commits after, so no fix of its own,
     // nor its turns ending with them failing, race the hand-off.
     let failing: string | undefined
@@ -404,7 +413,7 @@ describe('failed checks alone', () => {
     const github = hostOf(
       bare,
       (sha) => {
-        if (held && failing === undefined) failing = sha
+        if (staged && failing === undefined) failing = sha
         return sha === failing ? FAILED : PASSED
       },
       undefined,
@@ -413,9 +422,16 @@ describe('failed checks alone', () => {
     return Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const { projectId, taskId, threadId } = yield* opened(working, '[lead:fix]')
-      yield* untoldFailure(github, taskId, () => {
-        held = true
-      })
+      yield* untoldFailure(
+        github,
+        taskId,
+        () => {
+          held = true
+        },
+        () => {
+          staged = true
+        },
+      )
       const [mark] = yield* sql<{
         sequence: number
       }>`SELECT coalesce(max(sequence), 0) AS sequence FROM user_inputs WHERE thread_id = ${threadId}`
@@ -625,11 +641,11 @@ describe('a task the person stopped', () => {
       moveHostMainOn(working, bare)
       held = false
       yield* Deferred.succeed(gate, undefined)
-      const [why] = yield* until(
+      // Two looks may fetch main at once, and git refuses one: the next look says why it is the person's.
+      yield* until(
         Effect.map(cardOf(projectId), (one) => [one?.conflictUnsent ?? null]),
-        ([one]) => one !== null,
+        ([one]) => one === 'It’s stopped.',
       )
-      assert.strictEqual(why, 'It’s stopped.')
       yield* until(cardOf(projectId).pipe(Effect.map((one) => [one])), ([one]) => one?.change?.checks?.outcome === 'failed')
       yield* Effect.sleep('600 millis')
       // Nothing asked of its lead, nor a round begun.

@@ -41,7 +41,7 @@ pub(crate) use sign_in::open_code_pays;
 use crate::failures::session_log::codex_log_said;
 use crate::paths::join;
 use crate::programs::installs::{self, Located};
-use crate::programs::{bundled, installs::in_a_terminal};
+use crate::programs::{bundled, installs::in_a_terminal, packages};
 use crate::system::{Computer, Variables};
 
 /// The registry, written by `packages/provider-adapters/tests/vectors/registryData.test.ts`.
@@ -150,6 +150,11 @@ impl Registry {
             plain: data.plain_strategy,
             here,
         })
+    }
+
+    /// What bubblewrap is asked to do where only trying says whether it starts.
+    pub fn bwrap_try(&self) -> &[String] {
+        &self.here.bwrap_try
     }
 
     /// Every agent, in the order the person sees them.
@@ -327,6 +332,13 @@ impl Agent {
     /// The Node the adapters that ship with Althar run on.
     pub fn node(&self) -> &str {
         self.here.adapters.node()
+    }
+
+    /// The version of the adapter that ships with Althar for it, from its package; none for an agent that needs none, or where
+    /// it can't be read (`adapterOf`, apps/desktop/src/main/report/facts.ts).
+    pub fn adapter_version(&self) -> Option<String> {
+        let folder = packages::package_from(self.packages(), bundled::adapter_of(&self.id)?)?;
+        Some(packages::said(&packages::manifest(&folder)?, "version")?.to_owned())
     }
 
     fn run(&self, said: &Said) -> Result<LaunchSpec, NoLaunch> {

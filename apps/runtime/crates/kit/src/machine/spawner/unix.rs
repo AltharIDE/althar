@@ -5,13 +5,16 @@
 //! Its root is reaped only by this thread, and only with the stop's lock held, so a stop never signals a pid the
 //! system has given to another process since.
 
+use std::fs::File;
 use std::io::{self, PipeReader, PipeWriter, Read, Write};
-use std::os::fd::{AsRawFd as _, RawFd};
+use std::os::fd::{AsRawFd as _, OwnedFd, RawFd};
 use std::os::unix::process::ExitStatusExt as _;
-use std::process::{Child, ExitStatus, Stdio};
+use std::process::{ExitStatus, Stdio};
 
 use super::{CHUNK, Collected, Command, Control, Ended, Output};
-use crate::machine::os::unix::{lead_session, signal_group, signal_name, signal_process};
+use crate::machine::os::unix::{
+    lead_session, one_by_one, signal_group, signal_name, signal_process,
+};
 
 pub(super) use crate::machine::os::unix::error_name;
 
@@ -41,8 +44,47 @@ impl Target {
     }
 }
 
-/// Runs a command to its end on this thread.
-pub(super) fn run(command: &Command, control: &Control) -> Ended {
+/// A command's process, its root, until this thread reaps it: let go of, it runs on.
+pub(super) struct Running {
+    pub(super) pid: u32,
+    /// Its input, and what it writes, until each is closed.
+    pub(super) stdin: Option<File>,
+    pub(super) stdout: Option<File>,
+    pub(super) stderr: Option<File>,
+}
+
+impl Running {
+    /// How its root ended, reaped by this, which waits for that where `options` don't say otherwise; none while it runs.
+    fn reaped(&self, options: libc::c_int) -> io::Result<Option<ExitStatus>> {
+        let pid = libc::pid_t::try_from(self.pid).map_err(io::Error::other)?;
+        let mut status = 0;
+        loop {
+            // SAFETY: waitpid writes `status` alone, and the pid is this thread's own child, unreaped.
+            match unsafe { libc::waitpid(pid, &raw mut status, options) } {
+                0 => return Ok(None),
+                reaped if reaped > 0 => return Ok(Some(ExitStatus::from_raw(status))),
+                _ => {
+                    let error = io::Error::last_os_error();
+                    if error.kind() != io::ErrorKind::Interrupted {
+                        return Err(error);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Starts a command, each of its three a pipe: with no fork where that can be.
+pub(super) fn start(command: &Command) -> io::Result<Running> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    if let Some(running) = super::unforked::start(command) {
+        return Ok(running);
+    }
+    forked(command)
+}
+
+/// Starts it as the standard library does, which forks for most that a runtime starts.
+pub(super) fn forked(command: &Command) -> io::Result<Running> {
     let mut process = std::process::Command::new(&command.command);
     process
         .args(&command.args)
@@ -57,16 +99,36 @@ pub(super) fn run(command: &Command, control: &Control) -> Ended {
     if command.detached {
         lead_session(&mut process);
     }
+    let mut child = one_by_one(|| process.spawn())?;
+    Ok(Running {
+        pid: child.id(),
+        stdin: child.stdin.take().map(|end| OwnedFd::from(end).into()),
+        stdout: child.stdout.take().map(|end| OwnedFd::from(end).into()),
+        stderr: child.stderr.take().map(|end| OwnedFd::from(end).into()),
+    })
+}
+
+/// Runs a command to its end on this thread.
+pub(super) fn run(command: &Command, control: &Control) -> Ended {
+    run_as(command, control, start)
+}
+
+/// As above, started the way given.
+pub(super) fn run_as(
+    command: &Command,
+    control: &Control,
+    start: impl FnOnce(&Command) -> io::Result<Running>,
+) -> Ended {
     let (wake_read, wake_write) = match io::pipe() {
         Ok(pipe) => pipe,
         Err(error) => return Ended::failed(&command.command, &error),
     };
-    let mut child = match process.spawn() {
+    let mut child = match start(command) {
         Ok(child) => child,
         Err(error) => return Ended::failed(&command.command, &error),
     };
     control.run(Target {
-        pid: child.id(),
+        pid: child.pid,
         group: command.detached,
         reaped: false,
         wake: wake_write,
@@ -81,7 +143,7 @@ pub(super) fn run(command: &Command, control: &Control) -> Ended {
 /// Writes its input and reads its outputs until its end, as the TypeScript's runner does: until its outputs close and
 /// its root has exited, or, once it is stopped, until its root has exited, whatever still holds its outputs.
 fn pump(
-    child: &mut Child,
+    child: &mut Running,
     command: &Command,
     control: &Control,
     wake: &PipeReader,
@@ -202,9 +264,9 @@ fn drain(mut wake: &PipeReader) {
 }
 
 /// Its root's exit where it has exited, reaped with the stop's lock held; none while it runs.
-fn reap_if_exited(child: &mut Child, control: &Control) -> Option<(Option<i64>, Option<String>)> {
+fn reap_if_exited(child: &mut Running, control: &Control) -> Option<(Option<i64>, Option<String>)> {
     let mut state = control.lock();
-    let exit = match child.try_wait() {
+    let exit = match child.reaped(libc::WNOHANG) {
         Ok(Some(status)) => exit_of(status),
         Ok(None) => return None,
         // Reaped by someone else: its end is unknown.
@@ -219,8 +281,8 @@ fn reap_if_exited(child: &mut Child, control: &Control) -> Option<(Option<i64>, 
 /// Waits for its root to exit, then reaps it with the stop's lock held. The wait leaves it unreaped, so a stop
 /// meanwhile still reaches its pid and never another process's. Where the system can't wait so, it looks every few
 /// milliseconds instead.
-fn wait_exit(child: &mut Child, control: &Control) -> (Option<i64>, Option<String>) {
-    if !exited(child.id()) {
+fn wait_exit(child: &mut Running, control: &Control) -> (Option<i64>, Option<String>) {
+    if !exited(child.pid) {
         loop {
             if let Some(exit) = reap_if_exited(child, control) {
                 return exit;
@@ -234,7 +296,8 @@ fn wait_exit(child: &mut Child, control: &Control) -> (Option<i64>, Option<Strin
     if let Some(target) = state.target.as_mut() {
         target.reaped = true;
     }
-    child.wait().map_or((None, None), exit_of)
+    let reaped = child.reaped(0);
+    reaped.ok().flatten().map_or((None, None), exit_of)
 }
 
 /// Blocks until this thread's own child `pid` has exited, leaving it unreaped (`waitid` with `WNOWAIT`); false where it

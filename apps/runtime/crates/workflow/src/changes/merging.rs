@@ -18,9 +18,9 @@ use super::ahead::Standing;
 use super::heard::{line, show};
 use super::holding::kept_open;
 use super::lead::led;
-use super::push_left::{held_at, is_publishing};
+use super::push_left::{Goes, held_at, is_publishing};
 use super::pushed::sent_to;
-use super::reaching::{Reached, on_worker};
+use super::reaching::Reached;
 use super::records::{Link, links_of};
 use super::shipping::{Heads, head_of};
 use super::turns::Listening;
@@ -53,6 +53,15 @@ pub enum LeftOut {
     Unsent,
     /// Althar sent them only now: the pull request is past what was seen of it.
     SentNow,
+}
+
+/// What a pull request lacks that an agent's merge of it never leaves out, though the person's own Merge is their word for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lacks {
+    /// Althar or its lead is to send it.
+    Unsent,
+    /// The project's rules leave pushing it to the person.
+    Persons,
 }
 
 fn moved() -> Failed {
@@ -89,7 +98,7 @@ impl Listening {
         if !on.seen.is_open() {
             return Ok(());
         }
-        self.is_here(task_id).await?;
+        self.back_first(task_id).await?;
         let stack = self.stack_of(task_id, on.seen.url()).await?;
         let mut heads = vec![(on.seen.url().to_owned(), head.to_owned())];
         for url in &stack[1..] {
@@ -130,7 +139,7 @@ impl Listening {
         if !on.seen.is_open() {
             return Ok(());
         }
-        self.is_here(task_id).await?;
+        self.back_first(task_id).await?;
         let stack = self.stack_of(task_id, on.seen.url()).await?;
         self.merge_stack((task_id, heads), stack, false, (stands, after))
             .await
@@ -225,7 +234,7 @@ impl Listening {
         if lacked.is_empty() {
             return Ok(LeftOut::Nothing);
         }
-        self.push_left(task_id, false).await?;
+        self.push_left(task_id, Goes::Asked).await?;
         let mut left = LeftOut::Unsent;
         for (url, before) in lacked {
             let on = self.current(task_id, Some(url)).await?;
@@ -285,15 +294,50 @@ impl Listening {
         })
     }
 
+    /// What the pull request lacks of its task's branch, where merging it as it stands isn't the person's own word: each time,
+    /// whoever is to push it and whatever its card said already. What waits for Ship is `left_out`'s, and one the task stepped
+    /// back from stays as it is.
+    pub(super) async fn lacks(&self, on: &Reached) -> Result<Option<Lacks>, Failed> {
+        let (task_id, url) = (on.link.task_id.as_str(), on.seen.url());
+        let Some(folder) = self.worktree_of(task_id, url).await? else {
+            return Ok(None);
+        };
+        if !on.link.listening || !folder.path.exists() {
+            return Ok(None);
+        }
+        let (project, at, task) = (
+            on.link.project_id.clone(),
+            url.to_owned(),
+            task_id.to_owned(),
+        );
+        let read = self.read(move |connection| {
+            let sent = sent_to(connection, &project, &at)?;
+            Ok((sent, kept_open(connection, &task)?))
+        });
+        let (sent, stays) = read.await?;
+        let known = [sent.as_deref(), on.seen.head_sha()];
+        let ahead = self.ahead_of(&folder.path, None, &known).await?;
+        if stays
+            || !matches!(ahead.standing, Standing::Ahead { count, .. } if count > 0)
+            || self.branch_in(&folder.path).await?.as_deref() != Some(folder.branch.as_str())
+        {
+            return Ok(None);
+        }
+        let rules = self.policies.current(&on.link.project_id).await?.rules;
+        Ok(Some(match rules.pushes_commits() {
+            true => Lacks::Unsent,
+            false => Lacks::Persons,
+        }))
+    }
+
     /// Whether Althar would send what the task's lead left on its branch: its project's rules say so, and neither its lead, at a
-    /// turn, nor its plan or its Ship, publishing, nor a conflict's round is to; nor one that works elsewhere.
+    /// turn, nor its plan or its Ship, publishing, nor a conflict's round is to.
     async fn sends(&self, task_id: &str, project_id: &str) -> Result<bool, Failed> {
         let task = task_id.to_owned();
         let read = self.read(move |connection| {
             let waits = kept_open(connection, &task)?
                 || is_publishing(connection, &task)?
-                || is_under_way(connection, &task, None)?
-                || on_worker(connection, &task)?;
+                || is_under_way(connection, &task, None)?;
             Ok((led(connection, &task)?, waits))
         });
         let (Some((thread_id, state)), false) = read.await? else {
@@ -377,7 +421,7 @@ impl Listening {
         merging.retryable = false;
         // Read open just now, and in no queue: a merge asked for before this long, whatever became of the answer, didn't land.
         merging.again = Some(Again {
-            after: LANDING_EVERY * LANDING_TURNS,
+            after: Some(LANDING_EVERY * LANDING_TURNS),
             done: |kept| kept.text_of("state") == Some("merged"),
         });
         let asking = async {

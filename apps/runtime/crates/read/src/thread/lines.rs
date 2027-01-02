@@ -100,6 +100,7 @@ fn waiting(facts: &Facts<'_>, task_id: &str) -> Result<HashSet<String>, ReadErro
                 facts.connection,
                 "SELECT l.url FROM repository_changes c
                 JOIN external_links l ON l.url = c.pull_request_url AND l.kind = 'change' AND l.listening = 1
+                  AND l.task_id = (SELECT task_id FROM folders WHERE id = c.folder_id)
                 WHERE c.folder_id = ?1 AND l.state = 'open' LIMIT 1",
                 [&id],
                 |row| row.get(0),

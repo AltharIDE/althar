@@ -175,6 +175,19 @@ export const services = (options: Runtime.RuntimeLayerOptions) =>
   )
 
 /**
+ * A layer built as nobody's change (0124). A device's connection opens inside other work, as the listener phones come in by
+ * does inside the command that let them in: what its handlers keep of the context they are built in would put that
+ * command, long answered, over the cause of each command the device makes, whose changes would then name none.
+ */
+const uncaused = <A, E, R>(layer: Layer.Layer<A, E, R>): Layer.Layer<A, E, R> =>
+  Layer.fromBuild((memoMap, scope) =>
+    Effect.updateContext(
+      Layer.buildWithMemoMap(layer, memoMap, scope),
+      (context: Context.Context<R>) => Context.omit(ChangeCause)(context) as Context.Context<R>,
+    ),
+  )
+
+/**
  * One client's connection: the API served over its port, until the port closes. Each window gets one, and the command
  * line's own task one as a window's, which only its answers' decisions tell apart (`command_line`). `admin: false`
  * where its listener takes no call whose rules say `admin`, even from the person's own (`AdminListener`).
@@ -185,133 +198,137 @@ export const connection = (
   authenticated?: ClientIdentity,
   { admin: listener = true }: { readonly admin?: boolean } = {},
 ) =>
-  Layer.unwrap(
-    Effect.gen(function* () {
-      const instance = yield* Instance
-      const identities = yield* ClientIdentities
-      const commands = yield* ApiCommands
-      const behind = yield* Behind
-      const approvals = yield* ApprovalChallenges
-      const identity: ClientIdentity = Object.freeze({
-        ...(authenticated ?? {
-          workspaceId: instance.workspaceId,
-          actorId: instance.personId,
-          deviceId: sender.kind === 'paired_device' ? sender.deviceId : instance.deviceId,
-          // The command line's own task has a window's powers: what it says is the person's word, as a window's is.
-          role: sender.kind === 'command_line' ? 'window' : sender.kind,
-        }),
-      })
-      // Provenance follows the verified identity, even if an adapter supplied an inconsistent sender.
-      const authority = senderOf(identity)
-      const answersFrom: DecisionSender = authenticated === undefined && sender.kind === 'command_line' ? sender : authority
-      let revoked = false
-      const closing = new Set<() => void>()
-      const guarded: PortLike = {
-        post: (message) => {
-          if (!revoked) port.post(message)
-        },
-        listen: (handler) =>
-          port.listen((message) => {
-            if (!revoked) handler(message)
+  uncaused(
+    Layer.unwrap(
+      Effect.gen(function* () {
+        const instance = yield* Instance
+        const identities = yield* ClientIdentities
+        const commands = yield* ApiCommands
+        const behind = yield* Behind
+        const approvals = yield* ApprovalChallenges
+        const identity: ClientIdentity = Object.freeze({
+          ...(authenticated ?? {
+            workspaceId: instance.workspaceId,
+            actorId: instance.personId,
+            deviceId: sender.kind === 'paired_device' ? sender.deviceId : instance.deviceId,
+            // The command line's own task has a window's powers: what it says is the person's word, as a window's is.
+            role: sender.kind === 'command_line' ? 'window' : sender.kind,
           }),
-        closed: (handler) => {
-          closing.add(handler)
-          const stop = port.closed?.(handler)
-          return () => {
-            closing.delete(handler)
-            stop?.()
-          }
-        },
-        close: () => port.close?.(),
-      }
-      const revoke = yield* identities.watchRevocation(identity.deviceId)
-      yield* Effect.forkScoped(
-        Effect.andThen(
-          revoke,
-          Effect.sync(() => {
-            revoked = true
-            port.close?.()
-            for (const close of closing) close()
-            closing.clear()
-          }),
-        ),
-      )
-      return RpcServer.layer(Api).pipe(
-        Layer.provide(
-          handlers.pipe(
-            Layer.provide(
-              Layer.mergeAll(
-                Layer.succeed(ConnectionSender, authority),
-                Layer.succeed(AnswersFrom, answersFrom),
-                Layer.succeed(CurrentClient, identity),
-                Layer.succeed(AdminListener, listener),
+        })
+        // Provenance follows the verified identity, even if an adapter supplied an inconsistent sender.
+        const authority = senderOf(identity)
+        const answersFrom: DecisionSender = authenticated === undefined && sender.kind === 'command_line' ? sender : authority
+        let revoked = false
+        const closing = new Set<() => void>()
+        const guarded: PortLike = {
+          post: (message) => {
+            if (!revoked) port.post(message)
+          },
+          listen: (handler) =>
+            port.listen((message) => {
+              if (!revoked) handler(message)
+            }),
+          closed: (handler) => {
+            closing.add(handler)
+            const stop = port.closed?.(handler)
+            return () => {
+              closing.delete(handler)
+              stop?.()
+            }
+          },
+          close: () => port.close?.(),
+        }
+        const revoke = yield* identities.watchRevocation(identity.deviceId)
+        yield* Effect.forkScoped(
+          Effect.andThen(
+            revoke,
+            Effect.sync(() => {
+              revoked = true
+              port.close?.()
+              for (const close of closing) close()
+              closing.clear()
+            }),
+          ),
+        )
+        return RpcServer.layer(Api).pipe(
+          Layer.provide(
+            handlers.pipe(
+              Layer.provide(
+                Layer.mergeAll(
+                  Layer.succeed(ConnectionSender, authority),
+                  Layer.succeed(AnswersFrom, answersFrom),
+                  Layer.succeed(CurrentClient, identity),
+                  Layer.succeed(AdminListener, listener),
+                ),
               ),
             ),
           ),
-        ),
-        Layer.provide(
-          Layer.succeed(ClientAuthority, (effect, { rpc, headers, payload }) =>
-            Effect.gen(function* () {
-              const refusal = apiVersionRefusal(headers)
-              if (refusal !== undefined) return yield* refusal
-              yield* identities.check(identity)
-              // Each call's rules, as the contract declares them on it (`packages/contracts/src/api/rpc.ts`).
-              const refused = refusedBy(rpc.annotations, identity, instance, listener)
-              // A phone's approval of this call alone lifts what refuses a socket (ADR-119); without one, refused as before.
-              const approved =
-                refused === 'socket' || refused === 'admin' ? yield* approvals.admit(identity, listener, rpc, headers, payload) : undefined
-              if (approved === undefined && refused === 'socket') return yield* refusalOf(refused, rpc._tag)
-              if (refused === 'here') return yield* refusalOf(refused, rpc._tag)
-              // Refused as the call's own failure, so a command's receipt keeps it as before.
-              const allowed =
-                approved !== undefined
-                  ? approvedAs(effect, approved)
-                  : refused === 'admin'
-                    ? Effect.fail(refusalOf(refused, rpc._tag))
-                    : effect
-              const background = headers[LANE_HEADER] === BACKGROUND && Context.get(rpc.annotations, Lane) === BACKGROUND
-              const lane = allowed.pipe(
-                Effect.provideService(Foreground, !background),
-                Effect.provideService(Database.ReadPriority, background ? 'background' : 'interactive'),
-              )
-              if (!Context.get(rpc.annotations, IsCommand)) {
-                if (approved !== undefined) yield* approved.take
-                // A large read nobody waits on goes behind, a few at a time. Never a watch, which would keep its place for good.
-                return yield* background ? behind.withPermits(1)(lane) : lane
-              }
-              // A command's payload has its id: the contract's `command` puts it there, and the payload is decoded by now.
-              const { commandId } = payload as { readonly commandId: string }
-              // Effect RPC erases the handler's success type in middleware. The schema and effect come from the same validated RPC definition.
-              const result = rpc.successSchema as Schema.Codec<RpcMiddleware.SuccessValue, unknown>
-              // What it changes names who sent it and the command (0124): a client holding the press lets it go on that.
-              // Closed as it answers: what a fiber it started writes later (an agent's turn it sent) is that work's own.
-              const cause: ChangeCause = { actorId: identity.actorId, commandId, open: true }
-              const caused = Effect.provideService(lane, ChangeCause, cause).pipe(
-                Effect.ensuring(
-                  Effect.sync(() => {
-                    cause.open = false
-                  }),
-                ),
-              )
-              const handle = Effect.andThen(identities.check(identity), caused).pipe(
-                Effect.catch((error) => Effect.fail(error instanceof ApiError ? error : codedError({ _tag: 'RequestFailed' }))),
-              )
-              // An approved command is the person's, its receipt too: a retry of it, approved again, finds what it answered.
-              return yield* commands.execute({
-                identity: approved?.identity ?? identity,
-                commandId,
-                method: rpc._tag,
-                payload,
-                result,
-                handle,
-                ...(approved === undefined ? {} : { take: approved.take }),
-              })
-            }),
+          Layer.provide(
+            Layer.succeed(ClientAuthority, (effect, { rpc, headers, payload }) =>
+              Effect.gen(function* () {
+                const refusal = apiVersionRefusal(headers)
+                if (refusal !== undefined) return yield* refusal
+                yield* identities.check(identity)
+                // Each call's rules, as the contract declares them on it (`packages/contracts/src/api/rpc.ts`).
+                const refused = refusedBy(rpc.annotations, identity, instance, listener)
+                // A phone's approval of this call alone lifts what refuses a socket (ADR-119); without one, refused as before.
+                const approved =
+                  refused === 'socket' || refused === 'admin'
+                    ? yield* approvals.admit(identity, listener, rpc, headers, payload)
+                    : undefined
+                if (approved === undefined && refused === 'socket') return yield* refusalOf(refused, rpc._tag)
+                if (refused === 'here') return yield* refusalOf(refused, rpc._tag)
+                // Refused as the call's own failure, so a command's receipt keeps it as before.
+                const allowed =
+                  approved !== undefined
+                    ? approvedAs(effect, approved)
+                    : refused === 'admin'
+                      ? Effect.fail(refusalOf(refused, rpc._tag))
+                      : effect
+                const background = headers[LANE_HEADER] === BACKGROUND && Context.get(rpc.annotations, Lane) === BACKGROUND
+                const lane = allowed.pipe(
+                  Effect.provideService(Foreground, !background),
+                  Effect.provideService(Database.ReadPriority, background ? 'background' : 'interactive'),
+                )
+                if (!Context.get(rpc.annotations, IsCommand)) {
+                  if (approved !== undefined) yield* approved.take
+                  // A large read nobody waits on goes behind, a few at a time. Never a watch, which would keep its place for good.
+                  return yield* background ? behind.withPermits(1)(lane) : lane
+                }
+                // A command's payload has its id: the contract's `command` puts it there, and the payload is decoded by now.
+                const { commandId } = payload as { readonly commandId: string }
+                // Effect RPC erases the handler's success type in middleware. The schema and effect come from the same validated RPC definition.
+                const result = rpc.successSchema as Schema.Codec<RpcMiddleware.SuccessValue, unknown>
+                // What it changes names who sent it and the command (0124): a client holding the press lets it go on that.
+                // Closed as it answers: what a fiber it started writes later (an agent's turn it sent) is that work's own.
+                const cause: ChangeCause = { actorId: identity.actorId, commandId, open: true }
+                const caused = Effect.provideService(lane, ChangeCause, cause).pipe(
+                  Effect.ensuring(
+                    Effect.sync(() => {
+                      cause.open = false
+                    }),
+                  ),
+                )
+                const handle = Effect.andThen(identities.check(identity), caused).pipe(
+                  Effect.catch((error) => Effect.fail(error instanceof ApiError ? error : codedError({ _tag: 'RequestFailed' }))),
+                )
+                // An approved command is the person's, its receipt too: a retry of it, approved again, finds what it answered.
+                return yield* commands.execute({
+                  identity: approved?.identity ?? identity,
+                  commandId,
+                  method: rpc._tag,
+                  payload,
+                  result,
+                  handle,
+                  ...(approved === undefined ? {} : { take: approved.take }),
+                })
+              }),
+            ),
           ),
-        ),
-        Layer.provide(serverProtocol(guarded)),
-      )
-    }),
+          Layer.provide(serverProtocol(guarded)),
+        )
+      }),
+    ),
   )
 
 /**

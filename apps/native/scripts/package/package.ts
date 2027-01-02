@@ -10,10 +10,12 @@ import { beforeAppImage } from './beforeAppImage.ts'
 import { layOut, signApp, signDmg, signer } from './mac.ts'
 import { assertGlibc, needsOn } from './needs.ts'
 import { electronBuilder, nsisOf } from './nsis.ts'
-import { buildProgram, PROFILE } from './program.ts'
+import { buildProgram, PROFILE, RUNTIME_PROGRAM } from './program.ts'
+import { runtimeEnv, runtimeIn, tripleFor } from './runtimeApart.ts'
+import { assertApart, carriedIn, lacking } from './runtimes.ts'
 import { assertStoreKnown } from './storeKnown.ts'
 import { assertResources, buildBundles, description, desktop, productName, stageResources, version } from './stage.ts'
-import { assertNames, keepSymbols, stripped, SYMBOLS_ENV } from './symbols.ts'
+import { assertNames, keepSymbols, stripped } from './symbols.ts'
 import { windowsHelper } from './windowsHelper.ts'
 
 /*
@@ -28,6 +30,8 @@ import { windowsHelper } from './windowsHelper.ts'
  *
  * The app's folder is laid out here (stage.ts, mac.ts) and handed to electron-builder prepackaged, which makes the installers and the
  * feeds and puts no Electron in them. CEF is in none: the app fetches it the first time a page opens.
+ *
+ * It carries the runtime in Rust, unless ALTHAR_PACKAGE_RUNTIME says `node`, the TypeScript's, or `both` (runtimes.ts).
  *
  * Signing on macOS: ALTHAR_MAC_IDENTITY, a Developer ID Application's name or hash in the keychain, or the one in the keychain that
  * CSC_KEYCHAIN names; without either the app is signed ad hoc, still hardened, and opens only on the Mac that built it. Notarizing: notarytool's
@@ -62,12 +66,13 @@ if (ci && !unsigned && process.env.ALTHAR_MAC_NO_TEAM !== undefined)
 // Before the hour a release takes: a person must be able to go back to the Electron app.
 const lastElectron = ci && !unsigned ? assertStoreKnown() : undefined
 
-const RUST: Readonly<Record<string, string>> = { arm64: 'aarch64-apple-darwin', x64: 'x86_64-apple-darwin' }
+// And before anything is built or emptied: what was built apart is there to be taken.
+assertApart(process.env, arches, out)
+
 const target = process.env.CARGO_TARGET_DIR ?? join(native, 'target')
 
 const env = {
-  ...process.env,
-  ...SYMBOLS_ENV,
+  ...runtimeEnv(),
   ALTHAR_APP_VERSION: version,
   // Where the app sends whoever it can't open a window for (crates/app/src/unopened.rs).
   ...(lastElectron === undefined ? {} : { ALTHAR_LAST_ELECTRON: lastElectron }),
@@ -75,10 +80,8 @@ const env = {
 
 /** Builds the app and its web helper for a processor; the folder they are in. Windows' helper is put together after (windowsHelper.ts). */
 const buildPrograms = (arch: string) => {
-  const cross = arch !== process.arch
-  const triple = RUST[arch]
-  if (cross && triple === undefined) throw new Error(`A Mac's build is for arm64 or x64, not ${arch}.`)
-  const processor = cross ? ['--target', triple ?? ''] : []
+  const triple = tripleFor(arch)
+  const processor = triple === undefined ? [] : ['--target', triple]
   buildProgram(processor, env)
   if (!windows)
     execFileSync('cargo', ['build', '--locked', '--profile', PROFILE, '-p', 'althar-web-helper', ...processor], {
@@ -86,7 +89,27 @@ const buildPrograms = (arch: string) => {
       stdio: 'inherit',
       env,
     })
-  return join(target, ...(cross ? [triple ?? ''] : []), PROFILE)
+  return join(target, ...(triple === undefined ? [] : [triple]), PROFILE)
+}
+
+/** Which runtime it carries. */
+const carried = carriedIn(process.env)
+const warn = (line: string) => console.warn(`${process.env.GITHUB_ACTIONS === 'true' ? '::warning::' : ''}${line}`)
+if (carried !== 'node') for (const line of lacking(env)) warn(line)
+
+/** The runtime in Rust built for a processor, as it ships, its symbols kept beside the app's; none where the package has none. */
+const runtimeFor = (arch: string, symbols: string, build: string) => {
+  if (carried === 'node') return undefined
+  const programs = runtimeIn(arch, env)
+  named.push({ symbols: keepSymbols(programs, symbols, `${build}-runtime`, 'althar-runtime'), program: join(programs, RUNTIME_PROGRAM) })
+  if (process.platform !== 'linux') return join(programs, RUNTIME_PROGRAM)
+  // Apart from what cargo built, which it would find changed.
+  const ships = join(out, 'programs', RUNTIME_PROGRAM)
+  mkdirSync(join(out, 'programs'), { recursive: true })
+  cpSync(join(programs, RUNTIME_PROGRAM), ships)
+  assertGlibc(ships)
+  stripped(ships)
+  return ships
 }
 
 const build = await electronBuilder()
@@ -202,19 +225,21 @@ const installers = async (prepackaged: string, arch: string) => {
 rmSync(out, { recursive: true, force: true })
 // Windows' program isn't laid out by the list. On a runner, said beside the run too.
 const aged = windows ? undefined : agedWords()
-if (aged !== undefined) console.warn(`${process.env.GITHUB_ACTIONS === 'true' ? '::warning::' : ''}${aged}`)
+if (aged !== undefined) warn(aged)
 buildBundles()
 const macFeeds: Array<string> = []
 const named: Array<{ readonly symbols: string; readonly program: string }> = []
 for (const arch of arches) {
   const programs = buildPrograms(arch)
   // What names a crash of this very build, beside the packages and in none of them.
-  const symbols = keepSymbols(programs, join(out, 'symbols'), `${productName}-${version}-${process.platform}-${arch}`)
+  const made = `${productName}-${version}-${process.platform}-${arch}`
+  const symbols = keepSymbols(programs, join(out, 'symbols'), made)
   named.push({ symbols, program: join(programs, windows ? 'althar-native.exe' : 'althar-native') })
+  const runtime = runtimeFor(arch, join(out, 'symbols'), made)
   if (mac) {
     const made = macBuild(productName, version, arch)
     const app = join(dist, made.folder, `${productName}.app`)
-    await stageResources(join(app, 'Contents', 'Resources'), arch)
+    await stageResources(join(app, 'Contents', 'Resources'), arch, runtime)
     layOut(
       app,
       { program: join(programs, 'althar-native'), helper: join(programs, 'althar-web-helper'), icon: join(resources, 'icon.icns') },
@@ -241,7 +266,7 @@ for (const arch of arches) {
     process.stdout.write(`${dmg}\n${zip}\n${zip}.blockmap\n`)
   } else {
     const app = join(dist, windows ? 'win-unpacked' : 'linux-unpacked')
-    await stageResources(join(app, 'resources'), arch)
+    await stageResources(join(app, 'resources'), arch, runtime)
     if (windows) {
       cpSync(join(programs, 'althar-native.exe'), join(app, 'Althar.exe'))
       windowsHelper(app, PROFILE, env)

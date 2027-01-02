@@ -272,7 +272,7 @@ impl Connections {
                 let said = said.filter_map(|said| async {
                     said.unwrap_or_else(|error| {
                         if !matches!(error, ConnectionError::CliUnanswered(_)) {
-                            tracing::warn!(%error, "GetConnectGuide.cli failed");
+                            tracing::warn!(place = "GetConnectGuide.cli", %error, "Could not read gh’s or glab’s sign-in");
                         }
                         None
                     })

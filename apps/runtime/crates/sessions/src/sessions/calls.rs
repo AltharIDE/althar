@@ -131,6 +131,11 @@ impl Calls {
         (self.begin(&mut all, thread_id, since, false), since)
     }
 
+    /// A start that waits for its worker, asked for as its thread's stops counted `since`: it has no lock.
+    pub fn waits(&self, thread_id: &str, since: u64) -> StartCall {
+        self.begin(&mut self.lock(), thread_id, since, false)
+    }
+
     /// A start that has the thread's lock from here, asked for as its stops counted `since`: called off at once where one
     /// came meanwhile.
     pub fn start(&self, thread_id: &str, since: u64) -> StartCall {

@@ -280,6 +280,8 @@ export const ends: ReadonlyArray<Scenario> = [
       },
       works,
       ...looked,
+      ...goesOn(5),
+      { app: 'told', during: true },
     ],
   },
   {
@@ -313,5 +315,29 @@ export const ends: ReadonlyArray<Scenario> = [
     folders: MADE,
     turns: { lead: [[{ say: 'Kept.' }], [{ fail: 'gone' }], [{ say: 'The tax holds.' }]] },
     steps: [...past, ...looked, tells('And the tax?'), ...goesOn(30), ...looked, tells('Go on, then.'), ...goesOn(30), ...looked],
+  },
+  {
+    name: 'a lead past its plan whose last words only point back at what it said before: it is told once to say it in full',
+    seed: 'opened',
+    folders: MADE,
+    turns: {
+      lead: [
+        [{ say: 'Kept.' }],
+        [
+          { say: 'Each amount is rounded to a whole cent, the tax after it, and the totals of all forty accounts still hold.' },
+          { uses: 'Read three.ts' },
+          { say: 'The answer is above.' },
+        ],
+        [{ say: 'The answer is above, as I said.' }],
+      ],
+    },
+    steps: [...past, tells('How does it round?'), ...goesOn(30), ...looked],
+  },
+  {
+    name: 'a lead past its plan whose turns do nothing: told to carry on a minute after each, and then the thread says so',
+    seed: 'opened',
+    folders: MADE,
+    turns: { lead: [[{ say: 'Kept.' }], [{ blank: true }], [{ blank: true }], [{ blank: true }], [{ blank: true }]] },
+    steps: [...past, tells('And the tax?'), ...[1, 2, 3, 4].flatMap(() => [minutes(1), ...goesOn(10)]), ...looked],
   },
 ]

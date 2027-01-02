@@ -254,6 +254,10 @@ impl GitCopies {
             return Ok(CopyMerged::Updated(head));
         }
         let now = self.tip_of(copy, &merge.into).await;
+        // Where it is on the merge made here, the push landed and only its answer was lost.
+        if now.as_ref() == Some(&head) {
+            return Ok(CopyMerged::Updated(head));
+        }
         match now.filter(|now| *now != read) {
             Some(now) => Ok(CopyMerged::Moved(Some(now))),
             None => Err(pushed.refused()),
@@ -264,7 +268,7 @@ impl GitCopies {
 impl MergeInCopy for GitCopies {
     fn merge(&self, merge: CopyMerge) -> BoxFuture<'_, CopyMerged> {
         Box::pin(async move {
-            let made = || tempfile::Builder::new().prefix("althar-update-").tempdir();
+            let made = || althar_kit::files::private_temp("althar-update-");
             let made = tokio::task::spawn_blocking(made).await;
             let made = made.map_err(std::io::Error::other).flatten();
             let made = match made {

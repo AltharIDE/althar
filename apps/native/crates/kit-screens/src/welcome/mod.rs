@@ -980,7 +980,11 @@ fn scene_fit(
         let fit = fit.clone();
         canvas(
             move |bounds, window, cx| {
-                let size = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+                // In whole pixels, as the web reads them (`offsetWidth`, `clientWidth`).
+                let size = (
+                    f32::from(bounds.size.width).round(),
+                    f32::from(bounds.size.height).round(),
+                );
                 let mut now = *fit.read(cx);
                 set(&mut now, size);
                 if now != *fit.read(cx) {
@@ -1009,6 +1013,7 @@ fn scene_fit(
         .element(hears(|fit, size| fit.room = size))
         .child(
             el(&STYLES, "stage")
+                .scripted("stage", 0)
                 .style("width", format!("{}px", scene.0))
                 .style("height", format!("{}px", scene.1))
                 .style("transform", format!("translate(-50%, -50%) scale({scale})"))

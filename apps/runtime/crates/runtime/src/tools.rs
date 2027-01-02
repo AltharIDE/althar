@@ -2,7 +2,6 @@
 //! errands/errands.ts): what is read here is served, and each other is refused by its name, as not here yet
 //! (apps/runtime/owedTools.json).
 
-use std::convert::Infallible;
 use std::sync::Arc;
 
 use althar_kit::background::{Background, Scope};
@@ -17,7 +16,12 @@ use althar_rt_read::{Connection, Queries, Reading};
 use althar_rt_sessions::briefs::news::ModelNames;
 use althar_rt_store::items::{AltharCall, keep_althar_call};
 use althar_rt_store::{ActError, Lane, ReadError};
+use althar_rt_workflow::drafts::tools::{self as filing, IssueTools};
+use althar_rt_workflow::errands::taking::ToDo;
+use althar_rt_workflow::errands::tools::{self as keeping, ErrandTools};
 use althar_rt_workflow::failed::Failed;
+use althar_rt_workflow::integrations::{self as reaching, IntegrationTools};
+use althar_rt_workflow::pull_requests::tools::{self as pulling, PullRequestTools};
 use althar_rt_workflow::runs::tools::{self as running, RunTools};
 use althar_tools::access::{Access, Turn};
 use althar_tools::catalog::Catalog;
@@ -33,6 +37,7 @@ use futures_util::future::BoxFuture;
 struct Served {
     queries: Queries,
     ledger: Ledger,
+    errands: ErrandTools,
 }
 
 impl Served {
@@ -54,8 +59,8 @@ impl Served {
 }
 
 impl Host for Served {
-    /// No tool that does what the person asks for is here yet.
-    type Action = Infallible;
+    /// What an asked-for tool would do, on a read of its own, once the person's word for it stands.
+    type Action = ToDo;
 
     fn turn<'a>(&'a self, access: &'a Access) -> BoxFuture<'a, Result<Turn, Failure>> {
         Box::pin(self.read(access, |connection, _, access| {
@@ -70,10 +75,10 @@ impl Host for Served {
     fn execute<'a>(
         &'a self,
         _: &'a str,
-        _: &'a Access,
-        action: Infallible,
+        access: &'a Access,
+        action: ToDo,
     ) -> BoxFuture<'a, Result<String, Failure>> {
-        match action {}
+        Box::pin(self.errands.execute(access, action))
     }
 
     fn called<'a>(&'a self, called: &'a Called) -> BoxFuture<'a, ()> {
@@ -152,25 +157,44 @@ impl Named for Names {
 /// Why the tools couldn't be served.
 pub type NoTools = Box<dyn std::error::Error + Send + Sync>;
 
-/// Starts serving them, those that plan once `planning` has a planner and a run's once `run` has the runs, on a port of their
-/// own, until `scope` closes.
+/// Starts serving them, those that plan once `planning` has a planner, a run's once `run` has the runs and pull requests' once
+/// `pulls` has what they stand on, on a port of their own, until `scope` closes.
 pub async fn serve(
     queries: &Queries,
-    (parts, planning, run): (&doing::Parts, &Planning, &RunTools),
+    (parts, planning, run, pulls, errands, issues, integrations): (
+        &doing::Parts,
+        &Planning,
+        &RunTools,
+        &PullRequestTools,
+        &ErrandTools,
+        &IssueTools,
+        &IntegrationTools,
+    ),
     agents: &AgentServices,
+    has_app: bool,
     background: &Background,
     scope: &Scope,
 ) -> Result<ToolServer, NoTools> {
     let named: Arc<dyn Named> = Arc::new(Names(agents.clone()));
     let done = handlers(queries, parts.says, &named)
         .and(doing::handlers(parts, planning))
-        .and(running::handlers(run));
+        .and(running::handlers(run))
+        .and(pulling::handlers(pulls))
+        .and(keeping::handlers(errands))
+        .and(filing::handlers(issues))
+        .and(reaching::handlers(integrations));
     let owed = registry::owed()?;
     let owed = owed.into_iter().flat_map(|area| area.tools).collect();
     let tools = Registry::new(Catalog::althar()?, done, &owed)?;
+    // With no app, nothing drives this computer's apps, so no session is offered them.
+    let tools = match has_app {
+        true => tools,
+        false => tools.without("computer"),
+    };
     let host = Served {
         queries: queries.clone(),
         ledger: parts.ledger.clone(),
+        errands: errands.clone(),
     };
     Ok(ToolServer::start(background, scope, tools, host).await?)
 }

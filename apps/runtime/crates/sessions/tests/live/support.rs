@@ -204,16 +204,20 @@ pub struct Runtime {
     before: Vec<Home>,
 }
 
+/// The fake agent's own program, for Bun to run.
+pub fn fake_agent() -> String {
+    let main = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../../packages/provider-adapters/src/testing/fakeAgentMain.ts");
+    main.canonicalize().unwrap().to_string_lossy().into_owned()
+}
+
 /// How the fake agent is started: from its sources, by Bun. Its temporary folder is the test's own, as it names what a
 /// command prints by its session, and each test's first is of the same name.
 fn program(script: &Script) -> Program {
-    let main = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../../packages/provider-adapters/src/testing/fakeAgentMain.ts");
-    let main = main.canonicalize().unwrap();
     let folder = script.path.parent().unwrap();
     Program {
         command: "bun".to_owned(),
-        args: vec![main.to_string_lossy().into_owned()],
+        args: vec![fake_agent()],
         env: [
             ("ALTHAR_FAKE_SCRIPT", script.path.to_string_lossy().as_ref()),
             ("ALTHAR_FAKE_STEERS", "1"),
@@ -229,7 +233,7 @@ async fn launched(home: &Home, script: &Script, given: &Given) -> Launched {
     let (background, ledger) = (&home.background, &home.ledger);
     let scope = Arc::new(home.scope.child());
     let scope = &scope;
-    let launch = Launch::begin(ledger, "0.0.0-test").await.unwrap();
+    let launch = Launch::begin(ledger, "0.0.0-test", "Host").await.unwrap();
     let instance = launch.instance.clone();
     let device_id = instance.device_id.clone();
     let reads = Reads::new(ledger.store().clone());
@@ -283,7 +287,7 @@ async fn launched(home: &Home, script: &Script, given: &Given) -> Launched {
         reads: reads.clone(),
         launch: launch.clone(),
         artifacts: home.artifacts.clone(),
-        worktree_root: worktree_root.clone(),
+        worktree_root: worktree_root.clone().into(),
         environment: environment.clone(),
         programs: None,
         live: live.clone(),
@@ -297,7 +301,7 @@ async fn launched(home: &Home, script: &Script, given: &Given) -> Launched {
             copies: Copies::new(git(), home.clock.shared()),
             reads: reads.clone(),
             device_id: device_id.clone(),
-            worktree_root,
+            worktree_root: worktree_root.into(),
             signed_in: None,
             background: background.clone(),
             scope: scope.child(),
@@ -317,6 +321,7 @@ async fn launched(home: &Home, script: &Script, given: &Given) -> Launched {
         tools: Arc::new(tools.unwrap()),
         agents: here,
         outfit: given.outfit.clone(),
+        workers: None,
         folders: Arc::new(Nothing),
         may_run: given.may_run.clone(),
         around: given.around.clone(),
@@ -433,7 +438,7 @@ impl Runtime {
 
     /// The runtime started again over the same store, once this launch has quit.
     pub async fn restart(mut self) -> Self {
-        self.now.sessions.stop_all().await;
+        self.now.sessions.stop_all(Scope::new().over().await).await;
         self.now.launch.ended(&self.home.ledger).await.unwrap();
         self.now = launched(&self.home, &self.script, &self.given).await;
         self

@@ -10,11 +10,12 @@ use althar_kit::errors::{ErrorCode, PushRefusal};
 use althar_kit::js::patterns;
 use althar_record::rusqlite::Connection;
 use althar_rt_place::code_hosts::push_failure::push_failure_of;
+use althar_rt_place::connections::git_target;
 use althar_rt_read::standing::Folder;
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, ReadError};
 
-use super::pushed::{Pull, branch_repository_of, git_target, sent_to};
+use super::pushed::{Pull, branch_repository_of, sent_to};
 use super::records::{Link, Snapshot, links_of, same_path};
 use super::turns::Listening;
 use crate::failed::{Failed, PushRefused};
@@ -130,6 +131,11 @@ impl Listening {
         let Some(link) = acted_on(links, url) else {
             return Err(ActError::not_found("pull request", task_id).into());
         };
+        self.reach(link).await
+    }
+
+    /// One of a task's pull requests, with its host.
+    pub(super) async fn reach(&self, link: Link) -> Result<Reached, Failed> {
         let not_connected = || {
             let service = product_info(&link.product).map(|info| info.name.to_owned());
             Failed::from(ErrorCode::NotConnected { service })
@@ -147,17 +153,10 @@ impl Listening {
         })
     }
 
-    /// Refuses a task whose work is done on a worker: that pushes it itself, which isn't here yet, and nothing of the copy here,
-    /// behind it, goes.
-    pub(super) async fn is_here(&self, task_id: &str) -> Result<(), Failed> {
-        let task = task_id.to_owned();
-        let away = self
-            .read(move |connection| on_worker(connection, &task))
-            .await?;
-        if away {
-            return Err(ActError::owed("pushing a task’s work from its worker").into());
-        }
-        Ok(())
+    /// What the task's lead did on its worker brought back first. Refused where it can't be: nothing of the copy here, behind it,
+    /// goes.
+    pub(super) async fn back_first(&self, task_id: &str) -> Result<(), Failed> {
+        Ok(self.work_back.back_first(task_id).await?)
     }
 
     /// Where the task's pull request takes its commits from and goes to: its repository's worktree here, where a push of it goes

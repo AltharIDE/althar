@@ -4,6 +4,7 @@
 
 pub mod accounts;
 pub mod installs;
+pub mod judging;
 pub mod models;
 mod probing;
 pub mod reaching;
@@ -20,7 +21,7 @@ use althar_kit::clock::SharedClock;
 use althar_kit::errors::ErrorCode;
 use althar_kit::machine::spawner::Spawner;
 use althar_record::Ledger;
-use althar_rt_store::{ActError, Instance, Reads};
+use althar_rt_store::{ActError, Failures, Instance, Reads};
 
 use self::accounts::limits::words::Face;
 
@@ -123,6 +124,8 @@ pub struct Base {
     pub scope: Arc<Scope>,
     /// What waits for the first screen.
     pub after_open: AfterOpen,
+    /// What failed and was kept to where it did, for the app's crash reports.
+    pub failures: Failures,
 }
 
 impl Base {

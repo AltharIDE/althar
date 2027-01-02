@@ -100,8 +100,9 @@ impl Ready {
     async fn routes(&self, far: &str) -> Result<(), althar_rt_workflow::failed::Failed> {
         let changes = &self.stage.changes;
         changes
-            .route_ship(person(), TASK.to_owned(), route(far).unwrap())
+            .route_ship(person(), TASK.to_owned(), route(far).unwrap().into())
             .await
+            .map(drop)
     }
 
     fn asked(&self, method: &str) -> usize {

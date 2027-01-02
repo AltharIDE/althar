@@ -5,7 +5,7 @@ use althar_kit::errors::ErrorCode;
 use althar_kit::js;
 use althar_record::json::sha256_hex;
 use althar_record::rusqlite::Connection;
-use althar_record::{Envelope, fields};
+use althar_record::{Envelope, Writing, fields};
 use althar_rt_place::projects::tasks::{CreatedTask, NewTask, Shelf};
 use althar_rt_sessions::sessions::sending::Message;
 use althar_rt_sessions::siblings::{Sibling, also_planned, siblings_of};
@@ -19,7 +19,9 @@ use althar_tools::catalog::Role;
 use althar_tools::failure::Failure;
 use althar_tools::registry::{Answer, Call};
 
+use super::issues::{From, from_words};
 use super::planner::{NotStarted, Planner, Planning, text, turn_of};
+use super::pull_requests::words_or_number;
 use super::whereabouts::Placing;
 
 /// How a task is drafted beside what was written of it.
@@ -33,7 +35,10 @@ pub(super) struct Kind {
 
 /// What the person said in the turn the session is on, by id, in the order the turn read it: what they asked for, not what
 /// they sent since.
-fn said_in(connection: &Connection, session_id: &str) -> Result<Vec<(String, String)>, ReadError> {
+pub(super) fn said_in(
+    connection: &Connection,
+    session_id: &str,
+) -> Result<Vec<(String, String)>, ReadError> {
     let said = "SELECT u.id, u.body FROM turn_deliveries d
         JOIN turn_delivery_inputs di ON di.delivery_id = d.id JOIN user_inputs u ON u.id = di.user_input_id
       WHERE d.provider_session_id = ?1
@@ -67,20 +72,6 @@ fn refused(planner: &Planner, error: ActError) -> Failure {
     })
 }
 
-/// Whether a task names an issue it comes from: read from its tracker first, as the first one's key goes in its branch.
-fn names_an_issue(given: &Json) -> bool {
-    let is_named = |issue: &str| !js::trim(issue).is_empty();
-    let issues = given
-        .field("issues")
-        .and_then(Json::array)
-        .unwrap_or_default();
-    text(given, "issue").is_some_and(is_named)
-        || issues.iter().any(|one| {
-            let issue = one.text().or_else(|| text(one, "issue"));
-            issue.is_some_and(is_named)
-        })
-}
-
 impl Planner {
     /// Drafts a task: the task made, or the one this session made under that title before.
     pub(super) async fn drafting(
@@ -88,7 +79,7 @@ impl Planner {
         access: &Access,
         given: &Json,
         kind: Kind,
-    ) -> Result<CreatedTask, Failure> {
+    ) -> Result<(CreatedTask, Vec<From>), Failure> {
         // The same title from the same session is the same command: an agent that calls again, unsure the first worked, gets
         // the first task.
         let lower = js::trim(text(given, "title").unwrap_or_default()).to_lowercase();
@@ -110,7 +101,7 @@ impl Planner {
         given: &Json,
         kind: Kind,
         envelope: Envelope,
-    ) -> Result<CreatedTask, Failure> {
+    ) -> Result<(CreatedTask, Vec<From>), Failure> {
         // A title is read at a glance, in a line on every screen: the rest of what was asked goes in the description.
         let title = text(given, "title").unwrap_or_default();
         let trimmed = js::trim(title);
@@ -120,9 +111,8 @@ impl Planner {
                 "That title is {length} characters. Keep it to {TITLE_LENGTH}: what should change, in a few words. The rest belongs in the description."
             )));
         }
-        if names_an_issue(given) {
-            return Err(self.failed(ActError::owed("reading an issue from its tracker")));
-        }
+        // The issues it comes from are read first: the first one's key goes in the task's branch.
+        let issues = self.issues_named(access, given).await?;
         // The images and files they sent with it are the task's too, referred to where their messages keep them.
         let session_id = access.session_id.clone();
         let said = self
@@ -166,18 +156,21 @@ impl Planner {
                 .await?,
             // What it works toward: as the coordinator said, else the project's Work toward (ADR-093).
             toward: toward.map(|toward| Some(toward.to_owned())),
+            issue_key: issues.first().map(|one| one.read.issue.key.clone()),
             ..NewTask::called(envelope, &access.project_id, title)
         };
-        let also = Self::starts(access, trimmed);
+        let adopts = Self::starts(access, trimmed);
+        let also = |writing: &Writing<'_>, child: &CreatedTask| adopts(writing, child.into());
         let created = self.tasks.create_also(None, task, also).await;
         let created = created.map_err(|error| match error {
             NotStarted::Refused(words) => Failure::Refused(words),
             NotStarted::Act(error) => refused(self, error),
         })?;
+        self.ties(access, &created.task_id, &issues).await?;
         if !again && request.is_some() {
             self.tell_siblings(access, &created).await?;
         }
-        Ok(created)
+        Ok((created, issues))
     }
 
     async fn is_coordinators(&self, thread_id: &str) -> Result<bool, Failure> {
@@ -220,19 +213,26 @@ impl Planner {
     }
 
     /// Where an agent said a task runs, where it said so: found first, so a worker that can't be used drafts nothing.
-    pub(super) fn placing_of(given: &Json) -> Result<Option<Placing>, Failure> {
-        text(given, "runs_on").map(Placing::of).transpose()
+    pub(super) async fn placing_of(
+        &self,
+        access: &Access,
+        given: &Json,
+    ) -> Result<Option<Placing>, Failure> {
+        match text(given, "runs_on") {
+            Some(said) => self.placing_in(&access.project_id, said).await.map(Some),
+            None => Ok(None),
+        }
     }
 
     async fn draft(self, call: Call) -> Result<Answer, Failure> {
         let (access, given) = (call.access, call.input.unwrap_or(Json::Null));
         // Work on a pull request names it; asked only to review one, the person gets a review task.
-        if given.field("pull_request").is_some() {
-            return Err(self.failed(ActError::owed("a task started on an open pull request")));
+        let pull_request = given.field("pull_request").map(words_or_number);
+        if pull_request.is_none() {
+            self.parts.not_a_review(&access).await?;
         }
-        self.parts.not_a_review(&access).await?;
-        let placing = Self::placing_of(&given)?;
-        let created = self.drafting(&access, &given, Kind::default()).await?;
+        let placing = self.placing_of(&access, &given).await?;
+        let (created, issues) = self.drafting(&access, &given, Kind::default()).await?;
         if let Some(placing) = &placing {
             self.place_draft(&access.project_id, &created.task_id, placing)
                 .await?;
@@ -256,14 +256,33 @@ impl Planner {
         let runs = placing.map_or_else(String::new, |placing| {
             format!(" Its plan runs on {}.", placing.name)
         });
-        Ok(Answer::Text(format!(
-            "Drafted {}.{runs} Now propose its plan with propose_plan.",
-            created.slug
-        )))
+        let (slug, from) = (&created.slug, from_words(&issues));
+        let Some(pull_request) = pull_request else {
+            return Ok(Answer::Text(format!(
+                "Drafted {slug}{from}.{runs} Now propose its plan with propose_plan."
+            )));
+        };
+        // A new task has nothing of its own to lose: it starts on the pull request's head. One drafted before under the same
+        // title, and at work since, starts there only as the person says, which attach_pull_request asks.
+        let start = self.task_of(&access, &created.task_id).await?.state == "draft";
+        let why = match self.attaching(&created.task_id, pull_request, start).await {
+            Ok(attached) if !attached.asks => None,
+            Ok(_) => Some("its branch could not start from its head.".to_owned()),
+            Err(Failure::Refused(why)) => Some(why),
+            Err(error) => return Err(error),
+        };
+        Ok(Answer::Text(match why {
+            None => format!(
+                "Drafted {slug}{from}, on that pull request's head: it follows it, and its work goes there when it publishes, with no new pull request.{runs} Now propose its plan with propose_plan."
+            ),
+            Some(why) => format!(
+                "Drafted {slug}{from}, but it doesn't follow that pull request: {why}{runs} Fix that with attach_pull_request, or propose its plan with propose_plan as it is."
+            ),
+        }))
     }
 }
 
 /// `draft_task`.
 pub(super) async fn draft_task(planning: Planning, call: Call) -> Result<Answer, Failure> {
-    planning.get()?.draft(call).await
+    Box::pin(planning.get()?.draft(call)).await
 }

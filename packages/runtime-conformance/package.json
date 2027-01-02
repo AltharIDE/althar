@@ -13,6 +13,7 @@
     "fix": "vp check --fix",
     "test": "vp test run",
     "scenarios": "vp test run tests/scenarios.test.ts",
+    "test:agents": "vp test run --config vite.real.config.ts",
     "test:coverage": "vp test run --coverage",
     "verify": "bun run check && bun run test:coverage"
   },
@@ -20,6 +21,8 @@
     "@althar/connectors": "workspace:*",
     "@althar/contracts": "workspace:*",
     "@althar/provider-adapters": "workspace:*",
+    "@althar/transport-node": "workspace:*",
+    "@althar/worker-protocol": "workspace:*",
     "effect": "4.1.7"
   },
   "devDependencies": {

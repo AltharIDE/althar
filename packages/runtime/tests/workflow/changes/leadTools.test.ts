@@ -1,6 +1,6 @@
 import { removeTree } from '@althar/testing'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -19,6 +19,7 @@ import { thisDevice } from '../../../src/store/words/device'
 import { Connections } from '../../../src/connections/connections'
 import { Coordinator } from '../../../src/coordinator/coordinator'
 import { Instance } from '../../../src/store/instance/instance'
+import { Policies } from '../../../src/policy/policies'
 import { Projects } from '../../../src/workspace/projects/projects'
 import { Queries } from '../../../src/read/queries/queries'
 import { Sessions } from '../../../src/sessions/sessions'
@@ -191,7 +192,7 @@ describe('a lead’s pull request tools, at their edges', () => {
       github.failNext('reply', 'unreachable')
       assert.strictEqual(
         yield* callTool(lead, 'reply_on_pull_request', { body: 'Seconds, as charges.' }),
-        'The code host said: The fake reply failed (unreachable)',
+        "Althar couldn't tell whether the reply went on PR #1: The fake reply failed (unreachable). Read it with read_pull_request before you do it again.",
       )
       // It may be on the pull request already: the same reply isn't posted again, and the agent hears why.
       assert.strictEqual(
@@ -226,6 +227,8 @@ describe('a lead’s pull request tools, at their edges', () => {
     github.addRepository(['meridian', 'api'])
     return Effect.gen(function* () {
       const { lead, worktree, taskId } = yield* withPullRequest(working, true)
+      // Every push here is the person's, but for such a fix.
+      yield* (yield* Policies).set(lead.projectId, { pushCommits: false }, (yield* Instance).personId)
       // Its checks failed before the person saw it, and again once run again: a fix would go up alone, but the remote now turns
       // pushes down.
       yield* until((yield* Changes).ofTask(taskId), (all) => all[0]?.checks?.outcome === 'failed')
@@ -239,6 +242,18 @@ describe('a lead’s pull request tools, at their edges', () => {
       assert.match(yield* callTool(lead, 'push_to_pull_request', {}), /^Asked the person to push 1 commit to PR #1\./)
       // It was tried alone first.
       assert.isTrue(existsSync(tried))
+      // Taken the next time, it is the lead's own push: what it asked for is settled, and it isn't told that the person did it.
+      rmSync(hook)
+      assert.match(yield* callTool(lead, 'push_to_pull_request', {}), /^Pushed 1 commit to PR #1: a fix for failing checks/)
+      const sql = yield* SqlClient.SqlClient
+      assert.deepStrictEqual(
+        yield* sql`SELECT json_extract(content, '$.state') AS state FROM thread_items WHERE thread_id = ${lead.threadId} AND kind = 'push_request'`,
+        [{ state: 'pushed' }],
+      )
+      assert.deepStrictEqual(
+        yield* sql`SELECT body FROM user_inputs WHERE thread_id = ${lead.threadId} AND body LIKE '%The person pushed%'`,
+        [],
+      )
     }).pipe(Effect.provide(runtimeWith(github, Duration.millis(100))))
   })
 

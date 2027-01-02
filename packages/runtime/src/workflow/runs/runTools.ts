@@ -46,6 +46,7 @@ import { roundsOutNow } from '../../policy/plansAndReviews'
 import { unreviewedLine } from '../changes/pullRequestReview'
 import { DESCRIPTION_SHAPE, type Undescribed, descriptionAsk, filesLine } from '../../connections/codeHosts/pullRequestWords'
 import { change, fact, timestamp } from '../../store/records/records'
+import { askWhereNone } from './askWhereNone'
 import {
   type Finding,
   Finished,
@@ -79,6 +80,8 @@ interface RunToolsDependencies {
     SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict | InvalidTransition,
     SqlClient.SqlClient | Ledger
   >
+  /** Brings a task's work on its worker into the workspace's copy: why it didn't come, in words, or null. */
+  readonly broughtBack: (taskId: string) => Effect.Effect<string | null, unknown>
   readonly changes: Changes['Service']
   readonly conclude: (run: RunRow) => Effect.Effect<void, unknown, SqlClient.SqlClient | Instance | SecureRandom.SecureRandom | Ledger>
   readonly currentRun: (taskId: string) => Effect.Effect<RunRow | undefined, SqlError.SqlError, SqlClient.SqlClient>
@@ -198,6 +201,7 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
     const {
       acceptShipWork,
       backWhereItWas,
+      broughtBack,
       changes,
       conclude,
       currentRun,
@@ -295,7 +299,7 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
           const ahead = worktree.base === null ? 1 : yield* commitsAhead(worktree.path, worktree.base).pipe(Effect.orElseSucceed(() => 1))
           if (ahead === 0) continue
           const [open] = yield* sql<{ n: number }>`
-              SELECT count(*) AS n FROM repository_changes c JOIN external_links l ON l.kind = 'change' AND l.url = c.pull_request_url
+              SELECT count(*) AS n FROM repository_changes c JOIN external_links l ON l.kind = 'change' AND l.url = c.pull_request_url AND l.task_id = (SELECT task_id FROM folders WHERE id = c.folder_id)
               WHERE c.folder_id = ${worktree.id} AND l.state = 'open'`
           if ((open?.n ?? 0) > 0) continue
           const [before] = yield* sql<{ n: number }>`
@@ -484,6 +488,11 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
           return yield* new ToolRefused({
             message: 'Your step is waiting on an external condition. End your turn; do not finish it before the wait resolves.',
           })
+        // On a worker, what the lead did is there: it comes here first, as whether there is anything to review, what changed
+        // and what it built are read from the workspace's copy. Where it can't, the step goes on, and the lead hears why.
+        const notBack = access.taskId === null ? null : yield* broughtBack(access.taskId)
+        if (notBack !== null)
+          return yield* new ToolRefused({ message: `Your step isn't finished: ${notBack} Call finish_step again once that's fixed.` })
         // The model this step's turn ran on, kept with its report so its round keeps its name after a switch (DEV-154).
         const model = yield* modelOf(access.sessionId)
         // A review's lead has no step to finish: it ends with its draft, and is refused every tool but a review's (workflow/reviews/reviews.ts).
@@ -711,63 +720,78 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
           yield* touchCard(current.taskId)
           return `Althar has your summary. Nothing ${plain ? 'in the repository' : 'on the branch'} changed this round, so the task is back where it was.`
         }
-        if (step === 'implement') {
-          // Nothing on its branch to read: no review runs, and the task goes on to its ending as it is.
-          if (yield* changes.nothingBuilt(current.taskId).pipe(Effect.orElseSucceed(() => false))) {
-            yield* conclude(current)
-            return reply('Althar has your summary. Nothing was built, so there is nothing to review; the task is ready for the person.')
+        return yield* Effect.gen(function* () {
+          if (step === 'implement') {
+            // Nothing on its branch to read: no review runs, and the task goes on to its ending as it is.
+            if (yield* changes.nothingBuilt(current.taskId).pipe(Effect.orElseSucceed(() => false))) {
+              yield* conclude(current)
+              return reply('Althar has your summary. Nothing was built, so there is nothing to review; the task is ready for the person.')
+            }
+            const next = yield* review(current, 0)
+            return reply(
+              next === undefined
+                ? 'Althar has your summary. The task is ready for the person.'
+                : 'Althar has your summary. A review starts now; wait for its findings.',
+            )
           }
-          const next = yield* review(current, 0)
-          return reply(
-            next === undefined
-              ? 'Althar has your summary. The task is ready for the person.'
-              : 'Althar has your summary. A review starts now; wait for its findings.',
-          )
-        }
-        // A fix is checked only where it needs it, never by another whole review (a task is a conversation plus parts): a tiny one
-        // isn't read again, and the pull request names it; a bigger one gets one short check by the same reviewer, of the fixes
-        // alone. A finding that check reopened is the lead's once more, and that second fix isn't read again.
-        if (workAfter !== workBefore && attempt.iteration === 0) {
-          // Not read again only once every finding is settled: one left open, or set aside with no word why, gets the check as a
-          // bigger fix does, and what's still unsettled after it goes back to the lead, then to the person.
-          const unsettled = (yield* openFindings(current)).length + (yield* unexplained(current, attempt.id)).length
-          const tiny = unsettled === 0 ? yield* tinyFixOf(current) : null
-          if (tiny !== null) {
-            yield* change('node_attempts', attempt.id, { output: JSON.stringify({ summary, tiny }) })
-            yield* acceptShipWork(current)
-            yield* conclude(current)
-            return 'Althar has your summary. Your fixes are small enough to need no check, so the task goes on to its end.'
+          // A fix is checked only where it needs it, never by another whole review (a task is a conversation plus parts): a tiny one
+          // isn't read again, and the pull request names it; a bigger one gets one short check by the same reviewer, of the fixes
+          // alone. A finding that check reopened is the lead's once more, and that second fix isn't read again.
+          if (workAfter !== workBefore && attempt.iteration === 0) {
+            // Not read again only once every finding is settled: one left open, or set aside with no word why, gets the check as a
+            // bigger fix does, and what's still unsettled after it goes back to the lead, then to the person.
+            const unsettled = (yield* openFindings(current)).length + (yield* unexplained(current, attempt.id)).length
+            const tiny = unsettled === 0 ? yield* tinyFixOf(current) : null
+            if (tiny !== null) {
+              yield* change('node_attempts', attempt.id, { output: JSON.stringify({ summary, tiny }) })
+              yield* acceptShipWork(current)
+              yield* conclude(current)
+              return 'Althar has your summary. Your fixes are small enough to need no check, so the task goes on to its end.'
+            }
+            yield* review(current, attempt.iteration + 1, summary)
+            return 'Althar has your summary. The reviewer checks your fixes, and only them.'
           }
-          yield* review(current, attempt.iteration + 1, summary)
-          return 'Althar has your summary. The reviewer checks your fixes, and only them.'
-        }
-        // After the check, a second fix no one reads: it goes on to its ending where the person's setting says it may, once every
-        // finding is settled; else it's their call (05: Stuck, findings open).
-        if (workAfter !== workBefore) {
-          // Unsettled: still open, or set aside by this settle with no word why (a decline is deliberate only when explained).
-          const left = [...(yield* openFindings(current)), ...(yield* unexplained(current, attempt.id))]
-          const carry = yield* roundsOutNow
-          if (carry === 'settled' && left.length === 0) {
-            yield* carriedOn(current, attempt.id, attempt.iteration + 1, summary)
-            yield* acceptShipWork(current)
-            yield* conclude(current)
-            return 'Althar has your summary. The check is done; the task goes on to its end with this fix not read again, and the person decides on any merge.'
+          // After the check, a second fix no one reads: it goes on to its ending where the person's setting says it may, once every
+          // finding is settled; else it's their call (05: Stuck, findings open).
+          if (workAfter !== workBefore) {
+            // Unsettled: still open, or set aside by this settle with no word why (a decline is deliberate only when explained).
+            const left = [...(yield* openFindings(current)), ...(yield* unexplained(current, attempt.id))]
+            const carry = yield* roundsOutNow
+            if (carry === 'settled' && left.length === 0) {
+              yield* carriedOn(current, attempt.id, attempt.iteration + 1, summary)
+              yield* acceptShipWork(current)
+              yield* conclude(current)
+              return 'Althar has your summary. The check is done; the task goes on to its end with this fix not read again, and the person decides on any merge.'
+            }
+            const { review: reviewer } = yield* stepsOf(current)
+            yield* stuck(current, null, {
+              step: 'review',
+              why: 'round_limit',
+              detail: summary,
+              agentId: reviewer?.agentId ?? null,
+              round: attempt.iteration + 1,
+              open: left.length,
+            })
+            return 'Althar has your summary. The check is done and a finding is still open, so the person decides what comes next.'
           }
-          const { review: reviewer } = yield* stepsOf(current)
-          yield* stuck(current, null, {
-            step: 'review',
-            why: 'round_limit',
-            detail: summary,
-            agentId: reviewer?.agentId ?? null,
-            round: attempt.iteration + 1,
-            open: left.length,
-          })
-          return 'Althar has your summary. The check is done and a finding is still open, so the person decides what comes next.'
-        }
-        yield* conclude(current)
-        return 'Althar has your summary. The task is ready for the person.'
+          yield* conclude(current)
+          return 'Althar has your summary. The task is ready for the person.'
+        }).pipe(asksWhereNone(current, step === 'implement' ? 0 : attempt.iteration + 1, 0, 'summary'))
       }).pipe(Effect.map((said) => (described.length === 0 ? said : `${said} ${described.join(' ')}`)))
     }
+
+    /** As `askWhereNone`, where a run goes on from a report, with what its agent is told where it couldn't. */
+    const asksWhereNone =
+      (run: RunRow, round: number, open: number, what: 'summary' | 'review') =>
+      <E, R>(goesOn: Effect.Effect<string, E, R>) =>
+        goesOn.pipe(
+          Effect.catchCause((cause) =>
+            Effect.as(
+              askWhereNone({ stepsOf, stuck }, run, { round, open }, cause),
+              `Althar has your ${what}. What follows it couldn’t start, so the person decides what comes next.`,
+            ),
+          ),
+        )
 
     /**
      * The lead shows the person pictures in its thread, at any time, with a
@@ -933,8 +957,10 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
           yield* conclude(current)
           return 'Althar has your review. The change passes.'
         }
-        yield* settle(current, attempt.iteration, recorded)
-        return 'Althar has your review. The lead settles your findings; you may be asked to look again.'
+        return yield* settle(current, attempt.iteration, recorded).pipe(
+          Effect.as('Althar has your review. The lead settles your findings; you may be asked to look again.'),
+          asksWhereNone(current, attempt.iteration, findings.length, 'review'),
+        )
       })
 
     // What a step's tools say where Althar fails at what they asked, other than refusing it.

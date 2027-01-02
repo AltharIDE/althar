@@ -157,8 +157,7 @@ impl Moves {
         }
         let standing = self.standing(&task.id).await?;
         if standing.state == "abandoned" {
-            // Cut short when it was discarded, it carries on as a stopped one does: where its runs can't yet, it isn't opened.
-            self.runs.can_resume(&task.id).await?;
+            // Cut short when it was discarded, it carries on as a stopped one does.
             let said = self.said("task.reopen", of_task(task), actor_id)?;
             Box::pin(self.checkouts.course().reopen(said, &task.id)).await?;
             if can(&self.standing(&task.id).await?, "resume") {
@@ -383,6 +382,7 @@ impl Moves {
                 attention_id: call.id,
                 said: answer.clone(),
                 sender: None,
+                again: false,
             };
             Box::pin(self.runs.answer_stuck(answering)).await?;
         }

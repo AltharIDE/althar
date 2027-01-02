@@ -1,7 +1,6 @@
 import { createReadStream, existsSync, realpathSync } from 'node:fs'
 import { open, readdir, readFile, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
-import { createInterface } from 'node:readline'
 import { pipeline, type Readable } from 'node:stream'
 import { createZstdDecompress } from 'node:zlib'
 
@@ -227,20 +226,31 @@ export const rolloutAt = (file: string) =>
   existsSync(file) ? file : !file.endsWith('.zst') && existsSync(`${file}.zst`) ? `${file}.zst` : file
 
 /**
- * Every line of a file, read as it streams: a `.zst` one decompressed on the way. A file gone or unreadable, or one that
- * isn't zstd, fails the read rather than the process: `pipeline` passes the file's error on to what is read, where `pipe`
- * would leave it unhandled. Closed early, as a head is read, it leaves nothing open.
+ * Every line of a file, read as it streams: a `.zst` one decompressed on the way. A line ends at a line feed alone, as these
+ * tools write them: Node's `readline` also ends one at a U+2028 inside a message, which pasted text holds, and the record would
+ * be lost. A file gone or unreadable, or one that isn't zstd, fails the read rather than the process: `pipeline` passes the
+ * file's error on to what is read, where `pipe` would leave it unhandled. Left early, as a head is read, nothing stays open.
  */
-const linesOf = (named: string) => {
+const linesOf = async function* (named: string) {
   const file = rolloutAt(named)
   const raw = createReadStream(file)
   const stream: Readable = file.endsWith('.zst') ? pipeline(raw, createZstdDecompress(), () => {}) : raw
-  const lines = createInterface({ input: stream, crlfDelay: Infinity })
-  lines.on('close', () => {
+  stream.setEncoding('utf8')
+  let rest = ''
+  try {
+    for await (const chunk of stream as AsyncIterable<string>) {
+      const [first = '', ...more] = chunk.split('\n')
+      rest += first
+      for (const next of more) {
+        yield rest
+        rest = next
+      }
+    }
+    if (rest !== '') yield rest
+  } finally {
     raw.destroy()
     stream.destroy()
-  })
-  return lines
+  }
 }
 
 /** A Claude Code session whole, as the conversation it was: the person's prompts and the agent's replies, in order. */
@@ -296,16 +306,11 @@ const codexState = async (places: Places) => {
 
 /** Codex's first record of a rollout, where it ran and as what: read from its head, decompressed where it is `.zst`. */
 const codexMeta = async (file: string) => {
-  const lines = linesOf(file)
-  try {
-    for await (const line of lines) {
-      const entry = parse(line)
-      return entry?.['type'] === 'session_meta' ? record(entry['payload']) : null
-    }
-    return null
-  } finally {
-    lines.close()
+  for await (const line of linesOf(file)) {
+    const entry = parse(line)
+    return entry?.['type'] === 'session_meta' ? record(entry['payload']) : null
   }
+  return null
 }
 
 /** Every rollout file under Codex's `sessions` folder. */

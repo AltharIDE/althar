@@ -1,6 +1,7 @@
 import { type ChildProcess, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { homedir, tmpdir } from 'node:os'
+import { StringDecoder } from 'node:string_decoder'
 
 import type { ServerSpec } from '@althar/provider-adapters'
 
@@ -178,10 +179,13 @@ const probeStdio = (spec: ServerSpec, limits: ProbeLimits, version: string): Pro
       if (message.error !== undefined) answer.fail(new Stop(`It didn’t start: ${errorWords(message.error)}`))
       else answer.ok(message.result)
     }
+    // A chunk can end inside a character: its first bytes wait for the rest.
+    const heardOut = new StringDecoder('utf8')
+    const heardErr = new StringDecoder('utf8')
     child.stdout?.on('data', (chunk: Buffer) => {
       read += chunk.length
       if (read > limits.bytes) return fail(tooMuch)
-      buffer += chunk.toString('utf8')
+      buffer += heardOut.write(chunk)
       let at = buffer.indexOf('\n')
       while (at >= 0) {
         const line = buffer.slice(0, at).trim()
@@ -197,7 +201,7 @@ const probeStdio = (spec: ServerSpec, limits: ProbeLimits, version: string): Pro
       }
     })
     child.stderr?.on('data', (chunk: Buffer) => {
-      if (stderr.length < STDERR_KEPT) stderr = (stderr + chunk.toString('utf8')).slice(0, STDERR_KEPT)
+      if (stderr.length < STDERR_KEPT) stderr = (stderr + heardErr.write(chunk)).slice(0, STDERR_KEPT)
     })
     child.stdin?.on('error', () => undefined)
     child.on('error', (error: NodeJS.ErrnoException) =>

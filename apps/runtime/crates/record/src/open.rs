@@ -3,7 +3,7 @@
 
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, Once, PoisonError};
 use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
@@ -21,6 +21,20 @@ use crate::writer::{Writer, transaction};
 /// How many prepared statements each connection keeps: more than the runtime has, with room for it to grow. It keeps
 /// only what it has run, so room costs nothing until it's used.
 pub const PREPARED: usize = 3_000;
+
+/// Has SQLite keep no count of the memory it uses, before this process first uses it, as SQLite advises: nothing asks, and
+/// counting takes one lock for the whole process at each allocation, which every store's threads then wait their turn for.
+#[allow(unsafe_code)]
+fn without_counting_memory() {
+    static SAID: Once = Once::new();
+    SAID.call_once(|| {
+        // SAFETY: `sqlite3_config` takes this option with one int. Where another connection of this process came first, SQLite is
+        // set up already: it then answers that it can't be changed, touches nothing, and counts on.
+        unsafe {
+            libsqlite3_sys::sqlite3_config(libsqlite3_sys::SQLITE_CONFIG_MEMSTATUS, 0);
+        }
+    });
+}
 
 /// Where the store is.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -114,8 +128,8 @@ pub struct Store {
 /// The readers: two lanes beside a file's writer, or none for a store in memory.
 enum Reads {
     Lanes {
-        interactive: ReadLane,
-        background: ReadLane,
+        interactive: Box<ReadLane>,
+        background: Box<ReadLane>,
     },
     OnWriter,
 }
@@ -126,23 +140,31 @@ struct Inner {
     filename: PathBuf,
     migrated: Vec<i64>,
     backup: Option<PathBuf>,
-    _owner: Option<Arc<Owner>>,
+    owner: Mutex<Option<Arc<Owner>>>,
 }
 
-impl Drop for Inner {
+impl Inner {
     /// The writer closes first, then the readers, then the lock goes, so no other runtime takes the profile while a
     /// connection of this one is still open. The writer's thread holds the lock too, until its connection has closed,
     /// for a store whose last handle a transaction dropped, whose thread this can't wait for.
-    fn drop(&mut self) {
+    fn close(&self) {
         self.writer.close();
         if let Reads::Lanes {
             interactive,
             background,
-        } = &mut self.reads
+        } = &self.reads
         {
             interactive.close();
             background.close();
         }
+        let owner = self.owner.lock();
+        drop(owner.unwrap_or_else(PoisonError::into_inner).take());
+    }
+}
+
+impl Drop for Inner {
+    fn drop(&mut self) {
+        self.close();
     }
 }
 
@@ -173,6 +195,7 @@ impl Store {
     ///    build's, a copy where one is pending, the migrations, `foreign_key_check`, foreign keys on. Then it closes.
     /// 5. The writer's connection, in WAL's normal locking mode, so the readers can read beside it.
     pub fn open(options: Options) -> Result<Self, OpenError> {
+        without_counting_memory();
         let asked = match &options.location {
             Location::File(path) => path.clone(),
             Location::Memory => PathBuf::from(":memory:"),
@@ -193,6 +216,12 @@ impl Store {
             }
             other => other,
         })
+    }
+
+    /// Closes it once what was asked of it before is done, and lets go of the profile, whoever still has a handle to it:
+    /// what they ask from here on is refused ([`StoreError::Closed`]). It blocks until then.
+    pub fn close(&self) {
+        self.inner.close();
     }
 
     /// The database's path, as it was asked for.
@@ -436,8 +465,12 @@ fn open_file(asked: &Path, options: &Options) -> Result<Store, OpenError> {
     };
     let started = |error: std::io::Error| could_not(error.to_string());
     let reads = Reads::Lanes {
-        interactive: ReadLane::start(Lane::Interactive, readers.clone()).map_err(started)?,
-        background: ReadLane::start(Lane::Background, readers).map_err(started)?,
+        interactive: ReadLane::start(Lane::Interactive, readers.clone())
+            .map_err(started)?
+            .into(),
+        background: ReadLane::start(Lane::Background, readers)
+            .map_err(started)?
+            .into(),
     };
     let writer = Writer::start(writer, Some(Arc::clone(&owner))).map_err(started)?;
     Ok(Store {
@@ -447,7 +480,7 @@ fn open_file(asked: &Path, options: &Options) -> Result<Store, OpenError> {
             filename: asked.to_owned(),
             migrated,
             backup,
-            _owner: Some(owner),
+            owner: Mutex::new(Some(owner)),
         }),
     })
 }
@@ -475,7 +508,7 @@ fn open_memory(options: &Options) -> Result<Store, OpenError> {
             filename: asked,
             migrated,
             backup,
-            _owner: None,
+            owner: Mutex::new(None),
         }),
     })
 }

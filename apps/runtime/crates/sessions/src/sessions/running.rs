@@ -26,6 +26,7 @@ use super::delivering::Unended;
 use super::interrupting::StopNext;
 use super::laid_skills::LaidSkills;
 use super::left_running::{InHand, LeftRunning, still_busy};
+use super::on_worker::There;
 use super::ports::{Place, Times};
 use super::readings::Reading;
 use crate::briefs::compact::ContextUsed;
@@ -121,6 +122,9 @@ pub struct Given {
     pub compacts: bool,
     /// The person's own words, sent from their window or a paired device.
     pub persons: bool,
+    /// Said in the turn as it went, its agent didn't take it, and it couldn't be recorded as put back: the turn's end puts
+    /// it back, however it ends.
+    pub untaken: bool,
 }
 
 /// A brief that couldn't be written as its turn was made: no turn goes out without it.
@@ -293,6 +297,8 @@ pub struct Running {
 pub(super) struct Holds {
     pub connection: Connection,
     pub skills: LaidSkills,
+    /// Its agent on its task's worker, where it runs there: kept until its connection is closed.
+    pub there: Option<There>,
 }
 
 /// A session as it stands, for what reads its thread (`RunningSummary`, packages/runtime/src/sessions/state.ts).
@@ -316,11 +322,17 @@ pub struct Summary {
     pub moved: bool,
     /// Its turn is tried again only once the person says so.
     pub held_for_recovery: bool,
+    /// Its agent runs on its task's worker, in the copy made there as it started.
+    pub on_worker: bool,
 }
 
 impl Running {
     /// How it stands now.
     pub fn summary(&self) -> Summary {
+        let on_worker = {
+            let holds = self.holds.lock().unwrap_or_else(PoisonError::into_inner);
+            holds.as_ref().is_some_and(|holds| holds.there.is_some())
+        };
         let now = self.now();
         Summary {
             session_id: self.session_id.clone(),
@@ -333,6 +345,7 @@ impl Running {
             handing_over: now.handing_over,
             moved: now.moves.moved || now.moves.moving,
             held_for_recovery: now.held == Some(Held::Recovery),
+            on_worker,
         }
     }
 
@@ -494,9 +507,14 @@ impl Core {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .take();
-                let Holds { connection, skills } = held?;
+                let Holds {
+                    connection,
+                    skills,
+                    there,
+                } = held?;
                 going.revoke_tools();
                 let report = connection.close().await;
+                drop(there);
                 skills.away().await;
                 report
             });

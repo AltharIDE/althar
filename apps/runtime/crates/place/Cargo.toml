@@ -13,6 +13,10 @@ license.workspace = true
 [lints]
 workspace = true
 
+[features]
+# The harness's: the hosts its stand-in connectors are on.
+testing = []
+
 [dependencies]
 althar-agents = { path = "../agents" }
 althar-connectors = { path = "../connectors" }
@@ -21,6 +25,7 @@ althar-git = { path = "../git" }
 althar-kit = { path = "../kit" }
 althar-record = { path = "../record" }
 althar-rt-store = { path = "../store" }
+althar-rt-workers = { path = "../workers" }
 althar-rules = { path = "../rules" }
 althar-skills = { path = "../skills" }
 althar-web = { path = "../web" }
@@ -33,9 +38,11 @@ hyper = { workspace = true, features = ["client", "http1"] }
 hyper-util = { workspace = true, features = ["tokio"] }
 jiff.workspace = true
 reqwest.workspace = true
+ring.workspace = true
 regex.workspace = true
 regress.workspace = true
 rusqlite.workspace = true
+ruzstd.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

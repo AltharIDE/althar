@@ -38,6 +38,7 @@ async fn follows(runtime: &Runtime) {
         policies: policies(runtime),
         ledger: home.ledger.clone(),
         reads: Reads::new(home.ledger.store().clone()),
+        workers: None,
     });
     let follow_ups = &runtime.now.follow_ups;
     coordinators(runtime).follow(follow_ups, &home.scope);
@@ -194,6 +195,24 @@ async fn what_waits_with_no_session_on_its_thread_starts_one_at_the_reset() {
     assert!(!runtime.rows(INPUTS).contains("queued"));
 }
 
+/// Its agent couldn't start just then: the same launch tries it again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_waits_whose_agent_couldnt_start_at_the_reset_goes_a_while_later() {
+    let runtime = left_waiting().await;
+    runtime.settled().await;
+    let beside = &runtime.home.beside;
+    let refuses = "CREATE TRIGGER no_session BEFORE INSERT ON provider_sessions BEGIN SELECT RAISE(ABORT, 'no'); END";
+    beside.execute_batch(refuses).unwrap();
+    an_hour_goes(&runtime).await;
+    runtime.settled().await;
+    let inputs = runtime.rows(INPUTS);
+    assert!(inputs.contains(r#"["And rates?","queued"]"#), "{inputs}");
+    beside.execute_batch("DROP TRIGGER no_session").unwrap();
+    runtime.home.clock.advance(Duration::from_secs(10)).await;
+    runtime.turns(3).await;
+    assert!(!runtime.rows(INPUTS).contains("queued"));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn its_agents_next_account_goes_on_at_the_effort_picked() {
     let runtime = led().await;
@@ -265,9 +284,12 @@ async fn stopped_as_another_takes_over(once: &str) {
         runtime.settled().await;
     }
     assert_eq!(runtime.rows(SESSIONS), stopped);
-    // What they say next has it, with what they stopped.
+    // What they say next has it, with what they stopped, in a turn after those there were: the stop may have cut the
+    // successor's first one short.
+    let had = runtime.turns(0).await.len();
     script.then("coordinator", json!([{ "say": "Cents." }]));
     coordinators(&runtime).say(hello("Go on")).await.unwrap();
-    runtime.turns(3).await;
-    assert!(!runtime.rows(INPUTS).contains("queued"));
+    let turns = runtime.turns(had + 1).await;
+    let inputs = runtime.rows(INPUTS);
+    assert!(!inputs.contains("queued"), "{turns:?} {inputs} {stopped}");
 }

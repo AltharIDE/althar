@@ -16,7 +16,7 @@ use althar_kit::{
     css::{ListType, Marker},
     forced::{self, Kind},
     observe::{DomSaid, Observe as _},
-    primitives::Code,
+    primitives::{Code, OpenWith},
     slot::Slotted,
     text::inline::{Atom, Inline, Span},
     theme::colour,
@@ -34,7 +34,10 @@ use super::{
     props::Node,
     registry::{Class, registry},
 };
-use crate::data::{Element, ElementKind, Value};
+use crate::{
+    data::{Element, ElementKind, Value},
+    stories::primitives::hover_card::opened_by,
+};
 
 /// The tags the gallery draws; anything else is a story it can't draw yet.
 pub const TAGS: &[&str] = &[
@@ -1103,6 +1106,10 @@ fn flow(mut inline: Inline, nodes: Vec<Node>, size: f32) -> Inline {
             .close();
             continue;
         }
+        if let Some((span, words, own_size)) = card_over_words(&node, size) {
+            inline = flow(inline.open(span), words, own_size).close();
+            continue;
+        }
         let Some(element) = node.element().filter(|element| element.is_html()) else {
             // A kit component is a box in the line, where the export says its root's `vertical-align` has it, or, with
             // nothing said, where its own element does.
@@ -1160,6 +1167,34 @@ fn flow(mut inline: Inline, nodes: Vec<Node>, size: f32) -> Inline {
         inline = flow(inline.open(span), children, own_size).close();
     }
     inline
+}
+
+/// A hover card round a link of words (`<HoverCard …><a href>[1]</a></HoverCard>`): the link's words are the line's, as
+/// its own element is on the web, with what opens the card laid over them.
+fn card_over_words(node: &Node, size: f32) -> Option<(Span, Vec<Node>, f32)> {
+    let card =
+        (node.element()).filter(|element| !element.is_html() && &*element.name == "HoverCard")?;
+    let props = Props::new(&card.props, node.scope().clone());
+    let held = props.nodes("children").into_iter().next()?;
+    let link = held.element().filter(|element| {
+        &*element.name == "a" && focusable(element) && words_only(element, held.scope())
+    })?;
+    let read = read(link, held.scope());
+    let own_size = read.css.font_px(size);
+    let words = Props::new(&link.props, held.scope().clone()).nodes("children");
+    let span = (read.css).apply_text(read.css.apply_box(Span::new(), own_size), own_size);
+    let opener = OpenWith(Box::new(move |opening| {
+        let slotted = Slotted::from(&opening);
+        let slotted = Slotted {
+            focus: slotted.focus.map(|focus| focus.tab_stop(true)),
+            ..slotted
+        };
+        let link = held.element().expect("a link");
+        let over = accessible(div().size_full(), "a", link, held.scope(), Some(slotted));
+        (over, true)
+    }));
+    let over = div().size_full().child(opened_by(&props, opener));
+    Some((span.host(over), words, own_size))
 }
 
 /// Words and inline elements of words as one text, each piece in its own look; `None` where a piece's size or font

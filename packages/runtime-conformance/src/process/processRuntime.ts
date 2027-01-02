@@ -37,6 +37,16 @@ export interface ProcessRuntime {
   readonly under: Effect.Effect<void, Error>
   /** Tells it whether the computer is online, as the app does. */
   readonly online: (online: boolean) => Effect.Effect<void>
+  /** Tells it whether the person's Althar account is on, as the app does. */
+  readonly accounts: (on: boolean) => Effect.Effect<void>
+  /** Tells it whether the person lets the command line in, as the app does. */
+  readonly commandLine: (on: boolean) => Effect.Effect<void>
+  /** What it answers the app's main process itself, which no window asks (`AppAsk`). */
+  readonly app: (asked: AppAsk) => Effect.Effect<unknown, Error>
+  /** What it told the app of itself since this was last asked: usage data, and what came to be over. */
+  readonly told: Effect.Effect<ReadonlyArray<unknown>>
+  /** What its agents asked of the app since this was last asked, and what they called off or were over with, in order. */
+  readonly asked: Effect.Effect<ReadonlyArray<unknown>>
   /** Where its clock stands. */
   readonly now: () => string
   /** Shuts it down as the app does on Quit, and is over once it has exited, its store closed. */
@@ -53,10 +63,81 @@ export interface Starting {
   readonly script?: string
   /** How many of its agents wait for words in a turn now. */
   readonly waiting?: () => number
+  /** What the app does of what an agent asks of it next: none is never answered. */
+  readonly does?: (asked: AgentAsk['type']) => AppDoes | undefined
+  /** Where phones reach it once they are let in (devices.ts). */
+  readonly phones?: { readonly host: string; readonly port: number }
+  /** The root its phones' attestations end in, its DER (approvals.ts). */
+  readonly attestationRoot?: Uint8Array
+  /** Where Althar Cloud is, faked (cloud.ts); nowhere unless said. */
+  readonly cloud?: string
+  /** How the computer it is on is pressed; not at all unless said. */
+  readonly pressure?: 'memory' | 'cpu'
+  /** Its agents are the real ones it finds, against the fake code host; else the fake one. */
+  readonly realAgents?: true
 }
 
 /** How long a runtime has to stop, of the computer's time. */
 const STOPS_WITHIN = '30 seconds'
+
+/** What the app's main process asks a runtime for itself: before it quits, for a report, or for what it keeps beside a task. */
+export type AppAsk =
+  | { readonly type: 'work' | 'names' | 'own-servers' | 'own-skills' }
+  | { readonly type: 'facts'; readonly threadId: string | null }
+  | { readonly type: 'settled-among'; readonly owners: ReadonlyArray<string> }
+
+/** Its answer. */
+interface AppAnswer {
+  readonly type: AppAsk['type']
+  readonly requestId: string
+  readonly value?: unknown
+  readonly error?: string
+}
+
+/** What an agent asks of the app, which has the pages and this computer's apps. */
+type AgentAsk =
+  | { readonly type: 'screenshot'; readonly requestId: string; readonly shot: unknown }
+  | { readonly type: 'page'; readonly requestId: string; readonly owner: unknown; readonly call: unknown }
+  | { readonly type: 'computer'; readonly id: string; readonly owner: unknown; readonly call: unknown }
+
+/** What nobody waits for any more, and a turn that is over with the computer. */
+type AgentOver =
+  | { readonly type: 'page-cancel'; readonly requestId: string }
+  | { readonly type: 'computer-cancel'; readonly id: string }
+  | { readonly type: 'computer-turn-ended'; readonly owner: unknown }
+
+/** What the app does of what an agent asks of it: what comes of it, or why nothing does. */
+export type AppDoes = { readonly asked: AgentAsk['type'] } & ({ readonly value: unknown } | { readonly error: string })
+
+const ANSWERED = { screenshot: 'screenshot-taken', page: 'page-done', computer: 'computer-done' } as const
+
+/** What it tells the app unasked. */
+type Told =
+  | { readonly type: 'usage'; readonly usage: unknown; readonly usageAt: number }
+  | { readonly type: 'settled'; readonly owners: ReadonlyArray<string> }
+  /** What failed and was kept to the part that did, or ended it: where, and whose agent's. */
+  | { readonly type: 'crash'; readonly crash: { readonly how: string; readonly where?: string; readonly agent?: string } }
+
+/**
+ * What it told, in order, but for the agents it found signed in, last and by their names: it looks at them all at once,
+ * beside what it tells, so which it hears of first is a matter of time. What failed is after those, each place once, as a loop
+ * meets it again as often as it goes round, and without what it says, which is each runtime's own error.
+ */
+const inOrder = (told: ReadonlyArray<Told>): ReadonlyArray<Told> => {
+  const signedIn = (one: Told) => one.type === 'usage' && (one.usage as { readonly name: string }).name === 'agent_signed_in'
+  const agents = told.filter(signedIn).map((one) => ({ one, said: JSON.stringify(one) }))
+  const failed = told.flatMap((one): ReadonlyArray<Told> => {
+    if (one.type !== 'crash') return []
+    const { how, where, agent } = one.crash
+    return [{ type: 'crash', crash: { how, ...(where === undefined ? {} : { where }), ...(agent === undefined ? {} : { agent }) } }]
+  })
+  const places = [...new Map(failed.map((one) => [JSON.stringify(one), one])).entries()]
+  return [
+    ...told.filter((one) => !signedIn(one) && one.type !== 'crash'),
+    ...agents.sort((a, b) => (a.said < b.said ? -1 : a.said > b.said ? 1 : 0)).map(({ one }) => one),
+    ...places.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, one]) => one),
+  ]
+}
 
 /** The last of what the process wrote, for a failure to say. */
 const tail = () => {
@@ -71,7 +152,7 @@ interface Closed {
 }
 
 /** A port that tells `heard` each message that comes before it is handed on. */
-const overheard = (port: PortLike, heard: (message: unknown) => void): PortLike => ({
+export const overheard = (port: PortLike, heard: (message: unknown) => void): PortLike => ({
   ...port,
   listen: (handler) =>
     port.listen((message) => {
@@ -87,6 +168,12 @@ export const processRuntime = ({
   start,
   script,
   waiting = () => 0,
+  does = () => undefined,
+  phones,
+  attestationRoot,
+  cloud = 'http://127.0.0.1:9',
+  pressure,
+  realAgents,
 }: Starting): Effect.Effect<ProcessRuntime, Error, Scope.Scope> =>
   Effect.gen(function* () {
     const output = tail()
@@ -103,11 +190,15 @@ export const processRuntime = ({
             ALTHAR_APP_VERSION: '0.0.0-test',
             ALTHAR_LOCALE_IN_USE: 'en',
             ALTHAR_ACCOUNTS: '0',
+            // Never Althar's own cloud, whatever is turned on: nothing answers where none is faked.
+            ALTHAR_CLOUD_ORIGIN: cloud,
             ALTHAR_DEVELOPMENT: '1',
             ALTHAR_REFUSE_FORBIDDEN_MOVES: '1',
-            ALTHAR_FAKE_AGENTS: '1',
-            ALTHAR_FAKE_AGENT: FAKE_AGENT,
+            ...(realAgents === true ? { ALTHAR_FAKE_CONNECTORS: 'github' } : { ALTHAR_FAKE_AGENTS: '1', ALTHAR_FAKE_AGENT: FAKE_AGENT }),
             ...(script === undefined ? {} : { [FAKE_SCRIPT]: script }),
+            ...(pressure === undefined ? {} : { ALTHAR_FAKE_PRESSURE: pressure }),
+            ...(phones === undefined ? {} : { ALTHAR_PHONE_HOST: phones.host, ALTHAR_PHONE_PORT: String(phones.port) }),
+            ...(attestationRoot === undefined ? {} : { ALTHAR_FAKE_ATTESTATION_ROOT: Buffer.from(attestationRoot).toString('base64') }),
             [TEST_CONTROL]: JSON.stringify(start),
           },
         }),
@@ -130,8 +221,31 @@ export const processRuntime = ({
     const channels = channelsOver({ readable: pipe, writable: pipe })
     const ready = Deferred.makeUnsafe<void, Error>()
     const asks = new Map<string, Deferred.Deferred<string | null, Error>>()
+    const appAsks = new Map<string, Deferred.Deferred<unknown, Error>>()
+    let told: ReadonlyArray<Told> = []
+    let askedOfApp: ReadonlyArray<unknown> = []
+    /** Each ask by its place among them, as its id is any. */
+    const placed = new Map<string, number>()
+    const hearsAgent = (said: AgentAsk | AgentOver) => {
+      const id = 'requestId' in said ? said.requestId : 'id' in said ? said.id : undefined
+      if (id !== undefined && !placed.has(id)) placed.set(id, placed.size)
+      const { requestId: _request, id: _id, ...what } = { requestId: undefined, id: undefined, ...said }
+      askedOfApp = [...askedOfApp, id === undefined ? what : { ...what, ask: placed.get(id) }]
+      if (said.type !== 'screenshot' && said.type !== 'page' && said.type !== 'computer') return
+      const done = does(said.type)
+      if (done === undefined) return
+      const { asked: _asked, ...answer } = done
+      channels.control.post({ type: ANSWERED[said.type], requestId: id, ...answer })
+    }
     channels.control.listen((message) => {
-      const said = message as { readonly type: 'runtime-ready' | 'store-failed' | 'profile-in-use' } | Closed | TestAnswer
+      const said = message as
+        | { readonly type: 'runtime-ready' | 'store-failed' | 'profile-in-use' }
+        | Closed
+        | TestAnswer
+        | AppAnswer
+        | Told
+        | AgentAsk
+        | AgentOver
       if (said.type === 'runtime-ready') Deferred.doneUnsafe(ready, Exit.void)
       else if (said.type === 'store-failed' || said.type === 'profile-in-use')
         Deferred.doneUnsafe(ready, Exit.fail(new Error(`${program.name} can't serve the profile: ${JSON.stringify(said)}`)))
@@ -140,6 +254,21 @@ export const processRuntime = ({
         const asked = asks.get(said.requestId)
         asks.delete(said.requestId)
         if (asked !== undefined) Deferred.doneUnsafe(asked, 'error' in said ? Exit.fail(new Error(said.error)) : Exit.succeed(said.value))
+      } else if (said.type === 'usage' || said.type === 'settled' || said.type === 'crash') told = [...told, said]
+      else if (
+        said.type === 'screenshot' ||
+        said.type === 'page' ||
+        said.type === 'page-cancel' ||
+        said.type === 'computer' ||
+        said.type === 'computer-cancel' ||
+        said.type === 'computer-turn-ended'
+      )
+        hearsAgent(said)
+      else if ('requestId' in said) {
+        const asked = appAsks.get(said.requestId)
+        appAsks.delete(said.requestId)
+        if (asked !== undefined)
+          Deferred.doneUnsafe(asked, said.error === undefined ? Exit.succeed(said.value) : Exit.fail(new Error(said.error)))
       }
     })
 
@@ -168,6 +297,15 @@ export const processRuntime = ({
         return orGone(Deferred.await(answered))
       })
 
+    const app: ProcessRuntime['app'] = (what) =>
+      Effect.suspend(() => {
+        const requestId = `app ${++asked}`
+        const answered = Deferred.makeUnsafe<unknown, Error>()
+        appAsks.set(requestId, answered)
+        channels.control.post({ ...what, requestId })
+        return orGone(Deferred.await(answered))
+      })
+
     yield* orGone(Deferred.await(ready))
     // The first screen drawn, as the app says once its window has it: what waits for that starts now, and settles.
     channels.control.post({ type: 'first-screen' })
@@ -184,13 +322,28 @@ export const processRuntime = ({
         }
       })
     const settled = settling(() => 0)
-    yield* settled
+    const under = settling(waiting)
+    // An agent the launch itself carries on may be waiting for words by now.
+    yield* under
     return {
       connect,
       ask,
+      app,
+      told: Effect.sync(() => {
+        const all = inOrder(told)
+        told = []
+        return all
+      }),
+      asked: Effect.sync(() => {
+        const all = askedOfApp
+        askedOfApp = []
+        return all
+      }),
       settled,
-      under: settling(waiting),
+      under,
       online: (online) => Effect.sync(() => channels.control.post({ type: 'online', online })),
+      accounts: (on) => Effect.sync(() => channels.control.post({ type: 'accounts', on })),
+      commandLine: (on) => Effect.sync(() => channels.control.post({ type: 'command-line', on })),
       now: () => new Date(now).toISOString(),
       crash: Effect.suspend(() => {
         child.kill('SIGKILL')

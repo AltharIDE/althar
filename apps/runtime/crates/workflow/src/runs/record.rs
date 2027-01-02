@@ -75,6 +75,12 @@ impl Run {
         plan.is_some_and(|plan| plan.text_of("worksIn") == Some("checkout"))
     }
 
+    /// The worker its plan placed it on, as it said when it was read; none on this computer.
+    pub fn runs_on(&self) -> Option<String> {
+        let plan = Json::parse(&self.parameters).ok()?;
+        plan.text_of("workerId").map(str::to_owned)
+    }
+
     /// Its plan's steps and its ending, as it was read.
     pub fn steps(&self) -> Result<Steps, ReadError> {
         Steps::of(&self.parameters)
@@ -112,6 +118,8 @@ impl Planned {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Steps {
     pub implement: Option<Planned>,
+    /// The lead's step, as its node keeps it.
+    pub implement_config: Option<Json>,
     /// None where it is skipped.
     pub review: Option<Planned>,
     /// The review's step, as its node keeps it.
@@ -137,6 +145,7 @@ impl Steps {
             .cloned();
         Ok(Self {
             implement: implement_of(&steps).and_then(Planned::of),
+            implement_config: implement_of(&steps).cloned(),
             review: review_config.as_ref().and_then(Planned::of),
             review_config,
             end: plan.text_of("end").map(str::to_owned),

@@ -5,7 +5,7 @@
 
 use std::f32::consts::{PI, TAU};
 
-use gpui_kit::{Hsla, PathBuilder, Pixels, Point, Window, point, px};
+use gpui_kit::{Bounds, Hsla, PathBuilder, Pixels, Point, Window, point, px};
 
 /// Points along a full turn: enough that a ring of a few pixels reads as a circle at any scale the kit draws at.
 const STEPS: f32 = 96.;
@@ -70,6 +70,11 @@ pub fn annulus(centre: Point<Pixels>, inner: f32, outer: f32, ink: Hsla, window:
     if let Ok(path) = path.build() {
         window.paint_path(path, ink);
     }
+}
+
+/// The middle of an SVG laid out in `bounds`, which Chromium draws from a whole pixel however its box lies.
+pub fn middle(bounds: Bounds<Pixels>, window: &Window) -> Point<Pixels> {
+    window.pixel_snap_bounds(bounds).center()
 }
 
 /// An SVG circle's stroke, `width` wide on the circle of `radius`, from the top round clockwise for `share` of a turn

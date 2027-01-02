@@ -341,11 +341,11 @@ fn named(id: &ElementId, what: impl Into<SharedString>) -> ElementId {
     (id.clone(), what.into()).into()
 }
 
-/// An old value, struck through, said as what it was.
+/// An old value, struck through, said as what it was: in the line of the words before it, and broken where they are.
 fn was(value: &SharedString, t: &AutomationCardText) -> El {
     el(&STYLES, "was")
         .tag("s")
-        .element(althar_kit::primitives::VisuallyHidden::new(format!(
+        .inline(althar_kit::primitives::VisuallyHidden::new(format!(
             "{} ",
             t.was
         )))

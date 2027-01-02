@@ -34,6 +34,8 @@ describe('the review and triage bots Althar recognises', () => {
       'campaign-roomba[bot]',
       'claude',
       'dana',
+      // An account of someone's, by a name every object has.
+      'constructor',
     ])
       expect(reviewerBot(login), login).toBeNull()
   })

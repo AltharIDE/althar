@@ -29,6 +29,7 @@ pub mod left_running;
 pub mod loading;
 mod moving;
 mod natives;
+mod on_worker;
 mod outfitting;
 pub mod ports;
 pub mod pursuing;
@@ -50,6 +51,7 @@ mod stopping;
 mod supervising;
 pub mod switching;
 mod undoing;
+pub mod worker_waits;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -60,6 +62,7 @@ use althar_agents::system::Variables;
 use althar_git::Git;
 use althar_git::push_guard::Guards;
 use althar_kit::background::{Background, KeyedLock, Latch, Scope};
+use althar_kit::files::TaskRoot;
 use althar_kit::machine::spawner::Spawner;
 use althar_kit::time::Zone;
 use althar_record::Ledger;
@@ -92,7 +95,7 @@ pub struct Parts {
     pub reads: Reads,
     pub launch: Launch,
     pub artifacts: Artifacts,
-    pub worktree_root: PathBuf,
+    pub worktree_root: TaskRoot,
     /// The environment Althar runs in, which its agents' come of.
     pub environment: Variables,
     /// Where Althar keeps the programs it downloads for its agents: one of the person's own is anywhere else.
@@ -116,6 +119,8 @@ pub struct Parts {
     pub tools: Arc<ToolServer>,
     pub agents: Arc<dyn AgentsHere>,
     pub outfit: Arc<dyn Outfit>,
+    /// The workers tasks run on; none where this runtime has none.
+    pub workers: Option<OnWorkers>,
     pub folders: Arc<dyn FoldersReady>,
     /// The threads an agent can run on.
     pub may_run: Arc<dyn MayRun>,
@@ -188,5 +193,6 @@ impl Core {
     }
 }
 
+pub use self::on_worker::{OnWorkers, sent_words};
 pub use self::service::{NotStarted, Sessions};
 pub use self::starting::Asked;

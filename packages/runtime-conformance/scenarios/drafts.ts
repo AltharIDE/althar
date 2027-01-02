@@ -37,7 +37,7 @@ const named = (kind: string, digit: string) => `${kind}_${digit.repeat(32)}`
 
 const pull = (number: number) => `https://github.test/kestrel/api/pull/${number}`
 /** A review of someone's pull request, as its lead drafted it in the task's thread. */
-const review = (digit: string, number: number, of = { taskId: '$task.id', threadId: '$task.threadId' }): ReadonlyArray<Put> => {
+export const review = (digit: string, number: number, of = { taskId: '$task.id', threadId: '$task.threadId' }): ReadonlyArray<Put> => {
   const id = named('rdr', digit)
   const said = {
     product: 'github',
@@ -87,12 +87,12 @@ const review = (digit: string, number: number, of = { taskId: '$task.id', thread
     }),
   ]
 }
-const REVIEW = named('rdr', '1')
-const ANOTHER = named('rdr', '2')
+export const REVIEW = named('rdr', '1')
+export const ANOTHER = named('rdr', '2')
 
 /** A task that only reads someone's pull request: it has no folder of its own, and is done once its review is posted. */
-const reader = { taskId: named('task', '7'), threadId: named('thr', '7') }
-const reading: ReadonlyArray<Put> = [
+export const reader = { taskId: named('task', '7'), threadId: named('thr', '7') }
+export const reading: ReadonlyArray<Put> = [
   {
     into: 'tasks',
     row: {
@@ -109,7 +109,7 @@ const reading: ReadonlyArray<Put> = [
 ]
 
 /** An issue drafted for the harness's GitHub, in the coordinator's thread or a lead's. */
-const issue = (digit: string, threadId: string, more: Readonly<Record<string, unknown>> = {}): ReadonlyArray<Put> => {
+export const issue = (digit: string, threadId: string, more: Readonly<Record<string, unknown>> = {}): ReadonlyArray<Put> => {
   const id = named('idr', digit)
   const words = { title: `A cent goes missing (${CREDENTIAL})`, body: `In every third sum.\n\n${CREDIT}`, labels: ['bug'] }
   return [
@@ -149,12 +149,12 @@ const issue = (digit: string, threadId: string, more: Readonly<Record<string, un
     }),
   ]
 }
-const ISSUE = named('idr', '3')
+export const ISSUE = named('idr', '3')
 const LEADS = named('idr', '4')
 const coordinator = '$listed.projects.0.coordinatorThreadId'
 
 /** Changes to the issue the harness's GitHub has, proposed in a thread. */
-const changes = (digit: string, threadId: string, by: 'coordinator' | 'lead', its: ReadonlyArray<object>): ReadonlyArray<Put> => {
+export const changes = (digit: string, threadId: string, by: 'coordinator' | 'lead', its: ReadonlyArray<object>): ReadonlyArray<Put> => {
   const id = named('ich', digit)
   const shown = {
     product: 'github',
@@ -197,8 +197,9 @@ const changes = (digit: string, threadId: string, by: 'coordinator' | 'lead', it
     }),
   ]
 }
-const CHANGES = named('ich', '5')
+export const CHANGES = named('ich', '5')
 const MORE = named('ich', '6')
+const PART = named('ich', '7')
 
 /** The issue the task came from. */
 const from: Put = {
@@ -366,7 +367,30 @@ export const drafts: ReadonlyArray<Scenario> = [
       // Its lead is told of each, in its next turn: none has begun, so the clock stays where it is.
       { call: 'ApplyIssueChanges', with: { changesId: MORE }, as: 'device' },
       reads,
+      // A comment whose answer was lost goes again as the person, told to look first, presses Apply again.
       { call: 'ApplyIssueChanges', with: { changesId: MORE }, as: 'device' },
+      reads,
+    ],
+  },
+  {
+    name: 'changes an agent asked of issues, discarded after some went through and one’s answer was lost, which its lead hears once',
+    seed: 'fresh',
+    folders,
+    steps: [
+      ...atWork,
+      {
+        beside: changes('7', '$task.threadId', 'lead', [
+          { change: { status: { id: 'closed', name: 'Closed' } } },
+          { comment: 'Done.' },
+          { change: { title: 'Try three times' } },
+        ]),
+      },
+      { host: [{ act: 'fail', method: 'comment', reason: 'unreachable', message: 'No answer.' }] },
+      { call: 'ApplyIssueChanges', with: { changesId: PART } },
+      reads,
+      { call: 'DiscardIssueChanges', with: { changesId: PART }, command: 'discarded' },
+      { call: 'DiscardIssueChanges', with: { changesId: PART }, command: 'discarded' },
+      { call: 'DiscardIssueChanges', with: { changesId: PART }, refused: true },
       reads,
     ],
   },

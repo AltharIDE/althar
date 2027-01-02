@@ -205,7 +205,9 @@ fn apply(op: &Op, window: &mut Window, cx: &mut App, keep: Option<&mut Published
             // Kept for either window: the elements that take focus and scroll are, beside the lines.
             window.keep_painted_text(true);
             done.asked = window.simulate_next_frame(cx);
-            done.animations = crate::frame::frame_asked(done.asked);
+            // A dialog that opened and went before a frame showed it leaves a copy nobody sees, which the page waits for.
+            let unseen = window.leaves_unseen(cx.background_executor().now());
+            done.animations = crate::frame::frame_asked(done.asked + usize::from(unseen));
             done.ending = done.animations.saturating_sub(observe::asked_for_ever());
             window.refresh();
             window.draw(cx).clear(cx);

@@ -415,6 +415,7 @@ fn thumb(
         .child(
             frame.child(
                 ImageView::new(shot.image.clone())
+                    .of(box_id.clone())
                     .thumb(true)
                     .fit(Fit::Cover)
                     .el(),

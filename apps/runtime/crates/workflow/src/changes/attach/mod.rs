@@ -46,11 +46,19 @@ pub struct Attached {
     pub asks: bool,
 }
 
+/// Who asked for a task to be attached.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Asker {
+    Person,
+    Coordinator,
+}
+
 /// Whose word a task is attached on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Attaches {
-    /// The person's, or its lead's.
+    /// The person's; or, for them, the coordinator's.
     Asked {
+        by: Asker,
         /// Its branch starts from there, its own commits on top, though it isn't based on its head.
         start: bool,
     },
@@ -204,7 +212,6 @@ impl Listening {
             };
             return Err(refused(AttachRefusedWhy::TaskClosed, because));
         }
-        self.is_here(task_id).await?;
         // A folder a stop left on the branch of its next pull request is that branch's from here on.
         self.take_up_in(task_id).await?;
         let places = self.places_of(&folders).await?;
@@ -214,7 +221,11 @@ impl Listening {
             .await?;
         let (name, source) = (pull.name(), pull.now.source.clone());
         let stood = self
-            .starts_there(&task, &pull, on == Attaches::Asked { start: true })
+            .starts_there(
+                &task,
+                &pull,
+                matches!(on, Attaches::Asked { start: true, .. }),
+            )
             .await?;
         let started = match stood {
             Stands::Asks { own } => {
@@ -233,7 +244,10 @@ impl Listening {
         let several = places.len() > 1;
         let keeping = Keeping {
             actor_id: match on {
-                Attaches::Asked { .. } => self.instance.person_id.clone(),
+                Attaches::Asked { by, .. } => match by {
+                    Asker::Person => self.instance.person_id.clone(),
+                    Asker::Coordinator => self.instance.coordinator_id.clone(),
+                },
                 Attaches::Found | Attaches::Upstream => self.instance.system_id.clone(),
             },
             upstream: on == Attaches::Upstream,

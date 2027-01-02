@@ -1,7 +1,9 @@
 //! A run its task's stop suspended, carried on (`resume`, packages/runtime/src/workflow/runs/recovery.ts;
 //! docs/architecture/05, "Task and run lifecycle"): it runs again, on an attempt of its own, from the step stopping cut short.
 //! The lead's step runs again on the lead given, or its last, told to carry on; publishing is tried again. Stopped between two
-//! steps, the lead carries its own on. A review that was cut short starts its round again with the reviews.
+//! steps, the lead carries its own on. A review that was cut short starts its round again, on the reviewer it ran on.
+
+use std::sync::Arc;
 
 use althar_domain::{AggregateType, RunState, kinds};
 use althar_record::json::Json;
@@ -9,16 +11,15 @@ use althar_record::rusqlite::Connection;
 use althar_record::states::Move;
 use althar_record::states::runs::move_run;
 use althar_record::{Envelope, Fact, Writing, fields, set};
-use althar_rt_place::policy::answers::answer_envelope;
 use althar_rt_place::policy::questions::Answered;
 use althar_rt_read::standing::line::queue::Order;
-use althar_rt_sessions::sessions::sending::Message;
+use althar_rt_store::cards::touch_card;
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, ReadError, content};
 use futures_util::future::BoxFuture;
 
 use super::admission::Attempt;
-use super::carrying::{Carrying, Picked, StepAnswer, not_carried};
+use super::carrying::{Carrying, Picked, StepAnswer};
 use super::leading::Onto;
 use super::record::{Planned, Run, implement_of, steps_of};
 use super::service::{Inner, Runs};
@@ -37,6 +38,8 @@ struct Left {
     input: String,
     attempt: String,
     output: Option<String>,
+    /// The agent it ran on, where it started one, as a step handed to another keeps its node's first.
+    ran_on: Option<Picked>,
 }
 
 /// A task's last run, suspended, with where it stopped.
@@ -50,8 +53,9 @@ struct Suspended {
     own: Option<Left>,
 }
 
-const LEFT: &str = "SELECT n.node_key, n.iteration, n.config, a.input, a.id, a.output, a.state FROM node_attempts a
-    JOIN nodes n ON n.id = a.node_id JOIN workflow_executions e ON e.id = n.execution_id";
+const LEFT: &str = "SELECT n.node_key, n.iteration, n.config, a.input, a.id, a.output, a.state, s.agent_id, s.model FROM node_attempts a
+    JOIN nodes n ON n.id = a.node_id JOIN workflow_executions e ON e.id = n.execution_id
+    LEFT JOIN provider_sessions s ON s.id = a.provider_session_id";
 
 fn suspended(connection: &Connection, task_id: &str) -> Result<Option<Suspended>, ReadError> {
     let last = "SELECT id, project_id, state FROM runs WHERE task_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1";
@@ -66,6 +70,7 @@ fn suspended(connection: &Connection, task_id: &str) -> Result<Option<Suspended>
             "{LEFT} WHERE e.run_id = ?1 {which} ORDER BY a.admitted_at DESC, a.rowid DESC LIMIT 1"
         );
         first(connection, &latest, [&run], |row| {
+            let (ran_on, model): (Option<String>, Option<String>) = (row.get(7)?, row.get(8)?);
             let left = Left {
                 step: row.get(0)?,
                 iteration: row.get(1)?,
@@ -73,6 +78,11 @@ fn suspended(connection: &Connection, task_id: &str) -> Result<Option<Suspended>
                 input: row.get(3)?,
                 attempt: row.get(4)?,
                 output: row.get(5)?,
+                ran_on: ran_on.map(|agent_id| Picked {
+                    agent_id,
+                    model,
+                    ..Picked::default()
+                }),
             };
             Ok((left, row.get::<_, String>(6)?))
         })
@@ -101,7 +111,7 @@ fn kept_answers(connection: &Connection, task_id: &str) -> Result<Vec<String>, R
     rows(connection, kept, [task_id], |row| row.get(0))
 }
 
-fn lead_json(lead: &Planned) -> Json {
+pub(super) fn lead_json(lead: &Planned) -> Json {
     fields! {
         "agentId" => &lead.agent_id,
         "model" => lead.model.clone(),
@@ -130,6 +140,25 @@ impl Runs {
         task_id: &str,
         lead: Option<Planned>,
     ) -> Result<(), ActError> {
+        let resumed: BoxFuture<'_, _> = Box::pin(self.runs_on(said.clone(), task_id, lead));
+        let Err(error) = resumed.await else {
+            return Ok(());
+        };
+        if !self.0.scope.is_closed()
+            && let Err(error) = self.0.stopped_still(task_id, said).await
+        {
+            tracing::warn!(%error, "Could not stop a run again whose step couldn’t begin");
+        }
+        Err(error)
+    }
+
+    /// As `resume`, its run left running where what follows couldn't begin.
+    async fn runs_on(
+        &self,
+        said: Envelope,
+        task_id: &str,
+        lead: Option<Planned>,
+    ) -> Result<(), ActError> {
         let readying: BoxFuture<'_, _> = Box::pin(self.0.readies(&said, task_id, lead));
         let course = self.0.checkouts.course();
         let Some(ready) = course.carry_on(task_id, readying).await? else {
@@ -143,10 +172,17 @@ impl Runs {
                 on,
                 _place,
             } => {
-                let lead = (&ready.lead, said);
+                let lead = (&ready.lead, said, false);
                 let leading: BoxFuture<'_, _> =
                     Box::pin(inner.leads_again(run, &attempt, on, lead));
                 leading.await?;
+            }
+            Goes::Reviews { round, reviewer } => {
+                // Its round again, on its reviewer, once it has a place.
+                let again = (reviewer, ready.lead.clone());
+                inner.reviews_again(run, round, again).await?;
+                let reading: BoxFuture<'_, _> = Box::pin(inner.reads_meanwhile(run, &ready.lead));
+                reading.await?;
             }
             Goes::Publishes => {
                 let publishing: BoxFuture<'_, Result<(), ActError>> = match run.steps()?.ships {
@@ -162,11 +198,6 @@ impl Runs {
             }
         }
         inner.touched(run).await
-    }
-
-    /// Refused where the step a stopped task would carry on from isn't one that can be yet, before anything is changed.
-    pub async fn can_resume(&self, task_id: &str) -> Result<(), ActError> {
-        self.0.where_next(task_id).await.map(drop)
     }
 }
 
@@ -187,7 +218,29 @@ enum Goes {
     },
     /// Its lead's step waits for one.
     Waits,
+    /// The round of review it was cut short in, on who read it.
+    Reviews {
+        round: i64,
+        reviewer: Picked,
+    },
     Publishes,
+}
+
+/// A review cut short, as it goes on: on the agent it ran on, or, where none had started, its step's.
+fn reviews_cut(cut: Left) -> Result<Goes, ActError> {
+    let config = read_again(&cut.config)?;
+    let its = Planned::of(&config).map(|its| Picked {
+        agent_id: its.agent_id,
+        model: its.model,
+        ..Picked::default()
+    });
+    let Some(reviewer) = cut.ran_on.or(its) else {
+        return Err(ReadError::unreadable("a run’s review", "no agent").into());
+    };
+    Ok(Goes::Reviews {
+        round: cut.iteration,
+        reviewer,
+    })
 }
 
 impl Inner {
@@ -228,6 +281,7 @@ impl Inner {
         }
         let goes = match next {
             StepKind::Publish => Some(Goes::Publishes),
+            StepKind::Review => left.cut.take().map(reviews_cut).transpose()?,
             _ => {
                 let own = left.cut.take().filter(|_| !empty).or(left.own);
                 self.admits_again(&run, (next, own), &lead).await?
@@ -255,10 +309,7 @@ impl Inner {
                 .and_then(|own| StepKind::of(&own.step))
                 .unwrap_or(StepKind::Implement),
         };
-        match not_carried(next, false) {
-            Some(owed) => Err(owed),
-            None => Ok(Some((left, next, empty))),
-        }
+        Ok(Some((left, next, empty)))
     }
 
     /// The run runs again, on a new attempt at it: the one stopping interrupted stays as it ended. None where its task is over,
@@ -320,6 +371,47 @@ impl Inner {
         self.current(task_id).await
     }
 
+    /// A run carried on whose step couldn't begin is stopped as it was, or it would read as going on with nothing under way, and
+    /// couldn't be carried on again. Not where a step is under way: that one goes on, or asks the person itself.
+    async fn stopped_still(&self, task_id: &str, said: Envelope) -> Result<(), ActError> {
+        let Some(run) = self.current(task_id).await? else {
+            return Ok(());
+        };
+        self.write(move |writing| {
+            let under_way = writing.read(|connection| {
+                let left = "SELECT 1 FROM node_attempts a JOIN nodes n ON n.id = a.node_id
+                    WHERE n.execution_id = ?1 AND a.ended_at IS NULL LIMIT 1";
+                first(connection, left, [&run.execution], |_| Ok(())).map_err(ActError::from)
+            })?;
+            if under_way.is_some() || !run.reads_going(writing)? {
+                return Ok(());
+            }
+            let interrupted = set!("run_attempts";
+                "state" => "interrupted".to_owned(),
+                "ended_at" => writing.timestamp()?,
+            );
+            writing.change(&run.attempt, &interrupted)?;
+            let suspended = Move {
+                to: RunState::Suspended,
+                set: set!("runs";),
+                by: "runRecovery.resume",
+            };
+            let revision = move_run(writing, &run.id, suspended)?;
+            writing.record(&Fact {
+                project_id: Some(&run.project),
+                aggregate_type: AggregateType::Run,
+                aggregate_id: &run.id,
+                revision,
+                kind: "run.suspended",
+                payload: fields! { "why" => "stopped" },
+                actor_id: &said.actor_id,
+                command_id: Some(&said.command_id),
+            })?;
+            touch_card(writing, &run.task)
+        })
+        .await
+    }
+
     /// Tells the task's agents the answers kept until there was a place for one.
     async fn tells_kept(&self, run: &Run) -> Result<(), ActError> {
         let task = run.task.clone();
@@ -329,19 +421,8 @@ impl Inner {
             let Answered::ToTell(mut told) = questions.tell(&id).await? else {
                 continue;
             };
-            let instance = &self.instance;
-            let envelope = answer_envelope(
-                &instance.person_id,
-                &instance.device_id,
-                &told.thread_id,
-                &id,
-            );
-            let (thread, body) = (told.thread_id.clone(), std::mem::take(&mut told.body));
-            let message = Message {
-                quiet: true,
-                answers: Some(id.clone()),
-                ..Message::of(envelope, &thread, &body)
-            };
+            let body = std::mem::take(&mut told.body);
+            let message = self.earlier_answer(&id, &told.thread_id, &body);
             let telling = async { self.sessions.send(message).await.map(drop) };
             questions.tells(&id, *told, telling, |_| false).await?;
         }
@@ -394,14 +475,14 @@ impl Inner {
         }))
     }
 
-    /// The lead's step a resume carries on, on the lead given, told to carry on; one that can't start leaves it needing the
-    /// person, as when a plan starts.
+    /// The lead's step a resume carries on, on the lead given, told to carry on, by the person's press or by Althar `itself`;
+    /// one that can't start leaves it needing the person, as when a plan starts.
     pub(super) async fn leads_again(
-        &self,
+        self: &Arc<Self>,
         run: &Run,
         attempt: &Attempt,
         (step, round): (StepKind, i64),
-        (lead, said): (&Planned, Envelope),
+        (lead, said, itself): (&Planned, Envelope, bool),
     ) -> Result<(), ActError> {
         let on = On {
             step,
@@ -416,6 +497,7 @@ impl Inner {
         let carrying = Carrying {
             model: Some(lead.model.clone()),
             effort: Some(lead.effort.clone()),
+            itself,
             ..Carrying::of(again, said, None)
         };
         let carried = self.carries_on(run, Some(&attempt.id), &info, carrying);

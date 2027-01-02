@@ -31,7 +31,7 @@ pub(super) fn kept(given: &Json) -> Kept {
 }
 
 /// Who asks: a task's lead, or the project's coordinator.
-fn asking(access: Access) -> Asking {
+pub(super) fn asking(access: Access) -> Asking {
     let is_lead = access.role == Role::Lead;
     Asking {
         project_id: access.project_id,
@@ -68,6 +68,7 @@ pub(super) async fn change_settings(planning: Planning, call: Call) -> Result<An
         change: given.field("change").map(kept),
         undo: said("undo"),
         why: said("why"),
+        waits: None,
     };
     let changed = Box::pin(planner.settings.change(asking(call.access), asked)).await;
     Ok(Answer::Text(

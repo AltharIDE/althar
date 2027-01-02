@@ -80,7 +80,12 @@ export class ComputerTools extends Context.Service<ComputerTools, object>()('@al
                 turnId: access.turnId,
                 title: task.title.slice(0, 240) || 'Task',
               }
-              if (parsed.op === 'request' && computerEnded !== undefined) owners.set(owner.taskId, owner)
+              if (parsed.op === 'request' && computerEnded !== undefined) {
+                // What an earlier turn of the task held goes first, where that wasn't let go of yet: nothing else would say it ended.
+                const before = owners.get(owner.taskId)
+                owners.set(owner.taskId, owner)
+                if (before !== undefined && before.turnId !== owner.turnId) computerEnded(before)
+              }
               const answer = yield* computer(owner, parsed).pipe(Effect.mapError(refuse))
               if (parsed.op === 'release') owners.delete(owner.taskId)
               if (answer.picture === undefined) return answer.text

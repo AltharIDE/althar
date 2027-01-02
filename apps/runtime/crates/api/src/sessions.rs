@@ -2,7 +2,7 @@
 //! (packages/runtime/src/api/sessions.ts): starting and stopping it, interrupting, trying again and compacting, and its
 //! requests and its questions answered.
 //!
-//! So far coordinators' and tasks' leads' sessions run here. A conflict a lead was resolving isn't handed over yet as it is
+//! So far coordinators' and tasks' leads' and reviewers' sessions run here. A conflict a lead was resolving isn't handed over yet as it is
 //! interrupted (apps/runtime/owedParts.json).
 
 use althar_agents::connection::{Decided, FieldAnswer};
@@ -12,8 +12,8 @@ use althar_record::json::Json;
 use althar_rt_coordinator::saying::is_unavailable;
 use althar_rt_place::policy::permissions::Answer;
 use althar_rt_place::policy::questions::{Answered as Question, QuestionAnswered};
+use althar_rt_sessions::sessions::Asked;
 use althar_rt_sessions::sessions::errors::SessionError;
-use althar_rt_sessions::sessions::{Asked, NotStarted};
 use althar_rt_sessions::turns::checkpoints::UndoError;
 use althar_rt_store::decided_from::Sender;
 use althar_rt_store::live::TurnStopper;
@@ -30,7 +30,7 @@ use althar_wire::server::{Answered, Failure};
 
 use crate::Services;
 use crate::commanded::Commanded;
-use crate::errors::{act_failed, coded};
+use crate::errors::{act_failed, coded, coded_with};
 
 /// What an agent's session that didn't start, or that couldn't do what was asked, says.
 pub fn session_failed(
@@ -65,24 +65,6 @@ pub(crate) fn sender(role: &ClientRole) -> Sender {
     }
 }
 
-/// Refuses what is asked of a thread whose agents this runtime doesn't run.
-async fn run_here(services: &Services, thread_id: &str) -> Result<(), ActError> {
-    if services.sessions.on(thread_id).is_some() {
-        return Ok(());
-    }
-    let id = thread_id.to_owned();
-    let read = (services.queries).read(Lane::Interactive, move |connection, _| {
-        let kind = "SELECT kind FROM threads WHERE id = ?1";
-        first(connection, kind, [&id], |row| row.get::<_, String>(0))
-    });
-    match read.await?.as_deref() {
-        None | Some("coordinator" | "task") => Ok(()),
-        Some(_) => Err(ActError::owed(
-            "the sessions of a task's reviewers and helpers",
-        )),
-    }
-}
-
 /// `StartSession`.
 pub async fn start_session(asked: Commanded<StartSessionPayload>) -> Answered<String> {
     let sessions = &asked.services.sessions;
@@ -96,26 +78,23 @@ pub async fn start_session(asked: Commanded<StartSessionPayload>) -> Answered<St
         effort: given.effort.clone(),
         account_id: None,
     };
-    let NotStarted { error, said } = match sessions.start(starts.clone()).await {
-        Ok(session_id) => return Ok(session_id),
-        Err(failed) => failed,
-    };
-    // Any refusal is said in the thread, a model no longer offered included, so Try again starts it so again; that one runs
-    // there already is none.
-    let running = matches!(&error, SessionError::Act(ActError::Refused(code)) if **code == Code::SessionRunning);
-    let summary = match &error {
-        SessionError::Failed(failed) => Some(failed.summary.clone()),
-        SessionError::Act(_) => None,
-    };
-    let failed = session_failed(&asked.services, asked.caller.rules.tag)(error);
-    if !said && !running {
-        let words = match &failed {
-            Failure::Fail(error) => summary.unwrap_or_else(|| error.message.clone()),
-            _ => summary.unwrap_or_default(),
-        };
-        sessions.say_unstarted(&starts, words).await;
+    let tag = asked.caller.rules.tag;
+    let started = sessions.start_aside(starts, start_said).await;
+    started.map_err(session_failed(&asked.services, tag))
+}
+
+/// What the thread says of the person's start that failed before its session was recorded: what the call that asked says.
+fn start_said(error: &SessionError) -> String {
+    match error {
+        SessionError::Failed(failed) => failed.summary.clone(),
+        SessionError::Act(ActError::Refused(code)) => coded(code).message.clone(),
+        SessionError::Act(ActError::Said { code, words }) => {
+            coded_with(code.tag(), code, Some(words.clone()))
+                .message
+                .clone()
+        }
+        SessionError::Act(_) => String::new(),
     }
-    Err(failed)
 }
 
 /// Lets go of a turn Althar asked of a task that waits for a place among the agents at work, where one does: it leaves Up next,
@@ -140,7 +119,6 @@ async fn lets_go(services: &Services, thread_id: &str) -> Result<bool, ActError>
 pub async fn interrupt(asked: Commanded<InterruptPayload>) -> Answered<()> {
     let thread_id = asked.payload.thread_id.as_str();
     let services = &asked.services;
-    (run_here(services, thread_id).await).map_err(asked.failed())?;
     let lead = services.sessions.summary(thread_id);
     if lead.is_none_or(|lead| lead.turn_started_at.is_none())
         && (lets_go(services, thread_id).await).map_err(asked.failed())?
@@ -158,7 +136,6 @@ pub async fn interrupt(asked: Commanded<InterruptPayload>) -> Answered<()> {
 /// `StopSession`.
 pub async fn stop_session(asked: Commanded<StopSessionPayload>) -> Answered<()> {
     let thread_id = asked.payload.thread_id.as_str();
-    (run_here(&asked.services, thread_id).await).map_err(asked.failed())?;
     let stopped = asked.services.sessions.stop(thread_id, TurnStopper::Person);
     stopped.await.map_err(asked.failed())?;
     let changes = &asked.services.changes;
@@ -223,7 +200,6 @@ pub async fn try_again(asked: Commanded<TryAgainPayload>) -> Answered<()> {
 pub async fn compact_context(asked: Commanded<CompactContextPayload>) -> Answered<()> {
     let thread_id = asked.payload.thread_id.as_str();
     let said = asked.envelope("thread.compact", fields! { "threadId" => thread_id });
-    (run_here(&asked.services, thread_id).await).map_err(asked.failed())?;
     let compacted = asked.services.sessions.compact(said, thread_id);
     compacted.await.map_err(asked.failed())
 }
@@ -245,7 +221,7 @@ pub async fn answer(asked: Commanded<AnswerPayload>) -> Answered<()> {
     };
     let answered = asked.services.permissions.answer(Answer {
         envelope: asked.envelope("attention.answer", payload),
-        sender: Some(sender(&asked.caller.identity.role)),
+        sender: Some(asked.answers_from()),
         attention_id: given.attention_id.clone(),
         decision: match given.decision {
             AnswerPayloadDecision::Allow => Decided::Allow,
@@ -259,6 +235,7 @@ pub async fn answer(asked: Commanded<AnswerPayload>) -> Answered<()> {
 
 /// What a question is on: whose thread, the automation it asks for, and whether it still waits.
 struct AskedOn {
+    task_id: Option<String>,
     coordinators: bool,
     automation: Option<String>,
     open: bool,
@@ -267,21 +244,22 @@ struct AskedOn {
 async fn asked_on(services: &Services, attention_id: &str) -> Result<Option<AskedOn>, ReadError> {
     let id = attention_id.to_owned();
     let read = (services.queries).read(Lane::Interactive, move |connection, _| {
-        let on = "SELECT t.kind = 'coordinator', json_extract(q.payload, '$.automationId'), q.state = 'open'
+        let on = "SELECT t.kind = 'coordinator', json_extract(q.payload, '$.automationId'), q.state = 'open', q.task_id
             FROM attention_requests q LEFT JOIN threads t ON t.id = q.thread_id WHERE q.id = ?1";
         first(connection, on, [&id], |row| {
             Ok(AskedOn {
                 coordinators: row.get::<_, Option<bool>>(0)? == Some(true),
                 automation: row.get(1)?,
                 open: row.get(2)?,
+                task_id: row.get(3)?,
             })
         })
     });
     read.await
 }
 
-/// `AnswerQuestion`: a coordinator's. One whose agent has gone is answered all the same, and the one on its thread next is
-/// told.
+/// `AnswerQuestion`: one whose agent has gone is answered all the same, and the one on its thread next is told. A task's lead
+/// or reviewer carries on with the answer once it has a place among the agents at work here.
 pub async fn answer_question(asked: Commanded<AnswerQuestionPayload>) -> Answered<()> {
     let services = &asked.services;
     let given = &asked.payload;
@@ -291,11 +269,6 @@ pub async fn answer_question(asked: Commanded<AnswerQuestionPayload>) -> Answere
             ReadError::not_found("attention_request", &given.attention_id).into(),
         ));
     };
-    if !on.coordinators {
-        return Err(asked.failed()(ActError::owed(
-            "carrying a task's agent on with its answer",
-        )));
-    }
     // Althar asked, not the coordinator: "run it" runs the automation, which takes the question back; any other answer closes
     // it. A call already closed starts nothing.
     if let Some(automation_id) = &on.automation {
@@ -322,13 +295,26 @@ pub async fn answer_question(asked: Commanded<AnswerQuestionPayload>) -> Answere
         };
         (name.clone(), answer)
     };
-    let answered = services.questions.answer(QuestionAnswered {
+    let given = QuestionAnswered {
         envelope: asked.envelope("attention.answer_question", payload),
-        sender: Some(sender(&asked.caller.identity.role)),
+        sender: Some(asked.answers_from()),
         attention_id: given.attention_id.clone(),
         answers: given.answers.iter().map(field).collect(),
-        keep: false,
-    });
+    };
+    if !on.coordinators {
+        let answering = services.runs.answer_question(given);
+        let answered = match &on.task_id {
+            // In the task's turn: stopping it comes first, and the question is withdrawn, or after, and the agent the answer
+            // started stops.
+            Some(task_id) => {
+                let course = services.checkouts.course();
+                course.in_turn(task_id, answering).await
+            }
+            None => answering.await,
+        };
+        return answered.map_err(session_failed(services, asked.caller.rules.tag));
+    }
+    let answered = services.questions.answer(given);
     let answered = answered.await.map_err(asked.failed())?;
     let Question::ToTell(mut tell) = answered else {
         return Ok(());
@@ -338,7 +324,7 @@ pub async fn answer_question(asked: Commanded<AnswerQuestionPayload>) -> Answere
     }
     // The coordinator that asked has gone: the answer is told to the one on its thread next.
     let coordinator = &services.coordinator;
-    let (attention_id, thread_id) = (&given.attention_id, tell.thread_id.clone());
+    let (attention_id, thread_id) = (&asked.payload.attention_id, tell.thread_id.clone());
     let body = std::mem::take(&mut tell.body);
     let telling = coordinator.tell_answer(attention_id, &thread_id, &body);
     let told = (services.questions).tells(attention_id, *tell, telling, is_unavailable);

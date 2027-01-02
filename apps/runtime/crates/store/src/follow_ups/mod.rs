@@ -22,6 +22,7 @@ use std::time::Duration;
 use althar_domain::{Timestamp, kinds};
 use althar_kit::background::{Background, First, Latch, Scope, Work};
 use althar_kit::js;
+use althar_record::ledger::pressed;
 use althar_record::rusqlite::Connection;
 use althar_record::rusqlite::types::{Null, Value};
 use althar_record::{Ledger, WriteError, Writing, set, sql};
@@ -31,8 +32,8 @@ use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 
 pub use ends::{
-    AsideMade, CallClosed, ChangeClosed, Decision, End, EndKind, Outcome, PersonSaid, SessionEnd,
-    SetAside, TurnEnd, TurnStart,
+    AsideMade, CallClosed, ChangeClosed, Decision, DraftAbout, DraftTold, End, EndKind, Outcome,
+    PersonSaid, SessionEnd, SetAside, TurnEnd, TurnStart,
 };
 
 use crate::acts::ActError;
@@ -145,6 +146,8 @@ struct Shared {
     handle: Handle,
     followed_by: FollowedBy,
     reactions: Mutex<Vec<Arc<Reaction>>>,
+    /// The runtime is quitting: nothing follows from an end any more, one a reaction not here yet follows neither.
+    closed: AtomicBool,
     /// Open once what an earlier launch owed has been given again.
     resumed: Latch,
 }
@@ -196,6 +199,7 @@ impl FollowUps {
                 handle: Handle::current(),
                 followed_by,
                 reactions: Mutex::new(Vec::new()),
+                closed: AtomicBool::new(false),
                 resumed: Latch::default(),
             }),
         }
@@ -297,6 +301,16 @@ impl FollowUps {
         }));
     }
 
+    /// Ends every reaction, as the runtime quits: what one was at is left owed, for the next launch to give again, and nothing
+    /// follows from what ends from here on. Before its agents stop, so nothing takes the stop for theirs.
+    pub async fn close(&self) {
+        self.shared.closed.store(true, Ordering::SeqCst);
+        let reactions = std::mem::take(&mut *locked(&self.shared.reactions));
+        for reaction in reactions {
+            reaction.scope.close().await;
+        }
+    }
+
     /// Work a reaction hands to a task of its own, started by `name` in `scope`: what follows from the end `given` it is
     /// done once this ends too. Outside a reaction, it is a fork by name and no more ([`Background::fork`]).
     pub fn later<F, E>(
@@ -330,7 +344,10 @@ impl FollowUps {
             }
             on.ended(&left);
         };
-        Ok(self.shared.background.fork(name, scope, counted))
+        Ok(self
+            .shared
+            .background
+            .fork(name, scope, pressed::carried(counted)))
     }
 
     /// At launch, once every reaction listens: what an earlier launch owed and didn't finish, given again. Until it has, and
@@ -450,10 +467,12 @@ impl FollowUps {
     /// Gives an end to every reaction listening now that takes it.
     fn give(&self, end: &End, id: Option<String>, after_restart: bool) {
         let takers = self.takers(end.kind());
+        let quits = takers.is_empty() && self.shared.closed.load(Ordering::SeqCst);
+        let given = takers.iter().map(|taker| taker.name).collect();
         let left = Arc::new(Left {
             id,
             end: end.clone(),
-            given: Some(takers.iter().map(|taker| taker.name).collect()),
+            given: (!quits).then_some(given),
             going: Mutex::new(Going {
                 count: takers.len(),
                 failed: Vec::new(),
@@ -468,7 +487,8 @@ impl FollowUps {
     }
 
     /// Gives an end to one reaction. Given again after a restart, it waits for the one given again before it. Of this
-    /// launch, it waits until those are all over, then for the one given before it.
+    /// launch, it waits until those are all over, then for the one given before it. What follows from a press is from its
+    /// device too ([`pressed`]).
     fn give_to(&self, reaction: Arc<Reaction>, end: End, left: Arc<Left>, after_restart: bool) {
         let over = Arc::new(Latch::default());
         let place = if after_restart {
@@ -498,7 +518,7 @@ impl FollowUps {
         let _on = self.shared.handle.enter();
         self.shared
             .background
-            .fork(reaction.name, &reaction.scope, work);
+            .fork(reaction.name, &reaction.scope, pressed::carried(work));
     }
 
     /// Once what was given again is over for a reaction, and not before. A wait past [`SLOW_AGAIN`] is said once a launch, by

@@ -10,6 +10,18 @@ use std::process::Command;
 /// every other app answer while agents build and test. What the process starts takes it from it.
 pub(crate) const BACKGROUND_NICENESS: libc::c_int = 10;
 
+/// Makes a command's pipes, or starts a program that stays, with no other of either on its way. A Mac makes a pipe first and
+/// has it closed by an exec only after: a program started between the two holds the pipe as long as it runs, and what the
+/// command prints, or is given, would end only as that program does. Elsewhere a pipe is closed by an exec from its first
+/// moment, and nothing waits.
+pub(crate) fn one_by_one<T>(makes: impl FnOnce() -> T) -> T {
+    #[cfg(target_os = "macos")]
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    #[cfg(target_os = "macos")]
+    let _turn = (TURN.lock()).unwrap_or_else(std::sync::PoisonError::into_inner);
+    makes()
+}
+
 /// Starts the command in a session of its own, so it leads a process group a signal reaches as a whole, and has no
 /// terminal to ask on, as Node's `detached` does. A command given this twice leads its session all the same.
 pub(crate) fn lead_session(command: &mut Command) {
@@ -157,10 +169,9 @@ pub(crate) fn process_alive(pid: u32) -> bool {
         return false;
     };
     // SAFETY: signal 0 checks only that the process exists and may be signalled; nothing is sent.
-    if unsafe { libc::kill(process, 0) } != 0 {
-        return false;
-    }
-    zombies::runs(pid).unwrap_or(true)
+    let is_found = || unsafe { libc::kill(process, 0) } == 0;
+    // Where nothing could be read of it, it may have been reaped since it was found: it is looked for again.
+    is_found() && zombies::runs(pid).unwrap_or_else(is_found)
 }
 
 /// Whether process `pid` is of the group and the session these pids lead, or led.

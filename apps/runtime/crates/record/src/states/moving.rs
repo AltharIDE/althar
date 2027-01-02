@@ -83,13 +83,19 @@ impl Writing<'_> {
         else {
             return Ok(None);
         };
-        let revision = write(&[&stood])?;
-        // Said once it is made: a move the store refuses fails as it did, and says nothing of an edge. Refused, the
-        // transaction takes the move back.
-        self.making
-            .moves()
-            .check_move(lifecycle, &stood, to, by, id)?;
-        Ok(revision)
+        self.transaction.execute_batch("SAVEPOINT forbidden_move")?;
+        let made = write(&[&stood]).and_then(|revision| {
+            // Said once it is made: a move the store refuses fails as it did, and says nothing of an edge.
+            let moves = self.making.moves();
+            moves.check_move(lifecycle, &stood, to, by, id)?;
+            Ok(revision)
+        });
+        // Refused, the move is taken back, for a caller that goes on past it in its transaction too.
+        self.transaction.execute_batch(match made {
+            Ok(_) => "RELEASE forbidden_move",
+            Err(_) => "ROLLBACK TO forbidden_move; RELEASE forbidden_move",
+        })?;
+        made
     }
 
     /// `move_row` from wherever the row stands: `RowNotFound` where it isn't there.

@@ -492,6 +492,20 @@ describe('finished tasks’ folders', () => {
     }).pipe(Effect.provide(withCleanup())),
   )
 
+  it.live('keeps the commit of a folder on no branch that was deleted by hand, which only git’s record of it had', () =>
+    Effect.gen(function* () {
+      const task = yield* finished('done', 0)
+      git(task.worktree, 'checkout', '-q', '--detach')
+      git(task.worktree, '-c', 'user.name=T', '-c', 'user.email=t@t.test', 'commit', '-q', '--allow-empty', '-m', 'On no branch')
+      const head = git(task.worktree, 'rev-parse', 'HEAD')
+      removeTreeSync(task.worktree)
+      yield* (yield* FolderCleanup).sweep
+      assert.strictEqual((yield* stateOf(task.folderId))?.state, 'cleaned')
+      assert.strictEqual(git(task.root, 'rev-parse', `${KEPT}${task.folderId}`), head)
+      assert.notInclude(git(task.root, 'worktree', 'list', '--porcelain'), task.worktree)
+    }).pipe(Effect.provide(withCleanup())),
+  )
+
   it.live('removes a finished task’s own folder left with only what agents’ tools keep there, as one from before', () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient

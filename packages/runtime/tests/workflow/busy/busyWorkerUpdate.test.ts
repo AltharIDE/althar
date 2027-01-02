@@ -135,6 +135,8 @@ describe('a worker asked to update', () => {
       ],
       // The release task ran here before. Its stream is gone, only the other task's terminal remains.
       resumeOf: (id, folder) => (id === workerId && opened.includes(folder) ? 'ready' : undefined),
+      // Its work is here already, as its step finishes.
+      pushFrom: () => Effect.succeed('here'),
       open: (request) =>
         Effect.gen(function* () {
           opened.push(request.folderId)

@@ -8,7 +8,12 @@ use althar_kit::background::{Background, KeyedLock, Scope};
 use althar_record::json::Json as Kept;
 use althar_record::rusqlite::Connection;
 use althar_record::{Envelope, Fact, Writing, fields, sql};
+use althar_rt_place::code_hosts::recorded_remotes::RemotesOf;
+use althar_rt_place::connections::fetches::Fetches;
+use althar_rt_place::launches::Launches;
 use althar_rt_place::projects::tasks::{CreatedTask, Tasks};
+use althar_rt_place::setups::Setups;
+use althar_rt_place::workers::back::WorkBack;
 use althar_rt_place::worktrees::local::Local;
 use althar_rt_read::Queries;
 use althar_rt_read::thread::end_of;
@@ -17,10 +22,13 @@ use althar_rt_store::cards::{touch_card, touch_task};
 use althar_rt_store::items::{At, add_item};
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, Lane, ReadError, content};
+use althar_rt_workers::execution::Execution;
 use althar_rt_workflow::automations::running::Automations;
 use althar_rt_workflow::busy::Busy;
 use althar_rt_workflow::failed::Failed;
 use althar_rt_workflow::plans::Plans;
+use althar_rt_workflow::reviews::after_merge::MergeReviews;
+use althar_rt_workflow::reviews::of_others::Reviews;
 use althar_rt_workflow::runs::Runs;
 use althar_rules::json::Json;
 use althar_tools::access::Access;
@@ -29,9 +37,14 @@ use althar_tools::failure::{Failure, Fault};
 use althar_wire::generated::WorksIn;
 
 use super::Parts;
+use super::app::App;
+use super::computer::Holding;
 use super::goals::GoalsAsked;
 use super::whereabouts::Placing;
+use crate::canvases::look::Draws;
+use crate::canvases::saves::CanvasSaves;
 use crate::drafting::Drafting;
+use crate::helpers::Helpers;
 pub(super) use crate::moving::Named;
 use crate::moving::{Moves, task_of};
 use crate::picks::Picks;
@@ -58,7 +71,13 @@ pub struct Planner {
     pub drafting: Drafting,
     pub picks: Picks,
     pub runs: Runs,
+    /// The reviews of its tasks' merges, in the tasks themselves.
+    pub merge_reviews: MergeReviews,
+    /// The reviews of others' pull requests.
+    pub reviews: Reviews,
     pub goals: GoalsAsked,
+    /// The agents a lead starts beside it.
+    pub helpers: Helpers,
     /// A task is planned one call at a time, from looking for the plan this call already made to making one: a call repeated
     /// while its first is still being handled (the connection dropped, the agent asked again) waits, then finds that plan. So
     /// it is drafted, by the command that makes it.
@@ -67,6 +86,21 @@ pub struct Planner {
     pub moves: Moves,
     /// The settings, as an agent reads and changes them.
     pub settings: Settings,
+    /// The setups of the folders work is done in, what runs in them, and what is fetched for them.
+    pub setups: Setups,
+    pub launches: Launches,
+    pub fetches: Fetches,
+    /// Tasks' work on their workers, and what is brought to it there.
+    pub work_back: WorkBack,
+    /// The workspace's workers, as an agent names them, and the task folders they have open, for a canvas's files to go into.
+    pub workers: Execution,
+    /// The app, where one hosts the runtime, for pages and this computer's apps, and the turns that hold those.
+    pub app: Option<Arc<dyn App>>,
+    pub computer: Holding,
+    /// The canvases saved in repositories, told of each version published.
+    pub saves: CanvasSaves,
+    /// The app's window for screenshots.
+    pub draws: Option<Arc<dyn Draws>>,
     pub says_change: fn(Failed) -> Fault,
     /// A lead's discard of its own task waits for its turn to end.
     pub background: Background,
@@ -89,6 +123,12 @@ impl Planning {
         let starting = || Failure::Refused("Althar is still starting. Call it again.".to_owned());
         self.0.get().cloned().ok_or_else(starting)
     }
+}
+
+/// What only an app does, where there is one: refused at once, in these words, where there is none to ask.
+pub(super) fn there<'a, T: ?Sized>(app: &'a Option<Arc<T>>, none: &str) -> Result<&'a T, Failure> {
+    let refused = || Failure::Refused(none.to_owned());
+    app.as_deref().ok_or_else(refused)
 }
 
 /// How many tasks a task's lead started: in all, and in a turn.
@@ -135,6 +175,23 @@ pub(super) enum NotStarted {
 impl<E: Into<ActError>> From<E> for NotStarted {
     fn from(error: E) -> Self {
         Self::Act(error.into())
+    }
+}
+
+/// A task a lead starts, as its thread names it.
+pub(super) struct Child<'a> {
+    pub task_id: &'a str,
+    pub slug: &'a str,
+    pub thread_id: &'a str,
+}
+
+impl<'a> From<&'a CreatedTask> for Child<'a> {
+    fn from(task: &'a CreatedTask) -> Self {
+        Self {
+            task_id: &task.task_id,
+            slug: &task.slug,
+            thread_id: &task.thread_id,
+        }
     }
 }
 
@@ -215,7 +272,7 @@ impl Planner {
     pub(super) fn starts(
         access: &Access,
         title: &str,
-    ) -> impl FnOnce(&Writing<'_>, &CreatedTask) -> Result<(), NotStarted> + Send + use<> {
+    ) -> impl FnOnce(&Writing<'_>, Child<'_>) -> Result<(), NotStarted> + Send + use<> {
         let parent = parent_of(access).map(str::to_owned);
         let (turn, title) = (turn_of(access).map(str::to_owned), title.to_owned());
         let (project_id, thread_id) = (access.project_id.clone(), access.thread_id.clone());
@@ -231,7 +288,7 @@ impl Planner {
                 sql!(
                     "UPDATE tasks SET parent_task_id = ?1 WHERE id = ?2 AND parent_task_id IS NULL"
                 ),
-                [&parent, &child.task_id],
+                [parent.as_str(), child.task_id],
             )?;
             let notice = content!(Notice;
                 "source" => "runtime",
@@ -239,14 +296,14 @@ impl Planner {
                 "title" => format!("Started “{title}”"),
                 "description" => None::<String>,
                 "task" => fields! {
-                    "taskId" => child.task_id.as_str(),
-                    "slug" => child.slug.as_str(),
+                    "taskId" => child.task_id,
+                    "slug" => child.slug,
                     "title" => title.as_str(),
-                    "threadId" => child.thread_id.as_str(),
+                    "threadId" => child.thread_id,
                 },
             );
             add_item(writing, &At::of(&project_id, &thread_id), &notice)?;
-            touch_card(writing, &child.task_id)?;
+            touch_card(writing, child.task_id)?;
             // The lead's own thread moved too: its snapshot names each task it started, which a window on it reads again.
             Ok(touch_task(writing, &parent)?)
         }
@@ -259,6 +316,7 @@ impl Planner {
         task_id: &str,
     ) -> Result<Option<String>, Failure> {
         let (project, task) = (project_id.to_owned(), task_id.to_owned());
+        (self.moves.changes).look_at_remotes(RemotesOf::Task(task.clone()));
         let read = self
             .queries
             .read_cards(Lane::Background, move |connection, reading| {

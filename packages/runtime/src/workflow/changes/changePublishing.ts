@@ -82,6 +82,7 @@ import {
   patchIdsOf,
   remoteTip,
   uncommittedFiles,
+  namesOf,
 } from '../../kit/git/git'
 import { commitsInSubmodules, uncommittedInSubmodules } from '../../kit/git/submodules'
 import { there } from '../../kit/git/standsOn'
@@ -1468,6 +1469,9 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
             SELECT DISTINCT l.id, l.project_id, l.task_id FROM external_links l JOIN repository_changes c ON c.pull_request_url = l.url
             WHERE l.task_id = ${input.taskId} AND l.kind = 'change' AND l.listening = 1 AND l.url <> ${pull.url}
               AND c.folder_id = ${row.folderId}`
+      const where = places.length > 1 ? ` in ${row.name}` : ''
+      // Found where its pull request on the fork closed: the line says where this one is, and why it is this one.
+      const wentTo = input.upstream === true ? ` on ${path.join('/')}, from the same branch` : ''
       const linkId = yield* sql.withTransaction(
         Effect.gen(function* () {
           const at = yield* timestamp
@@ -1575,31 +1579,31 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
             })
           }
           yield* indexTask(input.taskId)
+          // Said as it is kept: one whose line failed would be refused to the person, and attached all the same.
+          yield* addItem({ projectId: task.projectId, threadId: task.threadId }, 'notice', {
+            source: 'runtime',
+            severity: 'info',
+            title: `Following ${name}${where}${wentTo}: ${pull.title}`,
+          })
+          // A chat on Scratch that follows a pull request now moves to the board.
+          yield* offScratch(input.taskId)
+          yield* touchCard(input.taskId)
           return id
         }),
       )
-      const where = places.length > 1 ? ` in ${row.name}` : ''
-      // Found where its pull request on the fork closed: the line says where this one is, and why it is this one.
-      const wentTo = input.upstream === true ? ` on ${path.join('/')}, from the same branch` : ''
-      yield* addItem({ projectId: task.projectId, threadId: task.threadId }, 'notice', {
-        source: 'runtime',
-        severity: 'info',
-        title: `Following ${name}${where}${wentTo}: ${pull.title}`,
-      })
       const [link] = (yield* linksOf(input.taskId)).filter((one) => one.id === linkId)
-      // News for its lead, read with its next turn: it needs nothing done now.
+      // News for its lead, read with its next turn: it needs nothing done now. It is attached whether or not that is told.
       if (link !== undefined)
-        yield* dependencies.tellLead(
-          link,
-          [
-            `This task follows ${name} on ${path.join('/')} now, "${pull.title}": ${pull.url}. ${started ? `Your branch ${row.branch} starts from its head now, with your own commits on top. ` : ''}read_pull_request reads it, reply_on_pull_request answers on it, and push_to_pull_request pushes your commits to its branch, or asks the person to, ${pull.source}.`,
-          ],
-          false,
-          'note',
-        )
-      // A chat on Scratch that follows a pull request now moves to the board.
-      yield* offScratch(input.taskId)
-      yield* touchCard(input.taskId)
+        yield* dependencies
+          .tellLead(
+            link,
+            [
+              `This task follows ${name} on ${path.join('/')} now, "${pull.title}": ${pull.url}. ${started ? `Your branch ${row.branch} starts from its head now, with your own commits on top. ` : ''}read_pull_request reads it, reply_on_pull_request answers on it, and push_to_pull_request pushes your commits to its branch, or asks the person to, ${pull.source}.`,
+            ],
+            false,
+            'note',
+          )
+          .pipe(Effect.catchCause((cause) => Effect.logWarning('Could not tell a lead which pull request its task follows now', cause)))
       yield* news(input.taskId)
       dependencies.wakeNow(input.taskId)
       return {
@@ -1736,7 +1740,13 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
    * what follows is owed in the same transaction (`followUpstream`), so a
    * restart, or a look its host couldn't answer, doesn't lose it.
    */
-  const saveClosed = (link: LinkRow, snapshot: Snapshot, by: string, set: Readonly<Record<string, unknown>> = {}) =>
+  const saveClosed = (
+    link: LinkRow,
+    snapshot: Snapshot,
+    by: string,
+    set: Readonly<Record<string, unknown>> = {},
+    beside: Effect.Effect<void, SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict, Store> = Effect.void,
+  ) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const followUps = yield* FollowUps
@@ -1744,6 +1754,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       yield* Effect.gen(function* () {
         yield* sql.withTransaction(
           Effect.gen(function* () {
+            yield* beside
             yield* keepSeen(link, snapshot, by, set)
             const [thread] = yield* sql<{ id: string }>`SELECT id FROM threads WHERE task_id = ${link.taskId} AND kind = 'task'`
             if (thread !== undefined)
@@ -1787,7 +1798,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       if (held === null || !existsSync(above.path)) return null
       const [open] = yield* sql<{ url: string; head: string | null }>`
             SELECT l.url, json_extract(l.snapshot, '$.headSha') AS head FROM repository_changes c
-            JOIN external_links l ON l.url = c.pull_request_url AND l.kind = 'change'
+            JOIN external_links l ON l.url = c.pull_request_url AND l.kind = 'change' AND l.task_id = (SELECT task_id FROM folders WHERE id = c.folder_id)
             WHERE c.folder_id = ${below.id} ORDER BY l.created_at DESC LIMIT 1`
       // Never sent, all the branch below has waits with it.
       if (open === undefined) return held
@@ -1868,6 +1879,8 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
   const onItsOwn = (row: Pick<ChangeRow, 'path' | 'name' | 'branch' | 'branched' | 'baseCommit'>) =>
     Effect.gen(function* () {
       const on = yield* currentBranch(row.path)
+      // One that isn't there any more is on no branch too: git says so, as nothing in it can be put back.
+      if (on === undefined) yield* commitOf(row.path, 'HEAD')
       if (row.branched === 0) {
         const isEmpty = (yield* uncommittedFiles(row.path)).length === 0 && (yield* commitOf(row.path, 'HEAD')) === row.baseCommit
         if (on === undefined && isEmpty) return
@@ -1922,7 +1935,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       const sql = yield* SqlClient.SqlClient
       return yield* sql<{ url: string; state: string | null }>`
             SELECT c.pull_request_url AS url, l.state AS state FROM repository_changes c
-            LEFT JOIN external_links l ON l.url = c.pull_request_url AND l.kind = 'change'
+            LEFT JOIN external_links l ON l.url = c.pull_request_url AND l.kind = 'change' AND l.task_id = (SELECT task_id FROM folders WHERE id = c.folder_id)
             WHERE c.folder_id = ${folderId} AND c.pull_request_url IS NOT NULL`
     })
 
@@ -1962,7 +1975,9 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
         return yield* new ToolRefused({
           message: `Name the change of the task's to keep ${changeWords(from)} together with: one in the same repository.`,
         })
-      // Joining takes the folder of the change joined away.
+      // Joining takes the folder of the change joined away: never the person's own checkout, which is refused before its commits go.
+      if (from.kind === 'checkout')
+        return yield* new ToolRefused({ message: `${changeWords(from)} works Local: move it to a worktree first.` })
       if (from.madeBy !== null) return yield* madeElsewhere(from)
       for (const one of [from, into])
         if ((yield* pulledOf(one.id)).length > 0)
@@ -2411,9 +2426,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
           // stops it there, for the lead to finish; anything else puts it back as it was.
           const rebased = yield* gitOutcomeWith(yield* committerIn(row.path, row), row.path, 'rebase', '--onto', baseCommit, from)
           if (rebased.code !== 0) {
-            stopped = (yield* gitOutcome(row.path, 'diff', '--name-only', '--diff-filter=U')).stdout
-              .split('\n')
-              .filter((file) => file !== '')
+            stopped = namesOf((yield* gitOutcome(row.path, 'diff', '--name-only', '--diff-filter=U', '-z')).stdout)
             if (stopped.length === 0) {
               yield* gitOutcome(row.path, 'rebase', '--abort')
               return yield* new ToolRefused({

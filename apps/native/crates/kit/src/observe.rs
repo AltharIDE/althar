@@ -91,6 +91,9 @@ pub struct Moves {
     pub plays: bool,
     /// Whether it is an item its list has on its way ([`sliding`]).
     pub slides: bool,
+    /// Whether its component places and sizes it by its style, as a script does on the web
+    /// ([`El::scripted`](crate::css::El::scripted)): another place in what holds it is a move of its own, though it goes there at once.
+    pub scripted: bool,
 }
 
 impl Default for Moves {
@@ -106,6 +109,7 @@ impl Default for Moves {
             sized: false,
             plays: false,
             slides: false,
+            scripted: false,
         }
     }
 }
@@ -332,6 +336,24 @@ pub(crate) fn snapped<R>(short: gpui_kit::Point<gpui_kit::Pixels>, draw: impl Fn
     let drawn = draw();
     SNAPPED.set(outer);
     drawn
+}
+
+/// `element`, drawn on the whole pixel nearest where it is moved to, `short` of that: recorded where it is moved to, as a
+/// browser's box is. Itself, unless the gallery is reading.
+pub fn from_whole(
+    short: gpui_kit::Point<gpui_kit::Pixels>,
+    element: gpui_kit::AnyElement,
+) -> gpui_kit::AnyElement {
+    #[cfg(feature = "test-support")]
+    {
+        use gpui_kit::IntoElement as _;
+        recording::FromWhole(element, short).into_any_element()
+    }
+    #[cfg(not(feature = "test-support"))]
+    {
+        let _ = short;
+        element
+    }
 }
 
 /// Where an element of the kit's CSS engine is in the tree it was drawn from: the tree, and its node there.
@@ -922,6 +944,8 @@ mod recording {
         pub lines: Range<usize>,
         /// The opacity it was painted at: its own times its ancestors'.
         pub opacity: f32,
+        /// Whether it was painted: one hidden (`visibility: hidden`) keeps its place and paints nothing.
+        pub painted: bool,
         /// What the kit's CSS engine said of it, where it painted it: its colours and its attributes.
         pub said: Option<super::Said>,
         /// Whether the focus said to be its own ([`super::Said::focus`]) is focused.
@@ -1542,6 +1566,64 @@ mod recording {
         }
     }
 
+    /// An element recorded so far from where it is drawn ([`super::from_whole`]).
+    pub struct FromWhole(
+        pub(super) gpui_kit::AnyElement,
+        pub(super) gpui_kit::Point<Pixels>,
+    );
+
+    impl Element for FromWhole {
+        type RequestLayoutState = ();
+        type PrepaintState = ();
+
+        fn id(&self) -> Option<ElementId> {
+            None
+        }
+
+        fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+            None
+        }
+
+        fn request_layout(
+            &mut self,
+            _: Option<&GlobalElementId>,
+            _: Option<&InspectorElementId>,
+            window: &mut Window,
+            cx: &mut App,
+        ) -> (LayoutId, ()) {
+            (self.0.request_layout(window, cx), ())
+        }
+
+        fn again(&mut self, _: &mut (), (): ()) -> bool {
+            self.0.again()
+        }
+
+        fn prepaint(
+            &mut self,
+            _: Option<&GlobalElementId>,
+            _: Option<&InspectorElementId>,
+            _: Bounds<Pixels>,
+            _: &mut (),
+            window: &mut Window,
+            cx: &mut App,
+        ) {
+            super::snapped(self.1, || self.0.prepaint(window, cx));
+        }
+
+        fn paint(
+            &mut self,
+            _: Option<&GlobalElementId>,
+            _: Option<&InspectorElementId>,
+            _: Bounds<Pixels>,
+            _: &mut (),
+            _: &mut (),
+            window: &mut Window,
+            cx: &mut App,
+        ) {
+            self.0.paint(window, cx);
+        }
+    }
+
     /// Moves the lines the window painted since the last call into the frame's; how many the frame has then.
     fn take_lines(window: &mut Window) -> usize {
         let painted = window.take_painted_text();
@@ -2037,6 +2119,7 @@ mod recording {
                             clip: window.shown_mask().bounds,
                             lines: 0..0,
                             opacity: 1.,
+                            painted: false,
                             said: self.said.clone(),
                             focused: self
                                 .said
@@ -2101,7 +2184,7 @@ mod recording {
                     let end = take_lines(window);
                     update(window, index, |node| {
                         node.lines.end = end;
-                        node.opacity = opacity;
+                        (node.opacity, node.painted) = (opacity, true);
                     });
                 }
                 Some(Recorded::Part(index)) => {

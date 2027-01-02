@@ -305,6 +305,71 @@ impl Element for Moved {
     }
 }
 
+/// `child`, what it holds put on whole pixels from its own corner, wherever that is in something scaled: as what a
+/// `transform` moves there has it on the web, its boxes as they stand in it and then all of it moved.
+pub fn from_its_corner(child: impl IntoElement) -> FromItsCorner {
+    FromItsCorner {
+        child: child.into_any_element(),
+    }
+}
+
+/// See [`from_its_corner`].
+pub struct FromItsCorner {
+    child: AnyElement,
+}
+
+impl Element for FromItsCorner {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn again(&mut self, _: &mut Self::RequestLayoutState, _: Self::PrepaintState) -> bool {
+        self.child.again()
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _request_layout: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        window.with_paint_from(bounds.origin, |window| self.child.prepaint(window, cx));
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _request_layout: &mut (),
+        _prepaint: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        window.with_paint_from(bounds.origin, |window| self.child.paint(window, cx));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::{cell::Cell, rc::Rc};

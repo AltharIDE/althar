@@ -13,7 +13,6 @@ use crate::checks::access::{
 use crate::checks::probe::{Answer, Asking, probe, server_line, stopped, unreadable};
 use crate::http::without_trailing_slashes;
 use crate::json::Num;
-use crate::products::escapes::encode_component;
 use crate::products::site_of;
 use crate::shape::{Each, Either, shape};
 
@@ -46,7 +45,7 @@ async fn ask(input: &AccessInput, url: &str) -> Answer {
 async fn through_gateway(input: &AccessInput, site: &str) -> Option<(String, Answer)> {
     let tenant = ask(input, &tenant_of(site)).await;
     let tenant: Tenant = tenant.answered().then(|| tenant.read()).flatten()?;
-    let root = gateway_of(&encode_component(&tenant.cloud_id));
+    let root = gateway_of(&tenant.cloud_id);
     let me = ask(input, &format!("{root}/myself")).await;
     me.answered().then_some((root, me))
 }

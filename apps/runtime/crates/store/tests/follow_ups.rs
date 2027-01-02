@@ -12,8 +12,9 @@ use althar_kit::clock::SteppedClock;
 use althar_record::rusqlite::Connection;
 use althar_record::{Ledger, Making, Options, Store, WriteError, set, sql};
 use althar_rt_store::follow_ups::{
-    AsideMade, CallClosed, ChangeClosed, Decision, End, EndKind, FollowUps, Given, HandedOnLate,
-    KEPT_DONE, Outcome, Owed, PersonSaid, SLOW_AGAIN, SessionEnd, SetAside, TurnEnd, TurnStart,
+    AsideMade, CallClosed, ChangeClosed, Decision, DraftAbout, DraftTold, End, EndKind, FollowUps,
+    Given, HandedOnLate, KEPT_DONE, Outcome, Owed, PersonSaid, SLOW_AGAIN, SessionEnd, SetAside,
+    TurnEnd, TurnStart,
 };
 use althar_rt_store::reads::rows;
 use althar_rt_store::redact::redact;
@@ -386,6 +387,40 @@ async fn owed_by_a_launch_that_stopped_is_given_again_first_in_order_and_once() 
     third.stop().await;
 }
 
+#[tokio::test]
+async fn nothing_follows_from_what_ends_as_the_runtime_quits_and_what_it_cut_off_is_owed() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("a.sqlite");
+    let takes = [EndKind::TurnEnded];
+    let by = |_: &End, _: Option<&str>| -> &'static [&'static str] { &["Test.reacts"] };
+    let (first, heard) = (followed(&file, 1, by).await, Heard::default());
+    let held = Arc::new(Latch::default());
+    listen(&first, "Test.reacts", &takes, &heard, &held);
+    first.follow_ups.resume().await;
+    first.end(turn("t1")).await;
+    // One it was at is cut off, and one that ends after is given to nothing.
+    first.follow_ups.close().await;
+    held.open();
+    first.end(turn("t2")).await;
+    first.background.settled().await;
+    assert!(
+        !heard
+            .all()
+            .iter()
+            .any(|said| said.ends_with("over") || said.starts_with("t2"))
+    );
+    assert_eq!(first.kept().await, ["t1 claimed 1", "t2 done 1"]);
+    first.stop().await;
+
+    let (second, heard) = (followed(&file, 2, by).await, Heard::default());
+    listen(&second, "Test.reacts", &takes, &heard, &opened());
+    second.follow_ups.resume().await;
+    second.background.settled().await;
+    assert_eq!(heard.all(), ["t1 again begins", "t1 again over"]);
+    assert_eq!(second.kept().await, ["t1 done 2", "t2 done 1"]);
+    second.stop().await;
+}
+
 /// The person's words are followed by one reaction and turns' ends by two, as far as the next test goes.
 fn by_two(end: &End, _: Option<&str>) -> &'static [&'static str] {
     match end.kind() {
@@ -644,6 +679,16 @@ fn ends() -> Vec<(&'static str, End)> {
         (
             "an aside made a task, its call answered",
             aside(text("attn_1")),
+        ),
+        (
+            "what became of a lead’s draft",
+            End::DraftTold(DraftTold {
+                thread_id: "thr_1".to_owned(),
+                about: DraftAbout::IssueChanges,
+                draft_id: "ich_1".to_owned(),
+                command_id: "cmd_1".to_owned(),
+                words: "The person discarded “it”.".to_owned(),
+            }),
         ),
     ]
 }

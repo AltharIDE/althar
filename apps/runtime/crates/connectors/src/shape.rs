@@ -23,7 +23,7 @@ struct Wrong {
 }
 
 impl Misread {
-    fn of(said: impl Into<String>) -> Self {
+    pub(crate) fn of(said: impl Into<String>) -> Self {
         Self(vec![Wrong {
             said: said.into(),
             at: String::new(),

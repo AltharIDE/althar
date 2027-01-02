@@ -2017,6 +2017,25 @@ describe('Bitbucket Data Center as a code host', () => {
     }),
   )
 
+  it.effect('says a time past what one can be is an answer it can’t read', () =>
+    Effect.gen(function* () {
+      const past = 1e17
+      const heard = (one: object) =>
+        center([['GET', `${PULL}/activities?limit=100&start=0`, { json: page([one]) }]]).host.activity(prj, 101, null)
+      const said = { id: 1, createdDate: 0, user: jane, action: 'COMMENTED', commentAction: 'ADDED' }
+      const failed = [
+        yield* Effect.flip(center([['GET', PULL, { json: pr({ updatedDate: past }) }]]).host.change(prj, 101)),
+        yield* Effect.flip(center([['GET', PULL, { json: pr({ closedDate: past }) }]]).host.change(prj, 101)),
+        yield* Effect.flip(heard({ ...said, createdDate: past, action: 'APPROVED' })),
+        yield* Effect.flip(heard({ ...said, comment: reply(1, jane, 0, [reply(2, tom, past)]) })),
+      ]
+      assert.deepStrictEqual(
+        failed.map((error) => [error.reason, error.message.split('\n')[0]]),
+        failed.map(() => ['invalid_response', 'Invalid time value']),
+      )
+    }),
+  )
+
   it.effect('hears a reply since the cursor in a thread begun before the activities read, by finding its top-level comment', () =>
     Effect.gen(function* () {
       const replied = (id: number, comment: number, when: string) => ({
@@ -2254,8 +2273,10 @@ describe('Bitbucket listing pull requests', () => {
         2,
       )
       // Without words or drafts to keep to, it asks for no more than the limit.
-      const plain = center([['GET', /\/pull-requests\?/, { json: page([pr()]) }]])
+      const over = pr({ state: 'DECLINED', closedDate: 1359075920000 })
+      const plain = center([['GET', /\/pull-requests\?/, { json: page([over]) }]])
       const one = yield* plain.host.listChanges(prj, { state: 'closed', limit: 30 })
+      assert.strictEqual(one.changes[0]?.endedAt, new Date(1359075920000).toISOString())
       assert.deepInclude(Object.fromEntries(new URL(plain.sent[0]?.url ?? '').searchParams), { state: 'DECLINED', limit: '30' })
       assert.isFalse(one.more)
     }),

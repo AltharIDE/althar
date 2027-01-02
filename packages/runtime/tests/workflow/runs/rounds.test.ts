@@ -8,7 +8,7 @@ import { type FakeService, makeFakeService } from '@althar/connectors/testing'
 import type { ProjectId } from '@althar/domain'
 import { type FakeAgentOptions, holds } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
-import { Duration, Effect, Layer, Option } from 'effect'
+import { Duration, Effect, Exit, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Changes } from '../../../src/workflow/changes/changes'
@@ -1372,6 +1372,39 @@ describe('changing the team of a task that has begun', () => {
     }).pipe(Effect.provide(runtimeWith(github, ':memory:', { holds: slow })))
   })
 
+  it.live('hands the lead over though its review couldn’t be skipped, and again as its session was never told', () => {
+    const { working, github } = onGitHub()
+    return Effect.gen(function* () {
+      const sessions = yield* Sessions
+      const sql = yield* SqlClient.SqlClient
+      const task = yield* start(working, '[lead:finish] [lead:edit] [review:wait]')
+      yield* until(
+        sql`SELECT s.id FROM threads t JOIN provider_sessions s ON s.thread_id = t.id
+          WHERE t.task_id = ${task.taskId} AND t.node_key = 'review' AND s.state = 'active'`,
+        (reviewers) => reviewers.length > 0,
+      )
+      const next = Effect.map(sessions.running(task.threadId), (one) => Option.getOrUndefined(one)?.nextLead?.agentId)
+      const leads = Effect.map(planOf(task.taskId), (plan) => plan.steps.find((one) => one.key === 'implement')?.agentId)
+
+      // The skip fails once its plan has the new lead: the session is told of them all the same.
+      yield* sql`CREATE TRIGGER skips_nothing BEFORE INSERT ON record_events WHEN NEW.type = 'run.review_skipped'
+        BEGIN SELECT RAISE(ABORT, 'not now'); END`
+      const both = [step('implement', 'codex'), step('review', 'codex', null, true)]
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(changeTeam(task.taskId, both))))
+      assert.deepStrictEqual([yield* leads, yield* next], ['codex', 'codex'])
+
+      // Told of nobody, as a change cut short between the two leaves it: the same press again tells it.
+      yield* sql`CREATE TRIGGER tells_nobody BEFORE INSERT ON record_events WHEN NEW.type = 'provider_session.lead_choice_changed'
+        BEGIN SELECT RAISE(ABORT, 'not now'); END`
+      const back = [step('implement', 'claude-code', 'large'), step('review', 'codex', null, true)]
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(changeTeam(task.taskId, back))))
+      assert.deepStrictEqual([yield* leads, yield* next], ['claude-code', 'codex'])
+      yield* sql`DROP TRIGGER tells_nobody`
+      assert.deepStrictEqual(yield* changeTeam(task.taskId, back), {})
+      assert.strictEqual(yield* next, 'claude-code')
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
   it.live('changes the reviewer in the middle of a review round without stopping it, and the next round has the new one', () => {
     const { working, github } = onGitHub()
     const slow = holds()
@@ -1654,6 +1687,32 @@ describe('changing the team of a task that has begun', () => {
       )
       assert.strictEqual(yield* offer(), undefined)
       slow.open('[lead:slowly]')
+    }).pipe(Effect.provide(runtimeWith(github, ':memory:', { holds: slow })))
+  })
+
+  it.live('starts no round for a review added in its lead’s turn and taken off before that turn is over, nor says it was read', () => {
+    const { working, github } = onGitHub()
+    const slow = holds()
+    return Effect.gen(function* () {
+      const task = yield* start(working, '[lead:finish] [lead:edit] [review:pass]')
+      yield* changeTeam(task.taskId, [step('implement', 'claude-code'), step('review', 'codex', null, true)])
+      yield* until(cards(task.projectId), (all) => all[0]?.phase === 'ready' && all[0]?.change != null)
+      const before = yield* runsOf(task.taskId)
+      yield* say(task.threadId, 'And the tests? [lead:slowly]')
+      yield* until((yield* Sessions).busy(task.threadId), (busy) => busy)
+      yield* changeTeam(task.taskId, [step('implement', 'claude-code'), step('review', 'codex')])
+      yield* changeTeam(task.taskId, [step('implement', 'claude-code'), step('review', 'codex', null, true)])
+      slow.open('[lead:slowly]')
+      yield* until((yield* Sessions).busy(task.threadId), (busy) => !busy)
+      // Another turn of its lead's after it, by whose end a round that was to start has.
+      yield* say(task.threadId, 'Thanks.')
+      yield* until(items(task.threadId), (all) => all.filter((item) => item.kind === 'agent_message').length > 2)
+      yield* until((yield* Sessions).busy(task.threadId), (busy) => !busy)
+      assert.deepStrictEqual(yield* runsOf(task.taskId), before)
+      assert.notInclude(
+        (yield* results(task.threadId)).map((result) => result.summary),
+        'Reviewed.',
+      )
     }).pipe(Effect.provide(runtimeWith(github, ':memory:', { holds: slow })))
   })
 

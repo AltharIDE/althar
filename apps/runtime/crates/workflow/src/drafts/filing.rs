@@ -20,16 +20,19 @@ use althar_rt_place::connections::{ConnectionInfo, State as Connected, hostname_
 use althar_rt_store::items::change_words::{Entry, Line, lines_of};
 use althar_rt_store::{ActError, ReadError};
 
-use super::issue::{Row, Step, error_of, one_assignee, told};
+use super::issue::{Row, Step, error_of, of, one_assignee};
 use super::pace::Filing;
+use super::told::owe_lead;
 use super::typed::Typed;
 use super::{Drafts, Inner, is_uncertain};
 use crate::changes::records::json_of;
 use crate::failed::Failed;
 
-/// An issue as its tracker took it, and what the tracker left off, a line each.
+/// An issue as its tracker took it, its words as they went out, and what the tracker left off, a line each.
 struct Filed {
     issue: Issue,
+    title: String,
+    body: String,
     left_off: Vec<String>,
 }
 
@@ -167,6 +170,8 @@ async fn file_on(
     left_off.extend(not_set);
     Ok(Filed {
         issue: now,
+        title: asked.title,
+        body: asked.body,
         left_off,
     })
 }
@@ -268,9 +273,17 @@ fn settle(
         return Ok(None);
     }
     let step = match made {
-        Ok(Filed { issue, left_off }) => Step {
+        // Its card, and what its drafter hears, say what is on the tracker.
+        Ok(Filed {
+            issue,
+            title,
+            body,
+            left_off,
+        }) => Step {
             to: State::Filed,
             set: set!("issue_drafts";
+                "title" => title,
+                "body" => body,
                 "issue_ref" => issue.reference,
                 "issue_key" => issue.key,
                 "issue_url" => issue.url,
@@ -350,12 +363,15 @@ impl Drafts {
             }
         };
         let (actor, id) = (actor_id.to_owned(), draft_id.to_owned());
-        let settling = move |writing: &Writing<'_>| settle(writing, &actor, &id, made);
-        let ended = self.0.ledger.write(None, settling).await?;
-        // Filed at once by its lead, it heard so from its tool already; filed by the person, it hears it here.
         let person = actor_id == self.0.instance.person_id;
-        let heard = |row: &Row| row.state == State::Filed && (!row.direct || person);
-        if let Some(row) = ended.filter(heard) {
+        let follow_ups = self.0.follow_ups.clone();
+        let settling = move |writing: &Writing<'_>| {
+            let ended = settle(writing, &actor, &id, made)?;
+            // Filed at once by its lead, it heard so from its tool already; filed by the person, it hears it here.
+            let heard = |row: &Row| row.state == State::Filed && (!row.direct || person);
+            let Some(row) = ended.filter(heard) else {
+                return Ok(None);
+            };
             let left_off = match row.left_off.is_empty() {
                 true => String::new(),
                 false => format!(" {}", row.left_off.join(" ")),
@@ -368,7 +384,10 @@ impl Drafts {
                 row.key.as_deref().unwrap_or_default(),
                 row.url.as_deref().unwrap_or_default(),
             );
-            self.0.tell_lead(told(&row), words).await;
+            owe_lead(writing, &follow_ups, of(&row), words)
+        };
+        if let Some(owed) = self.0.ledger.write(None, settling).await? {
+            self.0.follow_ups.release(owed);
         }
         Ok(())
     }

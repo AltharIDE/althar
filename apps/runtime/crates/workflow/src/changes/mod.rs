@@ -1,11 +1,13 @@
 //! A task's change on its code host (docs/architecture/06; packages/runtime/src/workflow/changes): the pull request it ends
-//! with, and listening to it. So far it hears how one stands, what its checks and its people say, and what it conflicts with;
+//! with, and listening to it: how one stands, what its checks and its people say, and what it conflicts with, for its lead to resolve;
 //! what the person publishes, pushes or merges comes with those commands, as do a merge's issue and the review owed after it.
 
 mod after_end;
+mod after_look;
 mod ahead;
-mod aside;
+pub(crate) mod aside;
 mod askable;
+mod asking_remotes;
 mod attach;
 mod attached;
 mod bases;
@@ -24,15 +26,20 @@ mod hands;
 pub(crate) mod heard;
 mod holding;
 mod in_line;
-mod issue_parts;
+pub mod issue_parts;
+mod issue_ties;
 mod its_branch;
 mod joining;
 pub mod keeping;
 mod kept;
 pub mod lead;
+pub(crate) mod lead_acts;
+mod lead_pushes;
+pub(crate) mod lead_reads;
 pub mod lead_stopped;
+pub(crate) mod lead_tags;
 mod leaving_out;
-mod left_by;
+pub(crate) mod left_by;
 pub mod local_merge;
 mod look;
 mod look_here;
@@ -52,13 +59,18 @@ pub mod pushed;
 mod pushing;
 mod reaching;
 pub mod records;
-mod redescribing;
+pub(crate) mod redescribing;
 mod reruns;
+mod resolving;
+mod retargeting;
+pub(crate) mod retitling;
 mod review_record;
 pub mod review_shown;
 mod rounds;
 pub mod rules_change;
 mod said;
+mod screenshots;
+mod settled;
 mod settling;
 pub mod ship;
 pub(crate) mod shipping;
@@ -67,20 +79,22 @@ mod upstream;
 mod voices;
 mod waiting;
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
 
 use althar_git::Git;
-use althar_kit::background::{AfterOpen, Background, KeyedLock, Queue, Scope, contained};
+use althar_kit::background::{AfterOpen, Background, KeyedLock, Queue, Scope, contained, startup};
 use althar_kit::clock::SharedClock;
 use althar_kit::errors::{CommandRefusedWhy, ErrorCode};
 use althar_record::{Cause, Ledger};
 use althar_rt_place::agents::Agents;
 use althar_rt_place::agents::models::offered::AgentModels;
 use althar_rt_place::code_hosts::credit_branch::Memory;
+use althar_rt_place::code_hosts::recorded_remotes::{RECENT, RecordedRemotes, RemotesOf};
 use althar_rt_place::connections::Connections;
 use althar_rt_place::going::Going;
 use althar_rt_place::policy::revisions::Policies;
+use althar_rt_place::workers::back::WorkBack;
 use althar_rt_place::worktrees::local::Local;
 use althar_rt_read::Queries;
 use althar_rt_store::follow_ups::{EndKind, FollowUps};
@@ -89,21 +103,29 @@ use futures_util::future::BoxFuture;
 
 use self::after_end::Ends;
 pub use self::attach::Attached;
-use self::attach::Attaches;
+use self::attach::{Asker, Attaches};
 use self::conflicts::Looks;
 use self::lead::Lead;
 use self::look_here::sweeps_every;
 use self::merging::After;
 use self::open_change::Asks;
+pub use self::opening::{IssueLink, issues_of};
 pub(crate) use self::over::Unshipped;
 use self::plan_ending::step_owes;
 pub use self::plan_ending::{Ended, Ending};
-pub(crate) use self::redescribing::Anew;
+pub(crate) use self::redescribing::{Anew, refusal_of};
+use self::resolving::Rounds;
+pub(crate) use self::retargeting::{MovesToward, Retargeted};
 use self::ship::Ships;
+use self::ship::kept::KeptShips;
+use self::ship::reviewing::Reviews;
 use self::turns::{Listening, PaceKept};
+use crate::busy::Busy;
+use crate::drafts::Drafts;
 use crate::failed::Failed;
 use crate::outward::Outside;
 use crate::pull_requests::follow::{self, Following};
+use crate::reviews::after_merge::MergeReviews;
 
 /// How often what Althar listens to is asked about.
 const EVERY: Duration = Duration::from_secs(30);
@@ -113,6 +135,9 @@ pub type Catalog = Arc<dyn Fn() -> BoxFuture<'static, Vec<AgentModels>> + Send +
 
 /// What went wrong, in words for the person.
 pub type Says = Arc<dyn Fn(Failed) -> String + Send + Sync>;
+
+/// How often a worker that wasn't connected as its work was asked for is looked for.
+const COMES_BACK_EVERY: Duration = Duration::from_secs(5);
 
 /// What tasks' changes stand on.
 pub struct Parts {
@@ -141,6 +166,12 @@ pub struct Parts {
     pub local: Arc<Local>,
     /// How a thread says why a step stopped, as the window would.
     pub says: Says,
+    /// The places among the agents at work.
+    pub busy: Busy,
+    /// The Ships kept for after their leads' turns, which a task's stop lets go of.
+    pub kept_ships: KeptShips,
+    /// Tasks' work on their workers, brought back and pushed from there.
+    pub work_back: WorkBack,
 }
 
 /// Tasks' changes on their code hosts. Cloning it shares it.
@@ -152,6 +183,35 @@ struct Inner {
     following: Following,
     wake: Queue<Option<String>>,
     ships: Ships,
+    /// The tasks whose branches' remotes are being asked where they are.
+    asking: asking_remotes::Asking,
+    /// What has a Ship's work read before it goes up, which is made after.
+    reviews: OnceLock<Arc<dyn Reviews>>,
+}
+
+impl Inner {
+    async fn work_comes_back(&self) {
+        let listening = &self.listening;
+        let back = listening.work_back.comes_back().await;
+        let back = back.unwrap_or_else(|error| {
+            tracing::warn!(place = "Changes.workComesBack", %error, "Could not tell whose work comes back from its worker");
+            Vec::new()
+        });
+        for task_id in back {
+            // A conflict that waited for it is looked at then, rather than at its pull request's next look.
+            let bringing = async {
+                let back = listening.work_back.from_worker(&task_id, None).await?;
+                match back {
+                    None => listening.look_back_again(&task_id).await,
+                    Some(_) => Ok::<_, Failed>(()),
+                }
+            };
+            let bringing = listening.locks.with_lock(&task_id, bringing);
+            if let Some(Err(error)) = contained(Box::pin(bringing)).await {
+                tracing::warn!(place = "Changes.workComesBack", %error, "Could not bring a task's work back from its worker");
+            }
+        }
+    }
 }
 
 impl Changes {
@@ -170,7 +230,14 @@ impl Changes {
             launch_id: parts.launch_id,
             system_id: parts.instance.system_id.clone(),
         };
-        let listening = Listening {
+        let remotes = Arc::new(RecordedRemotes::new(
+            parts.git.clone(),
+            parts.ledger.clone(),
+            parts.instance.device_id.clone(),
+            parts.clock.clone(),
+        ));
+        let listening = |itself: &Weak<Inner>| Listening {
+            remotes,
             memory: Memory::new(parts.ledger.clone()),
             agents: parts.agents,
             models: parts.models,
@@ -198,13 +265,34 @@ impl Changes {
             ends: Ends::default(),
             pace: PaceKept::default(),
             looks: Looks::default(),
+            merge_reviews: Arc::default(),
+            drafts: Arc::default(),
+            busy: parts.busy,
+            work_back: parts.work_back,
+            rounds: Rounds::default(),
+            itself: itself.clone(),
         };
-        Self(Arc::new(Inner {
-            listening,
+        let kept_ships = parts.kept_ships.clone();
+        let changes = Self(Arc::new_cyclic(|itself| Inner {
+            listening: listening(itself),
             following,
             wake: Queue::sliding(16),
-            ships: Ships::default(),
-        }))
+            ships: Ships::with(kept_ships),
+            asking: Default::default(),
+            reviews: OnceLock::new(),
+        }));
+        changes.starts_rounds();
+        changes
+    }
+
+    /// What reads the work that merged with no review of it. Said again, the first stands.
+    pub fn reviewed_after(&self, reviews: MergeReviews) {
+        drop(self.0.listening.merge_reviews.set(reviews));
+    }
+
+    /// What moves a task's issues on with its pull requests. Said again, the first stands.
+    pub fn moves_issues_with(&self, drafts: Drafts) {
+        drop(self.0.listening.drafts.set(drafts));
     }
 
     /// Listens, a turn every half minute, and sooner for a task that asks: which takes none of the rest's time, so tasks
@@ -217,7 +305,9 @@ impl Changes {
             let every = EVERY.as_millis() as i64;
             let mut due = inner.listening.now() + every;
             loop {
-                let left = u64::try_from(due - inner.listening.now()).unwrap_or_default();
+                // Never longer than a turn is, though the clock was set back since the last.
+                let left = (due - inner.listening.now()).min(every);
+                let left = u64::try_from(left).unwrap_or_default();
                 let asked = if left == 0 {
                     None
                 } else {
@@ -230,10 +320,26 @@ impl Changes {
                     }
                 };
                 let all = asked.is_none();
-                turns.round(Box::pin(inner.listen_once(asked))).await;
+                let listening = async {
+                    // A review after a merge that didn't start goes again, before the news of the turn.
+                    if let Some(reviews) = inner.listening.merge_reviews.get() {
+                        contained(reviews.retries()).await;
+                    }
+                    inner.listen_once(asked).await;
+                };
+                turns.round(Box::pin(listening)).await;
                 if all {
                     due = inner.listening.now() + every;
                 }
+            }
+        });
+        let inner = self.0.clone();
+        // A task's work on a worker that wasn't connected comes back by itself once it is, as Try again would bring it: its card then
+        // says nothing of it, with nothing the person had to do, after an update's restart or a dropped connection.
+        background.run("Changes.workComesBack", scope, move |looping| async move {
+            loop {
+                looping.sleep(COMES_BACK_EVERY).await;
+                looping.round(Box::pin(inner.work_comes_back())).await;
             }
         });
         let inner = self.0.clone();
@@ -247,19 +353,74 @@ impl Changes {
         });
     }
 
-    /// At launch, once the first screen is there: a worktree's move onto its next pull request's branch, and a merge here, that a
+    /// At launch, once the first screen is there: a lead an earlier one left resolving a conflict is asked again, or what it did is
+    /// settled; a worktree's move onto its next pull request's branch, and a merge here, that a
     /// stop left unrecorded are taken up, then what a turn cut short by the stop committed is held for Ship, as its end would have,
     /// and what a lead left goes up, where its project's rules push it on its own.
     pub fn sweep(&self) {
         let (inner, listening) = (self.0.clone(), &self.0.listening);
         let gate = listening.after_open.clone();
         let sweeping = async move {
+            inner.listening.take_rounds_up().await;
             inner.listening.take_all_up().await;
             inner.listening.take_merges_up().await;
             inner.listening.hold_after_restart().await;
             inner.listening.push_now(None).await;
         };
         (listening.background).after_open("Changes.sweep", &listening.scope, gate, sweeping);
+        self.read_again();
+    }
+
+    /// At launch, once the first screen is there: how the pull requests settled tasks left open stand now, each repository's
+    /// remotes as its clone has them, so one added since is known, and the reviews merges are owed, started.
+    fn read_again(&self) {
+        let listening = &self.0.listening;
+        let (background, scope) = (&listening.background, &listening.scope);
+        let inner = self.0.clone();
+        let settled = async move {
+            let listening = &inner.listening;
+            startup(
+                &listening.clock,
+                "settled-pull-requests",
+                listening.read_settled(),
+            )
+            .await;
+        };
+        let gate = listening.after_open.clone();
+        background.after_open("Changes.readSettled", scope, gate, settled);
+        let (clock, remotes) = (listening.clock.clone(), listening.remotes.clone());
+        let read = async move {
+            startup(
+                &clock,
+                "repository-remotes",
+                remotes.refresh(RemotesOf::All, None),
+            )
+            .await;
+        };
+        let gate = listening.after_open.clone();
+        background.after_open("Changes.remotes", scope, gate, read);
+        let (clock, reviews) = (listening.clock.clone(), listening.merge_reviews.clone());
+        let retried = async move {
+            if let Some(reviews) = reviews.get() {
+                startup(&clock, "reviews-after-merge", reviews.retries()).await;
+            }
+        };
+        let gate = listening.after_open.clone();
+        background.after_open("Changes.reviewsAfterMerge", scope, gate, retried);
+    }
+
+    /// Repositories' remotes read again from their clones, apart: one added while Althar runs is found on the next read, and
+    /// what asks for their host never waits on git. Publishing and a run's ending read them first, and wait.
+    pub fn look_at_remotes(&self, of: RemotesOf) {
+        let listening = &self.0.listening;
+        let remotes = listening.remotes.clone();
+        let reading = async move { remotes.refresh(of, Some(RECENT)).await };
+        (listening.background).fork("Changes.remotes", &listening.scope, reading);
+    }
+
+    /// As `look_at_remotes`, waited for, whenever they were last read: one of them was just published.
+    pub async fn read_remotes(&self, of: RemotesOf) {
+        self.0.listening.remotes.refresh(of, None).await;
     }
 
     /// What a lead's turn ending, or its session going, is looked at for, as what follows from them, in the order they came.
@@ -312,6 +473,13 @@ impl Changes {
         (listening.background).fork("Changes.resolveNow", &listening.scope, looking);
     }
 
+    /// Looks now for what a task's branches conflict with, as its lead is to resolve that on its own from now on.
+    pub fn resolves_conflicts(&self, task_id: String) {
+        let (inner, listening) = (self.0.clone(), &self.0.listening);
+        let looking = async move { inner.listening.conflicts_of_task(&task_id, false).await };
+        (listening.background).fork("Changes.resolveNow", &listening.scope, looking);
+    }
+
     /// Looks now for what conflicts in each of a project's open tasks.
     pub fn look_for_conflicts(&self, project_id: String) {
         let (inner, listening) = (self.0.clone(), &self.0.listening);
@@ -329,13 +497,26 @@ impl Changes {
         self.0.listening.stop(cause, task_id, url).await
     }
 
-    /// Opens the task's pull request, or its next, after its last merged or closed: a draft.
+    /// Opens the task's pull request, or its next, after its last merged or closed: a draft. Where its plan has a reviewer before
+    /// its work ships, it ships instead, its review first (`publishAsked`, packages/runtime/src/workflow/runs/planChanges.ts).
     pub async fn open_change(&self, cause: Cause, task_id: String) -> Result<(), Failed> {
+        if self.is_reviewed_first(&task_id, Asks::Person).await? {
+            return self.ship_a_draft(cause, task_id).await;
+        }
         let opens = |of: Arc<Inner>, task_id| of.opens_change(task_id, Asks::Person);
         self.asked(cause, "Runs.publish", task_id, opens).await
     }
 
-    /// The same as a run ends with commits past its last, by itself.
+    /// The same as a tool nobody asked does, by itself: only as its work ended, and nothing began since.
+    pub async fn open_ended(&self, cause: Cause, task_id: String) -> Result<(), Failed> {
+        if self.is_reviewed_first(&task_id, Asks::Itself).await? {
+            return self.ship_a_draft(cause, task_id).await;
+        }
+        let opens = |of: Arc<Inner>, task_id| of.opens_change(task_id, Asks::Itself);
+        self.asked(cause, "Runs.publish", task_id, opens).await
+    }
+
+    /// And as a run ends with commits past its last.
     pub async fn open_next(&self, task_id: String) -> Result<(), Failed> {
         let opens = |of: Arc<Inner>, task_id| of.opens_change(task_id, Asks::Itself);
         self.in_turn("Runs.publish", task_id, opens).await
@@ -383,41 +564,57 @@ impl Changes {
         pull_request: String,
         start: bool,
     ) -> Result<Attached, Failed> {
-        self.asked(
-            cause,
-            "Changes.attach",
-            task_id,
-            move |of, task_id| async move {
-                let listening = &of.listening;
-                let attaching =
-                    Box::pin(listening.attach(&task_id, &pull_request, Attaches::Asked { start }));
+        let attaching = Self::attaching(pull_request, start, Asker::Person);
+        (self.asked(cause, "Changes.attach", task_id, attaching)).await
+    }
+
+    /// The same, as the coordinator does it.
+    pub async fn attach_as_coordinator(
+        &self,
+        task_id: String,
+        pull_request: String,
+        start: bool,
+    ) -> Result<Attached, Failed> {
+        let attaching = Self::attaching(pull_request, start, Asker::Coordinator);
+        (self.in_turn("Changes.attach", task_id, attaching)).await
+    }
+
+    fn attaching(
+        pull_request: String,
+        start: bool,
+        by: Asker,
+    ) -> impl FnOnce(Arc<Inner>, String) -> BoxFuture<'static, Result<Attached, Failed>> + Send + 'static
+    {
+        move |of, task_id| {
+            Box::pin(async move {
+                let (listening, on) = (&of.listening, Attaches::Asked { start, by });
+                let attaching = Box::pin(listening.attach(&task_id, &pull_request, on));
                 let attached = listening.attaching.with_lock("", attaching).await?;
                 if !attached.asks {
                     of.wake.offer(Some(task_id));
                 }
                 Ok(attached)
-            },
-        )
-        .await
+            })
+        }
     }
 
-    /// Pushes the task's branch to its pull request, up to the commit the person saw.
+    /// Pushes the task's branch to its pull request, up to the commit the person saw: the pull request's address.
     pub async fn push(
         &self,
         cause: Cause,
         task_id: String,
         head: String,
         url: Option<String>,
-    ) -> Result<(), Failed> {
+    ) -> Result<String, Failed> {
         self.asked(
             cause,
             "Changes.push",
             task_id,
             move |of, task_id| async move {
                 let pushing = of.listening.push(&task_id, &head, url.as_deref());
-                pushing.await?;
+                let url = pushing.await?;
                 of.wake.offer(Some(task_id));
-                Ok(())
+                Ok(url)
             },
         )
         .await
@@ -460,13 +657,25 @@ impl Changes {
         .await
     }
 
-    /// Pushes the task's branches with no pull request, each up to the commit the person saw, by its repository's slug.
+    /// Brings back what the task's lead did on its worker, for the card's Try again.
+    pub async fn push_from_worker(&self, cause: Cause, task_id: String) -> Result<(), Failed> {
+        self.asked(
+            cause,
+            "Changes.pushFromWorker",
+            task_id,
+            |of, task_id| async move { of.listening.back_first(&task_id).await },
+        )
+        .await
+    }
+
+    /// Pushes the task's branches with no pull request, each up to the commit the person saw, by its repository's slug: each
+    /// branch that went, and its remote.
     pub async fn push_branch(
         &self,
         cause: Cause,
         task_id: String,
         heads: Vec<(String, String)>,
-    ) -> Result<(), Failed> {
+    ) -> Result<Vec<(String, String)>, Failed> {
         self.asked(
             cause,
             "Changes.pushBranch",
@@ -696,17 +905,17 @@ impl Inner {
     async fn listen_once(&self, only: Option<String>) {
         let turn = contained(self.listening.turn(only.as_deref())).await;
         if let Some(Err(error)) = turn {
-            tracing::warn!(error = %error, "Could not listen to tasks’ pull requests");
+            tracing::warn!(place = "Changes.listen", error = %error, "Could not listen to tasks’ pull requests");
         }
         if only.is_some() {
             return;
         }
         let left = contained(self.listening.bring_in_left()).await;
         if let Some(Err(error)) = left {
-            tracing::warn!(error = %error, "Could not read what waits for a merged change");
+            tracing::warn!(place = "Changes.listen", error = %error, "Could not read what waits for a merged change");
         }
         if let Some(Err(error)) = contained(self.following.tick()).await {
-            tracing::warn!(error = %error, "Could not follow the projects’ pull requests");
+            tracing::warn!(place = "Changes.follow", error = %error, "Could not follow the projects’ pull requests");
         }
     }
 }

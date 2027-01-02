@@ -11,6 +11,7 @@ import { touchCard } from '../../store/threads/cards'
 import { addItem } from '../../store/threads/threads'
 import { shelve } from '../../workspace/tasks/scratch'
 import { Changes } from '../changes/changes'
+import { leaveHolds } from '../changes/shipping'
 import { NotFound, TaskRefused } from '../../kit/errors/errors'
 import { bringBack as bringFoldersBack } from '../../workspace/worktrees/bringBack'
 import { Instance } from '../../store/instance/instance'
@@ -478,12 +479,11 @@ export class Tasks extends Context.Service<
                 type: 'task.abandoned',
                 ...said,
               })
+              yield* leaveHolds(instance, input.taskId)
               return true
             }),
           )
           if (!abandoned) return
-          // What waited for Ship stays on its branch: nothing holds it any more.
-          yield* changes.releaseHolds(input.taskId, 'left')
           // Its run is suspended, so no step answers an agent going: each one on it stops, and what it runs with them.
           yield* stopAgents(input.taskId)
           yield* launches.stopAll(standing.projectId, input.taskId)
@@ -507,7 +507,7 @@ export class Tasks extends Context.Service<
           const back = yield* bringFoldersBack(input.taskId, input.envelope.actorId)
           // Local, its checkout gone back as it was settled: it carries on in a worktree of its own, on its branch (ADR-091).
           for (const spot of yield* spotsOf(input.taskId)) yield* reopenedSpot(spot)
-          const reopened = yield* sql.withTransaction(
+          yield* sql.withTransaction(
             Effect.gen(function* () {
               // Read again where it is written: reopened meanwhile, the lifecycle refuses it.
               const [task] = yield* sql<{ state: string }>`SELECT state FROM tasks WHERE id = ${input.taskId}`
@@ -535,25 +535,25 @@ export class Tasks extends Context.Service<
                 actorId: input.envelope.actorId,
                 commandId: input.envelope.commandId,
               })
-              return { declined }
+              // Its plan with it: a task open again is never left a draft with none, whatever stops here.
+              if (declined !== undefined) {
+                const plan = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(PlanParameters))(declined.parameters)
+                yield* plans.propose({
+                  projectId: standing.projectId,
+                  taskId: input.taskId,
+                  steps: plan.steps,
+                  reason: plan.reason,
+                  end: plan.end ?? null,
+                  actorId: input.envelope.actorId,
+                  held: true,
+                  // A quick task's stays on this Mac, as it was started.
+                  ...(plan.here === true ? { here: true } : {}),
+                  ...(plan.workspaceOnly === undefined ? {} : { workspaceOnly: plan.workspaceOnly }),
+                  ...(plan.reads === true ? { reads: true } : {}),
+                })
+              }
             }),
           )
-          if (reopened.declined !== undefined) {
-            const plan = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(PlanParameters))(reopened.declined.parameters)
-            yield* plans.propose({
-              projectId: standing.projectId,
-              taskId: input.taskId,
-              steps: plan.steps,
-              reason: plan.reason,
-              end: plan.end ?? null,
-              actorId: input.envelope.actorId,
-              held: true,
-              // A quick task's stays on this Mac, as it was started.
-              ...(plan.here === true ? { here: true } : {}),
-              ...(plan.workspaceOnly === undefined ? {} : { workspaceOnly: plan.workspaceOnly }),
-              ...(plan.reads === true ? { reads: true } : {}),
-            })
-          }
           if (back) yield* setups.begin(input.taskId)
           yield* touchCard(input.taskId)
         })
@@ -714,15 +714,14 @@ export class Tasks extends Context.Service<
                 actorId: input.envelope.actorId,
                 commandId: input.envelope.commandId,
               })
+              // Settled by the person, it is read: an answer of its lead's they hadn't opened doesn't bring it back to Needs you.
+              yield* see({ taskId: input.taskId })
+              yield* leaveHolds(instance, input.taskId)
               return true
             }),
           )
           // The person's clear still applies if something opened between the two eligibility reads.
           if (!settled) return input.clear === true ? yield* clearing(input) : false
-          // Settled by the person, it is read: an answer of its lead's they hadn't opened doesn't bring it back to Needs you.
-          yield* see({ taskId: input.taskId })
-          // What waited for Ship stays on its branch, settled with it: nothing holds it any more.
-          yield* changes.releaseHolds(input.taskId, 'left')
           // What it runs stops too: nothing is left to stop it from. What its agents left running stops in the background, then
           // they do once their turns end, and what wouldn't is said in its thread (leftBehind.ts).
           yield* launches.stopAll(ready.projectId, input.taskId)
@@ -790,12 +789,12 @@ export class Tasks extends Context.Service<
                 actorId: input.envelope.actorId,
                 commandId: input.envelope.commandId,
               })
+              yield* see({ taskId: input.taskId })
+              yield* leaveHolds(instance, input.taskId)
               return task.projectId
             }),
           )
           if (cleared === undefined) return false
-          yield* see({ taskId: input.taskId })
-          yield* changes.releaseHolds(input.taskId, 'left')
           yield* stopAgents(input.taskId)
           yield* launches.stopAll(cleared, input.taskId)
           yield* leftBehind.settled(input.taskId)
@@ -829,11 +828,11 @@ export class Tasks extends Context.Service<
                 actorId: input.envelope.actorId,
                 commandId: input.envelope.commandId,
               })
+              yield* see({ taskId: input.taskId })
               return chat.projectId
             }),
           )
           if (away === undefined) return false
-          yield* see({ taskId: input.taskId })
           yield* launches.stopAll(away, input.taskId)
           yield* leftBehind.settled(input.taskId)
           yield* touchCard(input.taskId)

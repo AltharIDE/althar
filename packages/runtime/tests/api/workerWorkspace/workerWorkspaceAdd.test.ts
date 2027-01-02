@@ -295,6 +295,20 @@ it.live('tells its workers its names for them at Althar’s relay with each hear
   ),
 )
 
+it.live('enrolls nothing for a key that isn’t one', () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const root = workerTestDirectory()
+      const paths = { profile: join(root, 'profile'), worktrees: join(root, 'worktrees') }
+      mkdirSync(paths.profile, { mode: 0o700 })
+      const listener = yield* openWorkers(paths, workspaceId)
+      assert.throws(() => listener.managed!.enroll({ publicKey: Buffer.from('no key'), name: 'box', ssh: null }))
+      // Else it would be listed for good, with nothing to connect as it.
+      assert.deepStrictEqual(listener.workers(), [])
+    }),
+  ),
+)
+
 it.live('enrolls a machine without SSH with a one-time code, once, and again for a lost reply', () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -371,7 +385,7 @@ it.live('takes another port where its own is taken, and keeps it for next time',
       // Its own port held by something else, where nothing holds it already.
       const holder = createServer()
       yield* Effect.promise(
-        () => new Promise<void>((resolve) => holder.once('error', () => resolve()).listen(WORKER_PORT, '::', () => resolve())),
+        () => new Promise<void>((resolve) => holder.once('error', () => resolve()).listen(WORKER_PORT, () => resolve())),
       )
       yield* Effect.addFinalizer(() => Effect.sync(() => holder.close()))
       const listener = yield* openWorkers(paths, workspaceId)
@@ -389,9 +403,7 @@ it.live('listens on another port, for this run, where its kept port is taken at 
       mkdirSync(paths.profile, { mode: 0o700 })
       const first = yield* Effect.scoped(Effect.map(openWorkers(paths, workspaceId), (listener) => listener.port))
       const holder = createServer()
-      yield* Effect.promise(
-        () => new Promise<void>((resolve) => holder.once('error', () => resolve()).listen(first, '::', () => resolve())),
-      )
+      yield* Effect.promise(() => new Promise<void>((resolve) => holder.once('error', () => resolve()).listen(first, () => resolve())))
       yield* Effect.addFinalizer(() => Effect.sync(() => holder.close()))
       const later = yield* listenWorkers(paths, workspaceId)
       assert.isDefined(later)

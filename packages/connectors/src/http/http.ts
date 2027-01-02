@@ -497,15 +497,19 @@ export const makeHttp = (options: HttpOptions): Http => {
       Effect.mapError((error) => (error instanceof ConnectorFailed ? error : invalid(error.message))),
     )
 
+  /** An address the service named, whole or from another; one that can't be read is an answer that can't be. */
+  const addressOf = (named: string, from?: URL) =>
+    Effect.try({ try: () => new URL(named, from), catch: () => invalid('The service named an address Althar can’t read') })
+
   const bytes = (url: string, maxBytes: number) =>
     Effect.gen(function* () {
       // `fetch` would send the sign-in on to wherever it is redirected (Electron's net.fetch does), and the storage a log is
       // kept in refuses a request signed twice: by its URL and by a token not its own. Each hop is asked here instead.
-      const origin = new URL(url).origin
-      let at = url
+      let at = yield* addressOf(url)
+      const { origin } = at
       for (let hop = 0; hop <= REDIRECTS_FOLLOWED; hop++) {
-        const elsewhere = new URL(at).origin !== origin
-        const answer = yield* call('GET', at, { accept: '*/*', manual: true, elsewhere, maxBytes })
+        const elsewhere = at.origin !== origin
+        const answer = yield* call('GET', hop === 0 ? url : at.toString(), { accept: '*/*', manual: true, elsewhere, maxBytes })
         const location = REDIRECTS.has(answer.status) ? answer.headers.get('location') : null
         if (location === null) {
           if (answer.status >= 200 && answer.status < 300) return answer.bytes
@@ -513,21 +517,14 @@ export const makeHttp = (options: HttpOptions): Http => {
           if (!elsewhere) return yield* Effect.fail(failureOf(product, answer.status, answer.headers, answer.body, now))
           // Storage elsewhere says why in its own XML, which isn't words Althar can read: where it was, and its status, are. Its
           // refusal is of the signed address it was sent to, not of Althar's sign-in, which never went there.
-          const failed = failureOf(
-            product,
-            answer.status,
-            answer.headers,
-            answer.body,
-            now,
-            `${new URL(at).host} answered ${answer.status}`,
-          )
+          const failed = failureOf(product, answer.status, answer.headers, answer.body, now, `${at.host} answered ${answer.status}`)
           return yield* Effect.fail(
             failed.reason === 'unauthorized' || failed.reason === 'forbidden'
               ? new ConnectorFailed({ product, reason: 'rejected', status: answer.status, message: failed.message })
               : failed,
           )
         }
-        at = new URL(location, at).toString()
+        at = yield* addressOf(location, at)
       }
       return yield* Effect.fail(invalid(`The service redirected more than ${REDIRECTS_FOLLOWED} times`))
     })

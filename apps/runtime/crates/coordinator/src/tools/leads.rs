@@ -129,6 +129,7 @@ impl Planner {
                 quiet: true,
             }),
             sender: None,
+            again: false,
         };
         passed.answered = match Box::pin(self.runs.answer_stuck(answering)).await {
             Ok(()) => true,
@@ -308,7 +309,7 @@ impl Planner {
         let renamed = self.parts.ledger.write(None, move |writing| {
             tasks::rename(writing, &envelope, &id, &title)
         });
-        renamed.await.map_err(|error: ActError| match &error {
+        let renamed = renamed.await.map_err(|error: ActError| match &error {
             ActError::Refused(code) => match &**code {
                 ErrorCode::TaskRefused { why } => Failure::Refused(match why {
                     TaskRefusal::TitleTooLong => format!(
@@ -321,13 +322,19 @@ impl Planner {
             },
             _ => self.failed(error),
         })?;
+        let followed = match renamed {
+            true => Box::pin(self.moves.changes.follow_title(&task.id)).await,
+            false => Vec::new(),
+        };
         let slug = &task.slug;
-        Ok(Answer::Text(match trimmed == task.title {
-            true => format!("{slug} is called that already."),
-            false => format!(
-                "Renamed {slug} to “{trimmed}”. Its slug and branch stay as they were; the person sees the new title on its card."
-            ),
-        }))
+        if trimmed == task.title {
+            return Ok(Answer::Text(format!("{slug} is called that already.")));
+        }
+        let said = format!(
+            "Renamed {slug} to “{trimmed}”. Its slug and branch stay as they were; the person sees the new title on its card."
+        );
+        let lines: Vec<String> = [said].into_iter().chain(followed).collect();
+        Ok(Answer::Text(lines.join(" ")))
     }
 }
 

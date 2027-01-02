@@ -89,6 +89,12 @@ export interface FakeServiceOptions {
   readonly webUrl?: string
   /** Where a push to a repository goes. Without it, a push target that fails. */
   readonly pushUrl?: (path: ReadonlyArray<string>) => string
+  /**
+   * The commit a branch is at where pushes to its repository go (`pushUrl`), as the host has it once pushed; null where it
+   * can't be read or isn't there. An open change's head follows its branch there, from a name of the fake's own on, until a
+   * test or a call puts it at another. Without it, no push moves one.
+   */
+  readonly branchAt?: (url: string, branch: string) => string | null
   /** The header that signs a push or a fetch there in, as a host's sign-in does; none unless said. */
   readonly pushHeader?: string
   /** The commit a change's branch is at on the host, as the host reads it now; without it, a name of the fake's own. */
@@ -298,6 +304,8 @@ export interface FakeControls {
   /** Someone merges a change on the host itself. */
   mergeByHand(number: number): void
   close(number: number): void
+  /** Someone touches a change on the host in a way it says nothing of, as with a label: it was updated now. */
+  touch(number: number): void
   /** Someone reopens a closed change on the host itself. */
   reopen(number: number): void
   /** Someone marks a draft ready on the host itself. */
@@ -366,6 +374,10 @@ export interface FakeControls {
     status?: number,
     said?: { readonly message?: string; readonly after?: number; readonly undone?: boolean },
   ): void
+  /** Calls to `method` are held from now on, until `letGo`: `isHeld`, for what waits for them (`waitsFor`). */
+  hold(method: string): void
+  letGo(): void
+  isHeld(method: string): boolean
   /** The next call to `method` is done on the host and its answer lost on the way back, as `unreachable`: these two so far. */
   loseAnswer(method: 'openChange' | 'merge'): void
   /** Every change opened, with every comment on it, Althar's included. */
@@ -600,6 +612,7 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
     const at = changes.findIndex((one) => one.number === number)
     changes[at] = { ...stands, mergeCommit: `merge-${number}`, ...rest, state: 'merged' }
     update(number, {})
+    ended.set(number, changeNumbered(number).updatedAt)
     historyOf(repositoryOf.get(number) ?? '', change.target).push(`merge-${number}`)
   }
 
@@ -610,8 +623,28 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
       const waits = options.waitsFor?.(method)
       return waits === undefined ? failing(method) : Effect.andThen(waits, failing(method))
     })
+  /** The commit each change's branch was last seen pushed at. */
+  const pushedAt = new Map<number, string>()
+  /** Puts each open change where its branch was pushed since the last call, with no checks on it yet, as on a real host. */
+  const seePushes = () => {
+    const { branchAt, pushUrl } = options
+    if (branchAt === undefined || pushUrl === undefined) return
+    for (const [index, change] of changes.entries()) {
+      const { number, headSha } = change
+      const its = headSha === `head-${number}` || headSha === pushedAt.get(number)
+      const path = forks.get(number) ?? [...repositories.values()].find(({ id }) => id === repositoryOf.get(number))?.path.join('/')
+      if (change.state !== 'open' || !its || path === undefined || path === '') continue
+      const head = branchAt(pushUrl(path.split('/')), change.source)
+      if (head === null) continue
+      const was = pushedAt.get(number)
+      if (was !== undefined && was !== head) checks.delete(number)
+      pushedAt.set(number, head)
+      changes[index] = { ...change, headSha: head }
+    }
+  }
   const failing = (method: string) =>
     Effect.suspend(() => {
+      seePushes()
       const failure = failures.get(method)
       if (failure === undefined) return Effect.void
       if (failure.after > 0) {
@@ -651,11 +684,18 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
     if (change === undefined) throw new Error(`No change ${number}`)
     return change
   }
+  /** The methods whose calls wait. */
+  const held = new Set<string>()
+  /** When each that merged or closed did. */
+  const ended = new Map<number, string>()
   const update = (number: number, set: Partial<ChangeRequest>) => {
     const index = changes.findIndex((candidate) => candidate.number === number)
     const change = changes[index]
     if (change === undefined) return
-    changes[index] = { ...change, ...set, updatedAt: now() }
+    const at = now()
+    changes[index] = { ...change, ...set, updatedAt: at }
+    if (set.state === 'open') ended.delete(number)
+    else if (set.state !== undefined && set.state !== change.state) ended.set(number, at)
   }
   const person = (login: string, bot = false): Person => (login === me.login ? me : { id: `user-${login}`, login, name: login, bot })
   /** Where issues can be filed: its repositories, by path, then the containers a test added. */
@@ -832,9 +872,11 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
         repositoryOf.set(number, repository.id)
         upTo.set(number, historyOf(repository.id, change.target).at(-1) ?? '')
         if (change.from !== undefined) forks.set(number, change.from.path.join('/'))
+        seePushes()
         // Asked again now it is among the changes, by a test that reads a head from its change's branch.
         const head = options.headOf?.(number)
-        return answered('openChange', head == null ? opened : { ...opened, headSha: head })
+        const stands = changeNumbered(number)
+        return answered('openChange', head == null ? stands : { ...stands, headSha: head })
       }),
     change: (_repository, number, ask) =>
       Effect.andThen(called('change'), () => {
@@ -901,9 +943,11 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
           const fork = forks.get(change.number)
           const conflicts = change.state === 'open' ? (options.conflictsOf?.(change.number) ?? conflicting.get(change.number)) : undefined
           const decision = decided.get(change.number)
+          const over = ended.get(change.number)
           return {
             ...change,
             body: '',
+            ...(over === undefined ? {} : { endedAt: over }),
             ...(conflicts === undefined ? {} : { conflicts }),
             forkOwner: fork === undefined || fork === '' ? null : (fork.split('/')[0] ?? null),
             reviewDecision:
@@ -1556,7 +1600,10 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
       return review
     },
     setChecks: (number, list) => {
+      seePushes()
       update(number, { headSha: `head-${number}` })
+      // At what is pushed already, which is no push after these.
+      seePushes()
       checks.set(
         number,
         list.map((check, index) => {
@@ -1577,6 +1624,7 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
     },
     mergeByHand: (number) => land(number),
     close: (number) => update(number, { state: 'closed' }),
+    touch: (number) => update(number, {}),
     reopen: (number) => update(number, { state: 'open' }),
     readyByHand: (number) => update(number, { draft: false }),
     draftByHand: (number) => update(number, { draft: true }),
@@ -1609,6 +1657,7 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
     },
     branchHeadOf: (branch, path) => historyOf(repositoryAt(path).id, branch).at(-1) ?? `${branch}-0`,
     pushTo: (number, pushed) => {
+      seePushes()
       const head = pushed ?? `${changeNumbered(number).headSha ?? 'head'}+push-${(writes += 1)}`
       update(number, { headSha: head })
       return head
@@ -1620,6 +1669,9 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
     get updated() {
       return [...updates]
     },
+    hold: (method) => void held.add(method),
+    letGo: () => held.clear(),
+    isHeld: (method) => held.has(method),
     failNext: (method, reason, retryAt, status, said) =>
       void failures.set(method, {
         reason,

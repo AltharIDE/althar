@@ -15,7 +15,7 @@ mod links;
 pub mod page;
 mod rounds;
 pub mod runnables;
-pub(crate) mod screenshots;
+pub mod screenshots;
 mod session;
 pub mod ship;
 mod small_change;
@@ -27,6 +27,7 @@ mod vectors;
 
 pub use coordinator::coordinator;
 pub use course::course;
-pub use host::{end_of, host_of, is_hosted, route_of};
+pub use host::{end_of, host_and_connected, host_of, is_hosted, route_and_reviewable, route_of};
 pub use small_change::after_merge_now;
+pub use small_words::{SmallChange, small_change_of};
 pub use snapshot::{Beside, Opened, thread};

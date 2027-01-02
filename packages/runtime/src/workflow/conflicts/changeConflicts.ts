@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs'
 import type { ChangeRequest, Check, CodeHost, Repository } from '@althar/connectors'
 import { Ids, type ProjectId, newId } from '@althar/domain'
 import type { Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
-import { Cause, Clock, Duration, Effect, Option, Result, Schema, type Scope } from 'effect'
+import { Cause, Clock, Duration, Effect, Exit, Option, Result, Schema, type Scope } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 import type { Busy } from '../busy/busy'
@@ -51,7 +51,7 @@ import {
 import { envelope } from '../../store/records/envelope'
 import { contained } from '../../store/instance/failures'
 import type { FollowUps } from '../../store/records/followUps'
-import { commitOf, gitOutcome } from '../../kit/git/git'
+import { commitOf, gitOutcome, namesOf } from '../../kit/git/git'
 import type { Bases, HowLooked } from './bases'
 import type { UnsentConflicts } from './unsentConflicts'
 import type { InstanceInfo } from '../../store/instance/instance'
@@ -533,12 +533,17 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
     ): Effect.Effect<void, unknown, Store> =>
       Effect.gen(function* () {
         yield* bringConflicts(round).pipe(contained('Changes.bringConflicts', () => undefined))
-        const accepted = yield* sessions.send({
-          envelope: yield* envelope('thread.send', { threadId: round.threadId, resolving: round.id, attempt }),
-          threadId: round.threadId,
-          body,
-          quiet: true,
-        })
+        const sent = yield* Effect.exit(
+          Effect.flatMap(envelope('thread.send', { threadId: round.threadId, resolving: round.id, attempt }), (asking) =>
+            sessions.send({ envelope: asking, threadId: round.threadId, body, quiet: true }),
+          ),
+        )
+        // Never left as though it were at it.
+        if (Exit.isFailure(sent))
+          return yield* Cause.hasInterruptsOnly(sent.cause)
+            ? Effect.failCause(sent.cause)
+            : settleRound(round.id, { why: `The lead couldn't start. ${summarize(sent.cause)}`.trim() })
+        const accepted = sent.value
         yield* reviseRound(
           round,
           'conflict_resolution.asked',
@@ -612,26 +617,27 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
                   },
                   actorId: instance.systemId,
                 })
+                // In the same write: a round nothing says, whose lead was never asked, would stand as though it were at it.
+                yield* addItem({ projectId: task.projectId, threadId: task.threadId }, 'notice', {
+                  source: 'runtime',
+                  severity: 'info',
+                  title: `${place.change ?? 'It'} conflicts with ${whereLine(conflicts)}${alsoFailed === null ? '' : `, and ${checksFailed(alsoFailed.failing)}`}.`,
+                  description:
+                    alsoFailed === null
+                      ? room
+                        ? 'The lead is resolving it.'
+                        : 'The lead resolves it once an agent is free.'
+                      : room
+                        ? 'The lead is resolving both.'
+                        : 'The lead resolves both once an agent is free.',
+                })
+                yield* touchCard(task.taskId)
                 return room
               }),
             ),
           // A conflict put to the lead: the work of a task under way.
           { order: 'underway' },
         )
-        yield* addItem({ projectId: task.projectId, threadId: task.threadId }, 'notice', {
-          source: 'runtime',
-          severity: 'info',
-          title: `${place.change ?? 'It'} conflicts with ${whereLine(conflicts)}${alsoFailed === null ? '' : `, and ${checksFailed(alsoFailed.failing)}`}.`,
-          description:
-            alsoFailed === null
-              ? room
-                ? 'The lead is resolving it.'
-                : 'The lead resolves it once an agent is free.'
-              : room
-                ? 'The lead is resolving both.'
-                : 'The lead resolves both once an agent is free.',
-        })
-        yield* touchCard(task.taskId)
         if (room) yield* askLead({ id, ...task }, 'at once', 1, body)
       })
 
@@ -729,6 +735,20 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
      * for the person; not, the lead is asked once more with why, unless it
      * was stopped or has been asked enough, and then it is the person's.
      */
+    const decodeTaken = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Struct({ how: Schema.String })))
+
+    /** How the person stopped a round's lead since it was last asked, which is recorded as they press, before anything waits. */
+    const stoppedSince = (round: RoundRow) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const all = yield* sql<{ payload: string }>`
+            SELECT o.payload FROM observations o JOIN external_links l ON l.id = o.subject_id
+            WHERE o.subject_type = 'external_link' AND l.task_id = ${round.taskId} AND o.kind = 'taken' AND o.observed_at >= ${round.updatedAt}
+            ORDER BY o.observed_at DESC`
+        const hows = yield* Effect.forEach(all, ({ payload }) => decodeTaken(payload))
+        return hows.map((one) => one.how).find((how) => how === 'stopped' || how === 'interrupted') ?? null
+      })
+
     /** A round whose lead's work on its worker couldn't go up waits for it: said in the thread once, for as long as the reason stays. */
     const awaitBack = (round: RoundRow, conflicts: ReadonlyArray<Conflict>, why: string) =>
       Effect.gen(function* () {
@@ -757,11 +777,14 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
 
     const settleRound = (
       id: string,
-      how: { readonly why?: string; readonly stopped?: boolean; readonly lost?: boolean } = {},
+      looked: { readonly why?: string; readonly stopped?: boolean; readonly lost?: boolean } = {},
     ): Effect.Effect<void, unknown, Store> =>
       Effect.gen(function* () {
         const round = yield* roundOf({ id })
         if (round === undefined || round.state !== 'resolving') return
+        // Stopped while this waited for the task, or as Althar stopped: the round is the person's all the same.
+        const stop = looked.stopped === true ? null : yield* stoppedSince(round)
+        const how = stop === null ? looked : { why: `You ${stop} the lead.`, stopped: true }
         const conflicts = yield* decodeConflicts(round.conflicts)
         const worktrees = yield* worktreesOf(round.taskId)
         const away = yield* workBack(round)
@@ -1094,7 +1117,7 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
           return yield* Effect.as(couldnt(couldntRead(read.failure)), false)
         }
         const from = read.success
-        const merging = () => gitOutcome(folder.path, 'merge-tree', '--write-tree', '--name-only', '--no-messages', target, from)
+        const merging = () => gitOutcome(folder.path, 'merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', target, from)
         let merged = yield* merging()
         // Its host says it conflicts, and it doesn't with what was fetched before the host answered: that branch may have moved in
         // between, so it is fetched once more, but where the two are known to differ on this head already.
@@ -1154,10 +1177,7 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
               target,
               from,
               pushed: now.headSha ?? sent?.head ?? null,
-              files: merged.stdout
-                .split('\n')
-                .slice(1)
-                .filter((line) => line !== ''),
+              files: namesOf(merged.stdout).slice(1),
             },
           ],
           failing,
@@ -1525,7 +1545,7 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
         const round = yield* roundOf({ id })
         if (round === undefined || round.state !== 'resolving') return
         const stopped = STOPPED_MIDWAY
-        if (round.pushedHead !== null) return yield* settleRound(id, { why: stopped })
+        if (round.pushedHead !== null || (yield* stoppedSince(round)) !== null) return yield* settleRound(id, { why: stopped })
         const conflicts = yield* decodeConflicts(round.conflicts)
         const worktrees = yield* worktreesOf(round.taskId)
         // Not brought back, the workspace's copy isn't the branch as it is: the lead is asked again rather than the round settled.

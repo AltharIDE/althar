@@ -37,10 +37,10 @@ const looked: ReadonlyArray<Step> = [
 const reading = [{ say: 'Reading the ledger.' }, { steered: 'takes' }, { say: 'It holds.' }] as const
 
 /** A project of the scenario's own, for what the person does in its repository. */
-const MADE = { books: {}, 'books/ledger': { git: 'committed', files: { 'one.ts': 'export {}\n' } } } as const
+export const MADE = { books: {}, 'books/ledger': { git: 'committed', files: { 'one.ts': 'export {}\n' } } } as const
 
 /** A task in Local there, over the person's own work that isn't committed. */
-const overTheirs: ReadonlyArray<Step> = [
+export const overTheirs: ReadonlyArray<Step> = [
   { call: 'GrantWorkspaceFolder', with: { path: '$made.books' }, keep: 'folder' },
   { call: 'OpenProject', with: { grant: '$folder.grant' }, keep: 'books' },
   { byHand: [{ write: '$made.books/ledger/one.ts', text: 'mine\n' }] },
@@ -276,6 +276,20 @@ export const answers: ReadonlyArray<Scenario> = [
       { byHand: [{ git: ['checkout', '-q', '--', 'one.ts'], at: '$made.books/ledger' }] },
       { do: 'advance', ms: 5_000, during: true },
       works,
+      ...inBooks,
+    ],
+  },
+  {
+    name: 'an aside that waits for its checkout, cleared before it began: it is held, Up next, and cleared no further',
+    seed: 'opened',
+    folders: MADE,
+    steps: [
+      ...overTheirs,
+      { call: 'ShelveTask', with: { taskId: '$task.id', shelf: 'scratch' } },
+      { call: 'MarkTaskDone', with: { taskId: '$task.id' }, command: 'cleared' },
+      { call: 'MarkTaskDone', with: { taskId: '$task.id' }, command: 'cleared' },
+      ...inBooks,
+      { call: 'MarkTaskDone', with: { taskId: '$task.id' } },
       ...inBooks,
     ],
   },

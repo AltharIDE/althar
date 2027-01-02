@@ -7,8 +7,13 @@ use althar_connectors::errors::Reason;
 use althar_connectors::model::{CheckState, MergeRules, RequiredChecks};
 use althar_connectors::testing::{FakeCheck, FakeFailure, FakeServiceOptions};
 use althar_kit::errors::ShipRefusal;
+use althar_record::Writing;
+use althar_record::json::Json;
+use althar_rt_read::thread::ship::Route;
 use althar_rt_workflow::changes::ship::MergeHow;
+use althar_rt_workflow::changes::ship::skipping::without_review;
 use althar_rt_workflow::failed::Failed;
+use serde_json::{Value, json};
 
 use crate::merging::is_moved;
 use crate::opening::{BRANCH, Ready};
@@ -72,10 +77,10 @@ impl Ready {
     pub async fn reroutes(&self, far: &str) -> Result<(), Failed> {
         let changes = &self.stage.changes;
         let routed = changes
-            .route_ship(person(), TASK.to_owned(), route(far).unwrap())
+            .route_ship(person(), TASK.to_owned(), route(far).unwrap().into())
             .await;
         self.stage.home.background.settled().await;
-        routed
+        routed.map(drop)
     }
 
     pub async fn merges_waiting(&self, how: MergeHow, head: &str) -> Result<(), Failed> {
@@ -523,6 +528,43 @@ async fn dont_merge_ends_it_at_ready_and_no_further_back() {
     on.stage.host.set_checks(2, &[check(CheckState::Passed)]);
     on.waits().await;
     assert_eq!(on.times(), 0);
+}
+
+#[tokio::test]
+async fn a_review_taken_out_as_it_reads_is_to_stop_and_skipped_leaves_how_far_as_the_person_said_since()
+ {
+    let on = requires().await;
+    on.ship("merge").await.unwrap();
+    // As it stands while its review reads: no reviewer runs here.
+    on.stage.run(
+        "UPDATE nodes SET node_key = 'review' WHERE id = (SELECT node_id FROM node_attempts ORDER BY rowid DESC LIMIT 1);
+         UPDATE runs SET parameters = json_set(json_remove(parameters, '$.ships.at'), '$.ships.route', json('{\"review\":true,\"far\":\"merge\"}'),
+           '$.steps[1]', json('{\"key\":\"review\",\"agentId\":\"codex\",\"model\":null,\"skipped\":false}'))
+           WHERE state = 'running'",
+    );
+    let goes = |review: bool| {
+        let route = Route {
+            review,
+            far: "push".to_owned(),
+        };
+        on.stage
+            .changes
+            .route_ship(person(), TASK.to_owned(), route.into())
+    };
+    // It stays, as far as the push, which a skip that read its plan before then must leave so.
+    assert!(!goes(true).await.unwrap().1);
+    let run: String = on.stage.one("SELECT id FROM runs WHERE state = 'running'");
+    let heads = Json::parse(r#"{"one":"two"}"#).unwrap();
+    let skips = move |writing: &Writing<'_>| without_review(writing, &run, Some(heads));
+    let ledger = &on.stage.home.ledger;
+    let plan = ledger.write(Some(person()), skips).await.unwrap();
+    let plan: Value = serde_json::from_str(&plan.text()).unwrap();
+    let route = json!({ "review": false, "far": "push" });
+    assert_eq!(plan["ships"]["route"], route);
+    assert_eq!(plan["ships"]["heads"], json!({ "one": "two" }));
+    assert_eq!(plan["steps"][1]["skipped"], true);
+    // Taken out of the route, whoever has the reviewer stops it.
+    assert!(goes(false).await.unwrap().1);
 }
 
 #[tokio::test]

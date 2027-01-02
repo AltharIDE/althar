@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { endedBy, panicsIn } from '../../e2e/driver/broke'
+import { endedBy, overdrawnIn, panicsIn } from '../../e2e/driver/broke'
 import { contentOf, inReadingOrder, isNot, type Line, resolve, saidOf, type Tree, UNSAID_NOW } from '../../e2e/driver/nativeTree'
 
 /*
@@ -284,6 +284,12 @@ describe('that the native app broke', () => {
       "thread '<unnamed>' panicked at crates/store/src/b.rs:1:1:\nthe store went away",
     ])
     expect(panicsIn('level=info message="Althar started"')).toEqual([])
+  })
+
+  it('is who has it draw every frame five times over', () => {
+    const said = 'a frame drawn five times is asked for again at crates/kit/src/a.rs:4:2'
+    expect(overdrawnIn(`Althar started\r\n${said}\n`)).toEqual([said])
+    expect(overdrawnIn('Althar started')).toEqual([])
   })
 
   it('is that a fault ended it, and no quit or signal it was sent', () => {

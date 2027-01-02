@@ -9,7 +9,7 @@ use gpui_kit::{
     IntoElement, LayoutId, ParentElement, Pixels, Refineable, RenderOnce, Role, SharedString, Size,
     StatefulInteractiveElement, Style, StyleRefinement, Styled, Subscription, TextStyleRefinement,
     WeakEntity, Window,
-    base::input::{InputEditorStyle, InputEvent, InputState, SelectAll, Textarea, TextareaState},
+    base::input::{InputEditorStyle, InputEvent, InputState, Textarea, TextareaState},
     baseline_in_line, div,
     prelude::FluentBuilder as _,
     px, relative, rounded_heights,
@@ -433,6 +433,15 @@ impl Kept {
         }
     }
 
+    /// All it holds chosen, as `field.select()` does. Asked of the line itself: an action would go to what the last frame
+    /// drew with the focus, which a field that is still opening isn't yet.
+    fn select_all(&self, window: &mut Window, cx: &mut App) {
+        match self {
+            Kept::Line(state) => state.update(cx, |input, cx| input.select_all(window, cx)),
+            Kept::Lines(state) => state.update(cx, |input, cx| input.select_all(window, cx)),
+        }
+    }
+
     fn update(&self, style: &InputEditorStyle, disabled: bool, cx: &mut App) {
         match self {
             Kept::Line(state) => state.update(cx, |input, cx| {
@@ -749,10 +758,7 @@ impl RenderOnce for Field {
         if (asked || first) && !disabled {
             kept.focus(cx).focus(window, cx);
             if self.selects {
-                // Once the line is drawn and has the focus, as `field.select()` follows `focus()`.
-                window.on_next_frame(|window, cx| {
-                    window.dispatch_action(Box::new(SelectAll), cx);
-                });
+                kept.select_all(window, cx);
             }
         }
         // Tab into one line chooses what it holds, as a browser's does; not into several.
@@ -764,7 +770,7 @@ impl RenderOnce for Field {
             && !self.area
             && super::tabbing::tabbed()
         {
-            window.on_next_frame(|window, cx| window.dispatch_action(Box::new(SelectAll), cx));
+            kept.select_all(window, cx);
         }
         let hovered = window.use_keyed_state((self.id.clone(), "hovered"), cx, |_, _| false);
         let hover = (*hovered.read(cx) || self.forced.hover) && !disabled;
@@ -1287,6 +1293,32 @@ mod tests {
         frame(cx);
         cx.simulate_input("!");
         assert_eq!(value.borrow().as_ref(), "found!");
+    }
+
+    /// Focused as it appears, what it holds is chosen whole: to type over, or, in one that is only read, to copy.
+    #[test]
+    fn what_a_field_holds_is_chosen_whole_as_it_takes_the_focus() {
+        for read_only in [false, true] {
+            let mut app = app();
+            let asked = Rc::new(Cell::new(true));
+            let line = Rc::new(RefCell::new(None));
+            let kept = line.clone();
+            let cx = open(&mut app, move |window, cx| {
+                *kept.borrow_mut() = Some(Field::state("path", window, cx));
+                Field::new("path")
+                    .default_value("/home/me")
+                    .read_only(read_only)
+                    .focus_when(asked.clone())
+                    .selects_on_focus()
+                    .into_any_element()
+            });
+            for _ in 0..3 {
+                frame(cx);
+            }
+            let line = line.borrow().clone().unwrap();
+            let chosen = cx.read(|cx| line.read(cx).selected_range());
+            assert_eq!(chosen, 0..8, "read only: {read_only}");
+        }
     }
 
     /// Draws a field, putting in its line what the parent says before it is drawn and again after.

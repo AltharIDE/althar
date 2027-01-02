@@ -4,16 +4,16 @@ import { at, atWork, commits, folders, models, ran, reached, started } from './p
 
 const worktree = '$worktrees/api/retry-checkout/api'
 const task = { taskId: '$task.id' }
-const goes = (far: 'push' | 'ready' | 'merge') => ({ ...task, route: { review: false, far } })
+export const goes = (far: 'push' | 'ready' | 'merge') => ({ ...task, route: { review: false, far } })
 
 /** The run its lead made of the task, over, with a plan of its lead's step alone that ends in a draft. */
-const planned: ReadonlyArray<Put> = ran.map((put) => {
+export const planned: ReadonlyArray<Put> = ran.map((put) => {
   if (put.into !== 'runs') return put
   const steps = [{ key: 'implement', agentId: 'codex', model: null, skipped: false }]
   return { ...put, row: { ...put.row, parameters: { steps, reason: null, end: 'draft' } } }
 })
 /** A task with its pull request open, #1, and nothing that waits. */
-const opened: Scenario['steps'] = [
+export const opened: Scenario['steps'] = [
   // Its commits go up as they were made, so the host can be told of one before Althar pushes it.
   { call: 'SetCoAuthor', with: { on: false } },
   ...atWork,
@@ -23,7 +23,7 @@ const opened: Scenario['steps'] = [
   { call: 'OpenChange', with: task },
 ]
 /** A commit that waits for Ship, which the host says #`number` is at from now on, as it is once it is pushed. */
-const waits = (file: string, text: string, number: number): Scenario['steps'] => [
+export const waits = (file: string, text: string, number: number): Scenario['steps'] => [
   { byHand: commits(file, text) },
   { commitAt: worktree, keep: text },
   { host: [{ act: 'push', number, head: `$${text}` }] },
@@ -35,7 +35,7 @@ const merged = (number: number): Scenario['steps'] => [
   { call: 'RefreshTask', with: task },
 ]
 /** How its check stands at the commit kept as `to`: said of the head a pull request opened with, so its head comes after. */
-const checks = (number: number, state: 'running' | 'passed', to: string) =>
+export const checks = (number: number, state: 'running' | 'passed', to: string) =>
   ({
     host: [
       { act: 'checks', number, checks: [{ name: 'build', state }] },
@@ -85,6 +85,7 @@ const pushesAgain: Scenario['steps'] = [
 
 /** What a Ship does and says, its host asked for what and how often: not when, beside it, what listens to the host looks. */
 const does = [
+  'record_events',
   'runs',
   'node_attempts',
   'thread_items',
@@ -94,7 +95,7 @@ const does = [
   'decisions',
   'tasks',
 ]
-const compared = ['answers', 'disk', ...does.map((table) => `database › ${table} `)]
+export const compared = ['answers', 'disk', ...does.map((table) => `database › ${table} `)]
 
 /** Ship, how far it goes, and what a person says of one that is under way or couldn't go up. */
 export const shipping: ReadonlyArray<Scenario> = [
@@ -102,6 +103,8 @@ export const shipping: ReadonlyArray<Scenario> = [
     name: 'a task’s later commits shipped to its open pull request, and to the next one after it merged, and refused where nothing waits',
     seed: 'fresh',
     folders,
+    recordInAnyOrder: true,
+    looksInOwnTime: true,
     compared,
     steps: [
       ...opened,
@@ -126,6 +129,8 @@ export const shipping: ReadonlyArray<Scenario> = [
     name: 'a Ship as far as merged: turned back while its checks run, carried on after a restart, merged once green',
     seed: 'fresh',
     folders,
+    recordInAnyOrder: true,
+    looksInOwnTime: true,
     compared,
     steps: [
       ...opened,
@@ -150,6 +155,8 @@ export const shipping: ReadonlyArray<Scenario> = [
     name: 'a Ship as far as merged, stopped as its push is refused, and stopped again as it pushes once more: nothing merges until it is carried on',
     seed: 'fresh',
     folders,
+    recordInAnyOrder: true,
+    looksInOwnTime: true,
     compared,
     steps: [
       // Before it is connected: the TypeScript has a host as it was then, and wouldn't see it say so later.
@@ -177,6 +184,8 @@ export const shipping: ReadonlyArray<Scenario> = [
     name: 'a Ship its host refused, pressed afresh, tried again, and gone on without',
     seed: 'fresh',
     folders,
+    recordInAnyOrder: true,
+    looksInOwnTime: true,
     compared,
     steps: [
       ...opened,
@@ -201,12 +210,15 @@ export const shipping: ReadonlyArray<Scenario> = [
     name: 'a pull request merged now with what waits here, at the head the person saw',
     seed: 'fresh',
     folders,
+    recordInAnyOrder: true,
+    looksInOwnTime: true,
     compared,
     steps: [
       ...opened,
+      { commitAt: worktree, keep: 'one' },
       { byHand: commits('b.txt', 'two') },
       { commitAt: worktree, keep: 'two' },
-      { call: 'Merge', with: { ...task, head: 'head-1', how: 'now', bypassQueue: true }, refused: true },
+      { call: 'Merge', with: { ...task, head: '$one', how: 'now', bypassQueue: true }, refused: true },
       { host: [{ act: 'push', number: 1, head: '$two' }] },
       { call: 'RefreshTask', with: task },
       { call: 'Merge', with: { ...task, head: '$two', how: 'now' } },
@@ -217,6 +229,8 @@ export const shipping: ReadonlyArray<Scenario> = [
     name: 'what a lead left goes up once its project’s rules push it, not over what someone else pushed nor with what the person committed by hand',
     seed: 'fresh',
     folders,
+    recordInAnyOrder: true,
+    looksInOwnTime: true,
     compared,
     steps: [
       ...opened,
@@ -236,7 +250,9 @@ export const shipping: ReadonlyArray<Scenario> = [
     name: 'what a lead commits in a turn the person’s words began, held for Ship as it ends, and a branch its folder was left on, a change of its own',
     seed: 'fresh',
     folders,
-    compared: [...compared, 'database › folders ', 'database › record_events ', 'database › turn_deliveries ', 'database › user_inputs '],
+    recordInAnyOrder: true,
+    looksInOwnTime: true,
+    compared: [...compared, 'database › folders ', 'database › turn_deliveries ', 'database › user_inputs '],
     turns: {
       lead: [[{ say: 'Ready.' }], [{ commit: 'b.txt', message: 'two' }, { say: 'Done.' }], [{ say: 'It is.' }], [{ say: 'Still.' }]],
     },
@@ -258,7 +274,9 @@ export const shipping: ReadonlyArray<Scenario> = [
     name: 'what the person committed by hand, held for Ship as its lead’s next turn begins, before the lead commits on top of it',
     seed: 'fresh',
     folders,
-    compared: [...compared, 'database › folders ', 'database › record_events ', 'database › turn_deliveries '],
+    recordInAnyOrder: true,
+    looksInOwnTime: true,
+    compared: [...compared, 'database › folders ', 'database › turn_deliveries '],
     turns: { lead: [[{ say: 'Ready.' }], [{ commit: 'b.txt', message: 'two' }, { say: 'Done.' }]] },
     steps: [
       ...opened,

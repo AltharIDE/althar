@@ -12,9 +12,13 @@ name: runtime
 #   one the other holds; the contract's clients, the TypeScript one and the native app's, call the Rust protocol; the two
 #   clients of coding agents say and hear the same of one agent; and the clients of the tool server, the protocol's own
 #   in each language, hear one thing of either server.
+# - `hosts`: the Linux host and the worker's program of either language, each on a server of its own: what they say and leave,
+#   and what they make of a release, one cut short or damaged too (apps/runtime/compare).
 # - `compared`: the harness that holds one runtime to the other (packages/runtime-conformance), each a process: the
 #   protocol's cases, and every scenario run on two of the TypeScript's, which must differ in nothing; then the Rust
 #   one held to the TypeScript's on the scenarios whose calls it serves.
+# - `specs`: the app's own end-to-end specs on the native app with this runtime in the TypeScript's place, on Linux: those
+#   held to pass there (apps/runtime/specs.json). On macOS and Windows native.yml runs them, by hand.
 #
 # Until the Rust runtime ships it holds up nobody else's change: the merge queue doesn't wait for this workflow.
 on:
@@ -22,6 +26,9 @@ on:
   pull_request:
     paths:
       - 'apps/runtime/**'
+      - 'apps/host/src/**'
+      - 'apps/host/tests/**/*Vectors.test.ts'
+      - 'apps/cli/src/**'
       - 'packages/contracts/**'
       - 'packages/domain/**'
       - 'packages/connectors/src/**'
@@ -85,6 +92,7 @@ on:
       - 'packages/runtime/tests/api/clients/callAuthority.test.ts'
       - 'packages/runtime/tests/api/clients/rpcFrames.test.ts'
       - 'packages/runtime/tools.json'
+      - 'packages/runtime/bundledApps.json'
       - 'packages/runtime/tools.md'
       - 'apps/desktop/e2e/startupProfile.ts'
       - 'apps/desktop/src/runtime/parent/**'
@@ -101,6 +109,8 @@ on:
 
 permissions:
   contents: read
+  # native-specs.yml's, which may take an earlier run's build.
+  actions: read
 
 concurrency:
   group: runtime-${{ github.ref }}
@@ -197,7 +207,7 @@ jobs:
     name: Runtime in Rust (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     # Built from nothing on each system, on macOS' few cores the slowest.
-    timeout-minutes: 50
+    timeout-minutes: 70
     strategy:
       fail-fast: false
       matrix:
@@ -205,7 +215,7 @@ jobs:
     env:
       # A failure's lines, not all a debugger reads: that is much of what a build writes and links.
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
-      CRATES: -p althar-domain -p althar-kit -p althar-web -p althar-git -p althar-record -p althar-wire -p althar-protocol -p althar-rules -p althar-agents -p althar-tools -p althar-connectors -p althar-skills -p althar-rt-store -p althar-rt-place -p althar-rt-sessions -p althar-rt-workflow -p althar-rt-coordinator -p althar-rt-read -p althar-rt-api -p althar-runtime
+      CRATES: -p althar-domain -p althar-kit -p althar-web -p althar-git -p althar-record -p althar-wire -p althar-protocol -p althar-rules -p althar-agents -p althar-tools -p althar-connectors -p althar-skills -p althar-rt-store -p althar-rt-place -p althar-rt-sessions -p althar-rt-workflow -p althar-rt-coordinator -p althar-rt-read -p althar-rt-reach -p althar-rt-workers -p althar-rt-api -p althar-rt-host -p althar-runtime -p althar-cli
     defaults:
       run:
         shell: bash
@@ -222,11 +232,22 @@ jobs:
         run: cargo clippy --locked -p althar-runtime --features althar-runtime/testing --all-targets -- -D warnings
       - if: success() || failure()
         run: cargo test --locked --no-fail-fast -p althar-runtime --features althar-runtime/testing
+      # And the app starts it, as people will have it: its one pipe, windows, a crash and a clean stop, on each system.
+      - if: success() || failure()
+        run: |
+          cargo build --locked -p althar-runtime --features althar-runtime/testing
+          program="$PWD/target/debug/althar-runtime"
+          # Named whole: cygpath adds a program's `.exe` by itself where it finds one, so adding it after named it twice.
+          if [ "$RUNNER_OS" = Windows ]; then program="$(cygpath -m "$program.exe")"; fi
+          ls -l "$program"
+          cd apps/native
+          export ALTHAR_RUNTIME_PROGRAM="$program"
+          python3 ../../.github/scripts/ran.py hosts_the_runtime_in_rust -- cargo test --locked -p althar-shell --test rust_runtime -- --ignored --nocapture
 
   together:
     name: Runtime in Rust, with the TypeScript
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
       - run: rustup show
@@ -275,12 +296,36 @@ jobs:
           ALTHAR_RUST_TOOL_SERVER: ${{ github.workspace }}/target/debug/examples/tool_server
           ALTHAR_RUST_TOOL_CLIENT: ${{ github.workspace }}/target/debug/examples/tool_client
         run: bunx vitest run tests/agents/tools/toolClients.test.ts --maxWorkers=1
+      # The host's are held in `hosts`.
       - name: The Rust runtime's answers are the TypeScript's
         working-directory: packages/runtime
-        run: bunx vp test run --config ../../apps/runtime/compare/vite.config.ts
+        run: >-
+          bunx vp test run --config ../../apps/runtime/compare/vite.config.ts
+          --exclude '**/{host,updates,updatesCutShort,worker}.test.ts'
 
-  # The harness, and the TypeScript runtime held to itself on every scenario: what it gives twice alike is what the Rust one
-  # is held to.
+  # The Linux host and a worker's own program, of either language: what each says, leaves and does of a release, one cut short too.
+  hosts:
+    name: Hosts compared
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup show
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/electron
+        with:
+          binary: 'false'
+      - name: The Rust host and worker do as the TypeScript's
+        working-directory: packages/runtime
+        run: bunx vp test run --config ../../apps/runtime/compare/vite.config.ts host.test worker.test updates.test updatesCutShort.test
+
+  # The harness, and the TypeScript runtime held to itself on a seventh of the scenarios, and those that reach all of the harness:
+  # what it gives twice alike is what the Rust one is held to. All of them are held in `again`, twice.
   compared:
     name: Runtimes compared
     runs-on: ubuntu-24.04
@@ -300,16 +345,19 @@ jobs:
         working-directory: packages/runtime-conformance
       - run: bun run test:coverage
         working-directory: packages/runtime-conformance
+        env:
+          ALTHAR_SCENARIOS_PART: '1/7'
+          ALTHAR_SCENARIOS_EACH_STEP: '1'
 
-  # Every scenario twice more, for what differs only now and then, a third of them on each machine.
+  # Every scenario twice, for what differs only now and then, a seventh of them on each machine.
   again:
     name: Runtimes compared again (${{ matrix.part }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        part: ['1/3', '2/3', '3/3']
+        part: ['1/7', '2/7', '3/7', '4/7', '5/7', '6/7', '7/7']
     steps:
       - uses: actions/checkout@v5
       - uses: oven-sh/setup-bun@v2
@@ -332,11 +380,11 @@ jobs:
   rust:
     name: Runtime in Rust, compared (${{ matrix.part }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        part: ['1/3', '2/3', '3/3']
+        part: ['1/7', '2/7', '3/7', '4/7', '5/7', '6/7', '7/7']
     steps:
       - uses: actions/checkout@v5
       - uses: oven-sh/setup-bun@v2
@@ -356,3 +404,28 @@ jobs:
           ALTHAR_RUNTIME_PROGRAM: ${{ github.workspace }}/target/debug/althar-runtime
           ALTHAR_SCENARIOS_SERVED: '1'
           ALTHAR_SCENARIOS_PART: ${{ matrix.part }}
+
+  held:
+    name: The specs held on it
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      specs: ${{ steps.held.outputs.specs }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: held
+        # Pairing runs apart from the others, on a keyring (native-specs.yml).
+        run: echo "specs=$(jq -r '.held - ["pairing"] | join(" ")' apps/runtime/specs.json)" >> "$GITHUB_OUTPUT"
+
+  specs:
+    name: The app's specs on it
+    needs: held
+    uses: ./.github/workflows/native-specs.yml
+    with:
+      os: ubuntu-24.04
+      specs: ${{ needs.held.outputs.specs }}
+      parts: '[1, 2, 3, 4, 5, 6, 7, 8]'
+      web: true
+      electron: true
+      rust: true
+      apart: all

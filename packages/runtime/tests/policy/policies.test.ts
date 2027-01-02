@@ -186,7 +186,11 @@ describe('a project’s rules, as kept', () => {
     assert.deepStrictEqual(kinds.alwaysAllow, ['deploy'])
     const refused = withRemembered(kinds, { decision: 'never', kind: 'deploy' })
     assert.deepStrictEqual([refused.never, refused.alwaysAllow], [['deploy'], []])
-    assert.strictEqual(withRemembered(refused, { decision: 'never', kind: 'deploy' }).never, refused.never)
+    assert.strictEqual(withRemembered(refused, { decision: 'never', kind: 'deploy' }), refused)
+    // Never allowed with nothing ever allowed: it holds already, and a card doesn't loosen it.
+    const never: ProjectRules = { ...first, never: ['deploy'] }
+    assert.strictEqual(withRemembered(never, { decision: 'never', kind: 'deploy' }), never)
+    assert.strictEqual(withRemembered(never, { decision: 'allow', kind: 'deploy' }), never)
     assert.deepStrictEqual(ruleSetOf({ ...kinds, alwaysAllow: ['deploy', 'nonsense'] }).allow, ['deploy'])
   })
 

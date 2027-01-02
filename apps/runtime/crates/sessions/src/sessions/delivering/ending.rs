@@ -141,6 +141,14 @@ impl Core {
         }
         let again = chosen.idle || !(outcome.went.prevented || outcome.is_refused());
         let held = running.now().held == Some(Held::Recovery) || outcome.held.is_some();
+        // Out of usage outside a run, its queue is looked at once more, so its card says it waits for the reset whoever wakes
+        // it next. In a run, its step says what it waits for, and carries it on.
+        if outcome.held == Some(Held::UsageLimit)
+            && !running.now().stopping
+            && !self.is_in_run(running).await.unwrap_or(true)
+        {
+            running.wake.offer(());
+        }
         Ok(again && !held)
     }
 
@@ -402,7 +410,8 @@ impl Core {
             || outcome.is_refused()
             || outcome.is_lost()
             || outcome.held.is_some();
-        if !back {
+        let untaken = |id: &str| (ending.given.iter()).any(|input| input.untaken && input.id == id);
+        if !back && !ending.given.iter().any(|input| input.untaken) {
             return Ok(Vec::new());
         }
         // Read of its record, with what was said in it as it went.
@@ -421,6 +430,7 @@ impl Core {
                         noted,
                         compacts: body == COMPACT,
                         persons: is_persons_word(&author, &sender),
+                        untaken: untaken(&id),
                         id,
                     };
                     Ok((given, row.get(4)?))
@@ -430,6 +440,10 @@ impl Core {
         })?;
         let mut held_theirs = Vec::new();
         for (input, sequence) in given {
+            // Of a turn that had its own, only what its agent said it couldn't take.
+            if !back && !input.untaken {
+                continue;
+            }
             // A compaction isn't wanted of a fresh session.
             if outcome.is_lost() && input.compacts {
                 continue;

@@ -27,10 +27,11 @@ use super::others::Agent;
 use super::records::{Link, Snapshot, json_of};
 use super::reruns::Rerun;
 use crate::conflicts::rounds::taken;
+use crate::conflicts::words::FailedChecks;
 use crate::failed::Failed;
 
 /// How long a check run again may take to show it runs before a failure is taken as its result (ADR-041).
-const RERUN_SHOWS: i64 = 3 * 60_000;
+pub(super) const RERUN_SHOWS: i64 = 3 * 60_000;
 
 /// Something for the task's lead.
 #[derive(Clone, Debug)]
@@ -67,8 +68,8 @@ pub(super) struct ChecksRead {
     pub for_lead: Vec<Part>,
     /// Its lead sees them through whoever has looked, started again for it.
     pub alone: bool,
-    /// Its lead is told now of those that failed, to see through alone.
-    pub told_alone: bool,
+    /// Those that failed, where its lead is told of them now, to see through alone.
+    pub failed: Option<FailedChecks>,
     pub rerunning: bool,
     pub happened: bool,
 }
@@ -82,7 +83,7 @@ impl ChecksRead {
             revision: before.times("checksRevision"),
             for_lead: Vec::new(),
             alone: false,
-            told_alone: false,
+            failed: None,
             rerunning: false,
             happened: false,
         }
@@ -693,7 +694,10 @@ impl Look<'_> {
                 .tell_alone((now, its.url), sha, its.again(), failing, &logs, fixing)
                 .await?;
             read.for_lead.push(Part::of_checks(text));
-            read.told_alone = true;
+            read.failed = Some(FailedChecks {
+                failing: failing.clone(),
+                logs,
+            });
             return Ok(());
         }
         let stopped = fixing.as_ref().is_some_and(|fixing| fixing.stopped);

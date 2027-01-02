@@ -31,6 +31,46 @@ const REDIRECTS: usize = 5;
 #[error("No reply.")]
 pub struct NoReply;
 
+/// Why there was no answer, for who has to say which: what failed on the way, never what was asked for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unanswered {
+    pub why: Why,
+    /// What the network said of it, in its own words, without the address: for a log, never for the person.
+    pub said: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Why {
+    /// Its name has no address here.
+    Lookup,
+    /// Nothing there took the connection, or kept it.
+    Connect,
+    /// It took too long.
+    Slow,
+}
+
+impl From<reqwest::Error> for Unanswered {
+    fn from(error: reqwest::Error) -> Self {
+        let (connecting, late) = (error.is_connect(), error.is_timeout());
+        let error = error.without_url();
+        let mut said = Vec::new();
+        let mut at: Option<&dyn std::error::Error> = Some(&error);
+        while let Some(error) = at {
+            said.push(error.to_string());
+            at = error.source();
+        }
+        // As the connector names it, whatever the system said.
+        let unknown = said.iter().any(|said| said == "dns error");
+        let why = match (unknown, late && !connecting) {
+            (true, _) => Why::Lookup,
+            (_, true) => Why::Slow,
+            _ => Why::Connect,
+        };
+        let said = said.join(" <- ");
+        Self { why, said }
+    }
+}
+
 /// The network, as Althar asks it. Its copies share their connections and the proxy they go by.
 #[derive(Clone)]
 pub struct Web {
@@ -122,6 +162,20 @@ impl Web {
         let client = self.client().await?;
         client.execute(request).await.map_err(|_| NoReply)
     }
+
+    /// The same, for who has to say why none came.
+    pub async fn try_send(
+        &self,
+        request: reqwest::Request,
+    ) -> Result<reqwest::Response, Unanswered> {
+        let unusable = |_| Unanswered {
+            why: Why::Connect,
+            said: "the proxy can't be used".to_owned(),
+        };
+        self.usable(request.url()).map_err(unusable)?;
+        let client = self.client().await.map_err(unusable)?;
+        Ok(client.execute(request).await?)
+    }
 }
 
 /// A header's value, without the space around it, as `fetch` takes one; what can't be one sends no request.
@@ -177,8 +231,8 @@ fn client(proxies: &Arc<RwLock<Proxies>>, redirects: Policy) -> Option<reqwest::
 
 /// The certificates trusted: Mozilla's, as Node brings them, and those this computer trusts, a company's own among them
 /// (`--use-system-ca`), as its own GitLab or Jira often needs. `SSL_CERT_FILE` and `SSL_CERT_DIR` name others on Linux, as
-/// they do for Node.
-fn tls() -> Option<ClientConfig> {
+/// they do for Node. It reads the disk.
+pub fn trusted() -> RootCertStore {
     let mut roots = RootCertStore {
         roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
     };
@@ -190,11 +244,15 @@ fn tls() -> Option<ClientConfig> {
         );
     }
     roots.add_parsable_certificates(own.certs);
+    roots
+}
+
+fn tls() -> Option<ClientConfig> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let config = ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .ok()?
-        .with_root_certificates(roots)
+        .with_root_certificates(trusted())
         .with_no_client_auth();
     Some(config)
 }

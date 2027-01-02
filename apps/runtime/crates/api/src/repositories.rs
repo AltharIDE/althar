@@ -1,11 +1,13 @@
 //! Projects made, removed, and what they are made of, of the `projects` area (packages/runtime/src/api/projects.ts): a
 //! folder opened as one, its repositories read, added and set, and its own words.
 
+use std::path::Path;
+
 use althar_domain::{ChangeTarget, RepositoryRole};
 use althar_git::forks::By as SaidBy;
 use althar_kit::errors::{ErrorCode, ProjectRefusal};
 use althar_record::fields;
-use althar_rt_place::host_places::{Connected, connections, is_reached, place_of};
+use althar_rt_place::connections::State;
 use althar_rt_place::projects::By;
 use althar_rt_place::projects::opening::{Open, OpenedProject};
 use althar_rt_place::projects::repositories::{ProjectRepository, RepositoryFork};
@@ -17,7 +19,7 @@ use althar_rt_read::{home, links};
 use althar_rt_store::{ActError, Lane, ReadError};
 use althar_wire::generated::{
     AddParentRemotePayload, AddRepositoriesPayload, ChangeTarget as WireTarget,
-    ConnectionSummaryState, FindProjectsPayload, GetRepositoriesPayload,
+    ConnectionSummaryState, CreateBranchPayload, FindProjectsPayload, GetRepositoriesPayload,
     GetRepositoryScriptsPayload, GetVocabularyPayload, KeptSetup, KeptSetupBy,
     ListRepositoryFoldersPayload, OpenProjectPayload, Product, ProjectInk,
     ProjectRepository as RepositoryView, ProjectRepositoryFork, ProjectRepositoryForkBy,
@@ -26,9 +28,11 @@ use althar_wire::generated::{
 };
 use althar_wire::server::Answered;
 
+use futures_util::future::{join_all, try_join_all};
+
 use crate::commanded::Commanded;
 use crate::commands::cause;
-use crate::errors::{act_failed, read_failed};
+use crate::errors::{act_failed, connection_failed, read_failed};
 use crate::{Asked, Services, read};
 
 /// `FindProjects`.
@@ -174,10 +178,12 @@ fn setup_shown(recorded: Recorded) -> KeptSetup {
     }
 }
 
-/// A fork, as its project's page says it. Whether the person can push to the repository it was forked from is asked of
-/// that repository's host, which nothing here does yet: it is said to be unknown, as where the host doesn't answer, and
-/// pushing there is not offered.
-fn fork_shown(fork: RepositoryFork) -> ProjectRepositoryFork {
+/// A fork, as its project's page says it: whether the person can push to the repository it was forked from, as that one's
+/// host says, and an offer, once, to push its tasks' branches there, once they can.
+async fn fork_shown(services: &Services, fork: RepositoryFork) -> ProjectRepositoryFork {
+    let asked = services.connections.can_push_to(&fork.upstream_url, false);
+    let can_push = asked.await;
+    let offers = fork.target != ChangeTarget::UpstreamBranch && !fork.offered;
     ProjectRepositoryFork {
         fork: fork.fork,
         upstream: fork.upstream,
@@ -187,64 +193,58 @@ fn fork_shown(fork: RepositoryFork) -> ProjectRepositoryFork {
             SaidBy::Names => ProjectRepositoryForkBy::Names,
         },
         target: target_of(fork.target),
-        can_push: None,
-        offer: false,
+        can_push,
+        offer: can_push == Some(true) && offers,
         extra: Default::default(),
     }
 }
 
 /// Where a repository's work goes, from its remote, with the code host Althar knows there and who it is signed in as; a
 /// host it doesn't know by its address alone.
-async fn host_of(services: &Services, here: &[Connected], remote: &str) -> Option<RepositoryHost> {
-    let place = place_of(&services.queries.git, here, remote).await?;
-    let instance = place.code.as_ref().is_none_or(|code| code.hosted);
-    let product = place.code.as_ref().and_then(|code| {
-        let mut all = Product::ALL.iter().copied();
-        all.find(|one| one.as_str() == code.product.as_str())
-    });
-    Some(RepositoryHost {
+async fn host_of(services: &Services, remote: &str) -> Result<Option<RepositoryHost>, ReadError> {
+    let Some(place) = services.connections.place_of(remote).await? else {
+        return Ok(None);
+    };
+    let code = place.code.as_ref();
+    let hosted = code.is_none_or(|code| code.hosted);
+    let mut all = Product::ALL.iter().copied();
+    let product = code.and_then(|code| all.find(|one| one.as_str() == code.product.as_str()));
+    let name = code.map_or(&place.host, |code| &code.name).clone();
+    Ok(Some(RepositoryHost {
         product,
-        name: place
-            .code
-            .map_or_else(|| place.host.clone(), |code| code.name.to_owned()),
-        instance: (!instance).then_some(place.host),
+        name,
+        instance: (!hosted).then_some(place.host),
         path: place.path.join("/"),
         url: place.url,
         account: place.connection.map(|one| RepositoryHostAccount {
-            state: if one.ready {
-                ConnectionSummaryState::Ready
-            } else {
-                ConnectionSummaryState::ReauthRequired
+            state: match one.state {
+                State::Ready => ConnectionSummaryState::Ready,
+                _ => ConnectionSummaryState::ReauthRequired,
             },
             login: one.login,
             extra: Default::default(),
         }),
         extra: Default::default(),
-    })
+    }))
 }
 
-async fn connected(services: &Services) -> Result<Vec<Connected>, ReadError> {
-    let read = services
-        .queries
-        .read(Lane::Interactive, |connection, reading| {
-            connections(connection, &reading.instance.device_id)
-        });
-    read.await
-}
-
-async fn shown(services: &Services, here: &[Connected], one: ProjectRepository) -> RepositoryView {
+async fn shown(services: &Services, one: ProjectRepository) -> Result<RepositoryView, ReadError> {
     let host = match &one.remote {
-        Some(remote) => host_of(services, here, remote).await,
+        Some(remote) => host_of(services, remote).await?,
         None => None,
     };
-    RepositoryView {
+    let fork = match one.fork {
+        Some(fork) => Some(fork_shown(services, fork).await),
+        None => None,
+    };
+    Ok(RepositoryView {
         id: one.id,
         name: one.name,
         path: one.path,
         folder: one.folder,
         branch: one.branch,
         role: role_of(one.role),
-        fork: one.fork.map(fork_shown),
+        fork,
         tasks: (one.tasks as f64).into(),
         setup: one.setup.map(setup_shown),
         default_branch: Some(one.default_branch),
@@ -252,22 +252,26 @@ async fn shown(services: &Services, here: &[Connected], one: ProjectRepository) 
         branches: Some(one.branches),
         host,
         extra: Default::default(),
-    }
+    })
 }
 
 /// `GetRepositories`.
 pub async fn get_repositories(
     (services, _, payload): Asked<GetRepositoriesPayload>,
 ) -> Answered<Vec<RepositoryView>> {
-    let list = services.projects.repositories(&payload.project_id).await;
-    let list = list.map_err(read_failed("GetRepositories"))?;
-    let here = connected(&services).await;
-    let here = here.map_err(read_failed("GetRepositories"))?;
-    let mut all = Vec::with_capacity(list.len());
-    for one in list {
-        all.push(shown(&services, &here, one).await);
-    }
-    Ok(all)
+    let failed = || read_failed("GetRepositories");
+    let read = || services.projects.repositories(&payload.project_id);
+    let list = read().await.map_err(failed())?;
+    // Each fork as its host says, asked first, all at once: where a host's answer is new, they are read again with it.
+    let clones = list.iter().filter_map(|one| one.path.as_deref());
+    let asking = clones.map(|clone| services.connections.ask_parent(Path::new(clone)));
+    let asked = join_all(asking).await;
+    let list = match asked.contains(&true) {
+        true => read().await.map_err(failed())?,
+        false => list,
+    };
+    let all = list.into_iter().map(|one| shown(&services, one));
+    try_join_all(all).await.map_err(failed())
 }
 
 /// `AddRepositories`.
@@ -297,12 +301,11 @@ async fn set(asked: &Commanded<SetRepositoryPayload>) -> Result<(), ActError> {
         let mut all = list.into_iter();
         let one = all.find(|one| one.id == given.repository_id);
         if let Some(fork) = one.and_then(|one| one.fork) {
-            let here = connected(services).await?;
-            if is_reached(&services.queries.git, &here, &fork.upstream_url).await {
-                return Err(ActError::owed("asking a code host who can push there"));
+            let can = services.connections.can_push_to(&fork.upstream_url, true);
+            if can.await != Some(true) {
+                let why = ProjectRefusal::NoUpstreamAccess;
+                return Err(ErrorCode::ProjectRefused { why }.into());
             }
-            let why = ProjectRefusal::NoUpstreamAccess;
-            return Err(ErrorCode::ProjectRefused { why }.into());
         }
     }
     let setup = given.setup.clone().map(|setup| {
@@ -322,10 +325,10 @@ async fn set(asked: &Commanded<SetRepositoryPayload>) -> Result<(), ActError> {
         work_toward: given.work_toward.clone(),
     };
     let cause = cause(&asked.caller.identity, &asked.command_id);
-    let set =
-        services
-            .projects
-            .set_repository(&cause, &given.project_id, &given.repository_id, change);
+    let said_by = Some(asked.command_id.as_str());
+    let (project_id, repository_id) = (&given.project_id, &given.repository_id);
+    let projects = &services.projects;
+    let set = projects.set_repository(&cause, said_by, project_id, repository_id, change);
     set.await
 }
 
@@ -336,6 +339,20 @@ pub async fn add_parent_remote(asked: Commanded<AddParentRemotePayload>) -> Answ
     let projects = &asked.services.projects;
     let added = projects.add_parent_remote(&cause, &given.project_id, &given.repository_id);
     added.await.map(drop).map_err(act_failed("AddParentRemote"))
+}
+
+/// `CreateBranch`: its name, as made.
+pub async fn create_branch(asked: Commanded<CreateBranchPayload>) -> Answered<String> {
+    let (services, given) = (&asked.services, &asked.payload);
+    let (project, repository) = (&given.project_id, &given.repository_id);
+    let made = services
+        .projects
+        .make_branch(&services.connections, project, repository, &given.branch)
+        .await;
+    let made = made.map_err(connection_failed("CreateBranch"))?;
+    // On the host now: the coordinator's copies list it from its next turn (DEV-324).
+    services.sessions.host_moved(project);
+    Ok(made)
 }
 
 /// `GetVocabulary`.

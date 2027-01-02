@@ -5,7 +5,7 @@ import { Clock, Duration, Effect, Schedule, Schema } from 'effect'
 import { type Access, type AccessLine, type AccessReason, line } from '../../checks/access'
 import { type AdapterOptions, authorizationOf } from '../../credentials/credential'
 import { updateInCopy } from '../branchUpdate'
-import { ConnectorFailed, nothingDone } from '../../http/errors'
+import { ConnectorFailed, nothingDone, onceDone } from '../../http/errors'
 import { ApprovalsAnswer, ApprovalStateAnswer, gitlabRulesOf, ProjectRules, RequestRules, ReviewersAnswer } from './gitlabRules'
 import { makeHttp, paged, withoutTrailingSlashes } from '../../http/http'
 import { makeGitLabReleases } from './gitlabReleases'
@@ -180,6 +180,8 @@ const MergeAnswer = Schema.Struct({
   merge_when_pipeline_succeeds: Schema.optional(Schema.NullOr(Schema.Boolean)),
   head_pipeline: Schema.optional(Schema.NullOr(Pipeline)),
   updated_at: Schema.String,
+  merged_at: Schema.optional(Schema.NullOr(Schema.String)),
+  closed_at: Schema.optional(Schema.NullOr(Schema.String)),
   diff_refs: Schema.optional(Schema.NullOr(Schema.Struct({ base_sha: Schema.String, head_sha: Schema.String, start_sha: Schema.String }))),
 })
 type MergeAnswer = typeof MergeAnswer.Type
@@ -365,13 +367,16 @@ const LISTED_STATES = { open: 'opened', closed: 'closed', merged: 'merged', all:
  */
 const listedOf = (request: MergeAnswer): ListedChange => {
   const status = request.detailed_merge_status
+  const change = changeOf(request)
+  const ended = change.state === 'merged' ? request.merged_at : change.state === 'closed' ? request.closed_at : undefined
   return {
-    ...changeOf(request),
+    ...change,
     // Never read from a list: what it says is read with the merge request.
     body: '',
     forkOwner: null,
     reviewDecision: status === 'requested_changes' ? 'changes_requested' : status === 'not_approved' ? 'review_required' : null,
     checks: status === 'ci_still_running' ? 'running' : null,
+    ...(ended == null ? {} : { endedAt: ended }),
   }
 }
 
@@ -1348,7 +1353,7 @@ export const makeGitLab = (options: AdapterOptions): CodeHost & Tracker => {
             when_pipeline_succeeds: true,
           }),
         )
-        return { ...changeOf(yield* read(repository, change.number)), queued: true }
+        return { ...changeOf(yield* onceDone(read(repository, change.number))), queued: true }
       }),
     // Cancelling auto-merge takes it off its merge train too.
     leaveQueue: (repository, change) =>

@@ -1,7 +1,7 @@
 //! The person's new route for a Ship under way (`routeShip`, packages/runtime/src/workflow/runs/planChanges.ts): kept at once,
 //! with no lock of its task's taken, so Don't merge is never behind the merge it is against. How far, from wherever it stands:
 //! once marked ready, it can't go back to a draft, and a Ship waiting to merge that goes no further than ready stops waiting,
-//! and ends there. Its review stops with it, by the sessions its reviewer runs on, so that is refused as owed.
+//! and ends there. Its review stops behind the press, as Skip review stops it (`Runs::route_ship`).
 
 use althar_domain::AggregateType;
 use althar_kit::errors::ShipRefusal;
@@ -45,12 +45,37 @@ fn step_of(connection: &Connection, run: &Run) -> Result<Option<String>, ReadErr
     )
 }
 
-/// Keeps a route: the run it is of, where it waited to merge and won't.
+/// A new route for a Ship under way: what isn't said stays as it was.
+#[derive(Clone, Debug, Default)]
+pub struct Rerouting {
+    pub review: Option<bool>,
+    pub far: Option<String>,
+}
+
+impl From<Route> for Rerouting {
+    fn from(route: Route) -> Self {
+        Self {
+            review: Some(route.review),
+            far: Some(route.far),
+        }
+    }
+}
+
+/// How a Ship goes from now, and what that has stop.
+struct Rerouted {
+    route: Route,
+    /// The run that waited to merge, and won't.
+    waiting: Option<String>,
+    /// Its review, under way or to come.
+    review: bool,
+}
+
+/// Keeps a route.
 fn reroute(
     writing: &Writing<'_>,
     (task_id, actor_id, command_id): (&str, &str, Option<&str>),
-    wanted: &Route,
-) -> Result<Option<String>, ActError> {
+    wanted: &Rerouting,
+) -> Result<Rerouted, ActError> {
     let not_shipping = || refused(ShipRefusal::NotShipping);
     let read = writing.read(|connection| {
         let Some(run) = current_run(connection, task_id)? else {
@@ -71,17 +96,14 @@ fn reroute(
     let was = Route::read(&stands["route"]).ok_or_else(not_shipping)?;
     let at = stands["at"].as_str().unwrap_or_default();
     let past_push = at == "ready" || at == "merge";
-    let far = match wanted.far.as_str() {
+    let far = match wanted.far.as_deref().unwrap_or(&was.far) {
         "push" if past_push => "ready",
         far => far,
     };
     let route = Route {
-        review: was.review && (at != "review" || wanted.review),
+        review: was.review && (at != "review" || wanted.review != Some(false)),
         far: far.to_owned(),
     };
-    if at == "review" && was.review && !route.review {
-        return Err(ActError::owed("stopping the review of a Ship"));
-    }
     if at == "merge" && route.far != "merge" && merging {
         return Err(refused(ShipRefusal::Merging));
     }
@@ -102,29 +124,34 @@ fn reroute(
         command_id,
     })?;
     touch_card(writing, task_id)?;
-    Ok((at == "merge" && route.far != "merge").then_some(run.id))
+    Ok(Rerouted {
+        waiting: (at == "merge" && route.far != "merge").then_some(run.id),
+        review: at == "review" && was.review && !route.review,
+        route,
+    })
 }
 
 impl Changes {
-    /// Has the task's Ship under way go as far as `route` from where it stands.
+    /// Has the task's Ship under way go as `wanted` from where it stands: how it goes now, and whether its review is to stop,
+    /// which `Runs::route_ship` does.
     pub async fn route_ship(
         &self,
         cause: althar_record::ledger::Cause,
         task_id: String,
-        route: Route,
-    ) -> Result<(), Failed> {
+        wanted: Rerouting,
+    ) -> Result<(Route, bool), Failed> {
         let (actor, command) = (cause.actor_id.clone(), cause.command_id.clone());
         let rerouting = move |writing: &Writing<'_>| {
-            reroute(writing, (&task_id, &actor, command.as_deref()), &route)
+            reroute(writing, (&task_id, &actor, command.as_deref()), &wanted)
         };
         let ledger = &self.0.listening.ledger;
-        let stops = ledger.write(Some(cause), rerouting).await?;
+        let now = ledger.write(Some(cause), rerouting).await?;
         // Waiting to merge, it looks again now, and ends at ready.
-        if let Some(run) = stops
+        if let Some(run) = now.waiting
             && let Some(wake) = self.0.ships.wakes().get(&run)
         {
             wake.offer(());
         }
-        Ok(())
+        Ok((now.route, now.review))
     }
 }

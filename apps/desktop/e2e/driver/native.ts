@@ -1,5 +1,6 @@
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
 import {
+  copyFileSync,
   createWriteStream,
   existsSync,
   mkdirSync,
@@ -21,7 +22,7 @@ import { expect, test } from '@playwright/test'
 
 import { appEnv, failRefused, ownEnv, refusedLog } from '../support'
 import { aloudInNative } from './aloud'
-import { endedBy, panicsIn } from './broke'
+import { endedBy, overdrawnIn, panicsIn } from './broke'
 import { endOf } from './electron'
 import type { Moved } from './moved'
 import { step } from './steps'
@@ -396,11 +397,13 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       child.kill('SIGTERM')
     }
     // Where it doesn't end in time, the whole group at once: which fails the spec as it closes, as a quit that hangs is a bug.
+    const asked = performance.now()
     await expect
       .poll(() => running.exitCode !== null || running.signalCode !== null, { timeout: budget.medium })
       .toBe(true)
       .catch(() => {
-        stayed.push(`Asked to quit, it was still there ${budget.medium / 1000} s later`)
+        // Less than it is allowed where the test's own time ran out before.
+        stayed.push(`Asked to quit, it was still there ${Math.round((performance.now() - asked) / 1000)} s later`)
         if (PIPED) execFileSync('taskkill', ['/PID', String(pid), '/T', '/F'])
         else process.kill(-pid, 'SIGKILL')
       })
@@ -449,6 +452,12 @@ export const launchNative = async (home: string, env: Record<string, string>, op
 
     const tree = async () => (await ask('tree')) as unknown as Tree
 
+    /** What a part says and where it stands, which tells one drawn twice from two that say the same. */
+    const placed = (now: Tree, found: Found) => {
+      const { x, y, width, height } = boundsOf(found)
+      return `${textOf(now, found)} (${[x, y, width, height].map(Math.round).join(' ')}${visibleOf(found) ? '' : ', unseen'})`
+    }
+
     /** The one part `steps` find, once it is there (and showing, where `showing`); several fail at once, as Playwright's strict locators do. */
     const one = async (
       steps: ReadonlyArray<Step>,
@@ -460,7 +469,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
         const now = await tree()
         const found = resolve(now, steps)
         if (found.length > 1)
-          throw new Error(`${described(steps)} finds ${found.length} parts: ${found.map((each) => textOf(now, each)).join(', ')}`)
+          throw new Error(`${described(steps)} finds ${found.length} parts: ${found.map((each) => placed(now, each)).join(', ')}`)
         const [only] = found
         if (only !== undefined && (!showing || visibleOf(only) || (showing === 'laid out' && scrolledOut(now, only))))
           return { found: only, tree: now }
@@ -480,6 +489,15 @@ export const launchNative = async (home: string, env: Record<string, string>, op
         const wrote = join(home, 'profile', 'logs', `${name}.log`)
         if (existsSync(wrote))
           writeFileSync(join('test-results', `native-${name}-${child.pid}.log`), readFileSync(wrote, 'utf8').slice(-100_000))
+      }
+      // And its store as it stands, which says what a task waits for.
+      for (const beside of ['', '-wal']) {
+        const store = join(home, 'profile', `althar.sqlite${beside}`)
+        try {
+          copyFileSync(store, join('test-results', `native-store-${child.pid}.sqlite${beside}`))
+        } catch {
+          // Not made yet, or not to be read just now: the failure is said without it.
+        }
       }
       const parts = now.elements.filter((each) => each.visible && each.label !== null).map((each) => `${each.role} “${each.label}”`)
       const lines = now.texts.filter((each) => each.visible).map((each) => `“${each.text}”`)
@@ -1259,7 +1277,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       await stop()
       rmSync(folder, { recursive: true, force: true })
       failRefused(refusedLog(home))
-      if (!meant) failBroken([...panicsIn(said()).slice(before), ...endedBy(child), ...stayed])
+      if (!meant) failBroken([...panicsIn(said()).slice(before), ...overdrawnIn(said()), ...endedBy(child), ...stayed])
     },
   }
   NATIVE.set(made, (command) => {

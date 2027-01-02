@@ -44,6 +44,11 @@ impl Fault {
             ..Self::default()
         }
     }
+
+    /// It as a refusal, where what `did` it says itself what didn't happen, whichever tool called on it.
+    pub fn refusal(&self, did: &str) -> Failure {
+        Failure::Refused(redact_credentials(&worded(self, did)))
+    }
 }
 
 /// How what failed under a tool is worded: the runtime's words for its errors, which the layer above every tool has.
@@ -88,7 +93,8 @@ fn worded_by(fault: &Fault, failed: Option<&Failed>) -> String {
         return words(COULD_NOT);
     };
     if let Some(always) = &failed.always {
-        let own = fault.message.clone().filter(|_| failed.own);
+        let own = (fault.message.clone())
+            .filter(|said| failed.own && !althar_kit::js::trim(said).is_empty());
         return own.unwrap_or_else(|| always.clone());
     }
     let said = words(failed.did.as_deref().unwrap_or(COULD_NOT));

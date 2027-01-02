@@ -478,6 +478,21 @@ export class Helpers extends Context.Service<
         Effect.map(usableModels(projectId).pipe(Effect.orElseSucceed(() => [])), (usable) => usable.map((model) => model.name).slice(0, 12))
 
       /**
+       * The command a helper's end is told by, from how it ended. Each answer it was asked for is a message of its own, as is
+       * each it couldn't give: its first end's is as it always was.
+       */
+      const newsOf = (helper: {
+        readonly id: string
+        readonly state: string
+        readonly asks: number
+        readonly unanswered: string | null
+      }) => {
+        const asked = helper.asks === 0 ? '' : `\u0000${helper.asks}`
+        const how = helper.state === 'done' && helper.unanswered !== null ? 'unanswered' : helper.state
+        return `cmd_${createHash('sha256').update(`helper ${how}\u0000${helper.id}${asked}`).digest('hex').slice(0, 32)}`
+      }
+
+      /**
        * A helper's end told to its lead as quiet news, from what was kept of it (`ended`): its result, or why it couldn't go
        * on with the models the lead may use now to start another, either of which starts a lead that stopped; or that its
        * agent went, which doesn't. An ask it couldn't answer is told as such (`unanswered`): it is kept, to be asked again.
@@ -501,10 +516,7 @@ export class Helpers extends Context.Service<
           // Why it couldn't go on, or answer what it was asked; none where it is done with its result or answer.
           const why = helper.state === 'failed' ? helper.result : helper.unanswered
           const went = why === AGENT_WENT
-          // Each answer it was asked for is a message of its own, as is each it couldn't give: its first end's is as it always was.
-          const asked = helper.asks === 0 ? '' : `\u0000${helper.asks}`
-          const how = helper.state === 'done' && why !== null ? 'unanswered' : helper.state
-          const once = `cmd_${createHash('sha256').update(`helper ${how}\u0000${helper.id}${asked}`).digest('hex').slice(0, 32)}`
+          const once = newsOf(helper)
           const lead = yield* leadOf(helper.taskId)
           const telling = Effect.gen(function* () {
             if (lead === undefined) return
@@ -731,11 +743,29 @@ export class Helpers extends Context.Service<
         for (const helper of late)
           yield* failedForGood(helper, 'it worked for its hour, its most, and was stopped. What it said is on its thread.')
       })
+      /**
+       * An end kept whose telling failed is told now, within its hour: its lead may wait on nothing else. One told already has
+       * its message, so it isn't told again.
+       */
+      const tellUntold = Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const since = new Date((yield* Clock.currentTimeMillis) - Duration.toMillis(HELPER_HOUR)).toISOString()
+        const over = yield* sql<{ id: string; state: string; asks: number; unanswered: string | null }>`
+          SELECT h.id, h.state, h.asks, h.unanswered FROM helpers h JOIN tasks k ON k.id = h.task_id JOIN projects p ON p.id = h.project_id
+          WHERE (h.state = 'failed' OR (h.state = 'done' AND h.let_go_at IS NULL)) AND h.result IS NOT ${NOT_STARTED}
+            AND h.ended_at >= ${since} AND k.settled_at IS NULL AND p.archived_at IS NULL`
+        for (const helper of over) {
+          const [told] = yield* sql<{ one: number }>`SELECT 1 AS one FROM user_inputs WHERE command_id = ${newsOf(helper)}`
+          if (told === undefined) yield* hear(yield* delivering.withLock(helper.id, tell(helper.id)))
+        }
+      })
       const background = yield* Background
       yield* background.every(
         'Helpers.hours',
         HOUR_EVERY,
-        provide(overTime).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not look at helpers’ hours', cause))),
+        provide(Effect.andThen(overTime, tellUntold)).pipe(
+          Effect.catchCause((cause) => Effect.logWarning('Could not look at helpers’ hours', cause)),
+        ),
         { first: 'now' },
       )
 

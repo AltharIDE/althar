@@ -1,4 +1,5 @@
-export { type Accepted, accepted, compare, report, within } from './compare/compare'
+export { type Accepted, accepted, compare, comparesFeed, report, within } from './compare/compare'
+export { withoutLooks } from './compare/without'
 export type { Difference } from './compare/differences'
 export { owed, servedOnly } from './scenario/owed'
 export { CLOCK, processServer } from './process/processServer'

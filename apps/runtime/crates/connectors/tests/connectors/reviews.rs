@@ -64,7 +64,8 @@ impl Play for Reviews {
     }
 }
 
-const AT: &str = "https://gitlab.test/api/v4/projects/1/merge_requests/2";
+/// None of the vectors', which are played beside this: one review at a time is posted on a merge request, in the whole program.
+const AT: &str = "https://gitlab.test/api/v4/projects/1/merge_requests/90";
 
 /// A merge request on GitLab whose second read never ends: a review of it waits there, its notes staged.
 fn stuck_after_staging() -> Arc<Service> {
@@ -134,4 +135,68 @@ async fn a_review_let_go_of_takes_its_drafts_back_and_only_one_is_staged_at_once
     assert_eq!(said("POST"), [format!("{AT}/draft_notes")]);
     let third = post().await.expect_err("GitLab lists no draft it made");
     assert!(third.message.contains("disappeared"), "{}", third.message);
+}
+
+/// How a review with only words in it ends, where the answers to these requests, by their place, are larger than Althar reads.
+async fn unread(large: impl Fn(usize) -> bool + Send + Sync + 'static) -> (String, Vec<String>) {
+    let asked = AtomicUsize::new(0);
+    let staged = AtomicUsize::new(0);
+    let service = Service::new(move |request| {
+        let drafts = format!("{AT}/draft_notes");
+        if large(asked.fetch_add(1, Ordering::Relaxed)) {
+            return Some(whole(" ".repeat(16 * 1024 * 1024 + 1), &[]));
+        }
+        let answer = match (request.method.as_str(), request.url.as_str()) {
+            ("GET", AT) => json!({
+                "sha": "a",
+                "author": { "id": 1 },
+                "diff_refs": { "base_sha": "b", "start_sha": "b", "head_sha": "a" },
+            }),
+            ("GET", at) if at == drafts && staged.load(Ordering::Relaxed) == 0 => json!([]),
+            ("GET", at) if at == drafts => json!([{ "id": 5 }]),
+            ("POST", at) if at == drafts => {
+                staged.fetch_add(1, Ordering::Relaxed);
+                json!({ "id": 5 })
+            }
+            _ => json!({}),
+        };
+        Some(whole(answer.to_string(), &[]))
+    });
+    let options = options(&service, SteppedClock::new().shared());
+    let http = Arc::new(Http::new(Product::GitLab, &options));
+    let review = NewReview {
+        event: ReviewEvent::Comment,
+        body: "Read".to_owned(),
+        commit: None,
+        comments: Vec::new(),
+        typed: false,
+    };
+    let at = Review {
+        product: Product::GitLab,
+        http: &http,
+        at: AT,
+        graphql: None,
+    };
+    let me = json!({ "ok": { "id": "2", "login": "you", "name": null } });
+    let me = Box::pin(std::future::ready(account(&me)));
+    let refused = post_host_review(at, &review, me).await;
+    let refused = refused.expect_err("an answer too large to read");
+    let sent = service.asked().into_iter().map(|one| one.method);
+    (refused.message, sent.collect())
+}
+
+#[tokio::test]
+async fn part_of_a_review_is_said_to_be_posted_only_where_a_writes_answer_was_too_large() {
+    let part = |said: &str| said.starts_with("Part of this review was posted");
+    let (said, sent) = unread(|at| at == 0).await;
+    assert!(!part(&said), "{said}");
+    assert_eq!(sent, ["GET"]);
+    // Read again once its draft is staged: the draft is taken back, and none of it was posted.
+    let (said, sent) = unread(|at| at == 3).await;
+    assert!(!part(&said), "{said}");
+    assert_eq!(sent, ["GET", "GET", "POST", "GET", "DELETE"]);
+    // The drafts are published, and what GitLab says of it can't be read.
+    let (said, sent) = unread(|at| at == 5).await;
+    assert!(part(&said), "{said}");
+    assert_eq!(sent.last().map(String::as_str), Some("POST"));
 }

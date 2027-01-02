@@ -2,6 +2,8 @@
 //! `reviewAfterMergeTo` and `endTo`, packages/runtime/src/coordinator/taskActions.ts): its review and when it reads the work, how
 //! it ends, and another preset's parts all at once. Its lead stays, and its brief: it is under way.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use althar_kit::errors::{ErrorCode, PersonRequiredWhy};
 use althar_kit::js;
 use althar_record::json::Json;
@@ -9,6 +11,7 @@ use althar_record::{Cause, fields};
 use althar_rt_place::agents::accounts::limits::Ranking;
 use althar_rt_place::agents::models::preferences::is_agent_off;
 use althar_rt_place::agents::models::presets::{Preset, pick_of, presets_in};
+use althar_rt_place::code_hosts::recorded_remotes::RemotesOf;
 use althar_rt_place::worktrees::local::{Moved, To};
 use althar_rt_read::thread::end_of;
 use althar_rt_sessions::briefs::news::ModelNames;
@@ -26,40 +29,20 @@ use althar_rt_workflow::runs::team::{Reviews, Team, TeamAsked, review_off_takes_
 use althar_tools::failure::Failure;
 use althar_wire::generated::{PresetPartsChecked, PresetPartsFolder, PresetPartsShelf};
 
-use super::words::push_refused;
 use super::{Moves, Named, NotMoved, task_of};
 use crate::picks::{Asked, Pick};
 
-/// The refusals a person caused or can put right, which leave a task as it was (`expected`, packages/runtime/src/store/words/
-/// words.ts): the ones a change of a task's parts can meet.
-const EXPECTED: &[&str] = &[
-    "ChangeRefused",
-    "ReviewRefused",
-    "ChangedSinceSeen",
-    "NotInWorkspace",
-    "NoChangeToOpen",
-    "TaskRefused",
-    "NotConnected",
-    "CliSignedOut",
-    "CliUnanswered",
-    "CliElsewhere",
-    "OtherAccount",
-    "NotARepository",
-    "RepositoriesNeeded",
-    "BranchNotFound",
-    "BranchRefused",
-    "RepositoryRefused",
-    "FolderRefused",
-    "NotFound",
-    "UnknownAgent",
-    "SessionRunning",
-    "NoSession",
-];
-
 const NO_REVIEWER: &str = "No agent can review it now: each is out of usage or signed out. Name one with review, or try once one is back.";
 
-fn refused(words: impl Into<std::borrow::Cow<'static, str>>) -> NotMoved {
+pub(super) fn refused(words: impl Into<std::borrow::Cow<'static, str>>) -> NotMoved {
     Failed::Refused(words.into()).into()
+}
+
+/// Refused, as it reviews someone else's work.
+pub(super) fn reads_theirs(slug: &str) -> NotMoved {
+    refused(format!(
+        "{slug} reviews someone else’s pull request: it has no work of its own to review."
+    ))
 }
 
 /// How it ends, in a few words.
@@ -99,21 +82,14 @@ fn named(names: &ModelNames, planned: &Planned) -> String {
     })
 }
 
-/// How a task's review is asked for.
-enum Checked {
-    /// Before it ships, by the one named or as the project's rules pick.
-    Before(Option<Pick>),
-    /// Only once it merged.
-    After(Option<Pick>),
-    Off,
-}
-
 /// Who changes a task's parts, and the task.
 #[derive(Clone, Copy)]
 pub(crate) struct Shaping<'a> {
     pub cause: &'a Cause,
     pub task: &'a Named,
     pub project_id: &'a str,
+    /// Whether something of it is done: what is refused after that leaves the task changed.
+    pub begun: &'a AtomicBool,
 }
 
 /// What a preset makes of a task: its name, and what changed, in a few words each.
@@ -122,28 +98,35 @@ pub struct Shaped {
     pub said: Vec<String>,
 }
 
+impl Shaped {
+    /// What became of the task: made it another preset's.
+    pub(crate) fn made_it(&self) -> String {
+        let name = &self.name;
+        let vowel = name.starts_with(['a', 'e', 'i', 'o', 'u', 'A', 'E', 'I', 'O', 'U']);
+        let article = if vowel { "an" } else { "a" };
+        format!("made it {article} {name}")
+    }
+}
+
 impl Moves {
-    /// A failure in the words the window says it in: that nothing changed where that is certain, as for a refusal the person can
-    /// put right. One of Althar's own goes on as it came (`plainly`).
-    pub(crate) fn plainly(&self, slug: &str, error: impl Into<Failed>) -> NotMoved {
-        let error = error.into();
-        let tag = match &error {
-            Failed::Act(ActError::Refused(code) | ActError::Said { code, .. }) => code.tag(),
-            Failed::Act(ActError::Called { reason, .. }) => reason,
-            Failed::Act(ActError::Read(althar_rt_store::ReadError::NotFound { .. })) => "NotFound",
-            Failed::Push(push) => return refused(push_refused(push)),
-            _ => return error.into(),
-        };
-        match EXPECTED.contains(&tag) {
-            true => refused(format!(
-                "Nothing changed for {slug}: {}",
-                (self.says)(error)
-            )),
-            false => error.into(),
-        }
+    /// A failure of one of its changes, in the words the window says it in: what is refused after another was done says so.
+    fn unchanged(&self, of: Shaping<'_>, error: impl Into<Failed>) -> NotMoved {
+        let begun = of.begun.load(Ordering::Relaxed);
+        self.plainly(&of.task.slug, begun, error)
     }
 
-    async fn team(&self, task: &Named) -> Result<Team, NotMoved> {
+    /// One change of a task's shape, done: what is refused after it says so.
+    pub(super) async fn does<T, E: Into<Failed>>(
+        &self,
+        of: Shaping<'_>,
+        change: impl Future<Output = Result<T, E>>,
+    ) -> Result<T, NotMoved> {
+        let done = change.await.map_err(|error| self.unchanged(of, error))?;
+        of.begun.store(true, Ordering::Relaxed);
+        Ok(done)
+    }
+
+    pub(super) async fn team(&self, task: &Named) -> Result<Team, NotMoved> {
         let slug = &task.slug;
         let team = self.runs.team(&task.id, &task.thread_id).await?;
         let team = team.ok_or_else(|| {
@@ -163,7 +146,7 @@ impl Moves {
 
     /// The reviewer a task takes: the one named; else the one its plan had where that is another model than its lead's, and its
     /// agent isn't turned off since; else the one the project's rules pick, another maker's than the lead's, with room.
-    async fn reviewer(
+    pub(super) async fn reviewer(
         &self,
         of: Shaping<'_>,
         team: &Team,
@@ -216,26 +199,23 @@ impl Moves {
         let actor_id = of.cause.actor_id.as_str();
         let payload = fields! { "taskId" => of.task.id.as_str() };
         let said = self.said("task.skip_review", payload, actor_id)?;
-        let skipped = Box::pin(self.runs.skip_review(&of.task.id, said)).await;
-        skipped.map_err(|error| self.plainly(&of.task.slug, error))
+        let skips = Box::pin(self.runs.skip_review(&of.task.id, said));
+        self.does(of, skips).await
     }
 
     async fn reshapes(&self, of: Shaping<'_>, change: Reshape) -> Result<Option<String>, NotMoved> {
-        let reshaped = (self.runs).reshape(&of.task.id, &of.cause.actor_id, change);
-        reshaped
-            .await
-            .map_err(|error| self.plainly(&of.task.slug, error))
+        let reshapes = (self.runs).reshape(&of.task.id, &of.cause.actor_id, change);
+        self.does(of, reshapes).await
     }
 
-    /// Its review before it ships, as asked: put on, or taken off (none), one under way stopping and nothing reading it after
-    /// the merge either. What changed, in a few words each.
-    async fn review_to(
+    /// Its review before it ships: put on, or taken off (none), one under way stopping and nothing reading it after the merge
+    /// either. What changed, in a few words each.
+    pub(super) async fn review_to(
         &self,
         of: Shaping<'_>,
-        checked: Option<Option<Pick>>,
-        at_ship: bool,
+        team: &Team,
+        (reviewer, at_ship): (Option<&Planned>, bool),
     ) -> Result<Vec<String>, NotMoved> {
-        let team = self.team(of.task).await?;
         let changes = |steps: Vec<Json>| {
             let asked = TeamAsked {
                 task_id: of.task.id.clone(),
@@ -244,14 +224,9 @@ impl Moves {
                 at_ship,
                 word: true,
             };
-            let changed = Box::pin(self.runs.change_team(asked));
-            async move {
-                changed
-                    .await
-                    .map_err(|error| self.plainly(&of.task.slug, error))
-            }
+            self.does(of, Box::pin(self.runs.change_team(asked)))
         };
-        let Some(pick) = checked else {
+        let Some(reviewer) = reviewer else {
             let after = team.says("reviewAfterMerge");
             if team.is_accepted {
                 self.skips_review(of).await?;
@@ -263,7 +238,7 @@ impl Moves {
                 };
                 self.reshapes(of, change).await?;
             }
-            let off = team.review.map(|mut review| {
+            let off = team.review.clone().map(|mut review| {
                 review.set_before("skipped", true, &[]);
                 review
             });
@@ -273,8 +248,7 @@ impl Moves {
                 false => vec!["no review".to_owned()],
             });
         };
-        let reviewer = self.reviewer(of, &team, pick.as_ref()).await?;
-        let changed = changes(vec![review_of(&reviewer, false)]).await?;
+        let changed = changes(vec![review_of(reviewer, false)]).await?;
         let Some(review) = changed.review else {
             return Ok(Vec::new());
         };
@@ -283,7 +257,7 @@ impl Moves {
             Reviews::NextRound => ", from its next round",
             Reviews::NextShip => ", reading what ships next",
         };
-        let named = named(&self.names().await?, &reviewer);
+        let named = named(&self.names().await?, reviewer);
         Ok(vec![format!("reviewer set to {named}{when}")])
     }
 
@@ -291,19 +265,18 @@ impl Moves {
     async fn review_after_merge_to(
         &self,
         of: Shaping<'_>,
-        pick: Option<Pick>,
+        team: &Team,
+        reviewer: &Planned,
     ) -> Result<Vec<String>, NotMoved> {
-        let team = self.team(of.task).await?;
-        let reviewer = self.reviewer(of, &team, pick.as_ref()).await?;
         let names = self.names().await?;
-        let named_so = named(&names, &reviewer);
+        let named_so = named(&names, reviewer);
         let has = team.review.as_ref().and_then(Planned::of);
         if team.says("reviewAfterMerge") && has.is_some_and(|has| named(&names, &has) == named_so) {
             return Ok(Vec::new());
         }
         // The timing asked for is kept before a review under way stops: its run may publish at once.
         let change = Reshape {
-            after_merge: Some(Some(review_of(&reviewer, true))),
+            after_merge: Some(Some(review_of(reviewer, true))),
             ..Reshape::default()
         };
         self.reshapes(of, change).await?;
@@ -314,16 +287,39 @@ impl Moves {
         Ok(vec![format!("review after merge set to {named_so}")])
     }
 
-    /// How it ends, as asked, and what that does to a pull request it has open: marked ready where it ends ready. Where it ends
-    /// with its branch or here (a change stepped back to prototyping, say), it stays open as it is and nothing more goes to it
-    /// until the task ends in a pull request again, when the same one carries on. One ready already stays so where it ends as a
-    /// draft: no host Althar knows turns one back. `chosen`: the person's own ending rather than the project's, which a preset
-    /// saved from the task keeps. What changed, in a few words each.
-    async fn end_to(
+    /// Its pull requests that are open, and still drafts, marked ready on their host where it ends ready: their addresses. What
+    /// its host must do comes first: where it can't, nothing here has changed.
+    pub(super) async fn readied(
         &self,
         of: Shaping<'_>,
         end: Option<&str>,
-        chosen: bool,
+    ) -> Result<Vec<String>, NotMoved> {
+        let mut marked = Vec::new();
+        if end != Some("ready") {
+            return Ok(marked);
+        }
+        for (_, url, draft) in self.pulls_open(&of.task.id).await? {
+            if draft {
+                let (cause, task) = (of.cause.clone(), of.task.id.clone());
+                let marks = (self.changes).mark_ready(cause, task, Some(url.clone()));
+                self.does(of, Box::pin(marks)).await?;
+                marked.push(url);
+            }
+        }
+        Ok(marked)
+    }
+
+    /// How it ends, as asked, and what that does to a pull request it has open, those `marked` ready said so. Where it ends
+    /// with its branch or here (a change stepped back to prototyping, say), it stays open as it is and nothing more goes to it
+    /// until the task ends in a pull request again, when the same one carries on. Only `close`, its pull request removed as a
+    /// part, closes it: its branch stays, and it can be opened again. One ready already stays so where it ends as a draft: no
+    /// host Althar knows turns one back. `chosen`: the person's own ending rather than the project's, which a preset
+    /// saved from the task keeps. What changed, in a few words each.
+    pub(super) async fn end_to(
+        &self,
+        of: Shaping<'_>,
+        (end, marked): (Option<&str>, &[String]),
+        (chosen, close): (bool, bool),
     ) -> Result<Vec<String>, NotMoved> {
         let change = Reshape {
             end: Some(end.map(str::to_owned)),
@@ -337,13 +333,13 @@ impl Moves {
             said.push(ending_words(end).to_owned());
         }
         for (name, url, draft) in self.pulls_open(&of.task.id).await? {
-            if end == Some("ready") && draft {
-                let marks =
-                    (self.changes).mark_ready(of.cause.clone(), of.task.id.clone(), Some(url));
-                Box::pin(marks)
-                    .await
-                    .map_err(|error| self.plainly(&of.task.slug, error))?;
+            if marked.contains(&url) {
                 said.push(format!("{name} marked ready for review"));
+            } else if has_no_pull_request(end) && close {
+                let (cause, task) = (of.cause.clone(), of.task.id.clone());
+                let closes = self.changes.close(cause, task, url, false);
+                self.does(of, Box::pin(closes)).await?;
+                said.push(format!("{name} closed, its branch staying"));
             } else if has_no_pull_request(end) {
                 if !has_no_pull_request(was) {
                     said.push(format!(
@@ -362,7 +358,10 @@ impl Moves {
     }
 
     /// A task's pull requests that are open, as last seen: each as a line names it, its address, and whether it is a draft.
-    async fn pulls_open(&self, task_id: &str) -> Result<Vec<(String, String, bool)>, NotMoved> {
+    pub(super) async fn pulls_open(
+        &self,
+        task_id: &str,
+    ) -> Result<Vec<(String, String, bool)>, NotMoved> {
         let task = task_id.to_owned();
         let open = self.read(move |connection| {
             let open = seen_of(connection, &task)?
@@ -393,6 +392,7 @@ impl Moves {
             return Ok((own, false));
         }
         let (project, task) = (of.project_id.to_owned(), of.task.id.clone());
+        self.changes.look_at_remotes(RemotesOf::Task(task.clone()));
         let end = (self.queries).read_cards(Lane::Interactive, move |connection, reading| {
             end_of(connection, reading, (&project, &task))
         });
@@ -434,8 +434,10 @@ impl Moves {
         if preset.parts.folder == PresetPartsFolder::Copy {
             return Ok(said);
         }
-        let made = self.runs.branches_change(&of.task.id).await?;
+        let made = self.runs.branches_change(&of.task.id).await;
+        let made = made.map_err(|error| self.unchanged(of, error))?;
         if !made.is_empty() {
+            of.begun.store(true, Ordering::Relaxed);
             let task = of.task.id.clone();
             self.write(move |writing| touch_task(writing, &task))
                 .await?;
@@ -455,8 +457,8 @@ impl Moves {
             change: None,
             consent: None,
         };
-        let moved = Box::pin(self.checkouts.move_task(of.cause, asked)).await;
-        let moved = moved.map_err(|error| self.plainly(&of.task.slug, error))?;
+        let moves = Box::pin(self.checkouts.move_task(of.cause, asked));
+        let moved = self.does(of, moves).await?;
         let place = match local {
             true => "Local",
             false => "a worktree of its own",
@@ -492,22 +494,21 @@ impl Moves {
             "shelf" => shelf.map_or(Json::Null, Json::from),
         };
         let said = self.said("task.shelve", payload, &of.cause.actor_id)?;
-        let shelved = (self.checkouts.course()).shelve(said, &of.task.id, on_scratch);
-        shelved
-            .await
-            .map_err(|error| self.plainly(&of.task.slug, error))?;
+        let shelves = (self.checkouts.course()).shelve(said, &of.task.id, on_scratch);
+        self.does(of, shelves).await?;
         Ok(Some(match on_scratch {
             true => "on Scratch".to_owned(),
             false => "on the board".to_owned(),
         }))
     }
 
-    /// Another preset's parts, at once: where it works, who checks it and when, its ending, and where it sits. Without the
+    /// Another preset's parts, at once: where it works, who checks it and when, its ending, and where it sits. Who checks it is
+    /// as `review` says, where it says anything: nobody, or the one it names. Without the
     /// person's `word`, refused before anything changes where it would do what only their word does.
     pub(crate) async fn preset_to(
         &self,
         of: Shaping<'_>,
-        asked: &str,
+        (asked, review): (&str, Option<Option<&Pick>>),
         word: bool,
     ) -> Result<Shaped, NotMoved> {
         let (project, slug) = (of.project_id.to_owned(), &of.task.slug);
@@ -532,12 +533,49 @@ impl Moves {
                 ),
             }));
         }
+        if reads {
+            return Err(reads_theirs(slug));
+        }
+        // Who reviews it is settled before the task changes: one that can't is refused with no half of the preset on it.
+        let checked = match review {
+            None => preset.parts.checked,
+            Some(None) => PresetPartsChecked::None,
+            Some(Some(_)) if preset.parts.checked == PresetPartsChecked::After => {
+                PresetPartsChecked::After
+            }
+            Some(Some(_)) => PresetPartsChecked::Before,
+        };
+        let reviewer = match (checked, review.flatten()) {
+            (PresetPartsChecked::None, _) => None,
+            (_, Some(pick)) => Some(self.reviewer(of, &team, Some(pick)).await?),
+            _ => {
+                let pick = preset.parts.reviewer.as_deref().map(|named| {
+                    let pick = pick_of(named);
+                    Pick {
+                        model: pick.model,
+                        agent: Some(pick.agent_id),
+                        effort: None,
+                    }
+                });
+                Some(self.reviewer(of, &team, pick.as_ref()).await?)
+            }
+        };
+        // Nor a preset that works Local, for a task on a worker: it moves to the workspace first.
+        let works_local = team.plan.text_of("worksIn") == Some("checkout");
+        if preset.parts.folder == PresetPartsFolder::Local && team.is_accepted && !works_local {
+            let refusal = self.checkouts.local_refusal(&of.task.id).await;
+            let refusal = refusal.map_err(|error| self.unchanged(of, ActError::from(error)))?;
+            if let Some(refusal) = refusal {
+                return Err(self.unchanged(of, ActError::from(refusal)));
+            }
+        }
         let (end, follows) = self.preset_end(of, &preset).await?;
         let end = end.as_deref();
         if !word && self.takes_persons_word(of, &preset, end).await? {
             let why = PersonRequiredWhy::Socket;
             return Err(ActError::from(ErrorCode::PersonRequired { why }).into());
         }
+        let marked = self.readied(of, end).await?;
         let mut said = self.folder_to(of, &preset, &team).await?;
         let change = Reshape {
             small_change: Some(preset.id == "builtin:small-change"),
@@ -546,26 +584,18 @@ impl Moves {
         self.reshapes(of, change).await?;
         // Its ending set before its review changes: a review stopped ends its run, which sends the work up as the task ends
         // then, and never as it did.
-        let ends = self.end_to(of, end, !follows).await?;
-        let reviewer = preset.parts.reviewer.as_deref().map(|named| {
-            let pick = pick_of(named);
-            Pick {
-                model: pick.model,
-                agent: Some(pick.agent_id),
-                effort: None,
-            }
-        });
+        let ends = self.end_to(of, (end, &marked), (!follows, false)).await?;
         // A review the preset puts on reads the work at its next Ship, even where a pull request of it is open already: its lead
         // builds it now, and its review reads what it built.
-        let checked = match preset.parts.checked {
-            PresetPartsChecked::Before => Checked::Before(reviewer),
-            PresetPartsChecked::After => Checked::After(reviewer),
-            PresetPartsChecked::None => Checked::Off,
-        };
-        said.extend(match checked {
-            Checked::Before(pick) => self.review_to(of, Some(pick), true).await?,
-            Checked::After(pick) => self.review_after_merge_to(of, pick).await?,
-            Checked::Off => self.review_to(of, None, false).await?,
+        said.extend(match (&reviewer, checked) {
+            (Some(reviewer), PresetPartsChecked::After) => {
+                self.review_after_merge_to(of, &team, reviewer).await?
+            }
+            (reviewer, _) => {
+                let put_on = reviewer.is_some();
+                self.review_to(of, &team, (reviewer.as_ref(), put_on))
+                    .await?
+            }
         });
         said.extend(ends);
         let on_scratch = preset.parts.shelf == PresetPartsShelf::Scratch;
@@ -598,18 +628,16 @@ impl Moves {
             cause,
             task: &task,
             project_id: &project_id,
+            begun: &AtomicBool::new(false),
         };
-        let shaped = self.preset_to(of, preset, word).await?;
+        let shaped = self.preset_to(of, (preset, None), word).await?;
         if shaped.said.is_empty() {
             return Ok(());
         }
-        let name = shaped.name;
-        let vowel = name.starts_with(['a', 'e', 'i', 'o', 'u', 'A', 'E', 'I', 'O', 'U']);
-        let article = if vowel { "an" } else { "a" };
         let line = content!(Notice;
             "source" => "runtime",
             "severity" => "info",
-            "title" => format!("You made it {article} {name}: {}", shaped.said.join(", ")),
+            "title" => format!("You {}: {}", shaped.made_it(), shaped.said.join(", ")),
         );
         let at = At::of(&project_id, &task.thread_id);
         self.write(move |writing| add_item(writing, &at, &line).map(drop))
