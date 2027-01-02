@@ -54,8 +54,8 @@ impl Hand {
     }
 }
 
-/// Draws the window whole once nothing has been pressed in it, and the hand is still, for [`RESTS`], unless what it gives is
-/// dropped: by the next press or key, which waits anew.
+/// Draws the window whole once nothing has been pressed in it, and the hand is still, for [`RESTS`], and nothing moves, unless
+/// what it gives is dropped: by the next press or key, which waits anew.
 pub fn once_at_rest<V: 'static>(hand: &Hand, window: &Window, cx: &mut Context<V>) -> Task<()> {
     let hand = hand.clone();
     cx.spawn_in(window, async move |_, cx| {
@@ -69,6 +69,20 @@ pub fn once_at_rest<V: 'static>(hand: &Hand, window: &Window, cx: &mut Context<V
         let mut wait = RESTS;
         loop {
             cx.background_executor().timer(wait).await;
+            if let Some(left) = hand.rests_in(cx.background_executor().now()) {
+                wait = left;
+                continue;
+            }
+            // Nor in the midst of what moves by itself, as what a shortcut opens: it is longer than a frame of that.
+            let (still, stills) = async_channel::bounded::<()>(1);
+            let asked = cx.update(|window, cx| {
+                window.once_still(cx, move |_, _| {
+                    let _ = still.try_send(());
+                });
+            });
+            if asked.is_err() || stills.recv().await.is_err() {
+                return;
+            }
             match hand.rests_in(cx.background_executor().now()) {
                 Some(left) => wait = left,
                 None => break,
@@ -305,5 +319,67 @@ mod tests {
         assert_eq!(hand.rests_in(at(60)), Some(RESTS));
         hand.holds(false);
         assert_eq!(hand.rests_in(at(60)), None);
+    }
+
+    /// A part of a view that nothing changes, which only a window drawn whole draws again, beside what moves while `moves`.
+    struct Still {
+        drawn: Rc<Cell<usize>>,
+        moves: Rc<Cell<bool>>,
+    }
+
+    impl gpui_kit::Render for Still {
+        fn render(
+            &mut self,
+            window: &mut Window,
+            _: &mut Context<Still>,
+        ) -> impl gpui_kit::IntoElement {
+            use gpui_kit::ParentElement as _;
+            if self.moves.get() {
+                window.request_animation_frame();
+            }
+            let drawn = self.drawn.clone();
+            gpui_kit::div().child(gpui_kit::kept("still", (), move |_, _| {
+                drawn.set(drawn.get() + 1);
+                gpui_kit::div()
+            }))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_window_is_drawn_whole_once_the_hand_rests_and_nothing_moves(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        cx.update(althar_kit::init);
+        let (drawn, moves) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(false)));
+        let (counts, moving) = (drawn.clone(), moves.clone());
+        let (view, cx) = cx.add_window_view(move |_, _| Still {
+            drawn: counts,
+            moves: moving,
+        });
+        let passes = |ms: u64, cx: &mut gpui_kit::VisualTestContext| {
+            for _ in 0..ms / 16 {
+                cx.executor().advance_clock(Duration::from_millis(16));
+                cx.run_until_parked();
+                cx.update(|window, cx| {
+                    window.simulate_next_frame(cx);
+                    window.draw(cx).clear(cx);
+                });
+            }
+        };
+        passes(200, cx);
+        let hand = Hand::new(cx.executor().now());
+        let _task = view.update_in(cx, |_, window, cx| once_at_rest(&hand, window, cx));
+        drawn.set(0);
+        passes(2_800, cx);
+        // Something opens as the hand has rested for nearly long enough.
+        moves.set(true);
+        view.update(cx, |_, cx| cx.notify());
+        passes(600, cx);
+        assert_eq!(drawn.get(), 0, "it moves");
+        moves.set(false);
+        passes(400, cx);
+        assert_eq!(drawn.get(), 1, "once it is still");
+        passes(4_000, cx);
+        assert_eq!(drawn.get(), 1, "and once");
     }
 }
