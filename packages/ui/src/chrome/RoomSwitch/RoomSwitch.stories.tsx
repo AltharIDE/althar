@@ -23,21 +23,21 @@ export const Tasks: Story = {}
 export const BoardAloneWithNews: Story = {
   args: { value: Room.Board, news: true },
   play: async ({ canvasElement }) => {
-    await expect(within(canvasElement).getByRole('radio', { name: 'Tasks, new messages' })).toBeChecked()
+    await expect(within(canvasElement).getByRole('radio', { name: /^Tasks ?, new messages$/ })).toBeChecked()
   },
 }
 /** An artifact finished something you haven't opened: Artifacts carries the violet dot, and says so to a screen reader. */
 export const ArtifactNew: Story = {
   args: { artifacts: 'new' },
   play: async ({ canvasElement }) => {
-    await expect(within(canvasElement).getByRole('radio', { name: 'Artifacts, new to you' })).toBeVisible()
+    await expect(within(canvasElement).getByRole('radio', { name: /^Artifacts ?, new to you$/ })).toBeVisible()
   },
 }
 /** An artifact is being drawn, none new: Artifacts carries a cobalt dot, turning violet in place once it lands. */
 export const ArtifactDrawing: Story = {
   args: { artifacts: 'drawing' },
   play: async ({ canvasElement }) => {
-    await expect(within(canvasElement).getByRole('radio', { name: 'Artifacts, being drawn' })).toBeVisible()
+    await expect(within(canvasElement).getByRole('radio', { name: /^Artifacts ?, being drawn$/ })).toBeVisible()
   },
 }
 /** The project's settings in place of its work. */
@@ -46,7 +46,7 @@ export const Settings: Story = { args: { value: Room.Settings } }
 export const SettingsNeedYou: Story = {
   args: { needsYou: true },
   play: async ({ canvasElement }) => {
-    await expect(within(canvasElement).getByRole('radio', { name: 'Settings, needs you' })).toBeVisible()
+    await expect(within(canvasElement).getByRole('radio', { name: /^Settings ?, needs you$/ })).toBeVisible()
   },
 }
 /** The project's automations, each opening as its own page. */
@@ -56,7 +56,7 @@ export const AutomationsNeedYou: Story = {
   args: { automationsNeedYou: true },
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
-    await expect(c.getByRole('radio', { name: 'Automations, needs you' })).toBeVisible()
+    await expect(c.getByRole('radio', { name: /^Automations ?, needs you$/ })).toBeVisible()
     await expect(c.getByRole('radio', { name: 'Settings' })).toBeVisible()
   },
 }

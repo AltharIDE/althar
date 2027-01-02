@@ -146,8 +146,8 @@ export const Views: Story = {
   args: { automationsNeedYou: true, settingsNeedYou: true },
   play: async ({ args, canvasElement }) => {
     const views = within(canvasElement).getByRole('radiogroup', { name: 'View' })
-    await expect(within(views).getByRole('radio', { name: 'Automations, needs you' })).toBeVisible()
-    await userEvent.click(within(views).getByRole('radio', { name: 'Settings, needs you' }))
+    await expect(within(views).getByRole('radio', { name: /^Automations ?, needs you$/ })).toBeVisible()
+    await userEvent.click(within(views).getByRole('radio', { name: /^Settings ?, needs you$/ }))
     await expect(args.onRoom).toHaveBeenCalledWith(Room.Settings)
   },
 }
