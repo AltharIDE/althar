@@ -1187,6 +1187,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     something else drew them. And `refresh_before_shown` had the whole window drawn again for it. Each part knows what it was last
     drawn in, and just those are. Nor is a scaled box painted that has no colour, which was there in one frame and not in
     another. In the specs' build, a frame drawn again in its place says so beside the frame's phases, and who asked.
+276. **A corner far from a part has it drawn no more than it was** (`gpui`). A part in a box that scrolls, in round corners, was drawn anew
+    as any of those corners moved, however far from it; and once drawn for that, in every frame after until all it is painted by was as it
+    was, which it isn't for as long as a window is sized. Each row beside a diff was drawn twice at each size. It is told by the corners that
+    come near it, as by the box that cuts it, and so is whether it stays.
 
 ### What the patches don't do yet
 

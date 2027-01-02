@@ -1647,7 +1647,10 @@ impl Window {
             record.paint = Some(start..end);
         }
         let mut last = facts.last.borrow_mut();
-        last.restless -= u8::from(last.restless > 0 && last.painted == painted);
+        // What ends far from it can go on in every frame, as the window is sized.
+        let stays = last.restless > 0
+            && (last.painted).stands_by(&painted, last.place.as_ref(), self.scale_factor());
+        last.restless -= u8::from(stays);
         last.painted = painted;
     }
 
@@ -5820,6 +5823,65 @@ mod tests {
         assert!(drawn.get() > 0, "drawn where they are, at rest");
         assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
         assert_eq!(row(cx), Some(115. * scale));
+    }
+
+    /// A list that scrolls, down the left of a window with round corners, sized in its width and then in its height: a row is drawn
+    /// again for no corner but one that comes near it, and for that one no longer than it is near.
+    #[gpui::test]
+    fn a_corner_that_goes_by_far_from_a_part_draws_none_of_it(cx: &mut TestAppContext) {
+        struct Aside(Rc<Cell<usize>>);
+        impl Render for Aside {
+            fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let drawn = self.0.clone();
+                let page = kept("page", window.viewport_size(), move |_, _: &mut App| {
+                    let rows = (0..40usize).map(|at| {
+                        let drawn = drawn.clone();
+                        kept(("row", at), (), move |_, _: &mut App| {
+                            let drawn = drawn.clone();
+                            let row = div().id("inside").h(px(30.)).w_full().bg(rgb(0x00ff00));
+                            (row.flex_none().on_click(|_, _, _| {}).child("row"))
+                                .child(says_drawn(move || drawn.set(drawn.get() + 1)))
+                        })
+                    });
+                    let list = div().id("list").w(px(100.)).h_full().overflow_y_scroll();
+                    let list = list.slides().flex().flex_col().children(rows);
+                    div()
+                        .size_full()
+                        .overflow_hidden()
+                        .rounded(px(8.))
+                        .child(list)
+                });
+                div().size_full().child(page)
+            }
+        }
+        let drawn = Rc::<Cell<usize>>::default();
+        let into = drawn.clone();
+        let (_, cx) = cx.add_window_view(|_, _| Aside(into));
+        let sized = |wide: f32, tall: f32, cx: &mut VisualTestContext| {
+            cx.simulate_resize(size(px(wide), px(tall)));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            drawn.take()
+        };
+        sized(300., 400., cx);
+        for _ in 0..10 {
+            cx.executor().advance_clock(READY);
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.simulate_next_frame(cx);
+                window.draw(cx).clear(cx);
+            });
+        }
+        drawn.take();
+        let some: Vec<_> = (1..20)
+            .map(|wide| sized(300. + wide as f32, 400., cx))
+            .collect();
+        assert!(some.iter().all(|some| *some == 0), "wider: {some:?}");
+        // Each of these is near five or six of them, and has passed one.
+        let some: Vec<_> = (1..20)
+            .map(|taller| sized(319., 400. + 30. * taller as f32, cx))
+            .collect();
+        assert!(some.iter().all(|some| *some <= 12), "taller: {some:?}");
+        assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
     }
 
     /// Sized a step at a time, a part is built at the first, and drawn of the same elements at the rest: what was laid out for

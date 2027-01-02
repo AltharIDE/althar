@@ -143,11 +143,11 @@ impl PaintedThrough {
     /// What is in `bounds` was moved to where `now` is what it is painted through, with round corners elsewhere: where neither
     /// comes near it, those are its own by then ([`Scene::replay_moved`]).
     pub(crate) fn goes_along(&mut self, now: &Self, bounds: Bounds<ScaledPixels>) {
-        let clear = |corners: &Option<Rc<Rounding>>| {
-            (corners.as_ref())
-                .is_none_or(|corners| corners.corners_in(bounds).iter().all(Option::is_none))
-        };
-        if self.corners != now.corners && clear(&self.corners) && clear(&now.corners) {
+        let near = |corners: &Option<Rc<Rounding>>| corners_near(corners, bounds);
+        if self.corners != now.corners
+            && near(&self.corners) == [None; 4]
+            && near(&now.corners) == [None; 4]
+        {
             self.corners.clone_from(&now.corners);
         }
     }
@@ -159,7 +159,8 @@ impl PaintedThrough {
             && self.ink == other.ink
             && self.loops == other.loops
             && self.drained == other.drained
-            && self.corners == other.corners
+            && (self.corners == other.corners
+                || corners_near(&self.corners, bounds) == corners_near(&other.corners, bounds))
             && match (&self.clip, &other.clip) {
                 (Some(one), Some(other)) => {
                     let near = |clip: &RoundedClip| clip.rounding.corners_in(bounds);
@@ -171,6 +172,14 @@ impl PaintedThrough {
                 (one, other) => one == other,
             }
     }
+}
+
+/// Those of `corners` that come into `bounds`, if any do.
+fn corners_near(
+    corners: &Option<Rc<Rounding>>,
+    bounds: Bounds<ScaledPixels>,
+) -> [Option<(Point<ScaledPixels>, ScaledPixels)>; 4] {
+    (corners.as_ref()).map_or([None; 4], |corners| corners.corners_in(bounds))
 }
 
 /// What fades as one, as CSS's `opacity` and `mask-image` have it: as opaque as `opacity`, and along `fade`.
