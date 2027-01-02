@@ -533,11 +533,13 @@ impl IntoEl for StepGraph {
                     .child(
                         El::new()
                             .scripted("world", 0)
-                            .around(move |world| althar_kit::observe::from_whole(short, world))
                             .style("position", "absolute")
                             .style("left", px_of(view.x / view.k))
                             .style("top", px_of(view.y / view.k))
-                            .around(|world| from_its_corner(world).into_any_element())
+                            .around(move |world| {
+                                let world = from_its_corner(world).into_any_element();
+                                althar_kit::observe::from_whole(short, world)
+                            })
                             .style("width", px_of(layout.w))
                             .style("height", px_of(layout.h))
                             .child(
