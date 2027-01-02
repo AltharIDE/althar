@@ -1,0 +1,128 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Bal=C3=A1zs?= <balazs@otakomaiya.com>
+Date: Sat, 2 Jan 2027 09:40:55 +0000
+Subject: [PATCH] gpui: views whose letters come to their ink in one frame are
+ told one in a frame
+
+---
+ gpui/src/looped.rs | 57 ++++++++++++++++++++++++++++++++++++++++++++++
+ gpui/src/window.rs | 21 ++++++++++++++---
+ 2 files changed, 75 insertions(+), 3 deletions(-)
+
+diff --git a/gpui/src/looped.rs b/gpui/src/looped.rs
+index 55b7086..5ebc3e0 100644
+--- a/gpui/src/looped.rs
++++ b/gpui/src/looped.rs
+@@ -203,6 +203,11 @@ impl LoopMotion {
+         (self.0.once.as_ref()).is_some_and(|once| !once.told.get() && !once.settled.get())
+     }
+ 
++    /// Whether it is the ink of letters that it moves ([`Self::inked`]).
++    pub(crate) fn inks(&self) -> bool {
++        self.0.ink.is_some()
++    }
++
+     /// How long the scene moves what moves once yet.
+     pub(crate) fn goes_for(&self, now: Instant) -> Option<Duration> {
+         let ran = now.saturating_duration_since(self.0.since);
+@@ -957,6 +962,58 @@ mod tests {
+         assert_eq!(on(60), 1, "it has");
+     }
+ 
++    /// Views whose letters have all come to their ink in one frame are drawn again at rest in as many.
++    #[crate::test]
++    fn views_whose_inks_are_over_at_once_are_told_one_in_a_frame(cx: &mut TestAppContext) {
++        use crate::{AppContext as _, Entity};
++        struct Line(LoopMotion, Rc<std::cell::Cell<usize>>);
++        impl Render for Line {
++            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++                self.1.set(self.1.get() + 1);
++                let motion = self.0.clone();
++                canvas(
++                    |_, _, _| (),
++                    move |bounds, _, window, _| {
++                        window.paint_moving(&motion, bounds, bounds.center(), |window| {
++                            window.paint_quad(fill(bounds, rgb(0x00ff00)));
++                        });
++                    },
++                )
++                .size(px(20.))
++            }
++        }
++        struct Lines(Vec<Entity<Line>>);
++        impl Render for Lines {
++            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++                div().children(self.0.iter().map(|line| line.clone().kept()))
++            }
++        }
++        let start = cx.executor().now();
++        let drawn = Rc::<std::cell::Cell<usize>>::default();
++        let told = drawn.clone();
++        let (_, cx) = cx.add_window_view(|_, cx| {
++            let line = |_| {
++                let motion = LoopMotion::once(Duration::from_millis(100), start, |_| {
++                    LoopPose::default()
++                });
++                cx.new(|_| Line(motion.inked(|own, _| own), told.clone()))
++            };
++            Lines((0..3).map(line).collect())
++        });
++        cx.run_until_parked();
++        let each: Vec<_> = (0..16)
++            .map(|_| {
++                drawn.set(0);
++                cx.executor().advance_clock(Duration::from_millis(10));
++                cx.update(|window, cx| window.simulate_next_frame(cx));
++                cx.run_until_parked();
++                drawn.get()
++            })
++            .collect();
++        assert_eq!(each.iter().sum::<usize>(), 3, "{each:?}");
++        assert_eq!(each.iter().max(), Some(&1), "{each:?}");
++    }
++
+     /// A small box with round corners is one thing painted, so nothing of what is under it is kept as it fades and grows:
+     /// a grid of them, each with a copy of its own, had the graphics card start a frame over hundreds of times.
+     #[crate::test]
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index dfcbc42..96927ab 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -4616,12 +4616,19 @@ impl Window {
+         for motion in scene.moving_once() {
+             let last = motion.alike().map(|alike| ends[&alike]);
+             if let Some(view) = motion.tells(now, last)
+-                && !over.contains(&view)
++                && !over.iter().any(|(other, _)| *other == view)
+             {
+-                over.push(view);
++                over.push((view, motion.inks()));
+             }
+         }
+-        for view in over {
++        // Letters that have their ink are as they were painted to end: drawn again only to be at rest, one view's in a frame.
++        let mut before = 0;
++        for (view, inks) in over {
++            if inks && let Some(view) = view {
++                self.notify_after(before, view);
++                before += 1;
++                continue;
++            }
+             // Shown where it ends: what comes after that is the next frame's.
+             self.on_next_frame(move |window, cx| match view {
+                 Some(view) => cx.notify(view),
+@@ -4631,6 +4638,14 @@ impl Window {
+         now
+     }
+ 
++    /// Has `view` drawn again in the next frame, or so many `frames` after that.
++    fn notify_after(&mut self, frames: usize, view: EntityId) {
++        self.on_next_frame(move |window, cx| match frames.checked_sub(1) {
++            Some(frames) => window.notify_after(frames, view),
++            None => cx.notify(view),
++        });
++    }
++
+     /// Runs all callbacks scheduled via [`Self::on_next_frame`], returning how many ran.
+     ///
+     /// Tests have no platform frame loop, so this simulates the delivery of the

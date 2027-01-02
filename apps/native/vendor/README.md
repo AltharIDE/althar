@@ -1188,6 +1188,20 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     drawn in, and just those are. Nor is a scaled box painted that has no colour, which was there in one frame and not in
     another. In the specs' build, a frame drawn again in its place says so beside the frame's phases, and who asked.
 
+276. **Views whose letters come to their ink in one frame are told one in a frame** (`gpui`). What the scene eases once has its view
+    drawn again as it ends, to be at rest. Lines of a diff come to their colours together, and every strip of it was drawn again
+    in the one frame after. They are as they were painted to end, so each view's turn comes a frame after another's.
+
+277. **What opens, and what a box then draws ahead, keeps what of it was drawn** (`gpui`). A dialog that opened by the scene had every
+    part in it drawn again as that ended, for being moved by nothing any more; and a box that scrolls had all its rows drawn
+    again once nothing moved, for being drawn past what shows of it from then on. All of it stood where it was. What a motion
+    that has come to rest holds is copied out of it, and a row that was in sight whole goes on from there as it was drawn.
+
+278. **How far a motion reaches is known by the ends of its way** (`gpui`). Where something the scene moves is among the rest goes by all it
+    passes over, worked out for each thing in it from every one of the 65 steps its way is kept in, in each frame: a quarter of
+    the time a frame was drawn in, where a page or a dialog came in. What one curve eases, moved, scaled or both, is furthest at
+    the two ends of that, and those alone are gone by; what turns, or goes round, still goes by every step.
+
 ### What the patches don't do yet
 
 - **DirectWrite varies a font on `wght` alone**: patch 27 draws the weight asked for; a font's other axes (`opsz`,

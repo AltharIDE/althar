@@ -4616,12 +4616,19 @@ impl Window {
         for motion in scene.moving_once() {
             let last = motion.alike().map(|alike| ends[&alike]);
             if let Some(view) = motion.tells(now, last)
-                && !over.contains(&view)
+                && !over.iter().any(|(other, _)| *other == view)
             {
-                over.push(view);
+                over.push((view, motion.inks()));
             }
         }
-        for view in over {
+        // Letters that have their ink are as they were painted to end: drawn again only to be at rest, one view's in a frame.
+        let mut before = 0;
+        for (view, inks) in over {
+            if inks && let Some(view) = view {
+                self.notify_after(before, view);
+                before += 1;
+                continue;
+            }
             // Shown where it ends: what comes after that is the next frame's.
             self.on_next_frame(move |window, cx| match view {
                 Some(view) => cx.notify(view),
@@ -4629,6 +4636,14 @@ impl Window {
             });
         }
         now
+    }
+
+    /// Has `view` drawn again in the next frame, or so many `frames` after that.
+    fn notify_after(&mut self, frames: usize, view: EntityId) {
+        self.on_next_frame(move |window, cx| match frames.checked_sub(1) {
+            Some(frames) => window.notify_after(frames, view),
+            None => cx.notify(view),
+        });
     }
 
     /// Runs all callbacks scheduled via [`Self::on_next_frame`], returning how many ran.
@@ -6473,10 +6488,20 @@ impl Window {
         );
         let travel = self.keeping.travel;
         let copied = range.start.hitboxes_index..range.end.hitboxes_index;
+        // What was drawn where it all showed is from now on past that.
+        let loose_of = |hitbox: &Hitbox, place: &HitboxPlace| {
+            place.loose.or_else(|| {
+                let (was, now) = travel?.starts?;
+                Some(match hitbox.content_mask == was {
+                    true => now,
+                    false => hitbox.content_mask,
+                })
+            })
+        };
         self.next_frame.hitboxes.extend(
             (self.rendered_frame.hitboxes[copied.clone()].iter())
-                .zip(&self.rendered_frame.hitbox_places[copied])
-                .map(|(hitbox, place)| match (&travel, place.loose) {
+                .zip(&self.rendered_frame.hitbox_places[copied.clone()])
+                .map(|(hitbox, place)| match (&travel, loose_of(hitbox, place)) {
                     (Some(travel), Some(loose)) => Hitbox {
                         bounds: hitbox.bounds + travel.by,
                         content_mask: ContentMask {
@@ -6488,14 +6513,19 @@ impl Window {
                     _ => hitbox.clone(),
                 }),
         );
+        if let Some(ended) = &self.keeping.ended {
+            for hitbox in &mut self.next_frame.hitboxes[now..] {
+                hitbox.carried = Carried::without(hitbox.carried.as_ref(), ended);
+            }
+        }
         (copying.hitboxes).push((range.start.hitboxes_index..range.end.hitboxes_index, now));
         self.next_frame.hitbox_places.extend(
-            self.rendered_frame.hitbox_places[range.start.hitboxes_index..range.end.hitboxes_index]
-                .iter()
-                .map(|place| HitboxPlace {
+            (self.rendered_frame.hitboxes[copied.clone()].iter())
+                .zip(&self.rendered_frame.hitbox_places[copied])
+                .map(|(hitbox, place)| HitboxPlace {
                     within: copying.hitbox(place.within),
                     loose: match &travel {
-                        Some(travel) => place.loose.map(|loose| ContentMask {
+                        Some(travel) => loose_of(hitbox, place).map(|loose| ContentMask {
                             bounds: loose.bounds + travel.by,
                         }),
                         None => place.loose,
