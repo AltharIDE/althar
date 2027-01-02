@@ -425,17 +425,21 @@ export const shownWindows = (electronApp: ElectronApplication) =>
 export const windowIdOf = async (electronApp: ElectronApplication, page: Page) =>
   (await electronApp.browserWindow(page)).evaluate((one) => one.id)
 
-/** Sizes Althar's window, and waits until its page is laid out at the new width. */
+/** Sizes Althar's window, and waits until its page is laid out at the new size: asked again where the system sizes it after, as macOS may one just opened. */
 export const sizeWindow = async (electronApp: ElectronApplication, page: Page, width: number, height: number) => {
   const made = await electronApp.browserWindow(page)
-  const inner = await made.evaluate(
-    (one, [wide, high]) => {
-      one.setSize(wide, high)
-      return one.getContentSize()
-    },
-    [width, height] as const,
-  )
-  await page.waitForFunction(([wide, high]) => window.innerWidth === wide && window.innerHeight === high, inner)
+  await expect(async () => {
+    const inner = await made.evaluate(
+      (one, [wide, high]) => {
+        one.setSize(wide, high)
+        return one.getContentSize()
+      },
+      [width, height] as const,
+    )
+    await page.waitForFunction(([wide, high]) => window.innerWidth === wide && window.innerHeight === high, inner, {
+      timeout: budget.small,
+    })
+  }).toPass({ timeout: budget.medium })
 }
 
 /**
