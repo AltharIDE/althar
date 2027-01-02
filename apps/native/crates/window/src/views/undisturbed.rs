@@ -24,17 +24,17 @@ thread_local! {
     static WAITING: Cell<usize> = const { Cell::new(0) };
 }
 
-/// Whether something that came is yet to be told.
-#[cfg(feature = "test-hooks")]
+/// Whether something that came is yet to be told: until each view has heard of it, what shows is late and not stale.
+#[cfg(any(test, feature = "test-hooks"))]
 pub fn waits() -> bool {
     WAITING.get() > 0
 }
 
 /// One that waits, for as long as it does: what it waits in may be dropped meanwhile.
-struct Waits;
+pub(super) struct Waits;
 
 impl Waits {
-    fn new() -> Waits {
+    pub(super) fn new() -> Waits {
         WAITING.set(WAITING.get() + 1);
         Waits
     }
@@ -99,6 +99,25 @@ mod tests {
         fn render(&mut self, _: &mut Window, _: &mut Context<Nothing>) -> impl IntoElement {
             div()
         }
+    }
+
+    /// What a view was told waits until it has heard, or is gone.
+    #[test]
+    fn what_was_told_waits_until_it_is_heard() {
+        use super::{super::live::once_drawn, waits};
+        use futures_lite::future::{block_on, poll_once};
+        let (telling, told) = once_drawn();
+        assert!(!waits());
+        telling();
+        telling();
+        assert!(waits());
+        assert_eq!(block_on(poll_once(told.next())), Some(true));
+        assert!(!waits());
+        telling();
+        assert!(waits());
+        drop(told);
+        telling();
+        assert!(!waits());
     }
 
     /// Something comes, and how often it was told since.
