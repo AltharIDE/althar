@@ -1424,6 +1424,9 @@ impl Render for TaskScreen {
             this.bar(&head, &items, now, run, window, cx)
                 .into_any_element()
         });
+        // All but the edge of the task stands behind what it changed: as it was, until that closes.
+        let behind = self.model.changes().is_open();
+        let bar = bar.stays(behind);
         let shown = match self.within {
             true => Face::Talk,
             false => self.shown_face(&head),
@@ -1445,13 +1448,19 @@ impl Render for TaskScreen {
                 let items = this.model.items();
                 this.conversation_face(&head, &items, althar_words::clock::now(), window, cx)
             })
+            .stays(behind)
             .into_any_element(),
-            Face::Out => {
-                let face = self.outputs_face(&head, &items, window, cx);
-                let mut shell = self.opened.shell(false);
-                self.links_of(&mut shell, &head.task.id, cx);
+            Face::Out => parts::part("outputs", cx, |this, window, cx| {
+                let Some(head) = this.model.head() else {
+                    return div().into_any_element();
+                };
+                let face = this.outputs_face(&head, &this.model.items(), window, cx);
+                let mut shell = this.opened.shell(false);
+                this.links_of(&mut shell, &head.task.id, cx);
                 ThreadShellProvider::new(shell, face).into_any_element()
-            }
+            })
+            .stays(behind)
+            .into_any_element(),
             Face::Graph => self.graph_face(&head, &items, now, cx),
         };
         // Inside another screen, the runs along the foot are that screen's.
