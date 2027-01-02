@@ -201,7 +201,7 @@ fn capture(
     } = read_tree(tree, drawing()?, story, shown, viewport, scale)?;
 
     // The pixels, where the same input leaves them.
-    clock::restart();
+    new_page();
     pixels.update(|cx| Theme::set(shown, cx));
     let drawn = drawing()?;
     let held = held(&story.id);
@@ -378,6 +378,12 @@ fn read_tree(
 /// Where a story's root is drawn, once it is.
 pub type Root = Rc<Cell<Option<Bounds<Pixels>>>>;
 
+/// Starts as a page opened anew does: its clock at its start, and none of its pictures there yet.
+pub fn new_page() {
+    clock::restart();
+    althar_kit_reads::lightbox::forget_pictures();
+}
+
 /// The story's window in the test app, with a screen reader, not yet drawn; and where its root will be.
 pub fn open_in_tree(
     tree: &TestAppContext,
@@ -387,7 +393,7 @@ pub fn open_in_tree(
     viewport: gpui_kit::Size<Pixels>,
     scale: f32,
 ) -> Result<(AnyWindowHandle, Root)> {
-    clock::restart();
+    new_page();
     // One held at its time, and one its play ran, are read as they are drawn.
     loops::draws_each();
     tree.update(|cx| Theme::set(shown, cx));

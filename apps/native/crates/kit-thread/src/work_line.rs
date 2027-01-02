@@ -336,8 +336,15 @@ impl IntoEl for WorkShots {
         let images: Vec<ImageRef> = self.shots.iter().map(|shot| shot.image.clone()).collect();
         let mut shots = el(&STYLES, "shots");
         for shot in self.shots {
-            let picture =
-                |shot_el: El| shot_el.child(ImageView::new(shot.image.clone()).thumb(true).el());
+            let of: ElementId = (self.id.clone(), shot.id.clone()).into();
+            let picture = |shot_el: El| {
+                shot_el.child(
+                    ImageView::new(shot.image.clone())
+                        .of(of.clone())
+                        .thumb(true)
+                        .el(),
+                )
+            };
             let held = el(&STYLES, "held").tag("span");
             let opens = shell.open_image.clone().filter(|_| {
                 shot.image.status != Some(althar_kit_reads::shell::ImageStatus::Failed)

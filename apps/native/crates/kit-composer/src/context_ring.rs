@@ -355,7 +355,7 @@ impl RenderOnce for RingButton {
                         canvas_again(
                             |_, _, _| {},
                             move |bounds, _, window, _| {
-                                let centre = bounds.center();
+                                let centre = ring::middle(bounds, window);
                                 ring::arc(centre, R, STROKE, 1., false, track, window);
                                 ring::arc(centre, R, STROKE, share, true, ink, window);
                             },

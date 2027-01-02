@@ -102,6 +102,7 @@ impl IntoEl for Shots {
                 .label
                 .clone()
                 .unwrap_or_else(|| shot.image.name.clone());
+            let of: ElementId = (id.clone(), shot.id.clone()).into();
             let inner = |outer: El| {
                 let mut caption = el(&STYLES, "caption")
                     .tag("span")
@@ -111,9 +112,12 @@ impl IntoEl for Shots {
                 }
                 outer
                     .child(
-                        el(&STYLES, "image")
-                            .tag("span")
-                            .child(ImageView::new(shot.image.clone()).thumb(true).el()),
+                        el(&STYLES, "image").tag("span").child(
+                            ImageView::new(shot.image.clone())
+                                .of(of.clone())
+                                .thumb(true)
+                                .el(),
+                        ),
                     )
                     .child(caption)
             };

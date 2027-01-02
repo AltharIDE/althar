@@ -40,6 +40,8 @@ const KNOWN: &[(&str, &str, Why)] = &[
     ("kit/src/motion/list_motion.rs", "DRAWN_EACH", Observed),
     ("kit-board/src/card.rs", "BEGAN", Event),
     ("kit-board/src/card.rs", "OWN", Event),
+    // The pictures drawn so far, which don't fade in again: one in a part copied was drawn before.
+    ("kit-reads/src/lightbox.rs", "HAD", Stays),
     ("kit-reads/src/markdown/long.rs", "WHOLE", Observed),
     ("kit-thread/src/thread_navigator.rs", "READY", Observed),
     ("words/src/clock.rs", "PASSED", Observed),

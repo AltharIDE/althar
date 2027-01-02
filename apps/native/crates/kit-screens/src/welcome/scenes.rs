@@ -283,25 +283,19 @@ pub fn coordinator(id: &ElementId, instant: bool, window: &mut Window, cx: &mut 
         _ => 1,
     };
     // A word at a time: each fades in 28 ms after the one before.
-    let mut reply = el(&STYLES, "reply").tag("p");
+    let mut reply = el(&STYLES, "reply").tag("p").id(sub(id, "reply"));
     if replied {
         for (i, word) in t.reply.split(' ').enumerate() {
             let said = El::new()
                 .tag("span")
-                .id((id.clone(), format!("word-{i}")))
                 .style("animation-delay", format!("{}ms", i * 28));
-            // The space stands between the words, in the line: a word that moves is a box of its own, whose last space
-            // is dropped as a line's is.
-            if i > 0 {
-                reply = reply.text(" ");
-            }
             reply = reply.child(
                 if instant {
                     said
                 } else {
                     said.class(&STYLES, "word")
                 }
-                .text(word),
+                .text(format!("{word} ")),
             );
         }
     }
@@ -343,7 +337,8 @@ pub fn coordinator(id: &ElementId, instant: bool, window: &mut Window, cx: &mut 
                 // Its room is held from the start, so the thread doesn't grow as the task arrives.
                 .child(
                     El::new()
-                        .id(sub(id, if started { "came" } else { "held" }))
+                        .id(sub(id, "came"))
+                        .sampled("enter", 0)
                         .when(started && !instant, |card| card.class(&STYLES, "enter"))
                         .style("visibility", if started { "visible" } else { "hidden" })
                         .element(card),
@@ -480,21 +475,12 @@ mod tests {
             window.draw(cx).clear(cx);
             observe::painted_text(window)
         });
-        let words: Vec<&str> = words().kit.screens.welcome_demo.reply.split(' ').collect();
-        let first = (painted.windows(2))
-            .position(|two| two[0].text == words[0] && two[1].text == words[1])
-            .expect("the reply, a word at a time");
-        for two in painted[first..first + words.len()].windows(2) {
-            // Those of one line: the next begins on the left again.
-            if two[0].bounds.origin.y == two[1].bounds.origin.y {
-                let gap = two[1].bounds.left() - two[0].bounds.right();
-                assert!(
-                    gap > px(1.),
-                    "{:?} runs into {:?}",
-                    two[0].text,
-                    two[1].text
-                );
-            }
-        }
+        // Set as whole lines, as a browser sets its spans, so the spaces between its words are the lines' own.
+        let reply = words().kit.screens.welcome_demo.reply;
+        let lines: Vec<&str> = (painted.iter().map(|line| line.text.trim()))
+            .filter(|line| line.contains(' ') && reply.contains(line))
+            .collect();
+        // What else says some of the same words (the task's card) is painted after.
+        assert!(lines.join(" ").starts_with(reply), "{lines:?}");
     }
 }

@@ -236,6 +236,10 @@ impl RenderOnce for CodeLines {
         if is_prose(&path) {
             lines = lines.class(&STYLES, "wrap");
         }
+        let (above, below) = (
+            around.is_some() && lo > 1,
+            around.is_some() && hi < read.total,
+        );
         // Focusable, to scroll from the keyboard as from a pointer; what holds it names it.
         let focus = althar_kit::control::focus_handle(&child("lines"), window, cx);
         althar_kit::text::selection::words_in(&focus, cx);
@@ -247,8 +251,10 @@ impl RenderOnce for CodeLines {
                 .track_scroll(&handle))
             // measured on the host itself, out of the tree selectors read (`.gap:first-child`)
             .finish(move |host| {
-                // `--box`, as the web's own observer sets it: the lines are as wide as their panel is made.
-                observe::say_sized();
+                // `--box`, as the web's own observer sets it: what the lines leave out is as wide as their panel is made.
+                if above || below {
+                    observe::say_sized();
+                }
                 host.child(
                     gpui_kit::canvas(
                         move |bounds, window, cx| {
@@ -325,7 +331,7 @@ impl RenderOnce for CodeLines {
                     .child(El::new().tag("span").text(left))
                     .child(el(&STYLES, "gapMore").tag("span").text(words))
             };
-        if around.is_some() && lo > 1 {
+        if above {
             lines = lines.child(gap(lo - 1, lo - first, true, window, cx));
         }
         let numbered = |n: u32| {
@@ -416,7 +422,7 @@ impl RenderOnce for CodeLines {
         } else {
             lines = lines.children((lo..=hi).map(&numbered));
         }
-        if around.is_some() && hi < read.total {
+        if below {
             lines = lines.child(gap(read.total - hi, last - hi, false, window, cx));
         }
         lines

@@ -498,11 +498,12 @@ impl RenderOnce for InkStrip {
             .icon(IconName::Reload)
             .on_click(roll);
 
-        let mut notch = el(&STYLES, "notch").tag("span");
+        let mut notch = el(&STYLES, "notch").tag("span").sampled("notch", 0);
         if landed > 0 {
             notch = notch.attr("data-landed", if landed % 2 == 1 { "odd" } else { "even" });
         }
         let mut track = el(&STYLES, "track")
+            .scripted("track", 0)
             .id(sub(&id, "track"))
             .on(div()
                 .id(sub(&id, "track"))

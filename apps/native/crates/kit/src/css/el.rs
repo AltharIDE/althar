@@ -149,6 +149,7 @@ pub struct El {
     finish: Option<Finish>,
     around: Option<Around>,
     sampled: Option<(&'static str, u64)>,
+    scripted: bool,
     refine: Option<StyleRefinement>,
     children: Vec<Child>,
 }
@@ -178,6 +179,7 @@ impl El {
             finish: None,
             around: None,
             sampled: None,
+            scripted: false,
             refine: None,
             children: Vec::new(),
         }
@@ -391,6 +393,14 @@ impl El {
     pub fn sampled(mut self, name: &'static str, kept: u64) -> El {
         self.sampled = Some((name, kept));
         self
+    }
+
+    /// [`El::sampled`], for what a component places and sizes by its style: the motion capture lists it wherever that puts it
+    /// elsewhere in what holds it, as the web's lists what a script's style does (a graph fitted to its canvas). One with a
+    /// role goes by that, not by `name`.
+    pub fn scripted(mut self, name: &'static str, kept: u64) -> El {
+        self.scripted = true;
+        self.sampled(name, kept)
     }
 
     /// What a consumer sets on it through GPUI's `Styled`, over its CSS.
@@ -1414,6 +1424,7 @@ impl Look {
             sized: false,
             plays: false,
             slides: false,
+            scripted: false,
         }
     }
 
@@ -1957,6 +1968,7 @@ struct Part {
     finish: Option<Finish>,
     around: Option<Around>,
     sampled: Option<(&'static str, u64)>,
+    scripted: bool,
     refine: Option<StyleRefinement>,
     kids: Vec<Kid>,
     followed: Option<Entity<Followed>>,
@@ -2167,6 +2179,7 @@ impl Build {
             finish: el.finish,
             around: el.around,
             sampled: el.sampled,
+            scripted: el.scripted,
             refine: el.refine,
             kids: Vec::new(),
             followed: None,
@@ -2541,13 +2554,16 @@ impl Build {
 
     /// The look of the part `at` now: its style's, each property eased from where it was by its `transition`, then
     /// as its `animation`s have it.
-    /// A pseudo-element's, `node` is its part's and `key` its own.
+    /// A pseudo-element's, `node` is its part's and `key` its own. Not `boxed`, it is words of a line, each frame of which
+    /// is drawn here.
+    #[allow(clippy::too_many_arguments)]
     fn look(
         &self,
         node: u32,
         key: Option<ElementId>,
         css: &Css,
         em: f32,
+        boxed: bool,
         window: &mut Window,
         cx: &mut App,
     ) -> Look {
@@ -2580,8 +2596,9 @@ impl Build {
             );
         }
         for (index, animation) in animations.iter().enumerate() {
-            // Two on one element are mixed here: the scene moves it by one.
-            let alone = animations.len() == 1;
+            // Two on one element are mixed here: the scene moves it by one, and only where it has a box to move, not as words
+            // of a line.
+            let alone = boxed && animations.len() == 1;
             if let Some(animated) = self.animated(
                 node, &key, index, animation, alone, css, &look, em, window, cx,
             ) {
@@ -2921,7 +2938,11 @@ impl Build {
                 || matches!(part.host, Host::Plain) && part.id.is_none() && part.followed.is_none())
             && (self.pseudos[at].iter().flatten()).all(|css| words_of(css).is_some())
             && (hosted || css.extra.transitions.as_ref().is_none_or(Vec::is_empty))
-            && self.inks_alone(part.node, &css.extra)
+            && self.inks_alone(
+                part.node,
+                &css.extra,
+                !hosted && part.kids.iter().all(|kid| matches!(kid, Kid::Text(_))),
+            )
             && part.kids.iter().all(|kid| match kid {
                 Kid::Text(_) => true,
                 // What it holds is of its lines too: words, spans, and boxes that sit in a line. A block inside
@@ -2951,8 +2972,9 @@ impl Build {
     }
 
     /// Whether the animations of the element `node`, if it has any, change nothing but its colour, once each: what a
-    /// span in a line can show without a box of its own (a diff's inks, coming from their line's).
-    fn inks_alone(&self, node: u32, extra: &value::Extra) -> bool {
+    /// span in a line can show without a box of its own (a diff's inks, coming from their line's). Nor but how faint it is,
+    /// where it holds `words` alone: theirs is their ink's (a reply's words, each coming in after the one before).
+    fn inks_alone(&self, node: u32, extra: &value::Extra, words: bool) -> bool {
         (extra.animations.iter().flatten()).all(|animation| {
             !extra
                 .animation_count
@@ -2961,10 +2983,18 @@ impl Build {
                 && resolve::keyframes(&self.tree, node, &animation.name, &self.media).is_some_and(
                     |frames| {
                         frames.iter().all(|(_, css)| {
-                            let colour = Css {
+                            let mut colour = Css {
                                 colour: css.colour,
+                                opacity: css.opacity.filter(|_| words),
                                 ..Css::default()
                             };
+                            // A filter nothing here draws, in a box of its own or not (`blur`), and `filter: none`.
+                            if words && css.unread.iter().all(|css| css.starts_with("filter:")) {
+                                colour.unread.clone_from(&css.unread);
+                            }
+                            let whole = |by: Option<f32>| by.filter(|by| *by == 1.);
+                            colour.extra.brightness = whole(css.extra.brightness);
+                            colour.extra.saturation = whole(css.extra.saturation);
                             *css == colour
                         })
                     },
@@ -3138,10 +3168,15 @@ impl Build {
             || any(css.extra.animations.as_ref().map_or(0, Vec::len));
         let look = eases.then(|| {
             let key = self.parts[at].key();
-            self.look(self.parts[at].node, key, &css, own.font, window, cx)
+            self.look(self.parts[at].node, key, &css, own.font, false, window, cx)
         });
         if let Some(look) = &look {
             css = inked(css, look);
+            if css.opacity.unwrap_or(1.) != look.opacity {
+                let mut now = (*css).clone();
+                now.opacity = Some(look.opacity);
+                css = Rc::new(now);
+            }
         }
         let mut span = css.apply_text(css.apply_box(Span::new(), own.font), own.font);
         if css.decoration_clone == Some(true) {
@@ -3190,8 +3225,11 @@ impl Build {
                 crate::observe::say(crate::observe::Said {
                     color: look.colour,
                     attrs: node.attrs.clone(),
-                    part: node.classes.first().map(|(_, class)| *class),
-                    moves: Some(look.moves()),
+                    part: part_name(&self.tree, part.node),
+                    moves: Some(crate::observe::Moves {
+                        scripted: part.scripted,
+                        ..look.moves()
+                    }),
                     ..Default::default()
                 });
             }
@@ -3212,7 +3250,7 @@ impl Build {
             // Sampled as the web's motion capture samples the span, over its box.
             let kept = self.parts[at].kept();
             span = span.host(crate::observe::styled_part(
-                div().size_full().into_any_element(),
+                div().size_full().opacity(look.opacity).into_any_element(),
                 name,
                 kept,
                 None,
@@ -3403,7 +3441,7 @@ impl Build {
             css = Rc::new(settled);
         }
         let key = self.parts[at].key();
-        let look = self.look(self.parts[at].node, key, &css, font, window, cx);
+        let look = self.look(self.parts[at].node, key, &css, font, true, window, cx);
         if css.decoration_colour.flatten() != look.decoration {
             css = inked(css, &look);
         }
@@ -3430,6 +3468,7 @@ impl Build {
                     key.clone(),
                     css,
                     css.font_px(font),
+                    true,
                     window,
                     cx,
                 );
@@ -4185,11 +4224,14 @@ impl Build {
                     color: look.colour,
                     attrs: self.tree.node(part.node).attrs.clone(),
                     focus: None,
-                    part: (self.tree.node(part.node).classes.first()).map(|(_, class)| *class),
+                    part: part_name(&self.tree, part.node),
                     // An animation that runs for ever loops, as the web's motion capture doesn't wait for it.
                     looped: look.looped(css.extra.loops()),
                     modal: false,
-                    moves: Some(look.moves()),
+                    moves: Some(crate::observe::Moves {
+                        scripted: part.scripted,
+                        ..look.moves()
+                    }),
                 };
                 let host = dress.on(host);
                 crate::observe::say(said);
@@ -4244,10 +4286,16 @@ impl Build {
         let moved = !observed && (moves || look.drawn_apart());
         let element = match (moved, part_name(&self.tree, part.node)) {
             // Moved by its component, whose name for it holds.
-            _ if crate::observe::READS && part.sampled.is_some() => {
+            _ if crate::observe::READS
+                && part.sampled.is_some()
+                && !(part.scripted && part.observed) =>
+            {
                 let (name, kept) = part.sampled.unwrap_or_default();
+                // Which it is among those of its name.
+                let kept = crate::forced::kept(&(name, kept as usize).into());
                 let moves = crate::observe::Moves {
                     ran: true,
+                    scripted: part.scripted,
                     ..look.moves()
                 };
                 crate::observe::styled_part(
@@ -6694,6 +6742,64 @@ mod tests {
         let tail = bounds_of(cx, Role::Image);
         assert_eq!(f32::from(cut.size.width), 0.);
         assert_eq!(tail.origin.x, cut.origin.x);
+    }
+
+    /// What a row has over goes to its items to the last 64th of a pixel, from the last to the first, as measured in Chromium.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_row_gives_out_all_it_has_as_chromium_does() {
+        let mut app = app();
+        let roles = [
+            Role::Button,
+            Role::Link,
+            Role::Tab,
+            Role::Switch,
+            Role::Image,
+        ];
+        let cx = open(&mut app, move |_, _| {
+            let item = |(at, role): (usize, Role)| {
+                seen(["a", "b", "c", "d", "e"][at], role, "10px")
+                    .style("min-width", "0")
+                    .style("flex", if at == 0 { "2 1 64px" } else { "1 1 64px" })
+            };
+            (El::new()
+                .style("display", "flex")
+                .style("width", "336.609375px"))
+            .children(roles.into_iter().enumerate().map(item))
+            .into_any_element()
+        });
+        cx.simulate_scale_factor_change(1.);
+        frame(cx);
+        // 1063 of them over: a sixth is 177.17, and the first has what the others leave.
+        let over = roles.map(|role| (f32::from(bounds_of(cx, role).size.width) - 64.) * 64.);
+        assert_eq!(over, [355., 177., 177., 177., 177.]);
+    }
+
+    /// Words that fade in are set in their line, each as faint as it has come: no box of its own, which would drop the space
+    /// after it.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn words_that_fade_in_stay_in_their_line() {
+        static SCENES: Module = Module::new("screens/Welcome/Scenes.module.css");
+        let mut app = app();
+        let cx = open(&mut app, move |_, _| {
+            let word = |word: &'static str| el(&SCENES, "word").tag("span").text(word);
+            (El::new().tag("p").id("said"))
+                .child(word("One "))
+                .child(word("task."))
+                .into_any_element()
+        });
+        after(Duration::from_millis(100), cx);
+        cx.update(|window, _| window.keep_painted_text(true));
+        frame(cx);
+        let lines = cx.update(|window, _| crate::observe::painted_text(window));
+        let said: Vec<String> = lines.iter().map(|line| line.text.to_string()).collect();
+        assert_eq!(said, ["One task."]);
+        // Each frame of theirs is drawn, up to the last.
+        after(Duration::from_millis(400), cx);
+        let inks = cx.update(|window, _| crate::observe::painted_text(window));
+        let last = inks.last().expect("the words, come in");
+        assert_eq!(last.color.a, 1.);
     }
 
     /// A component drawn as a flex item through `.element()` (a field in a row) is laid out by the flex its own

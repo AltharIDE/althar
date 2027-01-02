@@ -623,11 +623,11 @@ impl Page {
             .collect()
     }
 
-    /// A token and what taking it out does.
+    /// A token and what taking it out does, the `index`th of so many.
     fn token(
         &self,
         spot: Spot,
-        index: usize,
+        (index, count): (usize, usize),
         name: &str,
         token: impl FnOnce(ElementId) -> CommandToken,
         remove: Then,
@@ -635,7 +635,14 @@ impl Page {
         let id = self.remove_id(spot, name);
         let kept = self.kept.clone();
         let pressed = id.clone();
-        let mut token = token(id.clone());
+        // It is this one in this place, as the web's is: one that moves up as another goes, or comes to hold how its
+        // sentence ends ([`join`]), is drawn anew, and nothing of it eases from where it stood before.
+        let adding = self.draft.as_ref().is_some_and(|draft| draft.spot == spot);
+        let place = match index + 1 == count && !adding {
+            true => format!("last-{index}"),
+            false => index.to_string(),
+        };
+        let mut token = token(part(&id, place));
         if let Some(focus) = self.handle(&id) {
             token = token.track_focus(&focus);
         }
@@ -656,8 +663,9 @@ impl Page {
     /// A sentence's commands, with the one being added at its end.
     fn commands_at(&self, place: RulePlace) -> Vec<AnyElement> {
         let spot = Spot::Command(place);
-        let mut tokens: Vec<AnyElement> = (self.commands.iter())
-            .filter(|command| command.place == place)
+        let here = || (self.commands.iter()).filter(|command| command.place == place);
+        let count = here().count();
+        let mut tokens: Vec<AnyElement> = here()
             .enumerate()
             .map(|(index, command)| {
                 let (on, id) = (self.on_remove_command.clone(), command.id.clone());
@@ -665,7 +673,7 @@ impl Page {
                 let pattern = command.pattern.clone();
                 self.token(
                     spot,
-                    index,
+                    (index, count),
                     &command.id,
                     move |id| CommandToken::new(id, pattern).exact(exact),
                     Rc::new(move |window, cx| {
@@ -692,6 +700,7 @@ impl Page {
                 .map(|host| (host.clone(), vec![host.clone()]))
                 .collect(),
         };
+        let count = groups.len();
         let mut tokens: Vec<AnyElement> = (groups.into_iter())
             .enumerate()
             .map(|(index, (label, members))| {
@@ -699,7 +708,7 @@ impl Page {
                 let pattern = label.clone();
                 self.token(
                     spot,
-                    index,
+                    (index, count),
                     &label,
                     move |id| CommandToken::new(id, pattern),
                     Rc::new(move |window, cx| {

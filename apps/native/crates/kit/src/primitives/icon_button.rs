@@ -385,7 +385,7 @@ impl RenderOnce for IconButton {
                     |_, _, _| {},
                     move |bounds, _, window, _| {
                         let unit = f32::from(bounds.size.width) / RING_BOX;
-                        let centre = bounds.center();
+                        let centre = ring::middle(bounds, window);
                         ring::arc(
                             centre,
                             RING * unit,

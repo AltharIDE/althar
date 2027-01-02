@@ -191,6 +191,7 @@ pub fn station(
     let since = window.use_keyed_state(id.into(), cx, |_, _| now);
     let elapsed = now.saturating_duration_since(*since.read(cx));
     let mut content = el(&STYLES, "content")
+        .scripted("content", 0)
         .attr("aria-hidden", "true")
         .style("animation", "none")
         .child(scene);

@@ -520,14 +520,15 @@ impl Pen<'_> {
             Anchor::Middle => whole / 2.,
             Anchor::End => whole,
         };
-        let height = line.ascent + line.descent;
-        let at = self.at(x, y) - point(px(start), line.ascent);
         // As tall as a browser has a line's words: its ascent and its descent each to a whole pixel of the screen's.
         let screen = self.window.scale_factor();
         let whole = |one: Pixels| px((f32::from(one) * screen).round() / screen);
         let (over, under) = (whole(line.ascent), whole(line.descent));
-        let from = point(at.x, at.y + line.ascent - over);
-        self.reaches(Bounds::new(from, size(line.width, over + under)));
+        let height = over + under;
+        let from = self.at(x, y) - point(px(start), over);
+        self.reaches(Bounds::new(from, size(line.width, height)));
+        // Its letters stand on the whole pixel nearest its baseline, as Skia draws them.
+        let at = point(from.x, whole(from.y + over) - over);
         if self.alpha <= 0. {
             return;
         }
