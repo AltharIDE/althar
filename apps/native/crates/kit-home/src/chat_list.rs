@@ -29,7 +29,7 @@ use althar_words::words;
 use gpui_kit::{
     App, ClickEvent, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
     RenderOnce, Role, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled,
-    Window, div,
+    Window, div, prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
@@ -274,6 +274,7 @@ fn row(
             .track_focus(&within.tab_stop(false)))
         .observed()
         .state(State::FocusWithin, in_focus)
+        .when(forced.hover, |item| item.state(State::Hover, true))
         .child(row_el);
     if !actions {
         return item;

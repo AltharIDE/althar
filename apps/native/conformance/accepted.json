@@ -1,5 +1,29 @@
 [
   {
+    "case": "files-fileviewer--slides/*@1",
+    "component": "FileViewer",
+    "rules": ["pixels"],
+    "saying": ["0.6*% of the pixels judged differ *"],
+    "reason": "ours: a slide scaled to its page is drawn at that size natively, its letters sharp; Chromium draws it at its own size and stretches that, its letters blurred",
+    "by": "native-lead"
+  },
+  {
+    "case": "setup-storage--copy-refused/*@*",
+    "component": "Storage",
+    "rules": ["pixels"],
+    "saying": ["a spot at 75, 160, *", "a spot at 85, 165, *"],
+    "reason": "Storybook puts the focus down after the play, and Chromium still tints what an input has chosen where nothing else took the focus; natively only the field with the focus shows its choice. With the focus, as the person has it, the whole path is chosen in both (storage.rs tests that it is what is copied)",
+    "by": "native-lead"
+  },
+  {
+    "case": "thread-stepgraph--change-asks-you/dark@1",
+    "component": "StepGraph",
+    "rules": ["pixels"],
+    "saying": ["a spot at 530, 260, *"],
+    "reason": "ours: once the person has moved it, the graph stands on whole pixels of the screen, so it pans as it was drawn and no card of it is drawn again; here that is a quarter of a pixel, seen in a card's dashed edge",
+    "by": "native-lead"
+  },
+  {
     "case": "thread-lightbox--cut-caption/*@*",
     "component": "Lightbox",
     "rules": ["texts"],
