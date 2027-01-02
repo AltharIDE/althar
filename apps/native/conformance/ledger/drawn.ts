@@ -239,7 +239,7 @@ export const DRAWN: Readonly<Record<string, { readonly classes: string; readonly
     how: STORIES,
   },
   'screens/Welcome/Scenes.module.css': {
-    classes: 'links still',
+    classes: 'links',
     how: STORIES,
   },
   'screens/Welcome/Station.module.css': {
