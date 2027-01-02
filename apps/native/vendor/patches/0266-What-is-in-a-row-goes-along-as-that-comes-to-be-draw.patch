@@ -1,0 +1,160 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Bal=C3=A1zs?= <balazs@otakomaiya.com>
+Date: Sat, 2 Jan 2027 00:12:49 +0000
+Subject: [PATCH] What is in a row goes along as that comes to be drawn ahead
+ of what shows
+
+---
+ gpui/src/kept.rs | 77 ++++++++++++++++++++++++++++++++++++++++++++++--
+ 1 file changed, 74 insertions(+), 3 deletions(-)
+
+diff --git a/gpui/src/kept.rs b/gpui/src/kept.rs
+index f0a14ae..19e610a 100644
+--- a/gpui/src/kept.rs
++++ b/gpui/src/kept.rs
+@@ -446,6 +446,8 @@ struct Last {
+     /// painted.
+     drawn_in: Option<Bounds<Pixels>>,
+     travelled: Option<Travel>,
++    /// Whether it went so from what is drawn ahead of what shows to what isn't, or the other way.
++    crossed: bool,
+ }
+ 
+ /// Where a part is, and what it is drawn through there.
+@@ -732,6 +734,8 @@ pub(crate) struct Keeping {
+     holds: bool,
+     /// Whether all of them are being drawn as they are laid out, what is in them too.
+     catches_all: bool,
++    /// Whether what travelled is being drawn where it is ([`Window::lands`]): nothing in it goes along then.
++    landing: bool,
+     /// How large the window was in the last frame.
+     drawn_in: crate::Size<Pixels>,
+     catching_up: Option<Task<()>>,
+@@ -759,6 +763,7 @@ impl Keeping {
+     pub(crate) fn finish(&mut self, drawn_in: crate::Size<Pixels>) {
+         self.frame += 1;
+         self.drawn_in = drawn_in;
++        self.landing = false;
+         self.notified.clear();
+         self.spent.clear();
+         self.alone.clear();
+@@ -2139,8 +2144,12 @@ impl Window {
+         }
+         let last = facts.last.borrow();
+         let was = last.place.as_ref()?;
+-        // In a box drawn past what shows of it, all in reach of a scroll was.
+-        let ahead = (was.cut.filter(|_| along)).map(|_| was.content_mask.bounds);
++        // In what is drawn past what shows of it, all in reach of a scroll was. So it goes along as what it is in is drawn again,
++        // ahead or not, and was itself: each is as it starts to move, and the other is by then.
++        let between = facts.travels.get()
++            && was.cut.is_some() != place.cut.is_some()
++            && !self.keeping.landing;
++        let ahead = (was.cut.filter(|_| along || between)).map(|_| was.content_mask.bounds);
+         let drawn_in = last.drawn_in.or(ahead)?;
+         let by = place.bounds.origin - was.bounds.origin;
+         // Neither its size nor how it is drawn changed. How it came there, by its own layout or by what scrolls it, is no
+@@ -2166,13 +2175,16 @@ impl Window {
+             there.rounded_mask = place.rounded_mask;
+             there.cut = was.cut.and(place.cut);
+         }
++        if between {
++            there.cut = place.cut;
++        }
+         if last.restless > 0 || there != *place {
+             return None;
+         }
+         // In a box drawn past what shows of it, all of it was drawn and is to be: one at the end of that is drawn as it is cut there.
+         if place.cut.is_some() {
+             let went = ContentMask {
+-                bounds: was.content_mask.bounds + by,
++                bounds: was.cut.map_or(drawn_in, |_| was.content_mask.bounds) + by,
+             };
+             if !cut_the_same(&went, &place.content_mask, place.bounds) {
+                 return None;
+@@ -2401,6 +2413,18 @@ impl Window {
+         let (by, outer) = (travel.by, place.rounded_mask);
+         let offset = (facts.last.borrow().place.as_ref())
+             .map_or(Point::default(), |was| place.offset - was.offset);
++        // Out of what was drawn ahead, it was all the same.
++        {
++            let mut last = facts.last.borrow_mut();
++            let (crossed, ahead) = match &last.place {
++                Some(was) if was.cut.is_some() != place.cut.is_some() => {
++                    (true, was.cut.map(|_| was.content_mask.bounds))
++                }
++                _ => (false, None),
++            };
++            last.crossed = crossed;
++            last.drawn_in = last.drawn_in.or(ahead);
++        }
+         let round = |mask: &mut Option<(Bounds<Pixels>, Corners<Pixels>)>| {
+             if *mask != outer
+                 && let Some((bounds, _)) = mask
+@@ -2522,6 +2546,7 @@ impl Window {
+                 any = true;
+             }
+         }
++        self.keeping.landing |= any;
+         any
+     }
+ 
+@@ -3120,6 +3145,10 @@ impl Window {
+                 let around = place.bounds.dilate(SHADOW).scale(scale);
+                 last.painted.through.goes_along(&painted.through, around);
+             }
++            if mem::take(&mut last.crossed) {
++                // It was painted past what cuts it, and is cut as it is put there.
++                last.painted.content_mask = painted.content_mask;
++            }
+             if facts.hidden.get() {
+                 // Out of sight, it is painted by nothing.
+                 last.painted = painted;
+@@ -5942,6 +5971,48 @@ mod tests {
+         assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
+     }
+ 
++    /// The row isn't drawn ahead of what shows as it starts to move, and each part in it is then, itself; by the next the row is,
++    /// and as it is left off, for a row that is new, no more.
++    #[gpui::test]
++    fn what_is_in_a_row_goes_along_as_that_comes_to_be_drawn_ahead(cx: &mut TestAppContext) {
++        let (rows, cx) = cx.add_window_view(|_, _| Tall {
++            scrolled: px(2_000.),
++            again: 0,
++            drawn: Rc::default(),
++        });
++        cx.simulate_resize(size(px(200.), px(300.)));
++        cx.run_until_parked();
++        let drawn = rows.read_with(cx, |rows, _| rows.drawn.clone());
++        let mut again = 0;
++        for flick in 0..3 {
++            cx.executor().advance_clock(Duration::from_secs(1));
++            cx.run_until_parked();
++            assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
++            drawn.borrow_mut().clear();
++            let mut each = Vec::new();
++            for step in 1..=12 {
++                again += 1;
++                cx.executor().advance_clock(Duration::from_millis(8));
++                rows.update(cx, |rows, cx| {
++                    rows.scrolled += px(8.);
++                    rows.again = again;
++                    cx.notify();
++                });
++                cx.update(|window, cx| window.draw(cx).clear(cx));
++                each.push(drawn.borrow_mut().drain(..).count());
++                if step % 5 == 0 {
++                    assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
++                    drawn.borrow_mut().clear();
++                }
++            }
++            // The first has them drawn ahead, and the others those alone at either end of that.
++            assert!(
++                each[1..].iter().all(|drawn| *drawn <= 6),
++                "flick {flick}: {each:?}"
++            );
++        }
++    }
++
+     #[gpui::test]
+     fn the_focus_goes_with_what_travels(cx: &mut TestAppContext) {
+         let (rows, cx) = travels(cx, 1.);

@@ -1,0 +1,129 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Bal=C3=A1zs?= <balazs@otakomaiya.com>
+Date: Sat, 2 Jan 2027 00:45:14 +0000
+Subject: [PATCH] What travelled is drawn where it is a few parts at a time
+
+---
+ gpui/src/kept.rs | 63 ++++++++++++++++++++++++++++++++----------------
+ 1 file changed, 42 insertions(+), 21 deletions(-)
+
+diff --git a/gpui/src/kept.rs b/gpui/src/kept.rs
+index 2da8f12..2f7e62a 100644
+--- a/gpui/src/kept.rs
++++ b/gpui/src/kept.rs
+@@ -160,6 +160,10 @@ struct Stirred {
+ const MOVING: Duration = Duration::from_millis(200);
+ /// How long what travelled has to rest to be drawn where it is.
+ const RESTS: Duration = Duration::from_millis(80);
++/// How many parts that travelled are drawn where they are in a frame, once they rest, and how long after another: nobody waits
++/// for it, and all in one would hold up what moves by then.
++const LANDS: usize = 2;
++const LANDED: Duration = Duration::from_millis(16);
+ /// How many parts out of sight are drawn in a frame, once what laid them out otherwise rests, and how long after another.
+ const BEHIND: usize = 6;
+ const NEXT: Duration = Duration::from_millis(16);
+@@ -2539,49 +2543,63 @@ impl Window {
+         }
+         let window = self.handle;
+         self.keeping.resting = Some(cx.spawn(async move |cx| {
++            let mut waits = RESTS;
+             loop {
+-                cx.background_executor().timer(RESTS).await;
++                cx.background_executor().timer(waits).await;
+                 let rested = window.update(cx, |_, window, cx| {
+                     let now = cx.background_executor().clock_now();
+                     let since = (window.keeping.travelled_at)
+                         .map_or(RESTS, |at| now.saturating_duration_since(at));
+                     if since < RESTS {
+-                        return false;
++                        return Some(RESTS);
+                     }
+-                    window.keeping.resting = None;
+                     // What hears that has it all drawn first.
+                     window.hears_held_move(cx);
+-                    if window.lands() {
++                    if window.lands(LANDS) {
+                         window.draw_what_changed();
+                     }
+-                    true
++                    if !window.keeping.adrift.is_empty() {
++                        return Some(LANDED);
++                    }
++                    window.keeping.resting = None;
++                    None
+                 });
+-                if rested.unwrap_or(true) {
+-                    return;
++                match rested {
++                    Ok(Some(again)) => waits = again,
++                    _ => return,
+                 }
+             }
+         }));
+     }
+ 
+-    /// Has what was put where it wasn't drawn drawn there in the next frame: whether there is any.
+-    fn lands(&mut self) -> bool {
+-        let mut any = false;
++    /// Has what was put where it wasn't drawn drawn there in the next frame, `most` of them: whether there is any.
++    fn lands(&mut self, most: usize) -> bool {
+         self.keeping.goes_fast = false;
+-        for part in mem::take(&mut self.keeping.adrift) {
+-            if let Some(part) = part.upgrade() {
+-                part.spoil();
+-                any = true;
++        let mut landed: Vec<RecordId> = Vec::new();
++        self.keeping.adrift.retain(|part| {
++            let Some(part) = part.upgrade() else {
++                return false;
++            };
++            // It is there once for each frame it went in.
++            if landed.contains(&part.record) {
++                return false;
+             }
+-        }
+-        self.keeping.landing |= any;
+-        any
++            if landed.len() == most {
++                return true;
++            }
++            part.spoil();
++            landed.push(part.record);
++            false
++        });
++        self.keeping.landing |= !landed.is_empty();
++        !landed.is_empty()
+     }
+ 
+     /// Draws what was put where it wasn't drawn ([`Kept::travels`]) there now, for what reads where things are. The window
+     /// does before anything but the wheel is heard.
+     pub fn settle(&mut self, cx: &mut App) {
+         let caught_up = self.catches_up_hidden();
+-        if self.lands() || caught_up {
++        if self.lands(usize::MAX) || caught_up {
+             self.draw_what_changed();
+             self.keeping.catches_all = true;
+             self.draw(cx).clear(cx);
+@@ -2592,7 +2610,7 @@ impl Window {
+ 
+     /// [`Self::settle`], but for what is out of sight: for a move of the pointer, which only what shows is under.
+     pub(crate) fn settle_in_sight(&mut self, cx: &mut App) {
+-        if self.lands() {
++        if self.lands(usize::MAX) {
+             self.draw_what_changed();
+             self.draw(cx).clear(cx);
+             self.needs_present.set(true);
+@@ -5849,8 +5867,11 @@ mod tests {
+         };
+         cx.executor().advance_clock(Duration::from_millis(50));
+         assert!(drawn(cx).is_empty(), "it moved a moment ago");
+-        cx.executor().advance_clock(Duration::from_millis(200));
+-        assert_eq!(drawn(cx), [0, 1, 2]);
++        cx.executor().advance_clock(Duration::from_millis(85));
++        // No more in a frame than it can hold.
++        assert_eq!(drawn(cx), [0, 1]);
++        cx.executor().advance_clock(Duration::from_millis(16));
++        assert_eq!(drawn(cx), [2]);
+         cx.executor().advance_clock(Duration::from_millis(1000));
+         assert!(drawn(cx).is_empty(), "and once");
+         nothing_stale(&rows, cx, "at rest");

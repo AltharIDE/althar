@@ -1,0 +1,133 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Bal=C3=A1zs?= <balazs@otakomaiya.com>
+Date: Sat, 2 Jan 2027 00:20:24 +0000
+Subject: [PATCH] What comes to the end of what is drawn ahead is drawn whole,
+ once
+
+---
+ gpui/src/kept.rs | 55 +++++++++++++++++++++++++++++++++++++-----------
+ 1 file changed, 43 insertions(+), 12 deletions(-)
+
+diff --git a/gpui/src/kept.rs b/gpui/src/kept.rs
+index 19e610a..2da8f12 100644
+--- a/gpui/src/kept.rs
++++ b/gpui/src/kept.rs
+@@ -1498,17 +1498,22 @@ impl Window {
+             .is_moving(facts, moved, cx)
+             .then(|| self.past_the_cut(REACH));
+         let around = past.map(|past| self.draw_past_the_cut(past));
++        let whole = self.past_the_end(facts, bounds);
++        self.content_mask_stack.extend(whole);
+         self.prepaint_recorded(facts, cx, |window, cx| {
+             window.within_surroundings(facts, cx, |window, cx| {
+                 element.prepaint(window, cx);
+             });
+         });
++        if whole.is_some() {
++            self.content_mask_stack.pop();
++        }
+         if let Some(around) = around {
+             self.content_mask_stack.pop();
+             self.cut = around;
+         }
+         let mut last = facts.last.borrow_mut();
+-        last.drawn_in = past.map(|past| past.bounds);
++        last.drawn_in = past.or(whole).map(|past| past.bounds);
+         last.place = Some(place);
+         last.shape = shape;
+     }
+@@ -1543,8 +1548,15 @@ impl Window {
+     pub(crate) fn paint_part(&mut self, facts: &Rc<Facts>, element: &mut AnyElement, cx: &mut App) {
+         let holds = facts.built.borrow().is_some();
+         let around = mem::replace(&mut self.keeping.holds, holds);
++        let whole = (facts.last.borrow().drawn_in)
++            .filter(|_| self.cut.is_some())
++            .map(|bounds| ContentMask { bounds });
+         self.paint_recorded(facts, Some(REACH), cx, |window, cx| {
++            window.content_mask_stack.extend(whole);
+             window.drawing_inside(facts, cx, |window, cx| element.paint(window, cx));
++            if whole.is_some() {
++                window.content_mask_stack.pop();
++            }
+         });
+         self.keeping.holds = around;
+     }
+@@ -1605,6 +1617,22 @@ impl Window {
+         }
+     }
+ 
++    /// Where a part that travels, in `bounds` at the end of what is drawn ahead of what shows, is drawn: all of it, unless it is
++    /// tall, or it would be drawn again in each frame for as long as it takes to come in.
++    fn past_the_end(&self, facts: &Facts, bounds: Bounds<Pixels>) -> Option<ContentMask<Pixels>> {
++        let (mask, around) = (self.content_mask().bounds, bounds.dilate(SHADOW));
++        let ends = self.cut.is_some()
++            && facts.travels.get()
++            && self.paint_scale().is_identity()
++            && bounds.size.height <= REACH
++            && bounds.size.width <= mask.size.width
++            && !mask.intersect(&around).is_empty()
++            && mask.intersect(&around) != around;
++        ends.then(|| ContentMask {
++            bounds: mask.union(&around),
++        })
++    }
++
+     /// Has what is drawn from now on drawn in `past`, and cut to the content mask as it shows; what cut it before.
+     fn draw_past_the_cut(&mut self, past: ContentMask<Pixels>) -> Option<ContentMask<Pixels>> {
+         let around = self.cut.replace(self.content_mask());
+@@ -2181,12 +2209,11 @@ impl Window {
+         if last.restless > 0 || there != *place {
+             return None;
+         }
+-        // In a box drawn past what shows of it, all of it was drawn and is to be: one at the end of that is drawn as it is cut there.
++        // In what is drawn past what shows of it, all that is to be there was drawn: one that comes to the end of that isn't drawn
++        // again, and one that comes in from it was drawn whole ([`Window::past_the_end`]).
+         if place.cut.is_some() {
+-            let went = ContentMask {
+-                bounds: was.cut.map_or(drawn_in, |_| was.content_mask.bounds) + by,
+-            };
+-            if !cut_the_same(&went, &place.content_mask, place.bounds) {
++            let needs = (place.content_mask.bounds).intersect(&place.bounds.dilate(SHADOW));
++            if !needs.is_empty() && (drawn_in + by).intersect(&needs) != needs {
+                 return None;
+             }
+         }
+@@ -3145,7 +3172,8 @@ impl Window {
+                 let around = place.bounds.dilate(SHADOW).scale(scale);
+                 last.painted.through.goes_along(&painted.through, around);
+             }
+-            if mem::take(&mut last.crossed) {
++            let ahead = last.place.as_ref().is_some_and(|place| place.cut.is_some());
++            if mem::take(&mut last.crossed) || (travelled.is_some() && ahead) {
+                 // It was painted past what cuts it, and is cut as it is put there.
+                 last.painted.content_mask = painted.content_mask;
+             }
+@@ -5963,10 +5991,13 @@ mod tests {
+         (1..7).for_each(|step| scrolls(step, cx));
+         drawn.borrow_mut().clear();
+         (7..67).for_each(|step| scrolls(step, cx));
+-        // Drawn again 20 times, each has the few at either end of what is drawn ahead of what shows cut elsewhere: those, and
+-        // none of the 30 that were nowhere near.
++        // A part is drawn as it comes to the end of what is drawn ahead of what shows, and no other in the 20 times.
+         let times = drawn.borrow().len();
+-        assert!(times <= 20 * 6, "{times} drawn: {:?}", drawn.borrow());
++        assert!(
++            times <= 2 * 480 / 100,
++            "{times} drawn: {:?}",
++            drawn.borrow()
++        );
+         assert!(drawn.borrow().iter().all(|at| (10..40).contains(at)));
+         assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
+     }
+@@ -6005,9 +6036,9 @@ mod tests {
+                     drawn.borrow_mut().clear();
+                 }
+             }
+-            // The first has them drawn ahead, and the others those alone at either end of that.
++            // The first has them drawn ahead, and the others what comes to the end of that.
+             assert!(
+-                each[1..].iter().all(|drawn| *drawn <= 6),
++                each[1..].iter().sum::<usize>() <= 8,
+                 "flick {flick}: {each:?}"
+             );
+         }
