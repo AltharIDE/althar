@@ -446,6 +446,14 @@ impl Agent {
         }
     }
 
+    /// Whether its adapter drives only some versions of the person's own (`fits`).
+    pub fn is_particular(&self) -> bool {
+        self.entry
+            .cli
+            .as_ref()
+            .is_some_and(|cli| cli.fits.is_some())
+    }
+
     /// Why the program Althar brings for it can't run beside its adapter, said before it is spawned: `env`, the launch's
     /// environment, may name the person's own to drive instead.
     pub fn program_problem(&self, env: &Variables) -> Option<String> {

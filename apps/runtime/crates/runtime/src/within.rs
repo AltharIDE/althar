@@ -137,11 +137,12 @@ mod tests {
     /// What goes on as the sessions stop: what they run on, and what has nothing to do with them. Work that hears or reads how
     /// sessions stand runs in the runtime's `above`, never here: it would take their stop, as the app quits, for an end of theirs,
     /// and act on it.
-    const GOES_ON: [&str; 13] = [
+    const GOES_ON: [&str; 14] = [
         // Theirs, beside what they name so (`Sessions.`).
         "Reserve.take",
         "the agents' tools",
         // The agents' programs, sign-ins, models and plans, whoever runs.
+        "AgentCatalog.outgrown",
         "AgentCatalog.workerPrograms",
         "ModelFacts.fetch",
         "Models.signedIn",

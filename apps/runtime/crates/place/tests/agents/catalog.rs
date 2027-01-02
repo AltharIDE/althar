@@ -59,24 +59,33 @@ fn reaching(ground: &Ground) -> Reaching {
 }
 
 async fn opened(ground: &Ground, network: &Arc<Network>) -> AgentCatalog {
-    let base = ground.base.clone();
-    let computer = base.computer.clone();
-    let registry = Registry::new((*computer).clone(), Adapters::new("node", "/nowhere"));
     let installs = Installs::new(InstallsOptions {
         root: None,
-        computer: computer.clone(),
+        computer: ground.base.computer.clone(),
         dirs: Some(Vec::new()),
         on_device: None,
         downloads: network.clone(),
         spawner: Arc::new(Lanes::new()),
         clock: ground.clock.shared(),
     });
+    opened_over(ground, installs, network.clone()).await
+}
+
+/// The catalog over these installs and this network.
+pub async fn opened_over(
+    ground: &Ground,
+    installs: Installs,
+    downloads: Arc<dyn Downloads>,
+) -> AgentCatalog {
+    let base = ground.base.clone();
+    let computer = base.computer.clone();
+    let registry = Registry::new((*computer).clone(), Adapters::new("node", "/nowhere"));
     let parts = CatalogParts {
         registry: Arc::new(registry.unwrap()),
         installs,
         reaches: Arc::new(reaching(ground)),
         processes: Processes::new(&base.background, computer.env.clone()),
-        downloads: network.clone(),
+        downloads,
         base,
     };
     AgentCatalog::opened(parts).await.unwrap()

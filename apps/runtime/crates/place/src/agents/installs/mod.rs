@@ -10,6 +10,7 @@ pub mod downloads;
 mod fetching;
 pub mod install;
 mod keeping;
+mod outgrown;
 pub mod start_cause;
 mod unpacking;
 
@@ -225,6 +226,50 @@ impl Installs {
     /// found. It reads the disk.
     pub fn is_installed(&self, agent: &Agent) -> bool {
         agent.cli.is_none() || self.locate(agent).is_some()
+    }
+
+    /// Whether the person has it here, but at a version its pin has left behind: an earlier copy Althar downloaded, or one of
+    /// their own too old for its adapter. Nothing finds either, so until the one pinned is brought no picker offers its
+    /// models. It reads the disk.
+    pub fn outgrown(&self, agent: &Agent) -> bool {
+        let options = &self.0.options;
+        let Some(cli) = &agent.cli else { return false };
+        let built = match &cli.download {
+            Some(Download::Npm(package)) => asset_of(&package.assets, self.computer()).is_some(),
+            Some(Download::Pinned(release)) => asset_of(&release.assets, self.computer()).is_some(),
+            _ => false,
+        };
+        let Some(root) = options.root.as_deref().filter(|_| built) else {
+            return false;
+        };
+        if self.locate(agent).is_some() {
+            return false;
+        }
+        let kept = std::fs::read_dir(std::path::Path::new(root).join(&agent.id));
+        let mut kept = kept.into_iter().flatten().flatten();
+        if kept.any(|entry| !entry.file_name().to_string_lossy().starts_with('.')) {
+            return true;
+        }
+        if cli.managed == Some(true) || !agent.is_particular() {
+            return false;
+        }
+        let on_device = options.on_device.as_ref();
+        let on_device = on_device.filter(|device| device.reachable());
+        if on_device.is_some_and(|device| device.place_of(&cli.name).is_some()) {
+            return true;
+        }
+        let looking = Looking {
+            computer: self.computer(),
+            dirs: options.dirs.as_deref(),
+            is_executable: &althar_agents::programs::installs::is_executable,
+            fits: &|_| true,
+            scripts: false,
+        };
+        let none = Copies {
+            bundled: None,
+            kept: None,
+        };
+        locate(&cli.name, none, &looking).is_some()
     }
 
     /// Where Althar's own copy of its command is kept, whether or not it is there yet; none where Althar keeps none.

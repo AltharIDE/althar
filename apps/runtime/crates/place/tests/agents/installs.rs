@@ -22,7 +22,8 @@ use futures_util::stream::{iter, pending};
 use serde_json::{Value, json};
 use tokio::sync::Notify;
 
-use crate::support::{numbers, same, vectors};
+use crate::catalog::opened_over;
+use crate::support::{Ground, numbers, same, vectors};
 
 const VECTORS: &str = include_str!("../vectors/installs.json");
 
@@ -197,7 +198,11 @@ async fn an_agent_is_downloaded_as_the_typescript_does() {
                 *hears.lock().unwrap() = json!([received, total]);
             });
             let gave = match step["do"].as_str().unwrap() {
-                "state" => state_json(installs.state(&agent)),
+                "state" => {
+                    let mut state = state_json(installs.state(&agent));
+                    state["outgrown"] = json!(installs.outgrown(&agent));
+                    state
+                }
                 "keptAt" => json!(installs.kept_at(&agent)),
                 "adopt" => done_json(installs.adopt(&agent, &at.join("bundled")).await),
                 _ => done_json(
@@ -329,5 +334,126 @@ async fn a_tag_that_names_no_folder_of_its_own_is_no_version() {
         let failed = installs.install(&agent(&step), None).await.unwrap_err();
         assert!(failed.summary.contains("has no download"), "{tag}");
         assert!(folder.path().join("codex/1/codex").exists());
+    }
+}
+
+const PACKAGE: &str = "a package npm has, whole, then the next";
+
+/// The step that installs the package.
+fn the_package() -> Value {
+    step_failing(PACKAGE, 1, "https://registry", "no")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_version_left_behind_is_brought_as_althar_opens_and_none_where_none_was() {
+    let step = the_package();
+    let folder = tempfile::tempdir().unwrap();
+    let (network, clock) = (network(&step["network"]), SteppedClock::default());
+    let installs = installs(&json!({}), folder.path(), &network, &clock);
+    let agents = [Arc::new(agent(&step))];
+    let came = Mutex::new(Vec::new());
+    let opens = async || {
+        let came = |id| {
+            came.lock().unwrap().push(id);
+            std::future::ready(())
+        };
+        installs
+            .bring_outgrown(&clock.shared(), &agents, came)
+            .await;
+    };
+    // Nobody had it here. What a download cut short left is no copy.
+    put(folder.path(), &json!({ "codex/.download-1/a": "" }));
+    opens().await;
+    assert!(network.asked.lock().unwrap().is_empty());
+    put(
+        folder.path(),
+        &json!({ "codex/0.98.0/codex": "the one before" }),
+    );
+    opens().await;
+    assert!(installs.locate(&agents[0]).is_some());
+    opens().await;
+    assert_eq!(*came.lock().unwrap(), ["codex"]);
+    assert_eq!(network.asked.lock().unwrap().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_that_cant_be_brought_is_tried_again_a_while_on_then_left() {
+    let mut step = the_package();
+    step["network"] = json!([]);
+    let folder = tempfile::tempdir().unwrap();
+    put(
+        folder.path(),
+        &json!({ "codex/0.98.0/codex": "the one before" }),
+    );
+    let (network, clock) = (network(&step["network"]), SteppedClock::default());
+    let installs = installs(&json!({}), folder.path(), &network, &clock);
+    let agents = [Arc::new(agent(&step))];
+    let shared = clock.shared();
+    let came = |_| -> std::future::Ready<()> { panic!("it never came") };
+    let time = async {
+        loop {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            clock.advance(Duration::from_secs(3600)).await;
+        }
+    };
+    tokio::select! {
+        () = installs.bring_outgrown(&shared, &agents, came) => {}
+        () = time => {}
+    }
+    assert_eq!(network.asked.lock().unwrap().len(), 4);
+}
+
+/// The person's own, which no adapter at `/nowhere` can drive.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_persons_own_that_its_adapter_cant_drive_is_left_behind_too() {
+    let mut step = the_package();
+    let folder = tempfile::tempdir().unwrap();
+    put(folder.path(), &json!({ "bin/codex": "theirs, too old" }));
+    let mut env = Variables::none();
+    env.set("PATH", folder.path().join("bin").to_str().unwrap());
+    let computer = Computer {
+        system: System::Linux,
+        arch: "x64".to_owned(),
+        musl: false,
+        env,
+        ..Computer::here()
+    };
+    let installs = Installs::new(InstallsOptions {
+        root: Some(folder.path().join("agents").to_str().unwrap().to_owned()),
+        computer: Arc::new(computer),
+        dirs: Some(Vec::new()),
+        on_device: None,
+        downloads: network(&json!([])),
+        spawner: Arc::new(Lanes::new()),
+        clock: SteppedClock::default().shared(),
+    });
+    assert!(!installs.outgrown(&agent(&step)), "it runs theirs");
+    step["cli"]["fits"] = json!("codexFits");
+    assert!(installs.outgrown(&agent(&step)));
+}
+
+/// As Althar opens, and the windows are told to read the agents and their models again; but not one turned off.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_catalog_brings_what_was_left_behind_and_says_so() {
+    for off in [false, true] {
+        let step = the_package();
+        let ground = Ground::of(&json!({})).await;
+        let root = ground.folder.path().join("kept");
+        put(&root, &json!({ "codex/0.98.0/codex": "the one before" }));
+        let beside = rusqlite::Connection::open(ground.store()).unwrap();
+        if off {
+            let off = "INSERT INTO agent_blocks (agent_id, updated_at) VALUES ('codex', '2027-01-01T00:00:00.000Z')";
+            beside.execute_batch(off).unwrap();
+        }
+        ground.base.agents.put(agent(&step));
+        let network = network(&step["network"]);
+        let installs = installs(&json!({}), &root, &network, &ground.clock);
+        let catalog = opened_over(&ground, installs.clone(), network.clone()).await;
+        ground.base.background.settled().await;
+        assert_eq!(installs.locate(&agent(&step)).is_some(), !off);
+        assert_eq!(catalog.read(false).revision, i64::from(!off));
+        let told = "SELECT count(*) FROM change_log WHERE aggregate_type = 'model_preference'";
+        let told: i64 = beside.query_row(told, [], |row| row.get(0)).unwrap();
+        assert_eq!(told, i64::from(!off));
     }
 }

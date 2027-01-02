@@ -289,6 +289,11 @@ export class Installs extends Context.Service<
     locate(definition: AgentDefinition): Located | null
     /** Where Althar's own copy of its command is kept, whether or not it is there yet; null where Althar keeps none. */
     keptAt(definition: AgentDefinition): string | null
+    /**
+     * Whether the person has it here, but at a version its pin has left behind: an earlier copy Althar downloaded, or one of
+     * their own too old for its adapter. Nothing finds either, so until the one pinned is brought no picker offers its models.
+     */
+    outgrown(definition: AgentDefinition): boolean
     /** Downloads its latest release, checks it and makes it the copy in use; `progress` hears the bytes as they come. */
     install(definition: AgentDefinition, progress?: Progress): Effect.Effect<void, InstallFailed>
     /** Keeps the pinned package from a folder already here, as its download would have (`adopt` above); false where it isn't one. */
@@ -370,6 +375,20 @@ export class Installs extends Context.Service<
           if (here !== null || onDevice === undefined || onDevice.reachable) return here
           // The device cannot be reached, and there is no copy here: the run goes out there anyway, so the person hears what to put right, not "isn't installed".
           return outThere(cli.name)
+        }
+
+        const outgrown = (definition: AgentDefinition): boolean => {
+          const cli = definition.cli
+          const spec = cli?.download
+          if (cli === undefined || spec === undefined || root === undefined || !(pinned(spec) || fromNpm(spec))) return false
+          if (assetOf<unknown>(spec.assets) === undefined || locateOf(definition) !== null) return false
+          const home = join(root, definition.id)
+          if (existsSync(home) && readdirSync(home).some((entry) => !entry.startsWith('.'))) return true
+          if (cli.managed === true || cli.fits === undefined) return false
+          const onDevice = options.onDevice
+          if (onDevice?.reachable === true && onDevice.where(cli.name) !== null) return true
+          const search = options.search === undefined ? {} : { env: options.search.env, dirs: options.search.dirs }
+          return locate(cli.name, { bundled: null, kept: null }, { platform, ...search }) !== null
         }
 
         /** The agent's latest release, or the newest on its line, and its file for this device with the digest GitHub gives it. */
@@ -716,6 +735,7 @@ export class Installs extends Context.Service<
         return Installs.of({
           locate: locateOf,
           keptAt: (definition) => (definition.cli?.download === undefined ? null : kept(definition, definition.cli.name)),
+          outgrown,
           version,
           state: (definition) =>
             Effect.map(Ref.get(installing), (now) => ({

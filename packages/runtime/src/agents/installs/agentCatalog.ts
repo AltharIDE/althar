@@ -31,6 +31,8 @@ import { Agents, RuntimeConfig, type AgentEntry } from '../../store/instance/con
 import { Instance } from '../../store/instance/instance'
 import { Background } from '../../kit/background/background'
 import { Installs, isInstalled } from './installs'
+import { bringOutgrown } from './outgrown'
+import { agentsOff } from '../models/preferences'
 import { change, timestamp } from '../../store/records/records'
 import { redact } from '../../store/artifacts/diagnostics'
 
@@ -98,6 +100,27 @@ export class AgentCatalog extends Context.Service<
         yield* ledger.notify({ aggregateType: 'setting', aggregateId: `acp-catalog:${instance.deviceId}`, aggregateRevision: next })
         return next
       })
+      // One turned off is left as it is: nothing offers it. Each brought, the windows read the agents and their models again.
+      yield* (yield* Background).fork(
+        'AgentCatalog.outgrown',
+        Effect.gen(function* () {
+          const off = yield* agentsOff
+          const theirs = agents.list.flatMap(({ definition }) => (off.includes(definition.id) ? [] : [definition]))
+          yield* bringOutgrown(installs, theirs, (agentId) =>
+            lock.withPermits(1)(
+              Effect.map(
+                sql.withTransaction(
+                  Effect.tap(bump, () => ledger.notify({ aggregateType: 'model_preference', aggregateId: agentId, aggregateRevision: 1 })),
+                ),
+                (next) => {
+                  revision = next
+                },
+              ),
+            ),
+          )
+        }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not see whether an agent is out of date', cause))),
+        scope,
+      )
       const decode = Schema.decodeUnknownSync(Schema.fromJsonString(AcpSavedConnection))
       const asDefinition = (connection: AcpConnection) => externalDefinition({ ...connection, id: connection.id as `acp-${string}` })
       const entryOf = (connection: AcpConnection, version?: string): AgentEntry => {

@@ -26,6 +26,7 @@ use tokio::sync::oneshot;
 use super::Installs;
 use super::downloads::{Downloads, within};
 use crate::agents::Base;
+use crate::agents::models::preferences::{agents_off, prefer};
 use crate::agents::probing::{recorded, recorded_end, recorded_running};
 use crate::agents::reaching::{Reaches, Start};
 
@@ -325,7 +326,43 @@ impl AgentCatalog {
             None,
         );
         own.settle();
+        own.brings_outgrown();
         Ok(own)
+    }
+
+    /// Brings, once the first screen is shown, the version pinned now of each agent the person has here at one left behind
+    /// (`Installs::bring_outgrown`), and has the windows read the agents and their models again. One turned off is left as it
+    /// is: nothing offers it.
+    fn brings_outgrown(&self) {
+        let (own, base) = (self.clone(), self.base());
+        let (agents, clock) = (base.agents.all(), base.background.clock().clone());
+        let bringing = async move {
+            let off = (own.base().reads).run(Lane::Interactive, agents_off).await;
+            let off = match off {
+                Ok(off) => off,
+                Err(error) => {
+                    tracing::warn!(%error, "Could not see whether an agent is out of date");
+                    return;
+                }
+            };
+            let on: Vec<_> = (agents.into_iter())
+                .filter(|agent| !off.contains(&agent.id))
+                .collect();
+            let came = |agent_id: String| {
+                let own = own.clone();
+                async move {
+                    let _one = own.0.changing.lock().await;
+                    let told = own.write(move |writing| prefer(writing, &agent_id, |_| Ok(())));
+                    if let Err(error) = told.await {
+                        tracing::warn!(%error, "Could not say that an agent came");
+                    }
+                }
+            };
+            let installs = &own.0.parts.installs;
+            installs.bring_outgrown(&clock, &on, came).await;
+        };
+        let gate = base.after_open.clone();
+        (base.background).after_open("AgentCatalog.outgrown", &base.scope, gate, bringing);
     }
 
     /// Reads what was kept as it stands now: one Althar refuses since has failed, a check cut short is to be made again, and

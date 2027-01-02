@@ -438,7 +438,7 @@ describe.skipIf(process.platform === 'win32')('installs, as vectors', () => {
       const agent: AgentDefinition = step.cli === null ? bare : { ...bare, cli: step.cli }
       const work = Effect.gen(function* () {
         const installs = yield* Installs
-        if (step.do === 'state') return yield* installs.state(agent)
+        if (step.do === 'state') return { ...(yield* installs.state(agent)), outgrown: installs.outgrown(agent) }
         if (step.do === 'keptAt') return installs.keptAt(agent)
         const done =
           step.do === 'adopt'
