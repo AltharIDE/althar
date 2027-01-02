@@ -135,8 +135,25 @@ pub(crate) struct PaintedThrough {
     drained: f32,
     clip: Option<RoundedClip>,
     corners: Option<Rc<Rounding>>,
-    /// How many loops it is in: what is painted in one is kept as that moves it.
-    loops: usize,
+    loops: PaintedLoops,
+}
+
+/// What moves what is painted, the outermost first: as many are the same, as what is painted in one is kept as that moves it.
+#[derive(Clone, Debug, Default)]
+struct PaintedLoops(Vec<LoopMotion>);
+
+impl PartialEq for PaintedLoops {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.len() == other.0.len()
+    }
+}
+
+impl PaintedLoops {
+    /// Whether what was painted in them is painted the same in `now`: in as many, or in none where all of them end where
+    /// it was painted ([`Scene::replay_operations`]).
+    fn same_in(&self, now: &Self) -> bool {
+        self == now || (now.0.is_empty() && self.0.iter().all(LoopMotion::ends_at_rest))
+    }
 }
 
 impl PaintedThrough {
@@ -152,25 +169,32 @@ impl PaintedThrough {
         }
     }
 
+    /// What was cut by nothing was given the corners that cut it where it goes ([`Scene::replay_moved`]).
+    pub(crate) fn starts_in(&mut self, now: &Self) {
+        self.clip = now.clip;
+        self.corners.clone_from(&now.corners);
+    }
+
     /// Whether what is in `bounds` is painted the same through both: one's round corners can be elsewhere far from it.
     pub(crate) fn same_in(&self, other: &Self, bounds: Bounds<ScaledPixels>) -> bool {
         self.turn == other.turn
             && self.fades == other.fades
             && self.ink == other.ink
-            && self.loops == other.loops
+            && self.loops.same_in(&other.loops)
             && self.drained == other.drained
             && (self.corners == other.corners
                 || corners_near(&self.corners, bounds) == corners_near(&other.corners, bounds))
-            && match (&self.clip, &other.clip) {
-                (Some(one), Some(other)) => {
-                    let near = |clip: &RoundedClip| clip.rounding.corners_in(bounds);
-                    one == other
-                        || self.turn.is_none()
-                            && one.depth == other.depth
-                            && near(one) == near(other)
-                }
-                (one, other) => one == other,
-            }
+            && (self.clip == other.clip
+                || self.turn.is_none() && {
+                    let near = |clip: &Option<RoundedClip>| {
+                        clip.map_or([None; 4], |clip| clip.rounding.corners_in(bounds))
+                    };
+                    // Far from it, they cut it nowhere, whatever moves them.
+                    let depth = |clip: &Option<RoundedClip>| clip.map(|clip| clip.depth);
+                    let (one, other) = (&self.clip, &other.clip);
+                    let clear = near(one).iter().all(Option::is_none);
+                    near(one) == near(other) && (clear || depth(one) == depth(other))
+                })
     }
 }
 
@@ -1364,6 +1388,11 @@ impl Scene {
 
     /// What turns, fades, tints and cuts what is inserted now, as it is inserted: what is replayed keeps what did as it was
     /// drawn.
+    fn painted_loops(&self) -> PaintedLoops {
+        let motion = |one: &usize| self.loops[*one].motion.clone();
+        PaintedLoops(self.loop_stack.iter().map(motion).collect())
+    }
+
     pub(crate) fn paints_through(&self) -> PaintedThrough {
         PaintedThrough {
             turn: self.turn,
@@ -1372,7 +1401,7 @@ impl Scene {
             drained: self.drained,
             clip: self.clip,
             corners: self.corners.clone(),
-            loops: self.loop_stack.len(),
+            loops: self.painted_loops(),
         }
     }
 
@@ -1385,7 +1414,7 @@ impl Scene {
             drained: std::mem::replace(&mut self.drained, through.drained),
             clip: std::mem::replace(&mut self.clip, through.clip),
             corners: std::mem::replace(&mut self.corners, through.corners),
-            loops: self.loop_stack.len(),
+            loops: self.painted_loops(),
         }
     }
 
@@ -1466,6 +1495,18 @@ impl Scene {
         self.clip = clip;
     }
 
+    /// Whether what is in `range`, all of which shows, can be replayed as what is painted past its cut is
+    /// ([`Self::replay_moved`]), to go on from there.
+    pub(crate) fn can_start_to_move(&self, range: Range<usize>) -> bool {
+        (self.paint_operations[range].iter()).all(|operation| match operation {
+            PaintOperation::Primitive(primitive) => primitive.is_moved_by_the_scene(),
+            PaintOperation::StartLayer | PaintOperation::EndLayer | PaintOperation::Stack(_) => {
+                true
+            }
+            _ => false,
+        })
+    }
+
     /// Whether what is in `range` can be replayed elsewhere: all of it painted past its cut, and none of it where it is for
     /// a reason of its own, as what is moved by the scene or by the system.
     pub(crate) fn can_move(&self, range: Range<usize>) -> bool {
@@ -1505,8 +1546,13 @@ impl Scene {
         cut: Bounds<ScaledPixels>,
     ) {
         for operation in &prev_scene.paint_operations[range] {
+            let none = &None;
             match operation {
-                PaintOperation::Cut(primitive, _, corners) => {
+                PaintOperation::Cut(primitive, ..) | PaintOperation::Primitive(primitive) => {
+                    let corners = match operation {
+                        PaintOperation::Cut(_, _, corners) => corners,
+                        _ => none,
+                    };
                     // The round corners are those of the box it is in now, which may have moved otherwise.
                     let corners = match self.cut {
                         Some(_) => self.corners.clone(),
@@ -1622,6 +1668,9 @@ impl Scene {
                             within,
                             ..looped.clone()
                         });
+                    } else {
+                        // What moved it has ended, and it stays where that had it come to.
+                        self.insert_primitive(shown(&prev_scene.loops, &[], looped));
                     }
                 }
                 PaintOperation::StartLoop(painted) => self.start_loop(painted.clone()),

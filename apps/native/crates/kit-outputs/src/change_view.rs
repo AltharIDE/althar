@@ -79,7 +79,7 @@ static STYLES: Module = Module::new("outputs/ChangeView/ChangeView.module.css");
 static FILE_CHANGES: Module = Module::new("primitives/FileChanges/FileChanges.module.css");
 
 /// How the files' rows come in: one is 32px at the least, a line of it in its padding.
-const FILES: css::Comes = css::Comes { low: 32., each: 20 };
+const FILES: css::Comes = css::Comes { low: 32., each: 10 };
 
 /// A comment the person wrote on lines of a file, to gather.
 #[derive(Clone, Debug, PartialEq)]
@@ -2088,6 +2088,7 @@ impl Body<'_> {
                     .fold(3)
                     .scroller(parts.scroll.clone())
                     .cut()
+                    .comes()
                     .notes(notes);
                 if let Some(view) = self.view_focus.clone() {
                     diff = diff.focus_back(view);

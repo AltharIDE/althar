@@ -88,21 +88,48 @@ struct Once {
     told: Cell<bool>,
 }
 
-/// Those of `poses` that what is moved so reaches no further than: the two ends of its way, where it is only scaled.
+/// What is moved so by `poses` reaches no further than by these. Turned by none, each corner of it goes as the poses do: where
+/// those are all on one line, as of what one curve eases, the two at its ends have it furthest every way.
 fn reaches(poses: &[LoopPose]) -> Vec<LoopPose> {
-    let still = point(0., 0.);
-    if (poses.iter()).any(|pose| pose.shift != still || pose.share != still || pose.turn.0 != 0.) {
+    let along = |pose: &LoopPose| {
+        let (shift, share, scale) = (pose.shift, pose.share, pose.scale);
+        [shift.x, shift.y, share.x, share.y, scale.x, scale.y]
+    };
+    let Some(first) = poses.first() else {
+        return Vec::new();
+    };
+    if poses.iter().any(|pose| pose.turn.0 != 0.) {
         return poses.to_vec();
     }
-    let end = |of: fn(f32, f32) -> f32| {
-        let scales = poses.iter().map(|pose| pose.scale);
-        let scale = scales.reduce(|one, other| point(of(one.x, other.x), of(one.y, other.y)));
-        LoopPose {
-            scale: scale.unwrap_or(point(1., 1.)),
-            ..LoopPose::default()
-        }
+    let from = |pose: &LoopPose| {
+        let (to, from) = (along(pose), along(first));
+        std::array::from_fn::<f32, 6, _>(|at| to[at] - from[at])
     };
-    vec![end(f32::min), end(f32::max)]
+    let dot = |one: [f32; 6], other: [f32; 6]| -> f32 {
+        (one.iter().zip(other))
+            .map(|(one, other)| one * other)
+            .sum()
+    };
+    let far = |pose: &LoopPose| dot(from(pose), from(pose));
+    let furthest = poses
+        .iter()
+        .max_by(|one, other| far(one).total_cmp(&far(other)));
+    let line = furthest.map(from).unwrap_or_default();
+    let long = dot(line, line);
+    if long == 0. {
+        return vec![*first];
+    }
+    let how_far = |pose: &LoopPose| dot(from(pose), line) / long;
+    let on_it = |pose: &LoopPose| {
+        let (at, by) = (from(pose), how_far(pose));
+        (at.iter().zip(line)).all(|(at, along)| (at - along * by).abs() < 1. / 4096.)
+    };
+    if !poses.iter().all(on_it) {
+        return poses.to_vec();
+    }
+    let by = |one: &&LoopPose, other: &&LoopPose| how_far(one).total_cmp(&how_far(other));
+    let ends = [poses.iter().min_by(by), poses.iter().max_by(by)];
+    ends.into_iter().flatten().copied().collect()
 }
 
 /// A round's poses kept: where it is still and what it covers are read from them.
@@ -201,6 +228,16 @@ impl LoopMotion {
     /// Whether the scene moves what moves once still.
     pub(crate) fn goes(&self) -> bool {
         (self.0.once.as_ref()).is_some_and(|once| !once.told.get() && !once.settled.get())
+    }
+
+    /// Whether it moves once, and ends where what it moves is with nothing to move it.
+    pub(crate) fn ends_at_rest(&self) -> bool {
+        self.is_once() && self.0.poses.last() == Some(&LoopPose::default())
+    }
+
+    /// Whether it is the ink of letters that it moves ([`Self::inked`]).
+    pub(crate) fn inks(&self) -> bool {
+        self.0.ink.is_some()
     }
 
     /// How long the scene moves what moves once yet.
@@ -401,6 +438,28 @@ impl Carried {
             size: crate::size(size.width * scale.x, size.height * scale.y),
         };
         (self.around.as_ref()).map_or(shown, |around| around.map(shown))
+    }
+
+    /// Whether what it moves ends, and what moves that, where it would be with nothing to move it.
+    pub(crate) fn ends_at_rest(&self) -> bool {
+        std::iter::successors(Some(self), |one| one.around.as_deref())
+            .all(|one| one.motion.ends_at_rest())
+    }
+
+    /// What is moved by `carried` once `ended` moves nothing any more.
+    pub(crate) fn without(carried: Option<&Rc<Self>>, ended: &Rc<Self>) -> Option<Rc<Self>> {
+        let one = carried?;
+        if Rc::ptr_eq(one, ended) {
+            return None;
+        }
+        let around = Self::without(one.around.as_ref(), ended);
+        match around == one.around {
+            true => Some(one.clone()),
+            false => Some(Rc::new(Self {
+                around,
+                ..Self::clone(one)
+            })),
+        }
     }
 
     /// Each that moves it still, the innermost first.
@@ -718,6 +777,79 @@ mod tests {
         TestAppContext, Window, canvas, div, fill, px, rgb, size,
     };
 
+    /// What something reaches by a few of its poses is what it does by all of them, and as many are left as that takes.
+    #[test]
+    fn what_moves_reaches_no_further_than_by_the_poses_kept() {
+        type Pose = fn(f32) -> LoopPose;
+        let pose = |shift: Point<f32>, scale: f32, turn: f32| LoopPose {
+            shift,
+            scale: point(scale, scale),
+            turn: Radians(turn),
+            ..LoopPose::default()
+        };
+        let rises: Pose = |at| LoopPose {
+            shift: point(0., 12. * (1. - at * at)),
+            opacity: at,
+            ..LoopPose::default()
+        };
+        let pops: Pose = |at| LoopPose {
+            shift: point(0., -4. * (1. - at * (2. - at))),
+            scale: point(0.96 + 0.04 * at * (2. - at), 0.96 + 0.04 * at * (2. - at)),
+            ..LoopPose::default()
+        };
+        let goes_past: Pose = |at| LoopPose {
+            share: point((at * 5.).sin(), 0.),
+            ..LoopPose::default()
+        };
+        let pulses: Pose = |at| LoopPose {
+            opacity: at,
+            ..LoopPose::default()
+        };
+        let goes_round: Pose = |at| LoopPose {
+            shift: point((at * 6.28).sin() * 9., (at * 6.28).cos() * 9.),
+            ..LoopPose::default()
+        };
+        assert_eq!(reaches(&[pose(point(3., 0.), 1., 1.); 9]).len(), 9);
+        for (moves, kept) in [
+            (rises, 2),
+            (pops, 2),
+            (goes_past, 2),
+            (pulses, 1),
+            (goes_round, STEPS + 1),
+        ] {
+            let poses: Vec<_> = (0..=STEPS)
+                .map(|at| moves(at as f32 / STEPS as f32))
+                .collect();
+            let few = reaches(&poses);
+            assert_eq!(few.len(), kept);
+            let place = PaintedLoop {
+                motion: LoopMotion::new(Duration::from_secs(1), Instant::now(), moves),
+                bounds: Bounds::new(point(px(10.), px(20.)), size(px(80.), px(30.))).scale(1.),
+                origin: point(ScaledPixels(50.), ScaledPixels(35.)),
+                scale: 2.,
+                mask: Bounds::default(),
+                loose: Bounds::default(),
+                corners: None,
+            };
+            let box_in_it = Bounds::new(point(px(14.), px(22.)), size(px(8.), px(9.))).scale(1.);
+            let covers = |poses: &[LoopPose]| {
+                let each = poses
+                    .iter()
+                    .map(|pose| place.placed(pose).matrix.transform_bounds(box_in_it));
+                each.reduce(|one, other| one.union(&other)).unwrap()
+            };
+            let (all, by_few) = (covers(&poses), covers(&few));
+            for (one, other) in [
+                (all.left(), by_few.left()),
+                (all.top(), by_few.top()),
+                (all.right(), by_few.right()),
+                (all.bottom(), by_few.bottom()),
+            ] {
+                assert!((one.0 - other.0).abs() < 0.01, "{all:?} {by_few:?}");
+            }
+        }
+    }
+
     /// A box that moves right by its own width over half a round and rests there for the other half, in a wider box that
     /// clips it; and how many times its view was drawn.
     struct Moving {
@@ -957,6 +1089,57 @@ mod tests {
         assert_eq!(on(60), 1, "it has");
     }
 
+    /// Views whose letters have all come to their ink in one frame are drawn again at rest in as many.
+    #[crate::test]
+    fn views_whose_inks_are_over_at_once_are_told_one_in_a_frame(cx: &mut TestAppContext) {
+        use crate::{AppContext as _, Entity};
+        struct Line(LoopMotion, Rc<std::cell::Cell<usize>>);
+        impl Render for Line {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                self.1.set(self.1.get() + 1);
+                let motion = self.0.clone();
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, _| {
+                        window.paint_moving(&motion, bounds, bounds.center(), |window| {
+                            window.paint_quad(fill(bounds, rgb(0x00ff00)));
+                        });
+                    },
+                )
+                .size(px(20.))
+            }
+        }
+        struct Lines(Vec<Entity<Line>>);
+        impl Render for Lines {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().children(self.0.iter().map(|line| line.clone().kept()))
+            }
+        }
+        let start = cx.executor().now();
+        let drawn = Rc::<std::cell::Cell<usize>>::default();
+        let told = drawn.clone();
+        let (_, cx) = cx.add_window_view(|_, cx| {
+            let line = |_| {
+                let motion =
+                    LoopMotion::once(Duration::from_millis(100), start, |_| LoopPose::default());
+                cx.new(|_| Line(motion.inked(|own, _| own), told.clone()))
+            };
+            Lines((0..3).map(line).collect())
+        });
+        cx.run_until_parked();
+        let each: Vec<_> = (0..16)
+            .map(|_| {
+                drawn.set(0);
+                cx.executor().advance_clock(Duration::from_millis(10));
+                cx.update(|window, cx| window.simulate_next_frame(cx));
+                cx.run_until_parked();
+                drawn.get()
+            })
+            .collect();
+        assert_eq!(each.iter().sum::<usize>(), 3, "{each:?}");
+        assert_eq!(each.iter().max(), Some(&1), "{each:?}");
+    }
+
     /// A small box with round corners is one thing painted, so nothing of what is under it is kept as it fades and grows:
     /// a grid of them, each with a copy of its own, had the graphics card start a frame over hundreds of times.
     #[crate::test]
@@ -975,8 +1158,7 @@ mod tests {
                             rgb(0xeeeeee),
                         ));
                         for at in [0., 13., 26.] {
-                            let bounds =
-                                Bounds::new(point(px(at), px(0.)), size(px(10.), px(10.)));
+                            let bounds = Bounds::new(point(px(at), px(0.)), size(px(10.), px(10.)));
                             let moved =
                                 window.paint_moving(&motion, bounds, bounds.center(), |window| {
                                     window.paint_quad(

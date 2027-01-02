@@ -1,0 +1,154 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Bal=C3=A1zs?= <balazs@otakomaiya.com>
+Date: Sat, 2 Jan 2027 12:25:43 +0000
+Subject: [PATCH] gpui: how far a motion reaches is known by the ends of its
+ way
+
+---
+ gpui/src/looped.rs | 122 +++++++++++++++++++++++++++++++++++++++++----
+ 1 file changed, 111 insertions(+), 11 deletions(-)
+
+diff --git a/gpui/src/looped.rs b/gpui/src/looped.rs
+index b5e3b15..66af965 100644
+--- a/gpui/src/looped.rs
++++ b/gpui/src/looped.rs
+@@ -88,21 +88,48 @@ struct Once {
+     told: Cell<bool>,
+ }
+ 
+-/// Those of `poses` that what is moved so reaches no further than: the two ends of its way, where it is only scaled.
++/// What is moved so by `poses` reaches no further than by these. Turned by none, each corner of it goes as the poses do: where
++/// those are all on one line, as of what one curve eases, the two at its ends have it furthest every way.
+ fn reaches(poses: &[LoopPose]) -> Vec<LoopPose> {
+-    let still = point(0., 0.);
+-    if (poses.iter()).any(|pose| pose.shift != still || pose.share != still || pose.turn.0 != 0.) {
++    let along = |pose: &LoopPose| {
++        let (shift, share, scale) = (pose.shift, pose.share, pose.scale);
++        [shift.x, shift.y, share.x, share.y, scale.x, scale.y]
++    };
++    let Some(first) = poses.first() else {
++        return Vec::new();
++    };
++    if poses.iter().any(|pose| pose.turn.0 != 0.) {
+         return poses.to_vec();
+     }
+-    let end = |of: fn(f32, f32) -> f32| {
+-        let scales = poses.iter().map(|pose| pose.scale);
+-        let scale = scales.reduce(|one, other| point(of(one.x, other.x), of(one.y, other.y)));
+-        LoopPose {
+-            scale: scale.unwrap_or(point(1., 1.)),
+-            ..LoopPose::default()
+-        }
++    let from = |pose: &LoopPose| {
++        let (to, from) = (along(pose), along(first));
++        std::array::from_fn::<f32, 6, _>(|at| to[at] - from[at])
++    };
++    let dot = |one: [f32; 6], other: [f32; 6]| -> f32 {
++        (one.iter().zip(other))
++            .map(|(one, other)| one * other)
++            .sum()
+     };
+-    vec![end(f32::min), end(f32::max)]
++    let far = |pose: &LoopPose| dot(from(pose), from(pose));
++    let furthest = poses
++        .iter()
++        .max_by(|one, other| far(one).total_cmp(&far(other)));
++    let line = furthest.map(from).unwrap_or_default();
++    let long = dot(line, line);
++    if long == 0. {
++        return vec![*first];
++    }
++    let how_far = |pose: &LoopPose| dot(from(pose), line) / long;
++    let on_it = |pose: &LoopPose| {
++        let (at, by) = (from(pose), how_far(pose));
++        (at.iter().zip(line)).all(|(at, along)| (at - along * by).abs() < 1. / 4096.)
++    };
++    if !poses.iter().all(on_it) {
++        return poses.to_vec();
++    }
++    let by = |one: &&LoopPose, other: &&LoopPose| how_far(one).total_cmp(&how_far(other));
++    let ends = [poses.iter().min_by(by), poses.iter().max_by(by)];
++    ends.into_iter().flatten().copied().collect()
+ }
+ 
+ /// A round's poses kept: where it is still and what it covers are read from them.
+@@ -750,6 +777,79 @@ mod tests {
+         TestAppContext, Window, canvas, div, fill, px, rgb, size,
+     };
+ 
++    /// What something reaches by a few of its poses is what it does by all of them, and as many are left as that takes.
++    #[test]
++    fn what_moves_reaches_no_further_than_by_the_poses_kept() {
++        type Pose = fn(f32) -> LoopPose;
++        let pose = |shift: Point<f32>, scale: f32, turn: f32| LoopPose {
++            shift,
++            scale: point(scale, scale),
++            turn: Radians(turn),
++            ..LoopPose::default()
++        };
++        let rises: Pose = |at| LoopPose {
++            shift: point(0., 12. * (1. - at * at)),
++            opacity: at,
++            ..LoopPose::default()
++        };
++        let pops: Pose = |at| LoopPose {
++            shift: point(0., -4. * (1. - at * (2. - at))),
++            scale: point(0.96 + 0.04 * at * (2. - at), 0.96 + 0.04 * at * (2. - at)),
++            ..LoopPose::default()
++        };
++        let goes_past: Pose = |at| LoopPose {
++            share: point((at * 5.).sin(), 0.),
++            ..LoopPose::default()
++        };
++        let pulses: Pose = |at| LoopPose {
++            opacity: at,
++            ..LoopPose::default()
++        };
++        let goes_round: Pose = |at| LoopPose {
++            shift: point((at * 6.28).sin() * 9., (at * 6.28).cos() * 9.),
++            ..LoopPose::default()
++        };
++        assert_eq!(reaches(&[pose(point(3., 0.), 1., 1.); 9]).len(), 9);
++        for (moves, kept) in [
++            (rises, 2),
++            (pops, 2),
++            (goes_past, 2),
++            (pulses, 1),
++            (goes_round, STEPS + 1),
++        ] {
++            let poses: Vec<_> = (0..=STEPS)
++                .map(|at| moves(at as f32 / STEPS as f32))
++                .collect();
++            let few = reaches(&poses);
++            assert_eq!(few.len(), kept);
++            let place = PaintedLoop {
++                motion: LoopMotion::new(Duration::from_secs(1), Instant::now(), moves),
++                bounds: Bounds::new(point(px(10.), px(20.)), size(px(80.), px(30.))).scale(1.),
++                origin: point(ScaledPixels(50.), ScaledPixels(35.)),
++                scale: 2.,
++                mask: Bounds::default(),
++                loose: Bounds::default(),
++                corners: None,
++            };
++            let box_in_it = Bounds::new(point(px(14.), px(22.)), size(px(8.), px(9.))).scale(1.);
++            let covers = |poses: &[LoopPose]| {
++                let each = poses
++                    .iter()
++                    .map(|pose| place.placed(pose).matrix.transform_bounds(box_in_it));
++                each.reduce(|one, other| one.union(&other)).unwrap()
++            };
++            let (all, by_few) = (covers(&poses), covers(&few));
++            for (one, other) in [
++                (all.left(), by_few.left()),
++                (all.top(), by_few.top()),
++                (all.right(), by_few.right()),
++                (all.bottom(), by_few.bottom()),
++            ] {
++                assert!((one.0 - other.0).abs() < 0.01, "{all:?} {by_few:?}");
++            }
++        }
++    }
++
+     /// A box that moves right by its own width over half a round and rests there for the other half, in a wider box that
+     /// clips it; and how many times its view was drawn.
+     struct Moving {

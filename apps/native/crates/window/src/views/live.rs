@@ -189,16 +189,25 @@ impl Streams {
 
 /// What tells of a change, and what is told: once for however many came before it is next asked.
 pub(crate) fn once_drawn() -> (impl Fn() + 'static, Told) {
-    let (telling, told) = async_channel::unbounded::<()>();
+    let (telling, told) = async_channel::unbounded();
     (
         move || {
-            let _ = telling.try_send(());
+            let _ = telling.try_send(undisturbed::Waits::new());
         },
         Told(told),
     )
 }
 
-pub(crate) struct Told(async_channel::Receiver<()>);
+/// Each told waits as long as it isn't heard, or until nobody is left to hear it.
+pub(crate) struct Told(async_channel::Receiver<undisturbed::Waits>);
+
+impl Drop for Told {
+    fn drop(&mut self) {
+        // What tells it may outlive it.
+        self.0.close();
+        self.same();
+    }
+}
 
 impl Told {
     /// What was told since is told with what is about to be.

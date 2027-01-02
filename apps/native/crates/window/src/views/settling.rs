@@ -103,7 +103,7 @@ pub fn in_a_moment<V: 'static>(window: &Window, cx: &mut Context<V>) -> Task<()>
 fn whole(window: &mut Window, cx: &mut App) {
     #[cfg(feature = "test-hooks")]
     if checked() {
-        // What came as something moved is told as that ends: until then it is late, not stale.
+        // What came as something moved is told as that ends, and any change a turn later: until then it is late, not stale.
         if super::undisturbed::waits() {
             return;
         }
@@ -126,11 +126,12 @@ pub fn stale(window: &mut Window, cx: &mut App) -> Option<String> {
     althar_words::clock::still(|| {
         let stale = window.stale_in_frame(cx)?;
         let lines = lines_at(&stale, window, cx);
-        // Both frames have a letter there, each in a line that says a time.
+        // Both frames have a letter there, each in a line that says a time, or beside it where the one before was wider.
         let times = lines
             .iter()
-            .flatten()
-            .filter(|line| is_a_time(line))
+            .filter(|line| match line {
+                Ok(line) | Err(line) => is_a_time(line),
+            })
             .count();
         if stale.starts_with("glyph ") && lines.len() == 2 && times == 2 {
             eprintln!("a time turned in the window: {:?}", lines[1]);
@@ -176,7 +177,14 @@ fn lines_at(stale: &str, window: &mut Window, cx: &mut App) -> Vec<Result<String
                 let near = at.clamp(&line.bounds.origin, &line.bounds.bottom_right());
                 f32::from(near.x - at.x).hypot(f32::from(near.y - at.y))
             };
-            let line = (painted.iter()).min_by(|one, two| away(one).total_cmp(&away(two)))?;
+            // Of two it is in, as a clock beside other words, the narrower.
+            let by = |line: &gpui_kit::PaintedText| {
+                (away(line).max(2.), f32::from(line.bounds.size.width))
+            };
+            let line = (painted.iter()).min_by(|one, two| {
+                let ((one, wide), (two, as_wide)) = (by(one), by(two));
+                one.total_cmp(&two).then(wide.total_cmp(&as_wide))
+            })?;
             // A letter stands a little in from its line's edge, or past it.
             Some(match away(line) <= 2. {
                 true => Ok(line.text.to_string()),
@@ -233,7 +241,7 @@ pub fn read_in() -> Option<Duration> {
 /// store that moved again as it waited, as an agent's words come, is looked at the next time.
 #[cfg(feature = "test-hooks")]
 pub fn before_read(window: &mut Window, cx: &mut App) {
-    if read_in() == Some(Duration::ZERO) {
+    if read_in() == Some(Duration::ZERO) && !super::undisturbed::waits() {
         if let Ok(mut moved) = MOVED.lock() {
             *moved = None;
         }

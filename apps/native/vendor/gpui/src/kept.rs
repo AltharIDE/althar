@@ -177,6 +177,8 @@ pub(crate) struct Travel {
     /// The same, in device pixels.
     pub(crate) drawn: Point<ScaledPixels>,
     pub(crate) shows: Bounds<ScaledPixels>,
+    /// Where it was drawn, cut by nothing, and is drawn past what shows from now on: what it was in then, and is now.
+    pub(crate) starts: Option<(ContentMask<Pixels>, ContentMask<Pixels>)>,
 }
 
 type StateKey = (GlobalElementId, TypeId);
@@ -725,6 +727,8 @@ pub(crate) struct Keeping {
     states: Vec<Range<usize>>,
     /// Whether the frame can't be shown, and is drawn whole in its place.
     pub(crate) unsound: bool,
+    /// What moved what is copied now, until it ended.
+    pub(crate) ended: Option<Rc<Carried>>,
     /// Who asked that the frame be drawn again in its place ([`Window::refresh_before_shown`]), and whom that was said of.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) asked_anew: Vec<&'static std::panic::Location<'static>>,
@@ -800,6 +804,14 @@ impl Keeping {
 }
 
 impl Place {
+    /// What it stands by at `now`: nothing moves it any more there, where what did ends with it where it was laid out.
+    fn carried_at(&self, now: &Place) -> Option<Rc<Carried>> {
+        match (&self.carried, &now.carried) {
+            (Some(was), None) if was.ends_at_rest() => None,
+            (was, _) => was.clone(),
+        }
+    }
+
     fn of(bounds: Bounds<Pixels>, window: &Window) -> Place {
         Place {
             bounds,
@@ -861,20 +873,38 @@ impl Place {
                 content_mask: self.content_mask,
                 rounded_mask: self.rounded_mask,
                 ..now.clone()
-            } == *self
+            } == Place {
+                carried: self.carried_at(now),
+                ..self.clone()
+            }
     }
 }
 
 impl Painted {
     /// Whether what was painted by `self` of a part at `place` is as it would be by `now`, on a display of `scale`.
-    fn stands_by(&self, now: &Painted, place: Option<&Place>, scale: f32) -> bool {
+    fn stands_by(
+        &self,
+        now: &Painted,
+        place: Option<&Place>,
+        window: crate::Size<Pixels>,
+        scale: f32,
+    ) -> bool {
+        // Past the window nothing shows, and what a motion holds is cut by nothing there.
+        let shows = Bounds::new(Point::default(), window);
+        let in_window = |mask: &ContentMask<Pixels>| ContentMask {
+            bounds: mask.bounds.intersect(&shows),
+        };
         self == now
             || place.is_some_and(|place| {
                 let bounds = place.bounds;
                 // Turned or scaled, it isn't where its box says.
                 place.paint_scale.is_identity()
                     && self.rotation == crate::TransformationMatrix::unit()
-                    && cut_the_same(&self.content_mask, &now.content_mask, bounds)
+                    && cut_the_same(
+                        &in_window(&self.content_mask),
+                        &in_window(&now.content_mask),
+                        bounds,
+                    )
                     && rounded_the_same(&self.rounded_mask, &now.rounded_mask, bounds)
                     && (self.through).same_in(&now.through, bounds.dilate(SHADOW).scale(scale))
                     && Painted {
@@ -1649,7 +1679,12 @@ impl Window {
         let mut last = facts.last.borrow_mut();
         // What ends far from it can go on in every frame, as the window is sized.
         let stays = last.restless > 0
-            && (last.painted).stands_by(&painted, last.place.as_ref(), self.scale_factor());
+            && (last.painted).stands_by(
+                &painted,
+                last.place.as_ref(),
+                self.viewport_size(),
+                self.scale_factor(),
+            );
         last.restless -= u8::from(stays);
         last.painted = painted;
     }
@@ -1825,6 +1860,7 @@ impl Window {
                     cut: place.content_mask,
                     drawn: by.map(|by| ScaledPixels((by.0 * scale).round())),
                     shows: Bounds::default(),
+                    starts: None,
                 });
             }
         };
@@ -2205,11 +2241,34 @@ impl Window {
             cut: place.cut.unwrap_or(place.content_mask),
             drawn: by.map(|by| ScaledPixels((by.0 * scale).round())),
             shows: Bounds::default(),
+            starts: None,
         };
         self.in_place_of(part, Some(&place), cx, |window, cx| {
             window.prepaint_moved(part, to.clone(), travel, cx);
         });
         alone.place = to;
+    }
+
+    /// Whether all that was drawn at `was`, in the box being prepainted, showed: cut by nothing the way that scrolls, and by
+    /// the box alone the other way, as it is however far that goes.
+    fn was_whole(&self, was: &Place) -> bool {
+        let max = self.keeping.open.borrow().iter().rev().find_map(|part| {
+            match &*part.of_a_box.borrow() {
+                Some(OfABox::Content(content)) => Some(content.max),
+                _ => None,
+            }
+        });
+        let Some(max) = max.filter(|_| was.cut.is_none()) else {
+            return false;
+        };
+        let past = |scrolls: Pixels| if scrolls > px(0.) { SHADOW } else { px(0.) };
+        let around = was.bounds.extend(crate::Edges {
+            left: past(max.x),
+            right: past(max.x),
+            top: past(max.y),
+            bottom: past(max.y),
+        });
+        was.content_mask.bounds.intersect(&around) == around
     }
 
     /// How the part `facts`, drawn from the last frame, goes to `place`; none where it has to be drawn there.
@@ -2233,7 +2292,10 @@ impl Window {
         let between = facts.travels.get()
             && was.cut.is_some() != place.cut.is_some()
             && !self.keeping.landing;
-        let ahead = (was.cut.filter(|_| along || between)).map(|_| was.content_mask.bounds);
+        // One that was all in sight as what it is in wasn't drawn past that yet is as it would be drawn in it.
+        let first = along && place.cut.is_some() && self.was_whole(was);
+        let ahead = (was.cut.is_some() && (along || between)) || first;
+        let ahead = ahead.then_some(was.content_mask.bounds);
         let drawn_in = last.drawn_in.or(ahead)?;
         let by = place.bounds.origin - was.bounds.origin;
         // Neither its size nor how it is drawn changed. How it came there, by its own layout or by what scrolls it, is no
@@ -2242,6 +2304,7 @@ impl Window {
             bounds: Bounds::new(place.bounds.origin, was.bounds.size),
             offset: place.offset,
             content_mask: place.content_mask,
+            carried: was.carried_at(place),
             ..was.clone()
         };
         // What holds it goes too, with its round corners and all it shows in: far from those, they cut it nowhere.
@@ -2259,8 +2322,12 @@ impl Window {
             there.rounded_mask = place.rounded_mask;
             there.cut = was.cut.and(place.cut);
         }
-        if between {
+        if between || first {
             there.cut = place.cut;
+        }
+        // What the round corners around it cut of it then, they cut where it goes.
+        if first && !clear(was) {
+            return None;
         }
         if last.restless > 0 || there != *place {
             return None;
@@ -2269,7 +2336,7 @@ impl Window {
         // again, and one that comes in from it was drawn whole ([`Window::past_the_end`]).
         if place.cut.is_some() {
             let needs = (place.content_mask.bounds).intersect(&place.bounds.dilate(SHADOW));
-            if !needs.is_empty() && (drawn_in + by).intersect(&needs) != needs {
+            if !first && !needs.is_empty() && (drawn_in + by).intersect(&needs) != needs {
                 return None;
             }
         }
@@ -2297,8 +2364,11 @@ impl Window {
         if stands
             || !record.prepaint.start.only_itself_to(&record.prepaint.end)
             || !paint.start.only_drawn_to(&paint.end)
-            || !(self.rendered_frame.scene).can_move(paint.start.scene_to(&paint.end))
         {
+            return None;
+        }
+        let (scene, painted) = (&self.rendered_frame.scene, paint.start.scene_to(&paint.end));
+        if !scene.can_move(painted.clone()) && !(first && scene.can_start_to_move(painted)) {
             return None;
         }
         Some(Travel {
@@ -2306,6 +2376,7 @@ impl Window {
             cut: place.cut.unwrap_or(place.content_mask),
             drawn,
             shows: Bounds::default(),
+            starts: first.then_some((was.content_mask, place.content_mask)),
         })
     }
 
@@ -2392,6 +2463,7 @@ impl Window {
             cut: now_in,
             drawn: by.map(|by| ScaledPixels((by.0 * scale).round())),
             shows: Bounds::default(),
+            starts: None,
         })
     }
 
@@ -2520,6 +2592,12 @@ impl Window {
             place.offset += offset;
             place.content_mask.bounds = place.content_mask.bounds + by;
             place.cut = place.cut.map(|_| travel.cut);
+            if let Some((was, now)) = travel.starts {
+                place.cut = Some(travel.cut);
+                if place.content_mask.bounds == was.bounds + by {
+                    place.content_mask = now;
+                }
+            }
             round(&mut place.rounded_mask);
         };
         let painted = by * place.paint_scale.scale;
@@ -2527,6 +2605,7 @@ impl Window {
         self.each_within(facts, &mut |part| {
             inside.push(part.record);
             let mut last = part.last.borrow_mut();
+            last.crossed |= travel.starts.is_some();
             if let Some(place) = &mut last.place {
                 moves(place);
             }
@@ -3207,7 +3286,23 @@ impl Window {
             debug_assert!(false, "a part with no record is drawn anew");
             return;
         };
-        self.reuse_prepaint(record.prepaint.clone(), cx);
+        let range = record.prepaint.clone();
+        // What moved it has come to rest, and moves no hitbox of it either.
+        let was = (facts.last.borrow().place.as_ref()).and_then(|place| place.carried.clone());
+        let ended = was.filter(|_| self.carried.is_none());
+        let around = self.keeping.ended.take();
+        if let Some(ended) = &ended {
+            let rests = |part: &Rc<Facts>| {
+                if let Some(place) = &mut part.last.borrow_mut().place {
+                    place.carried = Carried::without(place.carried.as_ref(), ended);
+                }
+            };
+            rests(facts);
+            self.each_within(facts, &mut |part| rests(part));
+        }
+        self.keeping.ended = ended.or(around.clone());
+        self.reuse_prepaint(range, cx);
+        self.keeping.ended = around;
         // A list's rows, where they are all there still: gone, they are laid out again when it is drawn.
         let alone: Vec<RecordId> = self
             .keeping
@@ -3245,6 +3340,7 @@ impl Window {
         });
         let around = self.keeping.travel;
         self.keeping.travel = travel.or(around);
+        let starts = (travel.or(around)).is_some_and(|travel| travel.starts.is_some());
         self.reuse_paint(was, records, cx);
         self.keeping.travel = around;
         let painted = self.painted_by();
@@ -3260,10 +3356,18 @@ impl Window {
                 // It was painted past what cuts it, and is cut as it is put there.
                 last.painted.content_mask = painted.content_mask;
             }
+            if starts {
+                last.painted.through.starts_in(&painted.through);
+            }
             if facts.hidden.get() {
                 // Out of sight, it is painted by nothing.
                 last.painted = painted;
-            } else if !(last.painted).stands_by(&painted, last.place.as_ref(), scale) {
+            } else if !(last.painted).stands_by(
+                &painted,
+                last.place.as_ref(),
+                self.viewport_size,
+                scale,
+            ) {
                 last.restless = 2;
                 last.painted = painted;
                 self.keeping.again.push(facts.view);
@@ -3432,8 +3536,11 @@ impl<K: PartialEq + 'static> Element for Kept<K> {
                     && let Some(travel) = window.travel_to(&facts, &place)
                 {
                     window.prepaint_moved(&facts, place, travel, cx);
-                    window.keeping.adrift.push(Rc::downgrade(&facts));
-                    window.has_moved(travel.by, cx);
+                    // One that only starts to be drawn past what shows is at rest where it is.
+                    if travel.starts.is_none() || travel.by != Point::default() {
+                        window.keeping.adrift.push(Rc::downgrade(&facts));
+                        window.has_moved(travel.by, cx);
+                    }
                     return (None, held);
                 }
                 if window.shape_stands(&facts)
@@ -3885,6 +3992,10 @@ impl Window {
         }
         // Something in it moves: the next frame, asked for already, has it where it goes.
         let moves = self.invalidator.is_dirty() || !self.next_frame_callbacks.borrow().is_empty();
+        // And so is what a motion that is over has to tell of, which it does in a frame shown after it.
+        let now = cx.background_executor().clock_now();
+        let over = (self.rendered_frame.scene.moving_once()).any(|motion| motion.is_over(now));
+        let moves = moves || over;
         let kept = self.seen();
         self.refresh_whole();
         self.draw(cx).clear(cx);
@@ -5502,6 +5613,190 @@ mod tests {
         // And so is one that holds what keeps to its place in the window.
         let (view, cx) = lane(true, true, 2., cx);
         assert_eq!(wheel(&view, -40., cx).0, 1);
+    }
+
+    /// Drawn past what shows of it from then on, a box has what was in sight whole as it was drawn, which goes as it scrolls,
+    /// and is drawn there as it changes.
+    #[gpui::test]
+    fn what_was_in_sight_whole_is_not_drawn_again_as_its_box_is_drawn_ahead(
+        cx: &mut TestAppContext,
+    ) {
+        struct Rows {
+            rows: Vec<Entity<usize>>,
+            drawn: Rc<RefCell<Vec<usize>>>,
+        }
+        impl Render for Rows {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let (rows, drawn) = (self.rows.clone(), self.drawn.clone());
+                kept("list", (), move |_, _: &mut App| {
+                    let rows = rows.iter().enumerate().map(|(at, row)| {
+                        let (row, drawn) = (row.clone(), drawn.clone());
+                        kept(("row", at), (), move |_, cx: &mut App| {
+                            drawn.borrow_mut().push(at);
+                            let words = format!("row {}", row.read(cx));
+                            let inside =
+                                kept("inside", (), |_, _| div().size(px(40.)).bg(rgb(0x00ff00)));
+                            (div().flex_none().h(px(40.)).w_full().bg(rgb(0xff0000)))
+                                .child(words)
+                                .child(inside)
+                        })
+                    });
+                    let list = div().id("scrolls").w(px(200.)).h(px(400.));
+                    let list = list.overflow_y_scroll().slides().flex().flex_col();
+                    let holds = div().rounded(px(10.)).overflow_hidden().p(px(20.));
+                    holds.child(list.children(rows))
+                })
+            }
+        }
+        let rows: Vec<_> = (0..40).map(|_| cx.new(|_| 0)).collect();
+        let drawn = Rc::<RefCell<Vec<usize>>>::default();
+        let (_, cx) = cx.add_window_view(|_, _| Rows {
+            rows: rows.clone(),
+            drawn: drawn.clone(),
+        });
+        cx.run_until_parked();
+        drawn.borrow_mut().clear();
+        cx.executor().advance_clock(READY * 2);
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+        let again = drawn.take();
+        assert!(
+            again.contains(&20),
+            "what is under is drawn ahead: {again:?}"
+        );
+        assert!(again.iter().all(|at| !(2..8).contains(at)), "{again:?}");
+        assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
+        // Half over the top of the box, and changed there.
+        for by in [-100., -20.] {
+            cx.simulate_event(crate::ScrollWheelEvent {
+                position: point(px(60.), px(60.)),
+                delta: crate::ScrollDelta::Pixels(point(px(0.), px(by))),
+                ..Default::default()
+            });
+            assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
+            cx.executor().advance_clock(READY * 2);
+            cx.run_until_parked();
+            for at in [2, 3, 5] {
+                rows[at].update(cx, |row, cx| {
+                    *row += 1;
+                    cx.notify();
+                });
+                assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
+            }
+        }
+    }
+
+    /// What opens by the scene is where it was drawn as that ends: nothing in it is drawn again for what moved it being gone.
+    #[gpui::test]
+    fn what_the_scene_moved_is_not_drawn_again_as_it_rests(cx: &mut TestAppContext) {
+        struct Opens(crate::LoopMotion, Rc<Cell<usize>>, Rc<Cell<bool>>);
+        impl Render for Opens {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let drawn = self.1.clone();
+                let inside = kept("inside", (), move |_, _| {
+                    drawn.set(drawn.get() + 1);
+                    div()
+                        .id("pressed")
+                        .size(px(40.))
+                        .bg(rgb(0xff0000))
+                        .occlude()
+                });
+                let holds = div().size(px(300.)).rounded(px(10.)).overflow_hidden();
+                let holds = holds.p(px(100.)).child(inside).into_any_element();
+                div().child(Moves(holds, self.0.clone(), self.2.get()))
+            }
+        }
+        /// Moved by the scene until it has ended, and by nothing then.
+        struct Moves(AnyElement, crate::LoopMotion, bool);
+        impl Element for Moves {
+            type RequestLayoutState = ();
+            type PrepaintState = ();
+
+            fn id(&self) -> Option<ElementId> {
+                None
+            }
+
+            fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+                None
+            }
+
+            fn request_layout(
+                &mut self,
+                _: Option<&GlobalElementId>,
+                _: Option<&InspectorElementId>,
+                window: &mut Window,
+                cx: &mut App,
+            ) -> (LayoutId, ()) {
+                (self.0.request_layout(window, cx), ())
+            }
+
+            fn prepaint(
+                &mut self,
+                _: Option<&GlobalElementId>,
+                _: Option<&InspectorElementId>,
+                bounds: Bounds<Pixels>,
+                _: &mut (),
+                window: &mut Window,
+                cx: &mut App,
+            ) {
+                let (element, motion) = (&mut self.0, &self.1);
+                match self.2 {
+                    true => drop(element.prepaint(window, cx)),
+                    false => window.prepaint_moving(motion, bounds, bounds.center(), |window| {
+                        element.prepaint(window, cx);
+                    }),
+                }
+            }
+
+            fn paint(
+                &mut self,
+                _: Option<&GlobalElementId>,
+                _: Option<&InspectorElementId>,
+                bounds: Bounds<Pixels>,
+                _: &mut (),
+                _: &mut (),
+                window: &mut Window,
+                cx: &mut App,
+            ) {
+                let (element, motion) = (&mut self.0, &self.1);
+                match self.2 {
+                    true => element.paint(window, cx),
+                    false => {
+                        window.paint_moving(motion, bounds, bounds.center(), |window| {
+                            element.paint(window, cx)
+                        });
+                    }
+                }
+            }
+        }
+        let since = cx.executor().now();
+        let length = Duration::from_millis(100);
+        let motion = crate::LoopMotion::once(length, since, |at| crate::LoopPose {
+            scale: point(0.5 + at / 2., 0.5 + at / 2.),
+            ..Default::default()
+        });
+        let (drawn, over) = (Rc::<Cell<usize>>::default(), Rc::<Cell<bool>>::default());
+        let (view, cx) =
+            cx.add_window_view(|_, _| Opens(motion.clone(), drawn.clone(), over.clone()));
+        cx.run_until_parked();
+        // Nothing moves it any more before the window has shown it where it ends.
+        for _ in 0..5 {
+            cx.executor().advance_clock(Duration::from_millis(16));
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+            cx.run_until_parked();
+        }
+        assert!(!motion.has_ended());
+        drawn.set(0);
+        over.set(true);
+        view.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert_eq!(drawn.get(), 0);
+        let carried = cx.update(|window, _| {
+            let mut hitboxes = window.rendered_frame.hitboxes.iter();
+            hitboxes.any(|hitbox| hitbox.carried.is_some())
+        });
+        assert!(!carried, "it is hit where it is");
+        assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
     }
 
     /// Once what it is in has opened: drawn as that moves, it would take a frame of it.
