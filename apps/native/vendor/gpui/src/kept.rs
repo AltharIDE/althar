@@ -3559,7 +3559,141 @@ impl Steps {
 
 /// What a frame shows and hears, as far as a test can compare it with another's.
 #[cfg(any(test, feature = "test-support"))]
-struct Seen(Vec<(&'static str, Vec<String>)>);
+#[derive(Debug, PartialEq)]
+struct Seen {
+    /// What it draws, by its kind, each with where it shows and its place in the order.
+    drawn: Vec<(&'static str, Vec<Shown>)>,
+    hears: Vec<(&'static str, Vec<String>)>,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Debug, PartialEq)]
+struct Shown {
+    said: String,
+    at: Bounds<ScaledPixels>,
+    order: u32,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl Seen {
+    /// The first thing that isn't the same in `whole`, what it is there, and whether `again` has it so too. What is drawn is
+    /// told by where and how it is, and what is over what: of two that don't touch, neither is, whatever their places in the order.
+    fn differs(&self, whole: &Seen, again: impl FnOnce() -> Seen) -> Option<String> {
+        let says = |what: &str,
+                    at: usize,
+                    kept: (usize, Option<&String>),
+                    whole: (usize, Option<&String>)| {
+            format!(
+                "{what} {at} of {} is {:?}, and drawn whole, of {}, {:?}",
+                kept.0, kept.1, whole.0, whole.1
+            )
+        };
+        let mut pairs: Vec<(usize, &Shown, &Shown)> = Vec::new();
+        for (kind, ((what, kept), (_, drawn))) in self.drawn.iter().zip(&whole.drawn).enumerate() {
+            match paired(kept, drawn) {
+                Ok(all) => pairs.extend(all.into_iter().map(|(one, other)| (kind, one, other))),
+                Err((one, other)) => {
+                    let (one, other) = (
+                        one.map(|at| (at, &kept[at].said)),
+                        other.map(|at| (at, &drawn[at].said)),
+                    );
+                    let again = again();
+                    let all = &again.drawn[kind].1;
+                    let there =
+                        |said: &String| all.iter().any(|one| alike(Some(&one.said), Some(said)));
+                    let so = all.len() == drawn.len()
+                        && other.is_none_or(|(_, said)| there(said))
+                        && (other.is_some() || one.is_none_or(|(_, said)| !there(said)));
+                    let at = one.or(other).map_or(0, |(at, _)| at);
+                    return so.then(|| {
+                        says(
+                            what,
+                            at,
+                            (kept.len(), one.map(|(_, said)| said)),
+                            (drawn.len(), other.map(|(_, said)| said)),
+                        )
+                    });
+                }
+            }
+        }
+        for (at, (kind, one, other)) in pairs.iter().enumerate() {
+            for (under, below, beneath) in &pairs[..at] {
+                let over = |one: (u32, &usize), other: (u32, &usize)| one.cmp(&other);
+                if !one.at.intersect(&below.at).is_empty()
+                    && over((one.order, kind), (below.order, under))
+                        != over((other.order, kind), (beneath.order, under))
+                {
+                    let said = [&one.said, &below.said].map(Some);
+                    return Some(says(
+                        "stacking",
+                        at,
+                        (pairs.len(), said[0]),
+                        (pairs.len(), said[1]),
+                    ));
+                }
+            }
+        }
+        for (kind, ((what, kept), (_, hears))) in self.hears.iter().zip(&whole.hears).enumerate() {
+            let most = kept.len().max(hears.len());
+            let Some(at) = (0..most).find(|at| !alike(kept.get(*at), hears.get(*at))) else {
+                continue;
+            };
+            let again = again();
+            let all = &again.hears[kind].1;
+            let so = alike(all.get(at), hears.get(at)) && all.len() == hears.len();
+            return so.then(|| {
+                says(
+                    what,
+                    at,
+                    (kept.len(), kept.get(at)),
+                    (hears.len(), hears.get(at)),
+                )
+            });
+        }
+        None
+    }
+}
+
+/// Each of `kept` with the one of `whole` that is the same, or the first of either that has none.
+#[cfg(any(test, feature = "test-support"))]
+#[allow(clippy::type_complexity)]
+fn paired<'a>(
+    kept: &'a [Shown],
+    whole: &'a [Shown],
+) -> Result<Vec<(&'a Shown, &'a Shown)>, (Option<usize>, Option<usize>)> {
+    let near = |one: &Shown, other: &Shown| {
+        let edge = |one: ScaledPixels, other: ScaledPixels| (one.0 - other.0).abs() < 0.1;
+        (edge(one.at.origin.x, other.at.origin.x) && edge(one.at.origin.y, other.at.origin.y))
+            || (one.at.is_empty() && other.at.is_empty())
+    };
+    let same =
+        |one: &Shown, other: &Shown| near(one, other) && alike(Some(&one.said), Some(&other.said));
+    let mut left: Vec<Option<usize>> = (0..whole.len()).map(Some).collect();
+    let mut pairs = Vec::new();
+    let mut none = None;
+    for (at, one) in kept.iter().enumerate() {
+        // In its place nearly always, and else wherever it is in the order.
+        let found = whole
+            .get(at)
+            .filter(|other| left[at].is_some() && same(one, other));
+        let found = match found {
+            Some(_) => Some(at),
+            None => (left.iter().flatten().copied()).find(|other| same(one, &whole[*other])),
+        };
+        match found {
+            Some(other) => {
+                left[other] = None;
+                pairs.push((one, &whole[other]));
+            }
+            None => none = none.or(Some(at)),
+        }
+    }
+    let other = left.into_iter().flatten().next();
+    match (none, other) {
+        (None, None) => Ok(pairs),
+        which => Err(which),
+    }
+}
 
 /// Whether two frames say the same of a thing, but for the last bits of where it is: what was put where it comes to be is a
 /// sum of floats away from what was drawn there, by less than a hundredth of a pixel.
@@ -3604,17 +3738,22 @@ impl Window {
         // shows the same.
         fn cut<T: Clone + std::fmt::Debug + Into<crate::Primitive>>(
             all: &[T],
-            cuts: fn(&mut T) -> (&mut ContentMask<ScaledPixels>, &mut Rounding),
-        ) -> Vec<String> {
+            parts: fn(&mut T) -> (&mut ContentMask<ScaledPixels>, &mut Rounding, &mut u32),
+        ) -> Vec<Shown> {
             let shown = all.iter().map(|one| {
                 let mut one = one.clone();
                 let shown = one.clone().into().clipped_bounds();
-                let (mask, rounding) = cuts(&mut one);
+                let (mask, rounding, order) = parts(&mut one);
                 mask.bounds = shown;
                 let corners = mem::take(rounding).corners_in(shown);
-                (one, corners)
+                let order = mem::take(order);
+                Shown {
+                    said: format!("{:?}", (one, corners)),
+                    at: shown,
+                    order,
+                }
             });
-            said(&shown.collect::<Vec<_>>())
+            shown.collect()
         }
         let frame = &self.rendered_frame;
         let scene = &frame.scene;
@@ -3639,48 +3778,53 @@ impl Window {
             frame.tab_stops.tab_stop_count(),
             frame.focus,
         ));
-        Seen(vec![
-            (
-                "quad",
-                cut(&scene.quads, |one| {
-                    (&mut one.content_mask, &mut one.rounding)
-                }),
-            ),
-            (
-                "shadow",
-                cut(&scene.shadows, |one| {
-                    (&mut one.content_mask, &mut one.rounding)
-                }),
-            ),
-            (
-                "underline",
-                cut(&scene.underlines, |one| {
-                    (&mut one.content_mask, &mut one.rounding)
-                }),
-            ),
-            (
-                "glyph",
-                cut(&scene.monochrome_sprites, |one| {
-                    (&mut one.content_mask, &mut one.rounding)
-                }),
-            ),
-            (
-                "glyph",
-                cut(&scene.subpixel_sprites, |one| {
-                    (&mut one.content_mask, &mut one.rounding)
-                }),
-            ),
-            (
-                "picture",
-                cut(&scene.polychrome_sprites, |one| {
-                    (&mut one.content_mask, &mut one.rounding)
-                }),
-            ),
-            ("hitbox", hears),
-            ("key node", frame.dispatch_tree.said()),
-            ("tab stop", said(&frame.tab_stops.insertion_history)),
-            ("node", self.a11y.said()),
-        ])
+        Seen {
+            // In the order those at one place in the order are drawn.
+            drawn: vec![
+                (
+                    "shadow",
+                    cut(&scene.shadows, |one| {
+                        (&mut one.content_mask, &mut one.rounding, &mut one.order)
+                    }),
+                ),
+                (
+                    "quad",
+                    cut(&scene.quads, |one| {
+                        (&mut one.content_mask, &mut one.rounding, &mut one.order)
+                    }),
+                ),
+                (
+                    "underline",
+                    cut(&scene.underlines, |one| {
+                        (&mut one.content_mask, &mut one.rounding, &mut one.order)
+                    }),
+                ),
+                (
+                    "glyph",
+                    cut(&scene.monochrome_sprites, |one| {
+                        (&mut one.content_mask, &mut one.rounding, &mut one.order)
+                    }),
+                ),
+                (
+                    "glyph",
+                    cut(&scene.subpixel_sprites, |one| {
+                        (&mut one.content_mask, &mut one.rounding, &mut one.order)
+                    }),
+                ),
+                (
+                    "picture",
+                    cut(&scene.polychrome_sprites, |one| {
+                        (&mut one.content_mask, &mut one.rounding, &mut one.order)
+                    }),
+                ),
+            ],
+            hears: vec![
+                ("hitbox", hears),
+                ("key node", frame.dispatch_tree.said()),
+                ("tab stop", said(&frame.tab_stops.insertion_history)),
+                ("node", self.a11y.said()),
+            ],
+        }
     }
 
     /// Draws the frame twice: from the last one where it can be, and then whole, and says the first thing that isn't the
@@ -3693,29 +3837,12 @@ impl Window {
         self.refresh_whole();
         self.draw(cx).clear(cx);
         let whole = self.seen();
-        for ((what, kept), (_, whole)) in kept.0.iter().zip(&whole.0) {
-            let differs =
-                (0..kept.len().max(whole.len())).find(|at| !alike(kept.get(*at), whole.get(*at)));
-            if let Some(at) = differs {
-                self.refresh_whole();
-                self.draw(cx).clear(cx);
-                let again = self.seen();
-                let again = again.0.iter().find(|(kind, all)| {
-                    kind == what && alike(all.get(at), whole.get(at)) && all.len() == whole.len()
-                });
-                if again.is_none() || moves {
-                    return None;
-                }
-                return Some(format!(
-                    "{what} {at} of {} is {:?}, and drawn whole, of {}, {:?}",
-                    kept.len(),
-                    kept.get(at),
-                    whole.len(),
-                    whole.get(at)
-                ));
-            }
-        }
-        None
+        let stale = kept.differs(&whole, || {
+            self.refresh_whole();
+            self.draw(cx).clear(cx);
+            self.seen()
+        });
+        stale.filter(|_| !moves)
     }
 }
 
@@ -4798,6 +4925,54 @@ mod tests {
         assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
     }
 
+    /// Two frames are the same where each thing is and is over what it was over, whatever its number in the order; what one
+    /// lacks is named itself, and not what stands in its place in the list.
+    #[test]
+    fn two_frames_are_told_apart_by_what_shows_and_what_it_is_over() {
+        let shown = |said: &str, x: f32, order: u32| super::Shown {
+            said: format!("{said} {{ x: {x}px }}"),
+            at: Bounds::new(point(px(x), px(0.)), size(px(20.), px(20.))).scale(1.),
+            order,
+        };
+        let frame = |quads: Vec<super::Shown>| super::Seen {
+            drawn: vec![("quad", quads)],
+            hears: vec![("key node", vec!["in None".to_owned()])],
+        };
+        let differs =
+            |one: Vec<super::Shown>,
+             other: fn(&dyn Fn(&str, f32, u32) -> super::Shown) -> Vec<super::Shown>| {
+                frame(one).differs(&frame(other(&shown)), || frame(other(&shown)))
+            };
+        // Side by side, one numbered higher for what is drawn elsewhere.
+        let side = vec![shown("a", 0., 1), shown("b", 50., 60)];
+        assert_eq!(
+            differs(side, |shown| vec![shown("b", 50., 1), shown("a", 0., 3)]),
+            None
+        );
+        // One over the other, and the other way.
+        let over = || vec![shown("a", 0., 1), shown("b", 10., 2)];
+        assert_eq!(
+            differs(over(), |shown| vec![shown("a", 0., 4), shown("b", 10., 9)]),
+            None
+        );
+        let said = differs(over(), |shown| vec![shown("b", 10., 1), shown("a", 0., 2)]);
+        assert!(said.is_some_and(|said| said.starts_with("stacking ")));
+        // The one that isn't there is the one said.
+        let said = differs(vec![shown("b", 50., 1)], |shown| {
+            vec![shown("a", 0., 1), shown("b", 50., 1)]
+        });
+        assert_eq!(
+            said.as_deref(),
+            Some("quad 0 of 1 is None, and drawn whole, of 2, Some(\"a { x: 0px }\")")
+        );
+        // It moved between two whole frames too: it is the time's.
+        let moving = frame(vec![shown("a", 0., 1)])
+            .differs(&frame(vec![shown("a", 5., 1)]), || {
+                frame(vec![shown("a", 9., 1)])
+            });
+        assert_eq!(moving, None);
+    }
+
     #[test]
     fn two_frames_are_alike_but_for_the_last_bits_of_a_place() {
         let said = |said: &str| Some(said.to_owned());
@@ -5562,16 +5737,8 @@ mod tests {
                     window.draw(cx).clear(cx);
                     window.seen()
                 });
-                for ((what, drawn), (_, whole)) in frame.0.iter().zip(&whole.0) {
-                    let same = drawn.iter().zip(whole);
-                    let differs = same
-                        .clone()
-                        .find(|(one, other)| !alike(Some(one), Some(other)));
-                    assert!(
-                        drawn.len() == whole.len() && differs.is_none(),
-                        "{what} at {wide}: {differs:?}"
-                    );
-                }
+                let again = || cx.update(|window, _| window.seen());
+                assert_eq!(frame.differs(&whole, again), None, "at {wide}");
                 // The frame drawn whole built it again: the next step is a first one.
                 built.set(drawn);
                 draws(wide - 1., cx);
