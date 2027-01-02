@@ -7,8 +7,8 @@ we are of it, how to work on it, and what is left, in the order it matters. Wher
 
 - **What it is.** Althar's window, kit and everything Electron's main process did, rewritten in Rust on [GPUI](https://gpui.rs). Every section
   of the app is ported.
-- **What it isn't.** The runtime is still TypeScript on Node, the same program the Electron app runs. Its own rewrite in
-  Rust goes on beside this one ([where it stands](runtime.md)) and nothing here waits for it. The agents' adapters stay on Node too.
+- **The runtime too.** Since 1 January it is in Rust ([how, and where it stands](runtime.md)), a program of its own beside the app, and the
+  packages ship it. The agents' adapters alone stay on Node.
 - **Where it is.** On one branch, `claude/busy-bardeen-0ie3jc`, as the draft [#1617](https://github.com/AltharIDE/althar/pull/1617). Main has
   none of it, and no release carries it.
 - **How sure we are.** Its tests pass on macOS, Windows and Linux. No one has yet confirmed the last version on a real Mac, on a real Windows
@@ -125,14 +125,14 @@ The first build takes long, as it builds GPUI and the helper that draws web page
 
 [The architecture](../../../apps/native/ARCHITECTURE.md) is the one to read before changing anything. What to hold in mind:
 
-- **One process, and the runtime beside it.** The native process has the window, the tray and the system's services. It starts the runtime on
-  Node and speaks to it over the contract, as any client does. Web pages and canvases are drawn by a helper with Chromium in it, only while one is open.
+- **One process, and the runtime beside it.** The native process has the window, the tray and the system's services. It starts the runtime,
+  `althar-runtime`, and speaks to it over the contract, as any client does. Web pages and canvases are drawn by a helper with Chromium in it, only while one is open.
 - **The TypeScript stays the source.** Words, tokens, styles, the contract and the stories are generated from `packages/`, never written twice.
   A part's look is still its CSS file, read by a small CSS engine of ours; its structure and behaviour are Rust.
 - **A screen is two files:** a model, which knows nothing of GPUI and is tested without a window, and a view that draws it.
 - **What changed is what is drawn.** A part made with `css::kept(id, key, draw)` is drawn again only when its key, its place or what is round it
   changes. What the key leaves out goes stale on the screen: the first thing to suspect where something doesn't update.
-- **GPUI is ours to carry.** 14 crates are vendored with 229 patches. That is the largest standing cost of this app.
+- **GPUI is ours to carry.** 14 crates are vendored with 273 patches. That is the largest standing cost of this app.
 
 | | Lines |
 | --- | --- |
@@ -145,7 +145,7 @@ The first build takes long, as it builds GPUI and the helper that draws web page
 
 | Decision | Why | By |
 | --- | --- | --- |
-| The runtime ships on Node, and so do the adapters | The window was where the memory was, and one rewrite at a time. The runtime's own rewrite goes on beside it since 28 December, and nothing here waits for it | the owner, 21 and 28 December |
+| The runtime is in Rust, and the adapters stay on Node | They are their makers' own programs, written for it | the owner, 20 and 28 December |
 | All three systems switch at once | One app to keep, not two | the owner |
 | Our own kit on gpui-base, not gpui-component's | Its look can't be changed enough to be Althar's | [the plan](../native.md#the-kit) |
 | Chromium for pages, the same on every system, fetched on first use | Three systems' own web views would each have faults only a person at that machine finds | the owner, 21 December |
@@ -276,7 +276,7 @@ in a minute.
    and the web are read from it.
 3. **Resolve styles as the app is built,** the owner's stretch, kept on 21 December with [the notes for it](../native.md#where-it-stands). A misspelt class
    would then fail to compile, and less would run in the app. Measure what the engine costs first.
-4. **The runtime in Rust,** under way: [its plan, and where it stands](runtime.md). It is now where most of the app's memory is.
+4. **Agents that outlive the window:** [what the runtime needs for it](runtime.md).
 5. **Many people, many places.** The store already reads every screen from a synced feed, for [the sync plan](sync.md). Still open:
    the store encrypted on disk, how many workspaces stay connected, and whether the phone takes the Rust store.
 
