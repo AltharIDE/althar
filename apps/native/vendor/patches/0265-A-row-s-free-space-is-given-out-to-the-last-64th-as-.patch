@@ -1,0 +1,87 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Bal=C3=A1zs?= <balazs@otakomaiya.com>
+Date: Sat, 2 Jan 2027 01:20:37 +0000
+Subject: [PATCH] A row's free space is given out to the last 64th as Chromium
+ gives it
+
+---
+ taffy/src/compute/flexbox.rs | 51 +++++++++++++++++++++++-------------
+ 1 file changed, 33 insertions(+), 18 deletions(-)
+
+diff --git a/taffy/src/compute/flexbox.rs b/taffy/src/compute/flexbox.rs
+index 0e51707..0554d7e 100644
+--- a/taffy/src/compute/flexbox.rs
++++ b/taffy/src/compute/flexbox.rs
+@@ -1843,12 +1843,26 @@ fn determine_container_main_size(
+     constants.node_inner_size.set_main(constants.dir, Some(inner_main_size));
+ }
+ 
+-/// A flexed item's share of the free space, rounded to a 64th as Chromium rounds one
+-/// (`LayoutUnit::FromFloatRound`): truncated, the item of a text that takes just its width could be a
+-/// 64th short of it.
++/// Gives each item its share of the free space in whole 64ths, as Chromium gives it: from the last item to the first,
++/// each its share of what the ones after it left, rounded (`LayoutUnit::FromFloatRound`). Rounded each by itself, they
++/// come to a 64th or two more or less than there is.
+ #[inline]
+-fn layout_unit(share: f32) -> f32 {
+-    (share * 64.0).round() / 64.0
++fn share_free_space<'a>(
++    items: impl DoubleEndedIterator<Item = &'a mut FlexItem>,
++    dir: FlexDirection,
++    free_space: f32,
++    factor: impl Fn(&FlexItem) -> f32,
++    sum_factors: f32,
++) {
++    let mut left = (f64::from(free_space) * 64.0).trunc();
++    let mut factors = f64::from(sum_factors);
++    for child in items.rev() {
++        let own = f64::from(factor(child));
++        let share = if own > 0.0 { (left * own / factors).round() } else { 0.0 };
++        left -= share;
++        factors -= own;
++        child.target_size.set_main(dir, child.flex_basis + (share / 64.0) as f32);
++    }
+ }
+ 
+ /// Resolve the flexible lengths of the items within a flex line.
+@@ -1982,11 +1996,13 @@ fn resolve_flexible_lengths(line: &mut FlexLine, constants: &AlgoConstants) {
+ 
+         if free_space.is_normal() {
+             if growing && sum_flex_grow > 0.0 {
+-                for child in line.items.iter_mut().filter(|child| !child.frozen) {
+-                    child
+-                        .target_size
+-                        .set_main(constants.dir, child.flex_basis + layout_unit(free_space * (child.flex_grow / sum_flex_grow)));
+-                }
++                share_free_space(
++                    line.items.iter_mut().filter(|child| !child.frozen),
++                    constants.dir,
++                    free_space,
++                    |child| child.flex_grow,
++                    sum_flex_grow,
++                );
+             } else if shrinking && sum_flex_shrink > 0.0 {
+                 let sum_scaled_shrink_factor: f32 = line
+                     .items
+@@ -1996,14 +2012,13 @@ fn resolve_flexible_lengths(line: &mut FlexLine, constants: &AlgoConstants) {
+                     .sum();
+ 
+                 if sum_scaled_shrink_factor > 0.0 {
+-                    for child in line.items.iter_mut().filter(|child| !child.frozen) {
+-                        let scaled_shrink_factor = child.inner_flex_basis * child.flex_shrink;
+-                        child.target_size.set_main(
+-                            constants.dir,
+-                            child.flex_basis
+-                                + layout_unit(free_space * (scaled_shrink_factor / sum_scaled_shrink_factor)),
+-                        )
+-                    }
++                    share_free_space(
++                        line.items.iter_mut().filter(|child| !child.frozen),
++                        constants.dir,
++                        free_space,
++                        |child| child.inner_flex_basis * child.flex_shrink,
++                        sum_scaled_shrink_factor,
++                    );
+                 }
+             }
+         }

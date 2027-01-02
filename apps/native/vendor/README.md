@@ -1142,6 +1142,17 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 264. **Whether a window is being drawn can be asked** (`gpui`, `is_drawing`), by what has no window at hand. What a view asks as it is drawn and
     that says something changed has it drawn again, and asked again, without end: the tests and the specs' build find it by this.
 
+265. **A row's free space is given out to the last 64th** (`taffy`). Each item's share was rounded by itself (patch 204), so a row's
+    came to a 64th or two more or less than there was. Chromium goes from the last item to the first and gives each its share of
+    what the ones after it left, rounded, so they come to just what there is: of 400 rows, growing and shrinking, each
+    item is as wide as in Chromium.
+
+266. **A transition kept by its owner can be stood by** (`gpui-base`, `TransitionState::fork`): a copy with a clock of its own, to go
+    back to where what it was sent toward turns out to be elsewhere, once the frame is laid out.
+
+267. **What went before it was seen can be asked of** (`gpui`, `test-support` only, `Window::leaves_unseen`). A modal opened and closed in
+    one frame leaves nothing here; a page fades a copy nobody sees, which Storybook waits for before it puts the focus down.
+
 ### What the patches don't do yet
 
 - **DirectWrite varies a font on `wght` alone**: patch 27 draws the weight asked for; a font's other axes (`opsz`,

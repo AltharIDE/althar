@@ -1,0 +1,57 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Bal=C3=A1zs?= <balazs@otakomaiya.com>
+Date: Sat, 2 Jan 2027 01:20:37 +0000
+Subject: [PATCH] What went before it was seen can be asked of
+
+---
+ gpui/src/leaving.rs | 16 ++++++++++++++++
+ 1 file changed, 16 insertions(+)
+
+diff --git a/gpui/src/leaving.rs b/gpui/src/leaving.rs
+index 44e23e0..ca263e8 100644
+--- a/gpui/src/leaving.rs
++++ b/gpui/src/leaving.rs
+@@ -120,6 +120,9 @@ pub(crate) struct Departures {
+     shown: FxHashMap<(u64, &'static str), Shown>,
+     going: Vec<Going>,
+     drawn: Vec<LeftBehind>,
++    /// When the last that went without having shown would have been gone.
++    #[cfg(any(test, feature = "test-support"))]
++    unseen_until: Option<Instant>,
+ }
+ 
+ impl Departures {
+@@ -211,6 +214,13 @@ impl Window {
+         &self.departures.drawn
+     }
+ 
++    /// Whether a part that went before any frame showed it is still on its way, as far as a page knows, which fades a copy of it
++    /// that nobody sees: for a test that waits for what a page waits for.
++    #[cfg(any(test, feature = "test-support"))]
++    pub fn leaves_unseen(&self, now: Instant) -> bool {
++        (self.departures.unseen_until).is_some_and(|until| now < until)
++    }
++
+     /// Whether what is drawn over the window at `priority` has to be told apart from a copy that fades under it: where one
+     /// that leaves a copy may go from over another that stays.
+     pub(crate) fn may_leave_under(&self) -> bool {
+@@ -249,6 +259,8 @@ impl Window {
+             here,
+             shown,
+             going,
++            #[cfg(any(test, feature = "test-support"))]
++            unseen_until,
+             ..
+         } = &mut self.departures;
+         let live: FxHashSet<u64> = (self.next_frame.scene.leaving().iter())
+@@ -298,6 +310,10 @@ impl Window {
+                 },
+                 _ => (mark.how.shows, true),
+             };
++            #[cfg(any(test, feature = "test-support"))]
++            if !replaced && !seen {
++                *unseen_until = Some(now + mark.how.lasts);
++            }
+             let from = match &mark.how.moved_by {
+                 Some(motion) => {
+                     let (pose, (opacity, scale)) = (motion.shown(), mark.how.shows);
