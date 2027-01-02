@@ -1,0 +1,9 @@
+dialog "your first workspace"
+heading "your first workspace" level=2
+text "this computer can sleep your server"
+note
+text "workspaces are still experimental expect some rough edges report a problem tells us what you run into"
+heading "work that keeps going while this computer sleeps" level=3
+text "a workspace is a computer that runs althar for you such as a server that stays on its tasks run there and you open its projects from here each in a window of its own"
+button "not now" focused
+button "set one up"

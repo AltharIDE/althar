@@ -103,4 +103,17 @@ describe('a file or folder on a message, as the window shows it', () => {
       { id: 'input_1:2:1', kind: 'folder', name: 'logs', meta: '1 file · 3 B', opens: false },
     ])
   })
+
+  it('opens a file only once its message is stored', () => {
+    const sent = {
+      id: 'sending:1:0',
+      name: 'spec.pdf',
+      kind: 'file',
+      mediaType: null,
+      bytes: 1,
+      entries: null,
+      path: '/t/spec.pdf',
+    } as const
+    expect(fileAttachments([sent], false)).toMatchObject([{ kind: 'file', opens: false }])
+  })
 })

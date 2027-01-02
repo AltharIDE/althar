@@ -1,0 +1,492 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 09:16:21 +0000
+Subject: [PATCH] Words and icons lean, and a glyph read between its texels
+ shows none of its neighbours
+
+`Window::with_paint_skew` leans the glyphs and SVGs painted in it, as CSS's `skewX()` leans a name not given yet. A glyph
+drawn through a matrix is read between its texels, and at its edges read some of what is beside it in the atlas: specks
+round a leaning letter or a turning icon. It is read no further than the middles of its outer texels, as a picture is.
+
+What leans is also drawn a pixel larger all round and fades there, where its own picture cut its edges off.
+---
+ gpui/src/scene.rs                            |  8 ++
+ gpui/src/window.rs                           | 26 +++++-
+ gpui_platform_apple/src/shaders.metal        | 47 +++++++---
+ gpui_renderer_d3d11/src/shaders.hlsl         | 40 +++++++--
+ gpui_renderer_wgpu/src/shaders.wgsl          | 30 ++++++-
+ gpui_renderer_wgpu/src/shaders_subpixel.wgsl |  3 +-
+ gpui_renderer_wgpu/src/wgpu_renderer.rs      | 90 ++++++++++++++++++++
+ 7 files changed, 216 insertions(+), 28 deletions(-)
+
+diff --git a/gpui/src/scene.rs b/gpui/src/scene.rs
+index 6d946dd..a772bba 100644
+--- a/gpui/src/scene.rs
++++ b/gpui/src/scene.rs
+@@ -2521,6 +2521,14 @@ impl TransformationMatrix {
+         })
+     }
+ 
++    /// Leaning along the horizontal by `angle` around the origin, as CSS's `skewX()`.
++    pub fn skew_x(self, angle: Radians) -> Self {
++        self.compose(Self {
++            rotation_scale: [[1.0, angle.0.tan()], [0.0, 1.0]],
++            translation: [0.0, 0.0],
++        })
++    }
++
+     /// Scale around the origin
+     pub fn scale(self, size: Size<f32>) -> Self {
+         self.compose(Self {
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index 280df60..bcb71e2 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -6199,15 +6199,35 @@ impl Window {
+         angle: Radians,
+         pivot: Point<Pixels>,
+         f: impl FnOnce(&mut Self) -> R,
++    ) -> R {
++        self.with_sprites_about(pivot, |matrix| matrix.rotate(angle), f)
++    }
++
++    /// Leans the glyphs and SVGs `f` paints by `angle` about `pivot` (in the current element space), what is over it to
++    /// the right for a negative one, as CSS's `transform: skewX()` does. A box stays upright.
++    ///
++    /// Call it around an element's paint alone, as [`Self::with_paint_rotation`].
++    pub fn with_paint_skew<R>(
++        &mut self,
++        angle: Radians,
++        pivot: Point<Pixels>,
++        f: impl FnOnce(&mut Self) -> R,
++    ) -> R {
++        self.with_sprites_about(pivot, |matrix| matrix.skew_x(angle), f)
++    }
++
++    fn with_sprites_about<R>(
++        &mut self,
++        pivot: Point<Pixels>,
++        turn: impl FnOnce(TransformationMatrix) -> TransformationMatrix,
++        f: impl FnOnce(&mut Self) -> R,
+     ) -> R {
+         self.invalidator.debug_assert_paint();
+         let pivot = self
+             .drawn_scale()
+             .map_point(pivot)
+             .scale(self.scale_factor());
+-        let about = TransformationMatrix::unit()
+-            .translate(pivot)
+-            .rotate(angle)
++        let about = turn(TransformationMatrix::unit().translate(pivot))
+             .translate(point(-pivot.x, -pivot.y));
+         let outer = self.sprite_rotation;
+         self.sprite_rotation = outer.compose(about);
+diff --git a/gpui_platform_apple/src/shaders.metal b/gpui_platform_apple/src/shaders.metal
+index 7563ba8..1ea4478 100644
+--- a/gpui_platform_apple/src/shaders.metal
++++ b/gpui_platform_apple/src/shaders.metal
+@@ -20,6 +20,7 @@ float4 to_device_position_transformed(float2 unit_vertex, Bounds_ScaledPixels bo
+ 
+ float2 to_tile_position(float2 unit_vertex, AtlasTile tile,
+                         constant Size_DevicePixels *atlas_size);
++float4 tile_middles(AtlasTile tile, constant Size_DevicePixels *atlas_size);
+ float4 distance_from_clip_rect_transformed(float2 unit_vertex, Bounds_ScaledPixels bounds,
+                                Bounds_ScaledPixels clip_bounds, TransformationMatrix transformation);
+ 
+@@ -590,6 +591,10 @@ struct MonochromeSpriteFragmentInput {
+   float4 clip_distance;
+   // The sprite whose round clip cuts it, and one more; 0 for none.
+   uint rounded [[flat]];
++  float4 tile_middles [[flat]];
++  // The atlas's size where the sprite fades out past its picture; 0 where it's
++  // drawn as large as that.
++  float2 fades [[flat]];
+ };
+ 
+ vertex MonochromeSpriteFragmentInput monochrome_sprite_vertex(
+@@ -601,6 +606,15 @@ vertex MonochromeSpriteFragmentInput monochrome_sprite_vertex(
+     [[buffer(SpriteInputIndex_AtlasTextureSize)]]) {
+   float2 unit_vertex = float2(float(vertex_id & 1u), 0.5 * float(vertex_id & 2u));
+   MonochromeSprite sprite = sprites[sprite_id];
++  // One that leans or turns is drawn a pixel larger all round, for what of its
++  // edges falls past its picture.
++  float2 fades = float2(0.0);
++  if (abs(sprite.transformation.rotation_scale[0][1]) > 0.0001 ||
++      abs(sprite.transformation.rotation_scale[1][0]) > 0.0001) {
++    unit_vertex += (2.0 * unit_vertex - 1.0) /
++                   max(float2(sprite.bounds.size.width, sprite.bounds.size.height), 1.0);
++    fades = float2((float)atlas_size->width, (float)atlas_size->height);
++  }
+   float4 device_position =
+       to_device_position_transformed(unit_vertex, sprite.bounds, sprite.transformation, viewport_size);
+   float4 clip_distance = distance_from_clip_rect_transformed(unit_vertex, sprite.bounds,
+@@ -612,7 +626,9 @@ vertex MonochromeSpriteFragmentInput monochrome_sprite_vertex(
+       tile_position,
+       color,
+       {clip_distance.x, clip_distance.y, clip_distance.z, clip_distance.w},
+-      is_rounded(sprite.rounding) ? sprite_id + 1u : 0u};
++      is_rounded(sprite.rounding) ? sprite_id + 1u : 0u,
++      tile_middles(sprite.tile, atlas_size),
++      fades};
+ }
+ 
+ fragment float4 monochrome_sprite_fragment(
+@@ -626,9 +642,15 @@ fragment float4 monochrome_sprite_fragment(
+   constexpr sampler atlas_texture_sampler(mag_filter::linear,
+                                           min_filter::linear);
+   float4 sample =
+-      atlas_texture.sample(atlas_texture_sampler, input.tile_position);
++      atlas_texture.sample(atlas_texture_sampler,
++                           clamp(input.tile_position, input.tile_middles.xy,
++                                 input.tile_middles.zw));
+   float4 color = input.color;
+-  color.a *= sample.a;
++  // How much of it is left this far past its picture's outer texels.
++  float2 past = max(input.tile_middles.xy - input.tile_position,
++                    input.tile_position - input.tile_middles.zw);
++  float2 left = saturate(1.0 - max(past, 0.0) * input.fades);
++  color.a *= sample.a * left.x * left.y;
+   if (input.rounded != 0u) {
+     color.a *= rounding_alpha(input.position.xy,
+                               sprites[input.rounded - 1u].rounding);
+@@ -641,8 +663,6 @@ struct PolychromeSpriteFragmentInput {
+   float2 tile_position;
+   uint sprite_id [[flat]];
+   float opacity [[flat]];
+-  // The middles of its tile's first and last texels: a picture drawn larger
+-  // than it is reads no further, past which is what is round it in the atlas.
+   float4 tile_middles [[flat]];
+ };
+ 
+@@ -664,17 +684,12 @@ vertex PolychromeSpriteFragmentInput polychrome_sprite_vertex(
+   bool simple =
+       !has_rounded_corners(sprite.corner_radii) && sprite.grayscale == 0u &&
+       !is_rounded(sprite.rounding);
+-  float2 atlas = float2((float)atlas_size->width, (float)atlas_size->height);
+-  float2 first = float2(sprite.tile.bounds.origin.x,
+-                        sprite.tile.bounds.origin.y) + 0.5;
+-  float2 last = first + float2(sprite.tile.bounds.size.width,
+-                               sprite.tile.bounds.size.height) - 1.0;
+   return PolychromeSpriteFragmentInput{
+       device_position,
+       tile_position,
+       sprite_id | (simple ? SIMPLE_PRIMITIVE_FLAG : 0u),
+       sprite.opacity,
+-      float4(first / atlas, last / atlas)};
++      tile_middles(sprite.tile, atlas_size)};
+ }
+ 
+ fragment float4 polychrome_sprite_fragment(
+@@ -1095,6 +1110,16 @@ float2 to_tile_position(float2 unit_vertex, AtlasTile tile,
+          float2((float)atlas_size->width, (float)atlas_size->height);
+ }
+ 
++// The middles of a tile's first and last texels: a picture drawn larger than it
++// is, and a glyph that leans or turns, read no further, past which is what is
++// round them in the atlas.
++float4 tile_middles(AtlasTile tile, constant Size_DevicePixels *atlas_size) {
++  float2 atlas = float2((float)atlas_size->width, (float)atlas_size->height);
++  float2 first = float2(tile.bounds.origin.x, tile.bounds.origin.y) + 0.5;
++  float2 last = first + float2(tile.bounds.size.width, tile.bounds.size.height) - 1.0;
++  return float4(first / atlas, last / atlas);
++}
++
+ // Selects corner radius based on quadrant.
+ float pick_corner_radius(float2 center_to_point, Corners_ScaledPixels corner_radii) {
+   if (center_to_point.x < 0.) {
+diff --git a/gpui_renderer_d3d11/src/shaders.hlsl b/gpui_renderer_d3d11/src/shaders.hlsl
+index 993ff01..0790c55 100644
+--- a/gpui_renderer_d3d11/src/shaders.hlsl
++++ b/gpui_renderer_d3d11/src/shaders.hlsl
+@@ -257,6 +257,16 @@ float2 to_tile_position(float2 unit_vertex, AtlasTile tile) {
+     return (float2(tile.bounds.origin) + unit_vertex * float2(tile.bounds.size)) / atlas_size;
+ }
+ 
++// The middles of a tile's first and last texels: a picture drawn larger than it is, and a glyph that leans or turns,
++// read no further, past which is what is round them in the atlas.
++float4 tile_middles(AtlasTile tile) {
++    float2 atlas_size;
++    t_sprite.GetDimensions(atlas_size.x, atlas_size.y);
++    float2 first = float2(tile.bounds.origin) + 0.5;
++    float2 last = first + float2(tile.bounds.size) - 1.0;
++    return float4(first / atlas_size, last / atlas_size);
++}
++
+ // Selects corner radius based on quadrant.
+ float pick_corner_radius(float2 center_to_point, Corners corner_radii) {
+     if (center_to_point.x < 0.) {
+@@ -1221,6 +1231,9 @@ struct MonochromeSpriteFragmentInput {
+     // The sprite whose round clip cuts it, and one more; 0 for none.
+     nointerpolation uint rounded: TEXCOORD0;
+     nointerpolation uint is_shape: TEXCOORD1;
++    nointerpolation float4 tile_middles: TEXCOORD2;
++    // The atlas's size where the sprite fades out past its picture; 0 where it's drawn as large as that.
++    nointerpolation float2 fades: TEXCOORD3;
+     float4 clip_distance: SV_ClipDistance;
+ };
+ 
+@@ -1230,6 +1243,12 @@ MonochromeSpriteFragmentInput monochrome_sprite_vertex(uint vertex_id: SV_Vertex
+     float2 unit_vertex = float2(float(vertex_id & 1u), 0.5 * float(vertex_id & 2u));
+     uint sprite_id = batch_start_index + instance_id;
+     MonochromeSprite sprite = mono_sprites[sprite_id];
++    // One that leans or turns is drawn a pixel larger all round, for what of its edges falls past its picture.
++    float2 fades = 0.0;
++    if (abs(sprite.transformation.rotation_scale[0][1]) > 0.0001 || abs(sprite.transformation.rotation_scale[1][0]) > 0.0001) {
++        unit_vertex += (2.0 * unit_vertex - 1.0) / max(sprite.bounds.size, 1.0);
++        t_sprite.GetDimensions(fades.x, fades.y);
++    }
+     float4 device_position =
+         to_device_position_transformed(unit_vertex, sprite.bounds, sprite.transformation);
+     float4 clip_distance = distance_from_clip_rect_transformed(unit_vertex, sprite.bounds, sprite.content_mask, sprite.transformation);
+@@ -1242,6 +1261,8 @@ MonochromeSpriteFragmentInput monochrome_sprite_vertex(uint vertex_id: SV_Vertex
+     output.color = color;
+     output.rounded = is_rounded(sprite.rounding) ? sprite_id + 1u : 0u;
+     output.is_shape = sprite.kind >> 31u;
++    output.tile_middles = tile_middles(sprite.tile);
++    output.fades = fades;
+     output.clip_distance = clip_distance;
+     return output;
+ }
+@@ -1254,6 +1275,13 @@ float mono_sprite_rounding(MonochromeSpriteFragmentInput input) {
+     return rounding_alpha(input.position.xy, mono_sprites[input.rounded - 1u].rounding);
+ }
+ 
++// How much of a sprite is left this far past its picture's outer texels.
++float mono_sprite_fade(MonochromeSpriteFragmentInput input) {
++    float2 past = max(input.tile_middles.xy - input.tile_position, input.tile_position - input.tile_middles.zw);
++    float2 left = saturate(1.0 - max(past, 0.0) * input.fades);
++    return left.x * left.y;
++}
++
+ // Adapted from https://github.com/microsoft/terminal/blob/1283c0f5b99a2961673249fa77c6b986efb5086c/src/renderer/atlas/dwrite.hlsl
+ // Copyright (c) Microsoft Corporation.
+ // Licensed under the MIT license.
+@@ -1305,7 +1333,7 @@ float3 apply_contrast_and_gamma_correction3(float3 sample, float3 color, float e
+ }
+ 
+ float4 monochrome_sprite_fragment(MonochromeSpriteFragmentInput input): SV_Target {
+-    float sample = t_sprite.Sample(s_sprite, input.tile_position).r;
++    float sample = t_sprite.Sample(s_sprite, clamp(input.tile_position, input.tile_middles.xy, input.tile_middles.zw)).r * mono_sprite_fade(input);
+     // A shape is drawn as a path is, by its coverage alone.
+     float alpha_corrected = sample;
+     if (input.is_shape == 0u) {
+@@ -1319,7 +1347,7 @@ MonochromeSpriteFragmentInput subpixel_sprite_vertex(uint vertex_id: SV_VertexID
+ }
+ 
+ SubpixelSpriteFragmentOutput subpixel_sprite_fragment(MonochromeSpriteFragmentInput input) {
+-    float3 sample = t_sprite.Sample(s_sprite, input.tile_position).rgb;
++    float3 sample = t_sprite.Sample(s_sprite, clamp(input.tile_position, input.tile_middles.xy, input.tile_middles.zw)).rgb * mono_sprite_fade(input);
+     if (is_bgr) {
+         sample = sample.bgr;
+     }
+@@ -1354,8 +1382,6 @@ struct PolychromeSpriteFragmentInput {
+     float4 position: SV_Position;
+     float2 tile_position: POSITION;
+     nointerpolation float opacity: TEXCOORD1;
+-    // The middles of its tile's first and last texels: a picture drawn larger than it is reads no further, past which is
+-    // what is round it in the atlas.
+     nointerpolation float4 tile_middles: TEXCOORD2;
+ };
+ 
+@@ -1376,11 +1402,7 @@ PolychromeSpriteFragmentInput polychrome_sprite_vertex(uint vertex_id: SV_Vertex
+         && !is_rounded(sprite.rounding);
+     output.sprite_id = sprite_id | (simple ? SIMPLE_PRIMITIVE_FLAG : 0u);
+     output.opacity = sprite.opacity;
+-    float2 atlas_size;
+-    t_sprite.GetDimensions(atlas_size.x, atlas_size.y);
+-    float2 first = float2(sprite.tile.bounds.origin) + 0.5;
+-    float2 last = first + float2(sprite.tile.bounds.size) - 1.0;
+-    output.tile_middles = float4(first / atlas_size, last / atlas_size);
++    output.tile_middles = tile_middles(sprite.tile);
+     return output;
+ }
+ 
+diff --git a/gpui_renderer_wgpu/src/shaders.wgsl b/gpui_renderer_wgpu/src/shaders.wgsl
+index c61f797..cac23e3 100644
+--- a/gpui_renderer_wgpu/src/shaders.wgsl
++++ b/gpui_renderer_wgpu/src/shaders.wgsl
+@@ -238,8 +238,8 @@ fn to_tile_position(unit_vertex: vec2<f32>, tile: AtlasTile) -> vec2<f32> {
+   return (vec2<f32>(tile.bounds.origin) + unit_vertex * vec2<f32>(tile.bounds.size)) / atlas_size;
+ }
+ 
+-// The middles of a tile's first and last texels: a picture drawn larger than it is reads no further, past which is
+-// what is round it in the atlas.
++// The middles of a tile's first and last texels: a picture drawn larger than it is, and a glyph that leans or
++// turns, read no further, past which is what is round them in the atlas.
+ fn tile_middles(tile: AtlasTile) -> vec4<f32> {
+     let atlas_size = vec2<f32>(textureDimensions(t_sprite, 0));
+     let first = vec2<f32>(tile.bounds.origin) + 0.5;
+@@ -247,6 +247,12 @@ fn tile_middles(tile: AtlasTile) -> vec4<f32> {
+     return vec4<f32>(first / atlas_size, last / atlas_size);
+ }
+ 
++// Whether a sprite leans or turns: it's drawn a pixel larger all round then, for what of its edges falls past its
++// picture, and fades out there.
++fn is_leaning(transform: TransformationMatrix) -> bool {
++    return any(abs(vec2<f32>(transform.rotation_scale[0][1], transform.rotation_scale[1][0])) > vec2<f32>(0.0001));
++}
++
+ fn distance_from_clip_rect_impl(position: vec2<f32>, clip_bounds: Bounds) -> vec4<f32> {
+     let tl = position - clip_bounds.origin;
+     let br = clip_bounds.origin + clip_bounds.size - position;
+@@ -1365,17 +1371,25 @@ struct MonoSpriteVarying {
+     @location(2) @interpolate(flat) rounded: u32,
+     @location(3) clip_distances: vec4<f32>,
+     @location(4) @interpolate(flat) is_shape: u32,
++    @location(5) @interpolate(flat) tile_middles: vec4<f32>,
++    // The atlas's size where the sprite fades out past its picture; 0 where it's drawn as large as that.
++    @location(6) @interpolate(flat) fades: vec2<f32>,
+ }
+ 
+ @vertex
+ fn vs_mono_sprite(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) instance_id: u32) -> MonoSpriteVarying {
+-    let unit_vertex = vec2<f32>(f32(vertex_id & 1u), 0.5 * f32(vertex_id & 2u));
++    var unit_vertex = vec2<f32>(f32(vertex_id & 1u), 0.5 * f32(vertex_id & 2u));
+     let sprite = load_mono_sprite(instance_id);
+ 
+     var out = MonoSpriteVarying();
++    if (is_leaning(sprite.transformation)) {
++        unit_vertex += (2.0 * unit_vertex - 1.0) / max(sprite.bounds.size, vec2<f32>(1.0));
++        out.fades = vec2<f32>(textureDimensions(t_sprite, 0));
++    }
+     out.position = to_device_position_transformed(unit_vertex, sprite.bounds, sprite.transformation);
+ 
+     out.tile_position = to_tile_position(unit_vertex, sprite.tile);
++    out.tile_middles = tile_middles(sprite.tile);
+     out.color = hsla_to_rgba(sprite.color);
+     out.clip_distances = distance_from_clip_rect_transformed(unit_vertex, sprite.bounds, sprite.content_mask, sprite.transformation);
+     out.rounded = select(0u, instance_id + 1u, is_rounded(sprite.rounding));
+@@ -1391,9 +1405,17 @@ fn mono_sprite_rounding(input: MonoSpriteVarying) -> f32 {
+     return rounding_alpha(input.position.xy, load_mono_sprite(input.rounded - 1u).rounding);
+ }
+ 
++// How much of a sprite is left this far past its picture's outer texels.
++fn mono_sprite_fade(input: MonoSpriteVarying) -> f32 {
++    let past = max(input.tile_middles.xy - input.tile_position, input.tile_position - input.tile_middles.zw);
++    let left = saturate(1.0 - max(past, vec2<f32>(0.0)) * input.fades);
++    return left.x * left.y;
++}
++
+ @fragment
+ fn fs_mono_sprite(input: MonoSpriteVarying) -> @location(0) vec4<f32> {
+-    let sample = textureSample(t_sprite, s_sprite, input.tile_position).r;
++    let read = clamp(input.tile_position, input.tile_middles.xy, input.tile_middles.zw);
++    let sample = textureSample(t_sprite, s_sprite, read).r * mono_sprite_fade(input);
+     // A shape is drawn as a path is, by its coverage alone.
+     var alpha_corrected = sample;
+     if (input.is_shape == 0u) {
+diff --git a/gpui_renderer_wgpu/src/shaders_subpixel.wgsl b/gpui_renderer_wgpu/src/shaders_subpixel.wgsl
+index d84d9f4..a06c1d3 100644
+--- a/gpui_renderer_wgpu/src/shaders_subpixel.wgsl
++++ b/gpui_renderer_wgpu/src/shaders_subpixel.wgsl
+@@ -9,7 +9,8 @@ struct SubpixelSpriteFragmentOutput {
+ 
+ @fragment
+ fn fs_subpixel_sprite(input: MonoSpriteVarying) -> SubpixelSpriteFragmentOutput {
+-    var sample = textureSample(t_sprite, s_sprite, input.tile_position).rgb;
++    let read = clamp(input.tile_position, input.tile_middles.xy, input.tile_middles.zw);
++    var sample = textureSample(t_sprite, s_sprite, read).rgb * mono_sprite_fade(input);
+     if (gamma_params.is_bgr != 0u) {
+         sample = sample.bgr;
+     }
+diff --git a/gpui_renderer_wgpu/src/wgpu_renderer.rs b/gpui_renderer_wgpu/src/wgpu_renderer.rs
+index 06a205d..0b8bb61 100644
+--- a/gpui_renderer_wgpu/src/wgpu_renderer.rs
++++ b/gpui_renderer_wgpu/src/wgpu_renderer.rs
+@@ -3309,6 +3309,96 @@ mod tests {
+         Ok(())
+     }
+ 
++    /// What leans is drawn past its own picture's edges as far as it leans, each row about where that puts it.
++    #[cfg(target_os = "linux")]
++    #[test]
++    fn what_leans_is_whole_past_its_own_edges() -> anyhow::Result<()> {
++        let mut renderer = WgpuHeadlessRenderer::new()?;
++        let small = device_size(8, 8);
++        let key = gpui::AtlasKey::Svg(gpui::RenderSvgParams {
++            path: "full".into(),
++            size: small,
++        });
++        let full = PlatformHeadlessRenderer::sprite_atlas(&renderer)
++            .get_or_insert_with(key, &mut || Ok(Some((small, vec![255; 64].into()))))?
++            .context("the tile")?;
++        let mut scene = Scene::default();
++        scene.insert_primitive(solid_quad(0., 0., 24., 24., gpui::black()));
++        let lean = 0.1f32;
++        scene.insert_primitive(gpui::MonochromeSprite {
++            order: 0,
++            animation: gpui::SpriteAnimationId::NONE,
++            tile: full,
++            bounds: solid_quad(8., 8., 8., 8., gpui::black()).bounds,
++            content_mask: solid_quad(0., 0., 24., 24., gpui::black()).content_mask,
++            color: gpui::white(),
++            transformation: gpui::TransformationMatrix::unit()
++                .translate(gpui::point(12.0.into(), 12.0.into()))
++                .skew_x(gpui::radians(-lean))
++                .translate(gpui::point((-12.0).into(), (-12.0).into())),
++            rounding: Rounding::default(),
++        });
++        scene.finish();
++        let image = renderer.render_scene_to_image(&scene, device_size(24, 24))?;
++        for y in 9..15 {
++            let ink = (0..24).map(|x| f32::from(image.get_pixel(x, y).0[0]) / 255.);
++            let (sum, about) = ink.enumerate().fold((0., 0.), |(sum, about), (x, ink)| {
++                (sum + ink, about + ink * (x as f32 + 0.5))
++            });
++            let leaning = 12. - (y as f32 + 0.5 - 12.) * lean.tan();
++            let middle = about / sum;
++            assert!((sum - 8.).abs() < 0.2, "{sum} pixels at {y}");
++            assert!(
++                (middle - leaning).abs() < 0.06,
++                "{middle} at {y}, not {leaning}"
++            );
++        }
++        Ok(())
++    }
++
++    /// A glyph that leans shows nothing of those round it in the atlas, which it is read between the texels beside.
++    #[cfg(target_os = "linux")]
++    #[test]
++    fn a_leaning_glyph_shows_none_of_its_neighbours() -> anyhow::Result<()> {
++        let mut renderer = WgpuHeadlessRenderer::new()?;
++        let small = device_size(8, 8);
++        let tile = |name: &str, coverage: u8| -> anyhow::Result<gpui::AtlasTile> {
++            let key = gpui::AtlasKey::Svg(gpui::RenderSvgParams {
++                path: name.to_owned().into(),
++                size: small,
++            });
++            PlatformHeadlessRenderer::sprite_atlas(&renderer)
++                .get_or_insert_with(key, &mut || Ok(Some((small, vec![coverage; 64].into()))))?
++                .context("the tile")
++        };
++        tile("before", 255)?;
++        let empty = tile("empty", 0)?;
++        tile("after", 255)?;
++        let quad = solid_quad(8., 8., 8., 8., gpui::black());
++        let mut scene = Scene::default();
++        scene.insert_primitive(solid_quad(0., 0., 24., 24., gpui::black()));
++        let about = gpui::point(12.0.into(), 12.0.into());
++        scene.insert_primitive(gpui::MonochromeSprite {
++            order: 0,
++            animation: gpui::SpriteAnimationId::NONE,
++            tile: empty,
++            bounds: quad.bounds,
++            content_mask: solid_quad(0., 0., 24., 24., gpui::black()).content_mask,
++            color: gpui::white(),
++            transformation: gpui::TransformationMatrix::unit()
++                .translate(about)
++                .skew_x(gpui::radians(-0.3))
++                .translate(gpui::point((-12.0).into(), (-12.0).into())),
++            rounding: Rounding::default(),
++        });
++        scene.finish();
++        let image = renderer.render_scene_to_image(&scene, device_size(24, 24))?;
++        for (x, y, pixel) in image.enumerate_pixels() {
++            assert_eq!(pixel.0, [0, 0, 0, 255], "at {x}, {y}");
++        }
++        Ok(())
++    }
++
+     /// A picture drawn larger than it is has its own colour at its edges, not some of what is round it in the atlas.
+     #[cfg(target_os = "linux")]
+     #[test]

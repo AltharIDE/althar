@@ -162,6 +162,8 @@ describe('dollars at list prices', () => {
     assert.isNull(atListPrices('{}', null))
     assert.strictEqual(atListPrices(null, price), 0)
     assert.strictEqual(atListPrices('not json', price), 0)
+    // Kept as JSON's own null, not left out: it threw, and the thread said nothing of what any turn used.
+    assert.strictEqual(atListPrices('null', price), 0)
   })
 })
 

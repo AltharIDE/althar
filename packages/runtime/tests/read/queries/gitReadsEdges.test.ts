@@ -37,7 +37,7 @@ const commit = (cwd: string, file: string, text: string) => {
 }
 
 /** A project of a repository, at `root`, and a task in it: its thread and its worktree. */
-const taskIn = (root: string) =>
+const taskIn = (root: string, worksIn?: 'checkout') =>
   Effect.gen(function* () {
     const projects = yield* Projects
     const sql = yield* SqlClient.SqlClient
@@ -46,6 +46,7 @@ const taskIn = (root: string) =>
       envelope: yield* Runtime.envelope('task.create', {}),
       projectId: project.projectId,
       title: 'Add a retry',
+      ...(worksIn === undefined ? {} : { worksIn }),
     })
     const [folder] = yield* sql<{ path: string; branch: string }>`SELECT path, branch FROM folders WHERE task_id = ${task.taskId}`
     return { threadId: task.threadId, worktree: folder?.path ?? '', branch: folder?.branch ?? '' }
@@ -80,6 +81,18 @@ describe('what a task’s screens read from git', () => {
       commit(worktree, 'retry.ts', 'retry\n')
       git(root, 'branch', '-q', '-m', 'main', 'trunk')
       assert.deepInclude(yield* shownOf(threadId), { files: [['retry.ts', 'added']], commits: 1 })
+    }).pipe(Effect.provide(withQueries())),
+  )
+
+  it.live('counts nothing as merged, or to merge, of a Local task that has not begun', () =>
+    Effect.gen(function* () {
+      const root = repository()
+      const { threadId } = yield* taskIn(root, 'checkout')
+      assert.deepStrictEqual(yield* shownOf(threadId), { files: [], commits: 0, here: [], merged: [] })
+      // The person's own work in their checkout isn't the task's either.
+      git(root, 'checkout', '-q', '-b', 'theirs')
+      commit(root, 'theirs.ts', 'theirs\n')
+      assert.deepStrictEqual(yield* shownOf(threadId), { files: [], commits: 0, here: [], merged: [] })
     }).pipe(Effect.provide(withQueries())),
   )
 

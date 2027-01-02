@@ -1,7 +1,8 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import type { ReactNode } from 'react'
+import { type ReactNode, useState } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
+import { SignInCode } from '../../screens/AccountDoor/SignInCode'
 import { RelayBand, RelayCard, RelayOffer, type RelayStage } from './Relay'
 
 /** Reach this computer from anywhere: its card on the account, the band at the head of Computers, and Pair a phone's line. */
@@ -121,6 +122,16 @@ export const BandMissed: Story = {
 /** Computers, signed out: Sign in, whose code the app puts under it. */
 export const BandSignedOut: Story = { render: () => <Band stage={{ kind: 'out' }} /> }
 
+/** Computers, signing in: the code to enter stands under it, in Sign in's place. */
+export const BandSigningIn: Story = {
+  render: () => (
+    <Band
+      stage={{ kind: 'out' }}
+      under={<SignInCode compact code="KX4-27Q" left="9:41" onOpenPage={fn()} onCancel={fn()} onNewCode={fn()} />}
+    />
+  ),
+}
+
 /** Computers, lapsed: Sign in again. */
 export const BandLapsed: Story = { render: () => <Band stage={{ kind: 'lapsed' }} /> }
 
@@ -168,6 +179,25 @@ export const OfferOn: Story = {
   render: () => <Offer stage={{ kind: 'on' }} />,
   play: async ({ canvasElement }) => {
     await expect(canvasElement.textContent).toBe('')
+  },
+}
+
+/** Pairing's line as the app keeps it: on once pressed. */
+function TurningOn() {
+  const [on, setOn] = useState(false)
+  return (
+    <div style={{ maxWidth: 620 }}>
+      <RelayOffer {...offerArgs} stage={{ kind: on ? 'on' : 'off' }} onTurnOn={() => setOn(true)} />
+    </div>
+  )
+}
+
+/** Pairing, turned on there and then: it says so once it is. */
+export const OfferTurnedOn: Story = {
+  render: () => <TurningOn />,
+  play: async ({ canvasElement }) => {
+    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Reach it from anywhere' }))
+    await expect(within(canvasElement).queryByRole('button')).toBeNull()
   },
 }
 

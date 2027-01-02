@@ -268,6 +268,24 @@ describe('posting a review', () => {
     }).pipe(Effect.provide(h.layer))
   })
 
+  it.live('posts what the agent wrote without its credit lines or what looks like a credential', () => {
+    const h = on('github')
+    const signed = 'Authorization: Basic made-up-for-a-test\n\nCo-Authored-By: Claude <noreply@anthropic.com>'
+    return Effect.gen(function* () {
+      const { access, turn } = yield* h.session
+      yield* callTool(access, 'post_review', {
+        pull_request: h.pull.url,
+        ...asked(h.pull.headSha ?? ''),
+        body: `Reviewed: ${signed}`,
+        comments: [{ path: 'a.ts', line: 1, body: `Here: ${signed}` }],
+        message: yield* turn('Review it'),
+      })
+      const posted = h.host.reviewsPosted[0]?.review
+      assert.match(posted?.body ?? '', /^Reviewed: Authorization: Basic \[REDACTED\]\n\n<sub>From Althar/)
+      assert.deepStrictEqual(posted?.comments, [{ path: 'a.ts', line: 1, body: 'Here: Authorization: Basic [REDACTED]' }])
+    }).pipe(Effect.provide(h.layer))
+  })
+
   it.live('refuses on a host whose adapter posts none', () => {
     const h = on('github', undefined, { reviews: false })
     return Effect.gen(function* () {
@@ -313,6 +331,35 @@ describe('posting a review', () => {
       h.host.pushByHand(h.pull.number)
       assert.include(yield* post({ draft: saved.id }), 'head moved')
       assert.lengthOf(h.host.reviewsPosted, 0)
+    }).pipe(Effect.provide(h.layer))
+  })
+
+  it.live('says a saved card that is posted already is, though posting changed what it says, and that a closed one wasn’t posted', () => {
+    const h = on('github')
+    const own = h.host.addPullRequest({ path: ['meridian', 'api'], title: 'Mine', author: 'you', headSha: 'd'.repeat(40) })
+    return Effect.gen(function* () {
+      const { access, turn } = yield* h.session
+      const sql = yield* SqlClient.SqlClient
+      const saved = yield* card(h, access.projectId, own.url, own.headSha)
+      yield* sql`UPDATE review_drafts SET author = 'you' WHERE id = ${saved.id}`
+      const message = yield* turn('Post it')
+      const post = (draft: string) => callTool(access, 'post_review', { draft, verdict: 'request_changes', message })
+      // Its author's own verdict goes as a comment, whose words say so: what the card says now isn't what was asked for.
+      const first = yield* post(saved.id)
+      assert.include(first, '"state":"posted"')
+      assert.include(first, 'posted as a comment')
+      assert.strictEqual(yield* post(saved.id), first)
+      assert.lengthOf(h.host.reviewsPosted, 1)
+      // Discarded as it is asked for, nothing was sent, which is known.
+      const other = yield* card(h, access.projectId)
+      yield* sql`UPDATE review_drafts SET state = 'discarded' WHERE id = ${other.id}`
+      assert.notInclude(yield* post(other.id), 'uncertain')
+      assert.lengthOf(h.host.reviewsPosted, 1)
+      const receipts = yield* sql<{ state: string }>`SELECT state FROM mutation_receipts WHERE operation = 'post_review' ORDER BY rowid`
+      assert.deepStrictEqual(
+        receipts.map((one) => one.state),
+        ['confirmed', 'failed'],
+      )
     }).pipe(Effect.provide(h.layer))
   })
 

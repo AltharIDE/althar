@@ -236,6 +236,10 @@ describe('finding tasks', () => {
       // Only the project asked about; without one, every project.
       assert.deepStrictEqual((yield* found('retry')).toSorted(), ['Retry payments', 'Retry refunds', 'Retry the queue', 'Tidy the logs'])
 
+      // One found alone is said once, with its own words, whatever else matches elsewhere.
+      const [alone, ...more] = yield* findTasks({ text: 'retry', projectId: other }, none)
+      assert.deepStrictEqual([alone?.title, alone?.matched, more], ['Retry the queue', null, []])
+
       // Nothing typed is the index's own syntax: quotes, stars, operators, columns and parentheses are only words.
       for (const text of [
         '"retry',

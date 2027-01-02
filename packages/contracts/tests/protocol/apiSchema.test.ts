@@ -1,10 +1,10 @@
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { assert, describe, it } from '@effect/vitest'
 
-import { apiSchema } from '../../scripts/apiSchema'
-import { SOCKET_CALLS } from '../../src/protocol/api'
+import { apiSchema, AREAS, areas } from '../../scripts/apiSchema'
+import { API_CALLS, SOCKET_CALLS } from '../../src/protocol/api'
 
 type Wire = { readonly rpcs: Readonly<Record<string, { readonly socket: boolean }>> } & Readonly<Record<string, unknown>>
 
@@ -39,5 +39,18 @@ describe('the wire', () => {
   it('lets a socket make the calls the snapshot says, and no others', () => {
     const allowed = Object.entries(committed.rpcs).flatMap(([tag, rpc]) => (rpc.socket ? [tag] : []))
     assert.deepStrictEqual([...SOCKET_CALLS].toSorted(), allowed.toSorted(), REVIEW)
+  })
+
+  it("puts each call in one area, and has an area for each of src/api/'s modules of calls", () => {
+    const areaOf = areas()
+    assert.deepStrictEqual(
+      API_CALLS.filter((tag) => !areaOf.has(tag)),
+      [],
+    )
+    // The modules that are no area: what every group is made with, and what more than one area uses.
+    const modules = readdirSync(join(import.meta.dirname, '../../src/api'))
+      .map((file) => file.replace(/\.ts$/, ''))
+      .filter((module) => !['rpc', 'shared', 'internal'].includes(module))
+    assert.deepStrictEqual(Object.keys(AREAS).toSorted(), modules.toSorted())
   })
 })

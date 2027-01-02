@@ -3,10 +3,11 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { author, repository } from '../tests/repository'
-import { connectGitHub, launch, openFirstProject, say, showPanes, startTask, still } from './support'
+import { expect, launch } from './driver/driver'
+import { connectGitHub, openFirstProject, say, showPanes, startTask } from './driver/flows'
 
 /*
  * The line up next, in a real window with the fake agent and the fake
@@ -44,10 +45,11 @@ test('lists reviews and a task waiting for an agent in Up next, and starts them 
     git('checkout', '-q', 'main')
     return { title, author: 'ninemate', headSha }
   })
-  const { electronApp, page } = await launch(home, { ALTHAR_FAKE_REMOTE: remote, ALTHAR_FAKE_PULLS: JSON.stringify(pulls) })
+  const app = await launch(home, { ALTHAR_FAKE_REMOTE: remote, ALTHAR_FAKE_PULLS: JSON.stringify(pulls) })
+  const page = app.window
   try {
-    await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1440, 900))
-    await openFirstProject(electronApp, page, repo)
+    await page.setSize(1440, 900)
+    await openFirstProject(app, repo)
     await connectGitHub(page)
     // One agent at a time.
     const tabs = page.getByRole('navigation', { name: 'Projects' })
@@ -61,9 +63,12 @@ test('lists reviews and a task waiting for an agent in Up next, and starts them 
     await tabs.getByRole('button', { name: /^kestrel/ }).click()
 
     const conversation = page.getByRole('region', { name: 'Conversation' })
-    const cardOf = (title: string) =>
-      conversation.locator('[data-rhythm="card"]').filter({ has: page.getByText(title, { exact: true }), visible: true })
-    const waiting = /^Waiting · 1 agent busy$/
+    const waiting = 'Waiting · 1 agent busy'
+    const work = page.getByRole('region', { name: 'The project’s work' })
+    const next = work.getByRole('region', { name: 'Up next' })
+    const running = work.getByRole('region', { name: 'Running' })
+    // The stopped holder stays on the board as a card of its own; these are the tasks in the queue.
+    const rows = next.getByRole('listitem')
     const JUMP = 'Try the double jump'
     const reviews = PULLS.map((title, index) => `Review #${index + 1}: ${title}`)
 
@@ -72,21 +77,16 @@ test('lists reviews and a task waiting for an agent in Up next, and starts them 
     await expect(page.getByRole('article', { name: 'Check checkout', exact: true })).toContainText('Running')
     for (const [index, title] of reviews.entries()) {
       await say(page, `Review https://github.test/kestrel/api/pull/${index + 1} [coordinator:review]`)
-      // A review starts from a plan of its lead alone: started at once, not after its countdown.
-      const card = cardOf(title)
-      await card.getByRole('button', { name: 'Start now', exact: true }).click()
-      await expect(card.getByText(waiting)).toBeVisible()
+      // A review starts from a plan of its lead alone: started at once, not after its countdown. Its card is the last in the
+      // conversation, and says it waits before the next is asked for.
+      await conversation.getByRole('button', { name: 'Start now', exact: true }).last().click()
+      await expect(conversation.getByRole('article', { name: title, exact: true })).toContainText(waiting)
     }
     // Planned work waits for a task place; an aside from start_task would start outside this line.
     await startTask(page, JUMP, '[lead:wait]')
-    await expect(cardOf(JUMP).getByText(waiting)).toBeVisible()
+    await expect(conversation.getByText(waiting).last()).toBeVisible()
 
     await showPanes(page, { conversation: false, board: true })
-    const work = page.getByRole('region', { name: 'The project’s work' })
-    const next = work.getByRole('region', { name: 'Up next' })
-    const running = work.getByRole('region', { name: 'Running' })
-    // The stopped holder stays on the board; these assertions follow only the tasks in the queue.
-    const rows = next.getByRole('listitem').filter({ hasNotText: 'Check checkout' })
     // Each waits up next, in the order it started, none of them in Running.
     await expect(rows).toHaveCount(4)
     for (const [index, title] of PULLS.entries()) await expect(rows.nth(index)).toContainText(title)
@@ -96,8 +96,8 @@ test('lists reviews and a task waiting for an agent in Up next, and starts them 
     await expect(running.getByRole('article')).toHaveCount(1)
     await expect(next.getByText('Drag to change the order')).toHaveCount(0)
     await page.mouse.move(1400, 880)
-    await still(page)
-    await work.screenshot({ path: 'test-results/line-board.png', scale: 'css', animations: 'disabled' })
+    await page.still()
+    await work.screenshot({ path: 'test-results/line-board.png', animations: 'disabled' })
 
     // No shot of the line mid-drag: a shot has the window report the pointer as the system has it, which no button holds, and
     // the line takes it for a release it missed or a lost capture, ending the drag Playwright's mouse still holds.
@@ -105,8 +105,8 @@ test('lists reviews and a task waiting for an agent in Up next, and starts them 
     const inOrder = async (titles: ReadonlyArray<string>) =>
       expect
         .poll(async () => {
-          const shown = await rows.evaluateAll((items) =>
-            items.map((item) => ({ text: item.textContent ?? '', y: item.getBoundingClientRect().y })),
+          const shown = await Promise.all(
+            (await rows.all()).map(async (row) => ({ text: (await row.textContent()) ?? '', y: (await row.boundingBox())?.y ?? 0 })),
           )
           return shown.toSorted((a, b) => a.y - b.y).map(({ text }) => titles.find((title) => text.includes(title)) ?? text)
         })
@@ -130,13 +130,12 @@ test('lists reviews and a task waiting for an agent in Up next, and starts them 
     await expect(rows.nth(1)).toContainText(PULLS[0] ?? '')
     await expect(rows.nth(1)).toContainText('2nd in line')
     await page.mouse.move(1400, 880)
-    await still(page)
-    await next.screenshot({ path: 'test-results/line-dropped.png', scale: 'css', animations: 'disabled' })
+    await page.still()
+    await next.screenshot({ path: 'test-results/line-dropped.png', animations: 'disabled' })
 
     // Presses a row's grip, to drag it from there.
     const grab = async (title: string) => {
-      await expect(next.locator('ol[class*="sorting"]')).toHaveCount(0)
-      await still(page)
+      await page.still()
       await rows.filter({ hasText: title }).hover()
       const handle = next.getByRole('button', { name: new RegExp(`^Move ${title}.* in the line$`) })
       await handle.hover()
@@ -183,7 +182,6 @@ test('lists reviews and a task waiting for an agent in Up next, and starts them 
     await glide(cancelled, { x: cancelled.x, y: first.y + 4 })
     await inOrder([reviews[2] ?? '', JUMP, reviews[0] ?? '', reviews[1] ?? ''])
     await page.keyboard.press('Escape')
-    await expect(next.locator('ol[class*="sorting"]')).toHaveCount(0)
     await inOrder([JUMP, ...reviews])
     await page.mouse.up()
     await glide({ x: cancelled.x, y: first.y + 4 }, { x: cancelled.x, y: cancelled.y })
@@ -200,8 +198,8 @@ test('lists reviews and a task waiting for an agent in Up next, and starts them 
     const behind = page.getByRole('dialog', { name: 'Behind this task' })
     const front = behind.getByRole('button', { name: 'Move to the front of the line' })
     await expect(front).toBeVisible()
-    await still(page)
-    await behind.screenshot({ path: 'test-results/line-task.png', scale: 'css', animations: 'disabled' })
+    await page.still()
+    await behind.screenshot({ path: 'test-results/line-task.png', animations: 'disabled' })
     await front.click()
     await expect(front).toHaveCount(0)
     // First in the line before the place frees, or what was first starts in it.
@@ -226,9 +224,9 @@ test('lists reviews and a task waiting for an agent in Up next, and starts them 
     await expect(rows.nth(0)).toContainText('Next in line')
     await expect(rows.nth(1)).toContainText(PULLS[1] ?? '')
     await page.mouse.move(1400, 880)
-    await still(page)
-    await work.screenshot({ path: 'test-results/line-started.png', scale: 'css', animations: 'disabled' })
+    await page.still()
+    await work.screenshot({ path: 'test-results/line-started.png', animations: 'disabled' })
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

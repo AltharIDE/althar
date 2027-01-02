@@ -2,14 +2,9 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
 import type { AdapterOptions } from '../../src/credentials/credential'
-import { makeGitHub } from '../../src/codeHosts/github/github'
-import { makeGitLab } from '../../src/codeHosts/gitlab/gitlab'
-import { makeJiraCloud, makeJiraDataCenter } from '../../src/trackers/jira/jira'
-import { makeLinear } from '../../src/trackers/linear/linear'
 import { IssueField, IssueFilter, type Product, type TrackerCapabilities } from '../../src/model/model'
 import { changeTable, findTable, trackerCapabilities, TRACKERS } from '../../src/trackers/trackers'
-import { makeTrello } from '../../src/trackers/trello/trello'
-import { makeClickUp } from '../../src/trackers/clickup/clickup'
+import { makeClickUp, makeGitHub, makeGitLab, makeJiraCloud, makeJiraDataCenter, makeLinear, makeTrello } from '../held'
 
 /* What each tracker finds and changes, read without a connection, is what its adapter says of itself. */
 

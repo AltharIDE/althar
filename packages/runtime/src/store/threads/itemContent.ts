@@ -13,7 +13,8 @@ import {
   TaskAskItem,
 } from '@althar/contracts'
 import type { ThreadItemKind } from '@althar/domain'
-import { canonicalJson } from '@althar/persistence-sqlite'
+// By its own entry, so what reads these shapes without a store (`scripts/rustCards.ts`) opens no SQLite.
+import { canonicalJson } from '@althar/persistence-sqlite/canonicalJson'
 import { Effect, Option, Schema, SchemaTransformation } from 'effect'
 
 /*
@@ -215,6 +216,8 @@ const Notice = Schema.Struct({
 /** What a step reported: its summary, a review's verdict and findings, what a lead built and showed. */
 const StepResult = Schema.Struct({
   step: Text,
+  /** For a review: which it is, whose findings its report opens. */
+  attemptId: Text,
   round: Count,
   summary: Text,
   /** For a lead's step: its pull request's title, as it gave one. */
@@ -331,8 +334,23 @@ const Artifact = Schema.Struct({
 /** An automation's card, as the window reads it, and where the automation stood before a change it shows, for Undo. */
 const Automation = Schema.Struct({ ...AutomationCard.fields, wasState: Text })
 
+/** Kinds Althar writes whole, as the contract's cards: read whole, or not at all. Rust has their shapes by `scripts/rustCards.ts`. */
+export const WHOLE_CARDS = {
+  issue_draft: IssueDraftCard,
+  push_request: PushRequestItem.fields.content,
+  review_draft: ReviewDraftCard,
+  issue_changes: IssueChangesCard,
+  automation: Automation,
+  task_ask: TaskAskItem.fields.content,
+  setting: SettingChangeCard,
+  small_change: SmallChangeItem.fields.content,
+  model_move: ModelMoveItem.fields.content,
+  merge_line: MergeLineItem.fields.content,
+}
+
 /** What each kind of item keeps. */
 const SHAPES = {
+  ...WHOLE_CARDS,
   user_message: UserMessage,
   agent_message: AgentText,
   agent_thought: AgentText,
@@ -344,35 +362,13 @@ const SHAPES = {
   arrival: Arrival,
   question: Question,
   run: Run,
-  issue_draft: IssueDraftCard,
   setup: Setup,
-  push_request: PushRequestItem.fields.content,
-  review_draft: ReviewDraftCard,
-  issue_changes: IssueChangesCard,
-  automation: Automation,
   pictures: Pictures,
-  task_ask: TaskAskItem.fields.content,
-  setting: SettingChangeCard,
-  small_change: SmallChangeItem.fields.content,
-  model_move: ModelMoveItem.fields.content,
   canvas: Canvas,
-  merge_line: MergeLineItem.fields.content,
   artifact: Artifact,
 } satisfies Record<ThreadItemKind, Schema.Struct<Schema.Struct.Fields>>
 
-/** Kinds Althar writes whole, as the contract's cards: read whole, or not at all. */
-const WHOLE: ReadonlySet<ThreadItemKind> = new Set([
-  'issue_draft',
-  'push_request',
-  'review_draft',
-  'issue_changes',
-  'automation',
-  'task_ask',
-  'setting',
-  'small_change',
-  'model_move',
-  'merge_line',
-])
+const WHOLE: ReadonlySet<string> = new Set(Object.keys(WHOLE_CARDS))
 
 type Shapes = typeof SHAPES
 

@@ -1,0 +1,63 @@
+navigation "projects"
+list
+listitem
+button "home , 0 call waits on you"
+button "close home"
+listitem
+button "althar"
+button "close althar"
+list
+listitem
+button "kestrel , 0 call waits on you"
+button "close kestrel"
+listitem
+button "new project"
+button "close new project"
+button "new project"
+button "computers" expanded=false opens=menu
+button "cpu 0%, mem 0%" expanded=false opens=dialog
+button "althar settings" expanded=false opens=dialog
+button "minimize the window"
+button "maximize the window"
+button "close the window"
+region "new project"
+heading "new project" level=1
+text "name"
+textbox "name" focused
+text "you can rename it later colour"
+radiogroup "colour"
+radio "colour"
+radio "colour"
+radio "colour"
+radio "colour"
+radio "colour"
+radio "colour"
+radio "colour"
+radio "colour"
+radio "colour"
+radio "colour"
+radio "colour"
+radio "colour"
+region "its folders"
+heading "its folders" level=2
+radiogroup "where its code comes from"
+radio "clone from github, gitlab or bitbucket" on=true
+radio "a folder on this computer" on=false
+radio "start empty a new repository" on=false
+searchbox "find a repository, or paste its url"
+text "github with a token"
+button "connect github"
+text "gitlab with a token"
+button "connect gitlab"
+text "bitbucket with a token"
+button "connect bitbucket"
+region "where its code lives"
+heading "where its code lives" level=3
+text "on the host it s cloned from"
+region "issues"
+heading "issues" level=3
+radiogroup "issues"
+text "linear or jira or trello or clickup"
+button "connect" expanded=false opens=menu
+radio "none for now link a tracker any time in its settings" on=true
+button "create project ctrl+enter"

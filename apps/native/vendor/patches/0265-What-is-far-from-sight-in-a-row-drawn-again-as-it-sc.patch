@@ -1,0 +1,100 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Bal=C3=A1zs?= <balazs@otakomaiya.com>
+Date: Sat, 2 Jan 2027 00:00:31 +0000
+Subject: [PATCH] What is far from sight in a row drawn again as it scrolls
+ goes along
+
+---
+ gpui/src/kept.rs | 72 +++++++++++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 71 insertions(+), 1 deletion(-)
+
+diff --git a/gpui/src/kept.rs b/gpui/src/kept.rs
+index fc6484d..f0a14ae 100644
+--- a/gpui/src/kept.rs
++++ b/gpui/src/kept.rs
+@@ -800,7 +800,9 @@ fn cut_the_same(
+     bounds: Bounds<Pixels>,
+ ) -> bool {
+     let around = bounds.dilate(SHADOW);
+-    one.bounds == other.bounds || one.bounds.intersect(&around) == other.bounds.intersect(&around)
++    let [one, other] = [one, other].map(|cut| cut.bounds.intersect(&around));
++    // Far from what both show, none of it is drawn by either, however far that is.
++    one == other || (one.is_empty() && other.is_empty())
+ }
+ 
+ /// [`cut_the_same`], by the round corners that come near it.
+@@ -5872,6 +5874,74 @@ mod tests {
+         }
+     }
+ 
++    /// A tall row that is drawn again now and then as it scrolls, as one an agent works in, and the parts in it, each one that
++    /// travels too: how often each was drawn.
++    struct Tall {
++        scrolled: Pixels,
++        again: usize,
++        drawn: Rc<RefCell<Vec<usize>>>,
++    }
++
++    impl Render for Tall {
++        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++            let drawn = self.drawn.clone();
++            let row = kept("row", self.again, move |_, _| {
++                let parts = (0..60).map(|at| {
++                    let drawn = drawn.clone();
++                    let part = kept(("part", at), (), move |_, _| {
++                        drawn.borrow_mut().push(at);
++                        div()
++                            .h(px(100.))
++                            .w_full()
++                            .bg(rgb(0x000500 * at as u32))
++                            .child("words")
++                    });
++                    part.travels(true)
++                });
++                div().w_full().children(parts)
++            });
++            div().size_full().relative().overflow_hidden().child(
++                div()
++                    .absolute()
++                    .top(-self.scrolled)
++                    .left_0()
++                    .w_full()
++                    .child(row.travels(true)),
++            )
++        }
++    }
++
++    #[gpui::test]
++    fn what_is_far_from_sight_in_a_row_drawn_again_as_it_scrolls_goes_along(
++        cx: &mut TestAppContext,
++    ) {
++        let (rows, cx) = cx.add_window_view(|_, _| Tall {
++            scrolled: px(2_000.),
++            again: 0,
++            drawn: Rc::default(),
++        });
++        cx.simulate_resize(size(px(200.), px(300.)));
++        cx.run_until_parked();
++        let drawn = rows.read_with(cx, |rows, _| rows.drawn.clone());
++        let scrolls = |step: usize, cx: &mut VisualTestContext| {
++            rows.update(cx, |rows, cx| {
++                rows.scrolled = px(2_000. + 8. * step as f32);
++                rows.again = step / 3;
++                cx.notify();
++            });
++            cx.update(|window, cx| window.draw(cx).clear(cx));
++        };
++        (1..7).for_each(|step| scrolls(step, cx));
++        drawn.borrow_mut().clear();
++        (7..67).for_each(|step| scrolls(step, cx));
++        // Drawn again 20 times, each has the few at either end of what is drawn ahead of what shows cut elsewhere: those, and
++        // none of the 30 that were nowhere near.
++        let times = drawn.borrow().len();
++        assert!(times <= 20 * 6, "{times} drawn: {:?}", drawn.borrow());
++        assert!(drawn.borrow().iter().all(|at| (10..40).contains(at)));
++        assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
++    }
++
+     #[gpui::test]
+     fn the_focus_goes_with_what_travels(cx: &mut TestAppContext) {
+         let (rows, cx) = travels(cx, 1.);

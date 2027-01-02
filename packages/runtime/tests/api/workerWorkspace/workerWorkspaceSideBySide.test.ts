@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import { PassThrough } from 'node:stream'
 
 import { AgentRunOutcome, type AgentManagedExit, type AgentRunExit } from '@althar/worker-protocol'
-import { KEPT_RUN_GONE } from '@althar/worker-protocol/agent-runs'
+import { KEPT_RUN_GONE, WorkerGone } from '@althar/worker-protocol/agent-runs'
 import type {
   AgentKeptRuns,
   AgentRunAssignment,
@@ -73,10 +73,18 @@ const newerWorker = (options: { readonly keepsFolders?: boolean } = {}) => {
   }
   let kept: AgentKeptRuns | undefined
   let counter = 0
-  /** A canvas file it lists, it can't send; what runs in a folder it can't confirm stopped; repositories with work not committed. */
-  const failing = { reads: new Set<string>(), stops: false, dirtyIn: new Set<string>(), push: undefined as string | undefined }
+  /** A canvas file it lists, it can't send, and one it is sent, it can't keep; what runs in a folder it can't confirm stopped; repositories with work not committed. */
+  const failing = {
+    reads: new Set<string>(),
+    writes: new Set<string>(),
+    stops: false,
+    dirtyIn: new Set<string>(),
+    push: undefined as string | undefined,
+  }
   /** How the teardowns it runs as it next lets task folders go go. */
   const tearing: WorkerTorn[] = []
+  /** Why the next times it is told which folders to keep are lost. */
+  const losing: Array<Error> = []
   /** The worker's canvases above a set's repositories, by path. */
   const rootFiles = new Map<string, string>()
   /** How each run ends without its workspace asking, as when the worker drops out. */
@@ -132,6 +140,7 @@ const newerWorker = (options: { readonly keepsFolders?: boolean } = {}) => {
         : {}),
       readPatch: async () => assert.fail('Nothing of a task’s work comes back as a patch.'),
       writeFile: async (path, bytes, folderId = '') => {
+        if (failing.writes.has(path)) throw new Error('The worker did not keep the file.')
         asked.written.push({ path, folderId, text: Buffer.from(bytes).toString() })
         if (folderId === '') rootFiles.set(path, Buffer.from(bytes).toString())
       },
@@ -248,6 +257,8 @@ const newerWorker = (options: { readonly keepsFolders?: boolean } = {}) => {
     history: () => undefined,
     keepFolders: async (_worker, projectIds, folders) => {
       asked.keeps.push({ projectIds, folders })
+      const lost = losing.shift()
+      if (lost !== undefined) throw lost
       return { dropped: [], torn: tearing.splice(0) }
     },
     checkRepository: () => Promise.reject(new Error('Not asked here.')),
@@ -295,7 +306,7 @@ const newerWorker = (options: { readonly keepsFolders?: boolean } = {}) => {
       return listed.length === 0 ? agent : { ...agent, setAside: listed }
     },
   }
-  return { pool, asked, rootFiles, agentOf, failing, ends, away, helpersLost, aside, tearing, kept: () => kept }
+  return { pool, asked, rootFiles, agentOf, failing, ends, away, helpersLost, aside, losing, tearing, kept: () => kept }
 }
 
 /** The workspace's ledger as the worker port keeps it, the folders it keeps of each run included. */
@@ -445,6 +456,21 @@ it.live('opens a task’s own folder on a worker that keeps them, and tells it w
     service.settleFolders!([worktree])
     yield* waitFor(() => worker.asked.stopped.length === 1 && worker.asked.keeps.length === 2)
     assert.deepStrictEqual(worker.asked.keeps[1], { projectIds: [projectId], folders: elsewhere })
+  }),
+)
+
+it.live('tells a worker again which folders to keep where its connection went before it answered', () =>
+  Effect.gen(function* () {
+    const worker = newerWorker({ keepsFolders: true })
+    const { ledger } = ledgerOf()
+    const service = workerExecution(
+      () => worker.pool,
+      () => ledger,
+    )
+    service.ownedOn!(async () => ({ projectIds: [projectId], folders: [] }))
+    worker.losing.push(new WorkerGone('The worker’s connection ended.'))
+    service.settleFolders!([])
+    yield* waitFor(() => worker.asked.keeps.length === 2)
   }),
 )
 
@@ -1432,6 +1458,55 @@ it.live(
         }),
       )
     }),
+)
+
+/** A task of one repository with two canvases, its folder opened there, where `unkept` names one the worker can't keep. */
+const oneWithCanvases = (unkept?: string) => {
+  const worker = newerWorker()
+  const { ledger } = ledgerOf()
+  const worktree = mkdtempSync(join(tmpdir(), 'althar-one-'))
+  cpSync(repository(), worktree, { recursive: true })
+  const canvas = (name: string) => `.althar/canvases/${name}/index.html`
+  for (const name of ['flow', 'chart']) {
+    mkdirSync(join(worktree, '.althar/canvases', name), { recursive: true })
+    writeFileSync(join(worktree, canvas(name)), '<p>workspace</p>')
+  }
+  if (unkept !== undefined) worker.failing.writes.add(canvas(unkept))
+  const service = workerExecution(
+    () => worker.pool,
+    () => ledger,
+  )
+  const opens = service.open({
+    workerId,
+    projectId,
+    folderId: 'ws_' + '7'.repeat(32),
+    providerId: 'codex',
+    worktree,
+    toolPort: 3200,
+  })
+  const here = (name: string) => (existsSync(join(worktree, canvas(name))) ? readFileSync(join(worktree, canvas(name)), 'utf8') : undefined)
+  return { there: worker.rootFiles, canvas, here, opens }
+}
+
+it.live('brings the canvases of a task of one repository back from its checkout, which git ignores', () =>
+  Effect.gen(function* () {
+    const { there, canvas, here, opens } = oneWithCanvases()
+    const lead = yield* opens
+    there.set(canvas('flow'), '<p>worker</p>')
+    there.delete(canvas('chart'))
+    yield* lead.checkpoint
+    assert.deepStrictEqual([here('flow'), here('chart')], ['<p>worker</p>', undefined])
+  }).pipe(Effect.scoped),
+)
+
+it.live('keeps a canvas its worker never got, though the worker has none of it', () =>
+  Effect.gen(function* () {
+    const { there, canvas, here, opens } = oneWithCanvases('chart')
+    const lead = yield* opens
+    there.set(canvas('flow'), '<p>worker</p>')
+    yield* lead.checkpoint
+    assert.deepStrictEqual([here('flow'), here('chart')], ['<p>worker</p>', '<p>workspace</p>'])
+  }).pipe(Effect.scoped),
 )
 
 it.live('makes the workspace’s canvases the worker’s, and never through a link', () =>

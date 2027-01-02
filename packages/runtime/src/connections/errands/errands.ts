@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { ConnectorFailed } from '@althar/connectors'
 import type { ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
-import { Cause, Context, Effect, Layer, Option } from 'effect'
+import { Cause, Clock, Context, Duration, Effect, Layer, Option } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
@@ -36,11 +36,12 @@ import { Instance } from '../../store/instance/instance'
 import type { ItemContent } from '../../store/threads/itemContent'
 import { makeKeyedLock } from '../../kit/background/keyedLock'
 import { outward } from '../../store/records/outward'
+import { OutwardUncertain } from '../../kit/errors/errors'
 import { type ErrandRecord, mergeGoes } from './errandWords'
 import { change, fact, timestamp } from '../../store/records/records'
 import { addItem } from '../../store/threads/threads'
 import { ActionNotPerformed, ToolRefused } from '../../kit/errors/toolErrors'
-import { toolRefusalOf } from '../../store/tools/toolRefusal'
+import { personsWords, toolRefusalOf } from '../../store/tools/toolRefusal'
 import type { ToolAccess } from '../../agents/tools/toolServer'
 
 /** Inputs the host recorded for the live turn, never claims from a tool's arguments. */
@@ -108,6 +109,13 @@ export interface AskedAction {
    * done, and otherwise it is done again, under a receipt of its own.
    */
   readonly recurs?: boolean
+  /**
+   * How long a call whose answer was lost may still land. Past it, one a
+   * fresh read shows not done, and ready to take, is asked for anew: else
+   * the lost answer of one word would refuse every word after it. Without
+   * it, only `absent` says so.
+   */
+  readonly landsWithin?: Duration.Duration
   /** Only ActionNotPerformed proves a refusal did not write; other errors require read-back. */
   readonly act: (fresh: FreshAction) => Effect.Effect<AskedResult, ToolRefused | ActionNotPerformed>
 }
@@ -352,6 +360,11 @@ export class Errands extends Context.Service<
     ): Effect.Effect<void, ToolRefused>
     execute(tool: string, access: ToolAccess, action: AskedAction): Effect.Effect<string, ToolRefused>
     /**
+     * The host was read as no longer set to do what was asked of it at `target`, so what it had only taken didn't land: asked
+     * for again, it is asked anew rather than waited for.
+     */
+    letGo(projectId: string, tool: string, target: string): Effect.Effect<void, ToolRefused>
+    /**
      * Whether the person's word for an action still stands, as execute checks
      * it before acting and again after its read: the turn is live, the message
      * is theirs in it, and no paused or called-off errand of that word holds
@@ -397,6 +410,16 @@ export class Errands extends Context.Service<
                     ? refused('Althar could not keep or read the errand. Try again, or tell the person.')
                     : toolRefusalOf(error, 'Althar could not keep or read the errand'),
             )
+          }),
+        )
+      /** The same for a press of the person's, whose card says what came of it: what broke is the log's. */
+      const pressed = <A, E>(effect: Effect.Effect<A, E, Store>) =>
+        provide(
+          Effect.catchCause(effect, (cause): Effect.Effect<never, E | ToolRefused> => {
+            const error = Option.getOrUndefined(Cause.findErrorOption(cause))
+            return error instanceof ToolRefused || error instanceof ActionNotPerformed || error instanceof ConnectorFailed
+              ? Effect.failCause(cause)
+              : Effect.andThen(Effect.logWarning('Could not keep a press’s errand', cause), Effect.fail(refused(personsWords(error))))
           }),
         )
       const turn = (access: ToolAccess) =>
@@ -697,7 +720,8 @@ export class Errands extends Context.Service<
               idempotencyKey: string
               state: string
               response: string | null
-            }>`SELECT id, work_item_id, idempotency_key, state, response FROM mutation_receipts WHERE project_id = ${access.projectId} AND (idempotency_key = ${base} OR idempotency_key LIKE ${`${base}#%`}) ORDER BY created_at DESC, rowid DESC LIMIT 1`
+              createdAt: string
+            }>`SELECT id, work_item_id, idempotency_key, state, response, created_at FROM mutation_receipts WHERE project_id = ${access.projectId} AND (idempotency_key = ${base} OR idempotency_key LIKE ${`${base}#%`}) ORDER BY created_at DESC, rowid DESC LIMIT 1`
             if (receipt !== undefined) key = receipt.idempotencyKey
             const finish = (answer: string, head: string | undefined) =>
               sql.withTransaction(
@@ -774,7 +798,11 @@ export class Errands extends Context.Service<
               key = `${base}#${receipt.id}`
               receipt = undefined
             }
-            if (receipt !== undefined && receipt.state !== 'failed' && fresh.state !== 'done' && fresh.state !== 'absent')
+            const gone =
+              receipt !== undefined &&
+              action.landsWithin !== undefined &&
+              (yield* Clock.currentTimeMillis) - Date.parse(receipt.createdAt) >= Duration.toMillis(action.landsWithin)
+            if (receipt !== undefined && receipt.state !== 'failed' && fresh.state !== 'done' && fresh.state !== 'absent' && !gone)
               return yield* refused(
                 'The earlier answer was lost. Read back whether it happened or is still in flight; it will not be acted on twice.',
               )
@@ -799,9 +827,9 @@ export class Errands extends Context.Service<
             const sayFailure = (error: unknown) =>
               Effect.gen(function* () {
                 const message =
-                  typeof error === 'object' && error !== null && 'message' in error && typeof error.message === 'string'
+                  error instanceof ConnectorFailed || error instanceof ActionNotPerformed || error instanceof OutwardUncertain
                     ? error.message
-                    : 'It did not go through.'
+                    : personsWords(error)
                 const note = failedNote(
                   tool,
                   action.target,
@@ -830,6 +858,8 @@ export class Errands extends Context.Service<
                       request: action.request,
                     },
                     retryable: false,
+                    // Read again as its intent is recorded: a word called off, or a turn ended, since stops it before it is asked.
+                    stands: Effect.asVoid(authorize),
                     perform:
                       fresh.state === 'done'
                         ? Effect.succeed(fresh.answer ?? 'Already done.')
@@ -855,7 +885,7 @@ export class Errands extends Context.Service<
                             typeof value.answer === 'string'
                           ? { pending: true as const, answer: value.answer }
                           : undefined,
-                  }).pipe(Effect.tapError(sayFailure))
+                  }).pipe(Effect.tapError((error) => (error instanceof ToolRefused ? Effect.void : sayFailure(error))))
             if (typeof answer !== 'string') {
               yield* sql.withTransaction(
                 Effect.gen(function* () {
@@ -894,9 +924,9 @@ export class Errands extends Context.Service<
         turn: (access) => provide(turn(access)),
         keep: (access, message, steps) => provide(keep(access, message, steps)),
         keepPressed: (projectId, threadId, pressId, words, steps) =>
-          provide(keep({ role: 'coordinator', projectId, threadId, sessionId: '', taskId: null }, `${PRESSED}${pressId}`, steps, words)),
+          pressed(keep({ role: 'coordinator', projectId, threadId, sessionId: '', taskId: null }, `${PRESSED}${pressId}`, steps, words)),
         callOff: (errandId, reason, byPerson = false) =>
-          provide(
+          (byPerson ? pressed : provide)(
             Effect.gen(function* () {
               const [row] = yield* sql<ErrandRow>`SELECT * FROM errands WHERE id = ${errandId}`
               if (row === undefined || row.state === 'done' || row.state === 'cancelled') return
@@ -967,6 +997,23 @@ export class Errands extends Context.Service<
               yield* set(row, 'paused', reason)
               return 'Paused the errand.'
             }),
+          ),
+        letGo: (projectId, tool, target) =>
+          provide(
+            sql.withTransaction(
+              Effect.gen(function* () {
+                const taken = yield* sql<{ id: string; workItemId: string; response: string | null }>`
+                  SELECT id, work_item_id, response FROM mutation_receipts WHERE project_id = ${projectId} AND operation = ${tool}
+                    AND lower(target) = ${target.toLowerCase()} AND state = 'uncertain'`
+                for (const one of taken) {
+                  // One whose answer was lost says nothing of having been taken: it is still to be read back.
+                  const answered = JSON.parse(one.response ?? 'null') as { readonly pending?: unknown } | null
+                  if (answered?.pending !== true) continue
+                  yield* change('mutation_receipts', one.id, { state: 'failed', saidAt: null, response: null })
+                  yield* change('work_items', one.workItemId, { state: 'failed', updatedAt: yield* timestamp })
+                }
+              }),
+            ),
           ),
         resume: (access, id, messageId) =>
           provide(

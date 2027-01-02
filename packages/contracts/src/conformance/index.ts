@@ -13,7 +13,7 @@ import type { Case } from './server'
 import { subscribing } from './subscribing'
 
 export { type Case, type Client, type Server, type Who, commandId } from './server'
-export { Unconformed } from './hearing'
+export { hearing, keptAfter, Unconformed } from './hearing'
 
 /** Every case, by what it is of: subscribing, a log read again, commands, objects, and the live lane. */
 export const conformance: ReadonlyArray<Case> = [...subscribing, ...restarts, ...commands, ...objects, ...liveLane]

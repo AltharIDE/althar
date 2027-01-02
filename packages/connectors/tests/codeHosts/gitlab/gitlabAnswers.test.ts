@@ -1,9 +1,9 @@
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
-import { makeGitLab } from '../../../src/codeHosts/gitlab/gitlab'
 import type { ChangeRequest, Check, Repository } from '../../../src/model/model'
 import { type Route, stubFetch } from '../../stub'
+import { makeGitLab } from '../../held'
 
 /*
  * GitLab's answers that leave things out: a person without a name, a merge
@@ -117,6 +117,29 @@ describe('GitLab answers that leave things out', () => {
           [12, false, null, 'running', { id: '5', login: 'you', name: null, bot: false }],
           [13, false, null, null, { id: '6', login: 'renovate', name: null, bot: true }],
         ],
+      )
+    }),
+  )
+
+  it.effect('lists when each that is over merged or closed, not when it was last touched', () =>
+    Effect.gen(function* () {
+      const { host } = gitlab([
+        [
+          'GET',
+          /\/merge_requests\?/,
+          {
+            json: [
+              request({ state: 'merged', merged_at: '2026-09-28T08:00:00.000Z', closed_at: null }),
+              request({ iid: 13, state: 'closed', merged_at: null, closed_at: '2026-09-29T08:00:00.000Z' }),
+              request({ iid: 14, state: 'opened', closed_at: null }),
+            ],
+          },
+        ],
+      ])
+      const list = yield* host.listChanges(repository, { state: 'all', limit: 5 })
+      assert.deepStrictEqual(
+        list.changes.map((listed) => listed.endedAt),
+        ['2026-09-28T08:00:00.000Z', '2026-09-29T08:00:00.000Z', undefined],
       )
     }),
   )

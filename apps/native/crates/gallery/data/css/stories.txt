@@ -1,0 +1,357 @@
+# Written by apps/native/scripts/css.ts from packages/ui/src: never edited by hand.
+S foundations/Icon/Icon.stories.module.css
+R - .grid
+D display grid
+D grid-template-columns repeat(auto-fill, minmax(120px, 1fr))
+D gap 8px
+D margin 0
+D padding 0
+D list-style none
+R - .cell
+D display flex
+D flex-direction column
+D gap 8px
+D padding 12px
+D border-radius var(--r-lg)
+D background var(--n-1)
+D box-shadow inset 0 0 0 1px var(--line)
+D color var(--t-1)
+R - .sizes
+D display flex
+D align-items center
+D gap 12px
+R - .name
+D font 11px var(--mono)
+D color var(--t-3)
+S foundations/Light/Light.stories.module.css
+R - .stage
+D position relative
+D height 520px
+D overflow hidden
+D background var(--n-2)
+R - .row
+D display flex
+D gap 8px
+D padding 10px
+S foundations/Logo/Logo.stories.module.css
+R - .sizes
+D display flex
+D align-items center
+D gap 16px
+D color var(--t-1)
+R - .onInk
+D color var(--on-dark)
+R - .lockup
+D display inline-flex
+D align-items center
+D gap 9px
+D font 600 14px/1 var(--font)
+D letter-spacing -0.01em
+D color var(--t-1)
+R - .lockupLarge
+D gap 14px
+D font-size 32px
+D letter-spacing -0.025em
+R - .tile
+D --live #2b3bff
+D display grid
+D place-items center
+D width 64px
+D height 64px
+D border-radius 14px
+D background var(--live)
+D color #fcfbf8
+S foundations/Marks/Marks.stories.module.css
+R - .grid
+D display grid
+D grid-template-columns repeat(auto-fill, minmax(120px, 1fr))
+D gap 8px
+D margin 0
+D padding 0
+D list-style none
+R - .cell
+D display flex
+D flex-direction column
+D gap 8px
+D padding 12px
+D border-radius var(--r-lg)
+D background var(--n-1)
+D box-shadow inset 0 0 0 1px var(--line)
+D color var(--t-1)
+R - .sizes
+D display flex
+D align-items center
+D gap 12px
+R - .name
+D font 11px var(--mono)
+D color var(--t-3)
+S foundations/ProjectMark/ProjectMark.stories.module.css
+R - .row
+D display flex
+D align-items center
+D gap 16px
+R - .list
+D display flex
+D flex-direction column
+D gap 18px
+D margin 0
+D padding 6px
+D list-style none
+R - .item
+D display flex
+D align-items center
+D gap 14px
+R - .name
+D font 600 15px/1.2 var(--font-display)
+D letter-spacing -0.016em
+D color var(--t-1)
+R - .grid
+D display grid
+D grid-template-columns repeat(4, 150px)
+D gap 18px 14px
+D margin 0
+D padding 0
+D list-style none
+R - .seed
+D display flex
+D align-items center
+D gap 10px
+R - .seedName
+D font 500 11.5px/1.2 var(--mono)
+D color var(--t-2)
+R - .uses
+D display flex
+D flex-direction column
+D gap 12px
+R - .line
+D display flex
+D align-items center
+D gap 8px
+D margin 0
+D font-size 11.5px
+R - .kind
+D font-weight 600
+D color var(--signal)
+R - .project
+D display inline-flex
+D align-items center
+D gap 6px
+D font-weight 500
+D color var(--t-2)
+R - .ref
+D font 500 11px/1 var(--mono)
+D color var(--t-3)
+R - .meta
+D color var(--t-3)
+R - .bar
+D display flex
+D align-items center
+D gap 9px
+D width 260px
+D height 38px
+D margin 4px 0 0
+D padding 0 14px
+D border-radius 8px
+D background var(--chrome)
+D font-size 12.5px
+D font-weight 600
+D color var(--t-1)
+R - .sheet
+D --project-mark-ground var(--n-1)
+D display inline-block
+D padding 14px
+D border-radius 10px
+D background var(--n-1)
+D box-shadow inset 0 0 0 1px var(--line-2)
+S foundations/Tokens/Tokens.stories.module.css
+R - .groups
+D display grid
+D gap 24px
+R - .title
+D margin 0 0 10px
+D font 500 10.5px/1 var(--mono)
+D letter-spacing 0.06em
+D text-transform uppercase
+D color var(--t-3)
+R - .swatches
+D display grid
+D grid-template-columns repeat(auto-fill, minmax(200px, 1fr))
+D gap 8px
+D margin 0
+D padding 0
+D list-style none
+R - .swatch
+D display grid
+D grid-template-columns 32px minmax(0, 1fr)
+D grid-template-rows auto auto
+D gap 2px 10px
+D align-items center
+D align-content center
+D padding 10px
+D border-radius var(--r-lg)
+D background var(--n-1)
+D box-shadow inset 0 0 0 1px var(--line)
+R - .chip
+D grid-row span 2
+D width 32px
+D height 32px
+D border-radius 8px
+D box-shadow inset 0 0 0 1px var(--line-2)
+R - .name
+D font 12px var(--mono)
+D color var(--t-1)
+R - .note
+D font-size 11.5px
+D color var(--t-3)
+R - .type
+D display flex
+D flex-direction column
+D gap 12px
+R - .type p
+D margin 0
+R - .materials
+D display flex
+D flex-wrap wrap
+D gap 16px
+D margin 0
+D padding 0
+D list-style none
+R - .material code
+D font-family var(--mono)
+R - .material
+D display grid
+D place-items center
+D width 120px
+D height 72px
+D border-radius var(--r-lg)
+D background var(--n-1)
+D font-size 11px
+D color var(--t-3)
+S home/EdgeSheet/EdgeSheet.stories.module.css
+R - .paper
+D width 360px
+D max-width 100%
+D border-radius 12px
+D background var(--n-1)
+D box-shadow 0 0 0 0.5px rgba(20, 20, 28, 0.2), var(--lift-dialog)
+R - .ink
+D width 360px
+D max-width 100%
+D border-radius 0 0 22px 22px
+D background #000
+S home/Island/Island.stories.module.css
+R - .screen
+D position relative
+D width 880px
+D max-width 100%
+D height 600px
+D overflow hidden
+D background radial-gradient(60% 50% at 20% 30%, rgba(126, 150, 214, 0.55) 0%, rgba(126, 150, 214, 0) 70%), linear-gradient(180deg, #27324b 0%, #3f4f72 45%, #8a8fa6 100%)
+R - .menuBar
+D position absolute
+D inset 0 0 auto
+D height 32px
+D background rgba(22, 24, 32, 0.38)
+S home/SinceRow/SinceRow.stories.module.css
+R - .width
+D width 700px
+D max-width 100%
+S screens/Home/Home.stories.module.css
+R - .window
+D position fixed
+D inset 0
+D display flex
+D flex-direction column
+D background var(--n-2)
+R - .body
+D flex 1
+D min-height 0
+R - .brand
+D display inline-flex
+D align-items center
+D gap 7px
+D font-size 12.5px
+D font-weight 600
+D letter-spacing -0.01em
+D color var(--t-1)
+R - .cell
+D flex none
+D width 960px
+D height 600px
+D overflow hidden
+D box-shadow inset 0 0 0 1px var(--line-2)
+D zoom 0.66
+R - .cell .window
+D position relative
+D height 100%
+R - .narrowest
+D position relative
+D width 880px
+D height 600px
+D overflow hidden
+R - .narrowest .window
+D position absolute
+R - .toggle
+D position fixed
+D left 16px
+D bottom 16px
+D z-index var(--z-float)
+S screens/ProjectHome/ProjectHome.stories.module.css
+R - .window
+D position fixed
+D inset 0
+D display flex
+D flex-direction column
+D background var(--n-2)
+R - .rooms
+D display flex
+D flex 1
+D min-height 0
+R - .talk
+D position relative
+D --face-surface var(--n-1)
+D display flex
+D flex none
+D flex-direction column
+D width clamp(560px, 38vw, 660px)
+D min-width 0
+D background var(--n-1)
+D border-right 1px solid var(--line)
+R - .face
+D flex 1
+D min-height 0
+R - .board
+D --lane-min 186px
+D display flex
+D flex 1
+D flex-direction column
+D min-width 0
+D overflow clip
+D padding 0 0 0 16px
+S screens/Windows/Windows.stories.module.css
+R - .window
+D position fixed
+D inset 0
+D display flex
+D flex-direction column
+D background var(--n-2)
+R - .face
+D display flex
+D flex 1
+D flex-direction column
+D min-height 0
+R - .face > div
+D !height 100%
+R - .graph
+D display flex
+D flex 1
+D flex-direction column
+D min-height 0
+D border-top 1px solid var(--line)
+R - .graph > *
+D flex 1
+D min-height 0
+R - .room
+D flex 1
+D min-height 0
+D overflow-y auto

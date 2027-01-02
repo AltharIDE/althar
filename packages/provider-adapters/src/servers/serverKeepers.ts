@@ -1,6 +1,8 @@
 import { join } from 'node:path'
 
-import { isReference, referenceOf, type ServerSpec, SYNCED_AGENTS, type SyncedAgent } from './agentServers'
+import { parse as parseToml } from 'smol-toml'
+
+import { codexServersIn, isReference, referenceOf, type ServerSpec, SYNCED_AGENTS, type SyncedAgent } from './agentServers'
 import type { AgentId } from '../registry/registry'
 
 /*
@@ -49,6 +51,12 @@ export interface ServerKeeper {
         readonly add: (spec: ServerSpec) => ReadonlyArray<string>
         readonly remove: (name: string) => ReadonlyArray<string>
         readonly login: (server: string) => ReadonlyArray<string>
+        /**
+         * A server's entry as its file has it, as JSON, to be put back as it was (`again`): undefined where it isn't there, or
+         * says more than the command can write.
+         */
+        readonly entryIn: (text: string, name: string) => string | undefined
+        readonly again: (name: string, entry: string) => ReadonlyArray<string>
       }
     | {
         readonly kind: 'file'
@@ -419,6 +427,40 @@ export const asCodexWrites = (spec: ServerSpec): ServerSpec => {
   return { name: spec.name, transport: 'http', url: spec.url ?? '', ...(bearer === undefined ? {} : { tokenVariable: bearer }) }
 }
 
+const fieldsOf = (value: unknown): Readonly<Record<string, unknown>> | undefined =>
+  typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Readonly<Record<string, unknown>>) : undefined
+
+/** Claude Code's entry of a server, on a line: what its `add-json` takes. */
+const claudeEntryIn = (text: string, name: string): string | undefined => {
+  try {
+    const entry = fieldsOf(fieldsOf(fieldsOf(JSON.parse(text))?.['mcpServers'])?.[name])
+    return entry === undefined ? undefined : JSON.stringify(entry)
+  } catch {
+    return undefined
+  }
+}
+
+/** Codex's entry of a server: undefined where it says more than `codex mcp add` can write, as one turned off or its tools chosen one by one. */
+const codexEntryIn = (text: string, name: string): string | undefined => {
+  let entry
+  try {
+    entry = fieldsOf(fieldsOf(parseToml(text)['mcp_servers'])?.[name])
+  } catch {
+    return undefined
+  }
+  if (entry === undefined) return undefined
+  const isText = (value: unknown) => typeof value === 'string'
+  const command = entry['command'] !== undefined
+  const written = Object.entries(entry).every(([field, value]) => {
+    if (field === 'command') return isText(value) && entry['url'] === undefined
+    if (field === 'url' || field === 'bearer_token_env_var') return isText(value) && !command
+    if (field === 'args') return command && Array.isArray(value) && value.every(isText)
+    if (field === 'env') return command && Object.values(fieldsOf(value) ?? { none: null }).every(isText)
+    return false
+  })
+  return written ? JSON.stringify(entry) : undefined
+}
+
 /** Codex's `[mcp_servers.<name>]` table, with its environment and headers as tables of their own. */
 export const codexLines = (spec: ServerSpec): ReadonlyArray<string> => {
   const table = `mcp_servers.${tomlKey(spec.name)}`
@@ -452,6 +494,8 @@ export const SERVER_KEEPERS: Readonly<Record<SyncedAgent, ServerKeeper>> = {
       add: (spec) => ['mcp', 'add-json', '--scope', 'user', spec.name, JSON.stringify(claudeJson(spec))],
       remove: (name) => ['mcp', 'remove', '--scope', 'user', name],
       login: (server) => ['mcp', 'login', server],
+      entryIn: claudeEntryIn,
+      again: (name, entry) => ['mcp', 'add-json', '--scope', 'user', name, entry],
     },
     lines: claudeLines,
     list: { asks: [{ args: ['mcp', 'list'], read: parseClaudeList }] },
@@ -468,7 +512,14 @@ export const SERVER_KEEPERS: Readonly<Record<SyncedAgent, ServerKeeper>> = {
     program: 'codex',
     agent: 'codex',
     file: '~/.codex/config.toml',
-    keeps: { kind: 'command', add: codexArgs, remove: (name) => ['mcp', 'remove', name], login: (server) => ['mcp', 'login', server] },
+    keeps: {
+      kind: 'command',
+      add: codexArgs,
+      remove: (name) => ['mcp', 'remove', name],
+      login: (server) => ['mcp', 'login', server],
+      entryIn: codexEntryIn,
+      again: (name, entry) => codexServersIn({ mcp_servers: { [name]: JSON.parse(entry) } }).flatMap(codexArgs),
+    },
     cant: codexCant,
     writes: asCodexWrites,
     lines: codexLines,

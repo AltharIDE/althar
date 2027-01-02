@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import { fn } from 'storybook/test'
+import { expect, fn, userEvent, within } from 'storybook/test'
 
 import { AgentCatalog } from './AgentCatalog'
 
@@ -83,3 +83,24 @@ export const Connections: Story = {
     ],
   },
 }
+
+/** An agent's command added by hand, its session's options opened: what few agents need. */
+export const AddACommand: Story = {
+  play: async ({ canvasElement }) => {
+    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Add command' }))
+    const dialog = within(await within(canvasElement.ownerDocument.body).findByRole('dialog', { name: 'Add an agent command' }))
+    await userEvent.click(dialog.getByText('Session options'))
+    await expect(dialog.getByRole('textbox', { name: 'Environment variables' })).toBeVisible()
+  },
+}
+
+const browses: Story['play'] = async ({ canvasElement }) => {
+  await userEvent.click(within(canvasElement).getByRole('button', { name: 'Browse agents' }))
+  await within(canvasElement.ownerDocument.body).findByRole('dialog')
+}
+
+/** Browsed while the registry is first read: the agents' shapes hold their places. */
+export const Browsing: Story = { args: { items: [], refreshing: true }, play: browses }
+
+/** Read again, and the registry didn't answer: why, over the agents it gave last. */
+export const BrowsingRefused: Story = { args: { problem: 'The ACP registry didn’t answer.' }, play: browses }

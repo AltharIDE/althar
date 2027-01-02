@@ -1,0 +1,47 @@
+# The runtime's workflow layer (docs/plans/native/runtime.md, 1.2): tasks, runs and their changes
+# (packages/runtime/src/workflow). So far what the person says of a task that needs none of its agents: its name, that they
+# looked at it, that it waits for later, that it is over or open again, where it works and where it sits; what becomes of its
+# folders and the checkouts it held; and what follows their words to its lead.
+[package]
+name = "althar-rt-workflow"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+althar-agents = { path = "../agents" }
+althar-connectors = { path = "../connectors" }
+althar-domain = { path = "../domain" }
+althar-git = { path = "../git" }
+althar-kit = { path = "../kit" }
+althar-record = { path = "../record" }
+althar-rt-place = { path = "../place" }
+althar-rules = { path = "../rules" }
+althar-rt-read = { path = "../read" }
+althar-rt-sessions = { path = "../sessions" }
+althar-rt-store = { path = "../store" }
+althar-rt-workers = { path = "../workers" }
+althar-tools = { path = "../tools" }
+althar-wire = { path = "../../../../packages/contracts/rust" }
+futures-util.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["fs", "macros", "rt", "sync"] }
+tracing.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+althar-connectors = { path = "../connectors", features = ["testing"] }
+althar-web = { path = "../web" }
+base64.workspace = true
+image = { workspace = true, features = ["png"] }
+regex.workspace = true
+rusqlite.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

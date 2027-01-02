@@ -48,8 +48,10 @@ import {
   signed,
   standing,
 } from '../../connections/codeHosts/pullRequestWords'
-import { snapshotColumns } from '../../store/records/linkSnapshots'
+import { keepSnapshot, snapshotColumns } from '../../store/records/linkSnapshots'
 import { change, fact, refusedOr, timestamp } from '../../store/records/records'
+import { type Said, typedNow, typedParts } from '../../store/records/typedWords'
+import { forHost } from '../../connections/codeHosts/credit'
 import { automationOf, linkTask } from '../../workspace/tasks/automated'
 import { copyReviewed, type ReviewOf, reviewOf, type Reviewed, SAID_SHOWN } from '../../connections/codeHosts/reviewing'
 import { indexTask } from '../../store/threads/searchRows'
@@ -481,6 +483,12 @@ export class Reviews extends Context.Service<
        * one closed without merging, which has nothing to read.
        */
       readonly afterMerge?: boolean
+      /** What else must hold of its task as it is made, in the transaction that makes it, as a task's own (`Projects.createTask`). */
+      readonly also?: (made: {
+        readonly taskId: string
+        readonly slug: string
+        readonly title: string
+      }) => Effect.Effect<void, unknown, SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom>
     }): Effect.Effect<Started, unknown>
     /**
      * Starts a review task's lead, once its plan starts: told to review the
@@ -509,6 +517,8 @@ export class Reviews extends Context.Service<
      * the person's window showed: `DraftChanged` where it changed since, and nothing is posted.
      */
     post(draftId: string, actorId: ActorId, seen?: number): Effect.Effect<ReviewDraftCard, unknown>
+    /** A draft's card once it is posted; null while it isn't. */
+    posted(draftId: string): Effect.Effect<ReviewDraftCard | null, unknown>
     /** Discards a draft: nothing is posted. */
     discard(draftId: string, actorId: ActorId): Effect.Effect<void, unknown>
     /**
@@ -550,6 +560,7 @@ export class Reviews extends Context.Service<
       const leftBehind = yield* LeftBehind
       const toolServer = yield* ToolServer
       const agents = yield* Agents
+      const agentNames = agents.list.map((entry) => entry.definition.name)
       const config = yield* RuntimeConfig
 
       const refused = ReviewRefused.of
@@ -827,6 +838,7 @@ export class Reviews extends Context.Service<
                 yield* postCard(input.projectId, taskId)
                 // Found by the pull request it reviews, as by its title.
                 yield* indexTask(taskId)
+                if (input.also !== undefined) yield* input.also({ taskId, slug, title: pull.title })
                 return { taskId, slug, threadId, folderId, path }
               }),
             })
@@ -972,7 +984,7 @@ export class Reviews extends Context.Service<
         set: (row: Row, at: string) => Readonly<Record<string, unknown>> & { readonly state?: ReviewDraftState },
         type: string,
         actorId: ActorId,
-        payload?: (row: Row) => unknown,
+        payload?: (row: Row, was: Row) => Said,
         also?: (row: Row) => Effect.Effect<void, unknown, Store>,
       ) =>
         Effect.gen(function* () {
@@ -986,13 +998,14 @@ export class Reviews extends Context.Service<
               : yield* moveReviewDraftFrom(draftId, { from: row.state, to: state, set: { ...rest, updatedAt: at }, by: `Reviews.${type}` })
           if (revision === undefined) return { changed: false as const, row }
           const after = yield* load(draftId)
+          const said = payload?.(after, row)
           yield* fact({
             projectId: row.projectId,
             aggregateType: 'review_draft',
             aggregateId: draftId,
             revision,
             type,
-            ...(payload === undefined ? {} : { payload: payload(after) }),
+            ...(payload === undefined ? {} : { payload: Effect.isEffect(said) ? yield* said : said }),
             actorId,
           })
           yield* showCard(draftId)
@@ -1119,12 +1132,13 @@ export class Reviews extends Context.Service<
             return yield* new ToolRefused({
               message: 'This task doesn’t review someone else’s pull request: draft_review is for one that does.',
             })
-          const summary = asked.summary.trim()
+          // What looks like a credential goes before the person reads it, so what they read is what is posted.
+          const summary = forHost(asked.summary.trim(), agentNames)
           if (summary === '') return yield* new ToolRefused({ message: 'Write a summary: what the pull request does, and what you found.' })
           const given = (asked.comments ?? []).map((comment) => ({
             path: pathOf(comment.path),
             line: comment.line,
-            body: comment.body.trim(),
+            body: forHost(comment.body.trim(), agentNames),
             severity: comment.severity ?? ('minor' as const),
           }))
           if (given.length > COMMENTS)
@@ -1272,6 +1286,12 @@ export class Reviews extends Context.Service<
 
       /* ---- The person's say ---- */
 
+      /** Each comment of a draft, by its id, with its words before and after a change. */
+      const bodiesOf = (was: Row, now: Row) => {
+        const before = new Map(Schema.decodeUnknownSync(Comments)(was.comments).map((one) => [one.id, one.body]))
+        return Schema.decodeUnknownSync(Comments)(now.comments).map((one) => [one.id, before.get(one.id) ?? '', one.body] as const)
+      }
+
       const changeDraft: Reviews['Service']['change'] = (draftId, edit, actorId) =>
         provide(
           Effect.gen(function* () {
@@ -1297,7 +1317,11 @@ export class Reviews extends Context.Service<
               },
               'review_draft.changed',
               actorId,
-              (now) => ({ verdict: now.verdict }),
+              (now, was) =>
+                Effect.map(typedParts('review_draft', draftId), (typed) => ({
+                  verdict: now.verdict,
+                  ...typedNow(typed, [['summary', was.summary, now.summary], ...bodiesOf(was, now)]),
+                })),
             )
             if (!result.changed) return yield* closed(result.row)
           }),
@@ -1356,9 +1380,15 @@ export class Reviews extends Context.Service<
                   : yield* closed(marked.row)
             const row = marked.row
             const verdict = row.verdict ?? row.suggested
-            const kept = Schema.decodeUnknownSync(Comments)(row.comments).filter((comment) => comment.kept)
+            // Its lead's words are cleaned here too, as they go out: a draft may have waited since before they were as it was
+            // drafted. The person's own go as they typed them.
+            const typed = yield* typedParts('review_draft', draftId)
+            const cleaned = (part: string, words: string) => (typed.has(part) ? words : forHost(words, agentNames))
+            const comments = Schema.decodeUnknownSync(Comments)(row.comments).map((one) => ({ ...one, body: cleaned(one.id, one.body) }))
+            const kept = comments.filter((comment) => comment.kept)
+            const said = cleaned('summary', row.summary)
             let postedVerdict: ReviewVerdict = verdict
-            let postedSummary = row.summary
+            let postedSummary = said
             const made = yield* connections.adapters(row.connectionId).pipe(
               Effect.flatMap((adapters): Effect.Effect<PostedReview, unknown> => {
                 const host = adapters.host
@@ -1370,8 +1400,8 @@ export class Reviews extends Context.Service<
                 const own = !host.hosting.ownVerdicts && row.author.toLowerCase() === adapters.info.account.login.toLowerCase()
                 const comment = own && verdict !== 'comment'
                 const summary = comment
-                  ? `**${verdict === 'approve' ? 'Approved' : 'Changes requested'}** (posted as a comment because GitHub does not allow authors to approve or request changes on their own pull requests).\n\n${row.summary}`
-                  : row.summary
+                  ? `**${verdict === 'approve' ? 'Approved' : 'Changes requested'}** (posted as a comment because GitHub does not allow authors to approve or request changes on their own pull requests).\n\n${said}`
+                  : said
                 postedVerdict = comment ? 'comment' : verdict
                 postedSummary = summary
                 return Effect.flatMap(host.repository(row.repository.split('/')), (repository) =>
@@ -1380,6 +1410,8 @@ export class Reviews extends Context.Service<
                     body: signed(summary, row.drafter, row.automationName),
                     commit: row.headCommit,
                     comments: kept.map((comment) => ({ path: comment.path, line: comment.line, body: comment.body })),
+                    // Cleaned above, all but what the person typed.
+                    typed: true,
                   }),
                 )
               }),
@@ -1394,6 +1426,7 @@ export class Reviews extends Context.Service<
                       state: 'posted',
                       verdict: postedVerdict,
                       summary: postedSummary,
+                      comments: JSON.stringify(comments),
                       reviewRef: made.success.id,
                       reviewUrl: made.success.url ?? row.url,
                       decidedAt: at,
@@ -1410,6 +1443,9 @@ export class Reviews extends Context.Service<
             return yield* cardFor(ended.row)
           }),
         )
+
+      const posted: Reviews['Service']['posted'] = (draftId) =>
+        provide(Effect.flatMap(load(draftId), (row) => (row.state === 'posted' ? cardFor(row) : Effect.succeed(null))))
 
       const discard: Reviews['Service']['discard'] = (draftId, actorId) =>
         provide(
@@ -1441,6 +1477,9 @@ export class Reviews extends Context.Service<
               'review_draft.uncertain',
               instance.systemId,
               (row) => ({ error: row.error }),
+            ).pipe(
+              // One that can't be is left, and keeps none of the others back.
+              Effect.catchCause((cause) => refusedOr(cause, Effect.logWarning('Could not settle a review draft left being posted', cause))),
             )
         }).pipe(
           Effect.catchCause((cause) => refusedOr(cause, Effect.logWarning('Could not settle the review drafts left being posted', cause))),
@@ -1457,11 +1496,16 @@ export class Reviews extends Context.Service<
             WHERE k.state = 'open' AND d.state = 'posted'
               AND NOT EXISTS (SELECT 1 FROM record_events e WHERE e.aggregate_type = 'task' AND e.aggregate_id = k.id
                 AND e.type IN ('task.done', 'task.reopened') AND e.sequence > p.sequence)`
-          for (const one of left) {
-            const row = yield* load(one.draftId)
-            yield* sql.withTransaction(settle(row, instance.systemId))
-            yield* touchCard(row.taskId)
-          }
+          for (const one of left)
+            yield* Effect.gen(function* () {
+              const row = yield* load(one.draftId)
+              yield* sql.withTransaction(settle(row, instance.systemId))
+              yield* touchCard(row.taskId)
+            }).pipe(
+              Effect.catchCause((cause) =>
+                refusedOr(cause, Effect.logWarning('Could not settle a review left posted on an open task', cause)),
+              ),
+            )
         }).pipe(
           Effect.catchCause((cause) =>
             refusedOr(cause, Effect.logWarning('Could not settle the reviews left posted on an open task', cause)),
@@ -1802,50 +1846,76 @@ export class Reviews extends Context.Service<
             for (let n = 2; existsSync(path); n += 1) path = `${named}-${n}`
             yield* copyReviewed(place.binding.repository, path, reviewed)
             const at = yield* timestamp
-            const folderId = yield* newId(Ids.folder)
-            yield* sql.withTransaction(
-              Effect.gen(function* () {
-                yield* sql`INSERT INTO folders ${sql.insert({
-                  id: folderId,
-                  projectId: task.projectId,
-                  taskId: input.taskId,
-                  bindingId: place.binding.id,
-                  deviceId: instance.deviceId,
-                  access: 'read',
-                  path,
-                  baseRef: pull.target,
-                  baseCommit,
-                  branch: pull.fork === null ? pull.source : [...pull.fork.slice(0, 1), pull.source].join(':'),
-                  state: 'ready',
-                  reviewing: pull.url,
-                  createdAt: at,
-                })}`
-                yield* sql`INSERT INTO external_links ${sql.insert({
-                  id: yield* newId(Ids.externalLink),
-                  projectId: task.projectId,
-                  taskId: input.taskId,
-                  connectionId: place.connectionId,
-                  product: host.product,
-                  kind: 'review',
-                  externalId: pull.id,
-                  ref: `${place.path.join('/')}${host.words.prefix}${pull.number}`,
-                  key: `${host.words.short} ${host.words.prefix}${pull.number}`,
-                  url: pull.url,
-                  ...snapshotColumns(reviewed),
-                  createdAt: at,
-                  updatedAt: at,
-                })}`
-                yield* fact({
-                  projectId: task.projectId,
-                  aggregateType: 'folder',
-                  aggregateId: folderId,
-                  revision: 1,
-                  type: 'folder.reviewing',
-                  payload: { reviews: pull.url, path, head: head.value },
-                  actorId: input.actorId,
-                })
-              }),
-            )
+            yield* sql
+              .withTransaction(
+                Effect.gen(function* () {
+                  const copy = {
+                    path,
+                    baseRef: pull.target,
+                    baseCommit,
+                    branch: pull.fork === null ? pull.source : [...pull.fork.slice(0, 1), pull.source].join(':'),
+                    state: 'ready',
+                  }
+                  // One it reviewed before and let go, or whose copy couldn't be made, is taken up again, at the head it has now:
+                  // how far its code ran, and what was set up in the copy that went, were said of that one.
+                  const [before] = yield* sql<{ id: string }>`
+                  SELECT id FROM folders WHERE task_id = ${input.taskId} AND binding_id = ${place.binding.id}
+                    AND device_id = ${instance.deviceId} AND reviewing = ${pull.url}
+                    AND state IN ('cleaned', 'failed')`
+                  const folderId = before?.id ?? (yield* newId(Ids.folder))
+                  const revision =
+                    before === undefined ? 1 : yield* change('folders', before.id, { ...copy, cleanedAt: null, trust: null, setup: null })
+                  if (before === undefined)
+                    yield* sql`INSERT INTO folders ${sql.insert({
+                      id: folderId,
+                      projectId: task.projectId,
+                      taskId: input.taskId,
+                      bindingId: place.binding.id,
+                      deviceId: instance.deviceId,
+                      access: 'read',
+                      ...copy,
+                      reviewing: pull.url,
+                      createdAt: at,
+                    })}`
+                  const [link] =
+                    before === undefined
+                      ? []
+                      : yield* sql<{ id: string }>`
+                        SELECT id FROM external_links WHERE task_id = ${input.taskId} AND kind = 'review' AND url = ${pull.url}
+                        ORDER BY created_at LIMIT 1`
+                  if (link !== undefined)
+                    yield* keepSnapshot(link.id, { snapshot: reviewed, set: { connectionId: place.connectionId }, by: 'Reviews.reviewIn' })
+                  else
+                    yield* sql`INSERT INTO external_links ${sql.insert({
+                      id: yield* newId(Ids.externalLink),
+                      projectId: task.projectId,
+                      taskId: input.taskId,
+                      connectionId: place.connectionId,
+                      product: host.product,
+                      kind: 'review',
+                      externalId: pull.id,
+                      ref: `${place.path.join('/')}${host.words.prefix}${pull.number}`,
+                      key: `${host.words.short} ${host.words.prefix}${pull.number}`,
+                      url: pull.url,
+                      ...snapshotColumns(reviewed),
+                      createdAt: at,
+                      updatedAt: at,
+                    })}`
+                  yield* fact({
+                    projectId: task.projectId,
+                    aggregateType: 'folder',
+                    aggregateId: folderId,
+                    revision,
+                    type: 'folder.reviewing',
+                    payload: { reviews: pull.url, path, head: head.value },
+                    actorId: input.actorId,
+                  })
+                }),
+              )
+              .pipe(
+                // Nothing knows of the copy where it couldn't be kept: it goes.
+                Effect.onExit((exit) => (exit._tag === 'Success' ? Effect.void : Effect.ignore(removeFully(path)))),
+              )
             yield* addItem({ projectId: task.projectId, threadId: task.threadId }, 'notice', {
               source: 'runtime',
               severity: 'info',
@@ -2052,6 +2122,7 @@ export class Reviews extends Context.Service<
         canLead: (agentId) => canLead(agentId),
         change: changeDraft,
         post,
+        posted,
         discard,
         runIt,
         stopRunning,

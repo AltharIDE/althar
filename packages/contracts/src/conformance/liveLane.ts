@@ -43,13 +43,18 @@ type Message = ItemObject & { readonly item: { readonly kind: 'agent_message' } 
 const messagesIn = (heard: ReadonlyArray<HeardEvent>): ReadonlyArray<Message> =>
   newestObjects(heardObjects(heard)).flatMap((one) => (one.kind === 'item' && one.item?.kind === 'agent_message' ? [one as Message] : []))
 
-/** A task in a project of its own, settled, and where each log stands: what a case's agent works on. */
+/**
+ * A task in a project of its own, settled, and where each log stands. Its coordinator's thread is where a case's agent
+ * talks, as a server that runs no task's agents yet runs that one.
+ */
 const aTask = (server: Server, client: Client, title: string) =>
   Effect.gen(function* () {
     const projectId = yield* server.project
     const task = yield* client.CreateTask({ commandId: commandId(), projectId, title })
     yield* server.settled
-    return { projectId, task, from: (yield* client.GetConnectionInfo({})).positions }
+    const coordinator = (yield* client.ListProjects()).projects.find((one) => one.id === projectId)?.coordinatorThreadId ?? ''
+    yield* ensure(coordinator !== '', 'The project has a coordinator')
+    return { projectId, task, coordinator, from: (yield* client.GetConnectionInfo({})).positions }
   })
 
 /** The server's agent started on a thread and given a turn: it says its message, in pieces. */
@@ -57,6 +62,8 @@ const asked = (server: Server, client: Client, threadId: string) =>
   Effect.gen(function* () {
     yield* client.StartSession({ commandId: commandId(), threadId, agentId: server.agent.id })
     yield* client.Send({ commandId: commandId(), threadId, body: 'Go on.', disposition: 'after_current' })
+    // What is said in one burst is one turn: it goes to the agent once a moment has gone by with nothing more.
+    yield* server.lapse('1 second')
   })
 
 /** Until a watch of a thread's items was sent the agent's message written whole. */
@@ -76,8 +83,8 @@ export const liveLane: ReadonlyArray<Case> = [
       Effect.gen(function* () {
         const client = yield* server.connect()
         const phone = yield* server.connect('device')
-        const { task, from } = yield* aTask(server, client, 'Streams')
-        const threads = [task.threadId]
+        const { task, coordinator, from } = yield* aTask(server, client, 'Streams')
+        const threads = [coordinator]
         const logs = yield* hearing(client.WatchFrom({ positions: from, objects: { kinds: ['item'], threads }, live: false }))
         const quiet = yield* hearing(client.Watch({ objects: { kinds: ['item'], threads }, live: false }))
         // A watch of the changes that doesn't say, as every client before the lane: the lane comes merged into it.
@@ -85,15 +92,15 @@ export const liveLane: ReadonlyArray<Case> = [
         const live = yield* hearing(client.WatchLive({ deltas: true }))
         // Each watch listens before the agent starts, as the protocol itself shows: the lane's hear a presence said after
         // they opened, and the one from now hears a change made after it opened.
-        yield* phone.SayPresence({ threadId: task.threadId })
+        yield* phone.SayPresence({ threadId: coordinator })
         const toldOf = (heard: ReadonlyArray<HeardEvent | HeardLiveLaneEvent>) =>
-          presencesIn(heard).some((one) => one.at?.threadId === task.threadId)
+          presencesIn(heard).some((one) => one.at?.threadId === coordinator)
         yield* live.until(toldOf, 'the lane to listen')
         yield* merged.until(toldOf, 'the merged watch to listen')
         yield* client.RenameTask({ commandId: commandId(), taskId: task.id, title: 'Streams, watched' })
         yield* quiet.until((heard) => changesIn(heard).some((one) => one.renamedTo === 'Streams, watched'), 'the watch from now to listen')
 
-        yield* asked(server, client, task.threadId)
+        yield* asked(server, client, coordinator)
         yield* writtenWhole(server, logs)
         yield* writtenWhole(server, quiet)
         const messages = messagesIn(logs.heard)
@@ -145,15 +152,15 @@ export const liveLane: ReadonlyArray<Case> = [
       Effect.gen(function* () {
         const client = yield* server.connect()
         const phone = yield* server.connect('device')
-        const { projectId, task, from } = yield* aTask(server, client, 'Held')
-        const threads = [task.threadId]
+        const { projectId, task, coordinator, from } = yield* aTask(server, client, 'Held')
+        const threads = [coordinator]
         // Opened and never taken from: the server can send each only as far as the client makes room.
         yield* client.WatchLive({}, { asQueue: true, streamBufferSize: 1 })
         yield* client.WatchFrom({ positions: from, live: false }, { asQueue: true, streamBufferSize: 1 })
         const logs = yield* hearing(client.WatchFrom({ positions: from, objects: { kinds: ['item'], threads }, live: false }))
         const live = yield* hearing(client.WatchLive({}))
-        yield* phone.SayPresence({ threadId: task.threadId })
-        yield* live.until((heard) => presencesIn(heard).some((one) => one.at?.threadId === task.threadId), 'the lane to listen')
+        yield* phone.SayPresence({ threadId: coordinator })
+        yield* live.until((heard) => presencesIn(heard).some((one) => one.at?.threadId === coordinator), 'the lane to listen')
         // The logs the client doesn't take fill: changes, each settled apart from the next.
         for (const n of [1, 2, 3]) {
           const title = `Held ${n}`
@@ -162,10 +169,10 @@ export const liveLane: ReadonlyArray<Case> = [
           yield* logs.until((heard) => changesIn(heard).some((one) => one.renamedTo === title), `change ${n} on the logs`)
         }
         // While the lane it doesn't take streams the agent's every piece, the logs it does take have the message whole.
-        yield* asked(server, client, task.threadId)
+        yield* asked(server, client, coordinator)
         yield* writtenWhole(server, logs)
         // And the lane it takes hears what happens now, however far behind the logs it doesn't take are.
-        yield* live.until((heard) => streamedIn(heard).some((one) => one.threadId === task.threadId), 'the lane to hear the agent stream')
+        yield* live.until((heard) => streamedIn(heard).some((one) => one.threadId === coordinator), 'the lane to hear the agent stream')
         yield* phone.SayPresence({ projectId })
         yield* live.until(
           (heard) => presencesIn(heard).some((one) => one.at?.projectId === projectId && one.at.threadId === null),
@@ -266,7 +273,9 @@ export const liveLane: ReadonlyArray<Case> = [
         yield* same(
           presencesIn(theirs.heard)
             .filter((one) => one.id === id)
-            .map((one) => (one.at === null ? 'gone' : one.at.threadId)),
+            .map((one) => (one.at === null ? 'gone' : one.at.threadId))
+            // A place said just as the watch began is heard twice: among those there were, and as it was said.
+            .filter((at, index, all) => index === 0 || at !== all[index - 1]),
           [null, 'gone', task.threadId],
           'Another person hears where they see, and that the person went where they don’t',
         )

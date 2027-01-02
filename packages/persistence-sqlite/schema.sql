@@ -845,7 +845,7 @@ CREATE TRIGGER finder_rows_removed AFTER DELETE ON finder_rows BEGIN
 CREATE VIEW finder_said_source AS SELECT i.id AS source_id, i.project_id, t.id AS thread_id, t.task_id, i.id AS item_id,
       trim(coalesce(json_extract(i.content, '$.text'), json_extract(i.content, '$.summary'), '') || char(10) ||
         coalesce((SELECT group_concat(coalesce(json_extract(f.value, '$.title') || ' ', '') || json_extract(f.value, '$.claim'), char(10))
-          FROM json_each(i.content, '$.findings') f), ''), char(10)) AS title,
+          FROM json_each(i.content, '$.findings') f WHERE f.type = 'object'), ''), char(10)) AS title,
       coalesce(json_extract(i.content, '$.built'), '') AS body, coalesce(k.title, 'Conversation') AS ref,
       NULL AS url, i.created_at AS changed_at, '' AS state
     FROM thread_items i JOIN threads t ON t.id = i.thread_id AND t.kind IN ('task', 'coordinator')

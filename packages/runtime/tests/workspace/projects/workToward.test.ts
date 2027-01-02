@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -7,14 +7,16 @@ import { makeFakeService } from '@althar/connectors/testing'
 import type { MessageSender } from '@althar/contracts'
 import { Ids, newId, type ProjectId } from '@althar/domain'
 import { assert, describe, it } from '@effect/vitest'
-import { Duration, Effect, Layer } from 'effect'
+import { Duration, Effect, Fiber, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { withoutSignIns } from '../../../src/store/instance/config'
+import { Connectivity } from '../../../src/connections/connectivity'
 import { Coordinator } from '../../../src/coordinator/coordinator'
 import { Instance } from '../../../src/store/instance/instance'
 import { Launches } from '../../../src/workspace/launches/launches'
 import { Changes } from '../../../src/workflow/changes/changes'
+import { Plans } from '../../../src/workflow/plans/plans'
 import { coordinatorFolder, freshCopy } from '../../../src/workspace/worktrees/coordinatorFolder'
 import { place, spotsOf } from '../../../src/workspace/worktrees/local'
 import { Projects } from '../../../src/workspace/projects/projects'
@@ -148,6 +150,25 @@ describe('a project working toward a release branch', () => {
     }).pipe(Effect.provide(runtimeWith({ github })))
   })
 
+  it.live('sets nothing of a repository where one part of the change is refused', () => {
+    const root = repository()
+    branchOff(root)
+    return Effect.gen(function* () {
+      const { projectId, repositoryId } = yield* opened(root)
+      const projects = yield* Projects
+      const refused = yield* Effect.flip(
+        projects.setRepository({ projectId, repositoryId, workToward: RELEASE, setup: null, changeTarget: 'upstream_branch' }),
+      )
+      assert.strictEqual(refused._tag, 'ProjectRefused')
+      assert.isNull((yield* projects.repositories(projectId))[0]?.workToward)
+      const sql = yield* SqlClient.SqlClient
+      assert.deepStrictEqual(
+        yield* sql`SELECT type FROM record_events WHERE type IN ('project.work_toward_set', 'project.setup_cleared')`,
+        [],
+      )
+    }).pipe(Effect.provide(planning()))
+  })
+
   it.live('refuses a Work toward its repository has no branch for, and back to null goes to the default', () => {
     const root = repository()
     branchOff(root)
@@ -198,6 +219,54 @@ describe('one task pointed at another branch', () => {
       const unknown = yield* Effect.flip(drafted(projectId, 'Fix nothing', { toward: 'release/9.9.9' }))
       assert.strictEqual(unknown._tag, 'BranchNotFound')
     }).pipe(Effect.provide(planning()))
+  })
+
+  it.live('points a plan that started while git was asked, its first step waiting, with all else that changed of it', () => {
+    const { working, bare } = hosted(['meridian', 'api'])
+    branchOff(working)
+    git(working, 'remote', 'set-url', 'origin', bare)
+    git(working, 'push', '-q', 'origin', RELEASE)
+    // The remote answers only once it is let.
+    const beside = mkdtempSync(join(tmpdir(), 'althar-slow-'))
+    const [asked, answers] = [join(beside, 'asked'), join(beside, 'answers')]
+    const slow = join(beside, 'slow.sh')
+    writeFileSync(slow, `touch '${asked}'\nwhile [ ! -e '${answers}' ]; do sleep 0.05; done\nexec git-upload-pack "$@"\n`)
+    return Effect.gen(function* () {
+      const plans = yield* Plans
+      const instance = yield* Instance
+      const sql = yield* SqlClient.SqlClient
+      const { projectId } = yield* opened(working)
+      const task = yield* drafted(projectId, 'Fix the release')
+      const lead = { key: 'implement', agentId: 'codex', model: null, skipped: false } as const
+      const planId = yield* plans.propose({
+        projectId,
+        taskId: task.taskId,
+        steps: [lead],
+        reason: null,
+        actorId: instance.personId,
+        held: true,
+      })
+      // Offline, its first step waits for a place.
+      yield* (yield* Connectivity).set(false)
+      git(working, 'config', 'remote.origin.uploadpack', `sh '${slow}'`)
+      const steps = [{ ...lead, agentId: 'claude-code' }]
+      const changing = yield* Effect.forkChild(plans.change(planId, steps, instance.personId, 'ready', undefined, RELEASE))
+      yield* until(
+        Effect.sync(() => existsSync(asked)),
+        (is) => is,
+      )
+      yield* plans.start(planId, instance.personId)
+      writeFileSync(answers, '')
+      yield* Fiber.join(changing)
+      assert.strictEqual((yield* foldersOf(task.taskId))[0]?.toward, RELEASE)
+      const kept = yield* sql<{ parameters: string }>`
+        SELECT parameters FROM task_plans WHERE id = ${planId} UNION ALL SELECT parameters FROM runs WHERE task_id = ${task.taskId}`
+      assert.strictEqual(kept.length, 2)
+      for (const { parameters } of kept) {
+        const { steps: now, end } = JSON.parse(parameters) as { steps: ReadonlyArray<{ agentId: string }>; end: string }
+        assert.deepStrictEqual([now[0]?.agentId, end], ['claude-code', 'ready'])
+      }
+    }).pipe(Effect.ensuring(Effect.sync(() => rmSync(beside, { recursive: true, force: true }))), Effect.provide(planning()))
   })
 
   it.live('works Local from the release branch, with the checkout on main, and gives it back to main', () => {

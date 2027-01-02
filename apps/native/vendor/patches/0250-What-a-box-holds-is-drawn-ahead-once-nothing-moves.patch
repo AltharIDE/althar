@@ -1,0 +1,148 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Bal=C3=A1zs?= <balazs@otakomaiya.com>
+Date: Thu, 31 Dec 2026 13:56:10 +0000
+Subject: [PATCH] What a box holds is drawn ahead once nothing moves
+
+---
+ gpui/src/kept.rs  | 91 ++++++++++++++++++++++++++++++++++++++++++-----
+ gpui/src/scene.rs |  7 ++++
+ 2 files changed, 89 insertions(+), 9 deletions(-)
+
+diff --git a/gpui/src/kept.rs b/gpui/src/kept.rs
+index b695c7c..ffc1723 100644
+--- a/gpui/src/kept.rs
++++ b/gpui/src/kept.rs
+@@ -1768,19 +1768,33 @@ impl Window {
+         });
+     }
+ 
+-    /// Has what a box holds drawn past what shows of it a moment after it was first drawn, for its first scroll to have it.
++    /// Has what a box holds drawn past what shows of it a moment after it was first drawn, for its first scroll to have it:
++    /// once nothing moves, as what it is in as it opens, a frame of which that would be too much for.
+     fn readies(&mut self, facts: &Rc<Facts>, cx: &mut App) {
+         let (facts, window) = (Rc::downgrade(facts), self.handle);
+         cx.spawn(async move |cx| {
+-            cx.background_executor().timer(READY).await;
+-            let _ = window.update(cx, |_, window, _| {
+-                if let Some(facts) = facts.upgrade()
+-                    && !facts.travels.replace(true)
+-                {
+-                    facts.spoil();
+-                    window.draw_what_changed();
++            let mut wait = READY;
++            loop {
++                cx.background_executor().timer(wait).await;
++                let done = window.update(cx, |_, window, cx| {
++                    let now = cx.background_executor().clock_now();
++                    let Some(facts) = facts.upgrade() else {
++                        return true;
++                    };
++                    if window.rendered_frame.scene.moves_once(now) {
++                        wait = RESTS;
++                        return false;
++                    }
++                    if !facts.travels.replace(true) {
++                        facts.spoil();
++                        window.draw_what_changed();
++                    }
++                    true
++                });
++                if done.unwrap_or(true) {
++                    return;
+                 }
+-            });
++            }
+         })
+         .detach();
+     }
+@@ -2027,6 +2041,10 @@ impl Window {
+                         wait = RESTS - since;
+                         return false;
+                     }
++                    if window.rendered_frame.scene.moves_once(now) {
++                        wait = RESTS;
++                        return false;
++                    }
+                     wait = NEXT;
+                     if window.catches_up(BEHIND) {
+                         window.draw_what_changed();
+@@ -4697,6 +4715,61 @@ mod tests {
+         assert_eq!(wheel(&view, -40., cx).0, 1);
+     }
+ 
++    /// Once what it is in has opened: drawn as that moves, it would take a frame of it.
++    #[gpui::test]
++    fn what_a_box_holds_is_drawn_ahead_once_nothing_moves(cx: &mut TestAppContext) {
++        struct Opens {
++            motion: crate::LoopMotion,
++            drawn: Rc<Cell<usize>>,
++        }
++        impl Render for Opens {
++            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++                let motion = self.motion.clone();
++                let opens = crate::canvas(
++                    |_, _, _| (),
++                    move |bounds, _, window, _| {
++                        window.paint_moving(&motion, bounds, bounds.center(), |window| {
++                            window.paint_quad(crate::fill(bounds, rgb(0x00ff00)));
++                        });
++                    },
++                );
++                let drawn = self.drawn.clone();
++                let list = kept("list", (), move |_, _: &mut App| {
++                    drawn.set(drawn.get() + 1);
++                    let rows = (0..40).map(|_| div().flex_none().h(px(30.)).child("row"));
++                    let list = div().id("scrolls").size_full().overflow_y_scroll();
++                    list.slides().flex().flex_col().children(rows)
++                });
++                div()
++                    .size_full()
++                    .child(opens.absolute().size(px(20.)))
++                    .child(list)
++            }
++        }
++        let since = cx.executor().now();
++        let drawn = Rc::<Cell<usize>>::default();
++        let into = drawn.clone();
++        let opening = READY * 3;
++        let (_, cx) = cx.add_window_view(|_, _| Opens {
++            motion: crate::LoopMotion::once(opening, since, |at| crate::LoopPose {
++                opacity: at,
++                ..Default::default()
++            }),
++            drawn: into,
++        });
++        cx.run_until_parked();
++        drawn.set(0);
++        cx.executor().advance_clock(READY * 2);
++        cx.run_until_parked();
++        assert_eq!(drawn.get(), 0, "it opens yet");
++        cx.executor().advance_clock(READY * 2);
++        cx.update(|window, cx| window.simulate_next_frame(cx));
++        cx.run_until_parked();
++        cx.executor().advance_clock(READY);
++        cx.run_until_parked();
++        assert_eq!(drawn.get(), 1, "it has opened");
++    }
++
+     /// The round corners around a box that scrolls stay where they are as what it holds goes, and cut what comes to them.
+     #[gpui::test]
+     fn what_a_box_holds_goes_under_the_round_corners_around_it(cx: &mut TestAppContext) {
+diff --git a/gpui/src/scene.rs b/gpui/src/scene.rs
+index 6ba5d06..1623737 100644
+--- a/gpui/src/scene.rs
++++ b/gpui/src/scene.rs
+@@ -870,6 +870,13 @@ impl Scene {
+         }
+     }
+ 
++    /// Whether something in it moves once, and is on its way at `now`, whether the window shows it or not.
++    pub(crate) fn moves_once(&self, now: Instant) -> bool {
++        let moves = |motion: &LoopMotion| motion.goes() && !motion.is_over(now);
++        self.loops.iter().any(|one| moves(&one.motion))
++            || self.fading_strips.iter().any(|(_, motion)| moves(motion))
++    }
++
+     /// Moves all that loops to where it has it at `now`, without the scene being rebuilt.
+     pub(crate) fn advance_loops(&mut self, now: Instant) {
+         fn put<T>(all: &mut [T], at: usize, mut one: T, order: fn(&mut T) -> &mut DrawOrder) {

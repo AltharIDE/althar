@@ -4,12 +4,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Layer } from 'effect'
+import { Effect, Fiber, Layer, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Coordinator } from '../../../src/coordinator/coordinator'
 import { thisDevice } from '../../../src/store/words/device'
 import { Instance } from '../../../src/store/instance/instance'
+import { Live } from '../../../src/store/instance/live'
 import { Launches } from '../../../src/workspace/launches/launches'
 import { Projects } from '../../../src/workspace/projects/projects'
 import { Queries } from '../../../src/read/queries/queries'
@@ -259,6 +260,37 @@ describe('a run that ends at once', () => {
     }).pipe(Effect.provide(withQueries())),
   )
 
+  it.live('says it is gone from the list as another is asked for, though that one can’t start', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const launches = yield* Launches
+        const path = repository()
+        writeFileSync(join(path, 'package.json'), JSON.stringify({ scripts: { dev: 'exit 0' } }))
+        git(path, 'add', '.')
+        git(path, 'commit', '-q', '-m', 'Run')
+        const { projectId } = yield* open(path)
+        yield* launches.start({ projectId, taskId: null, threadId: null })
+        yield* until(launches.ofProject(projectId), (all) => all[0]?.ended != null)
+        // Its default branch has nothing to run any more, only the person's checkout.
+        git(path, 'rm', '-q', '--cached', 'package.json')
+        git(path, 'commit', '-q', '-m', 'Nothing to run')
+        const told: Array<number> = []
+        const listening = yield* Effect.forkScoped(
+          Stream.runForEach(yield* (yield* Live).subscribe, (event) =>
+            Effect.sync(() => event._tag === 'Launches' && told.push(event.launches.length)),
+          ),
+        )
+        yield* Effect.flip(launches.start({ projectId, taskId: null, threadId: null }))
+        assert.lengthOf(yield* launches.ofProject(projectId), 0)
+        yield* until(
+          Effect.sync(() => told),
+          (all) => all.at(-1) === 0,
+        )
+        yield* Fiber.interrupt(listening)
+      }),
+    ).pipe(Effect.provide(withQueries())),
+  )
+
   // Not on Windows, which ends a process by no signal.
   it.live.skipIf(process.platform === 'win32')('says which signal killed one, and that it crashed where it did', () =>
     Effect.gen(function* () {
@@ -297,6 +329,35 @@ describe('a run that ends at once', () => {
       yield* launches.start({ projectId, taskId: task.taskId, threadId: task.threadId })
       const [card] = yield* until(cardsIn({ threadId: task.threadId }), (all) => all[0]?.ended != null)
       assert.deepInclude(card?.ended as object, { code: 0, stopped: false, last: null })
+    }).pipe(Effect.provide(withQueries())),
+  )
+
+  // Not on Windows, whose shell names a command's variables another way.
+  it.live.skipIf(process.platform === 'win32')('keeps no secret a command line gives on record, though it runs with it', () =>
+    Effect.gen(function* () {
+      const launches = yield* Launches
+      const instance = yield* Instance
+      const projects = yield* Projects
+      const sql = yield* SqlClient.SqlClient
+      const { projectId } = yield* open(repository())
+      const task = yield* projects.createTask({ envelope: yield* Runtime.envelope('task.create', {}), projectId, title: 'Keyed' })
+      const checking = (name: string) => `${name}=made-up node -e "process.exit(process.env.${name} === 'made-up' ? 0 : 3)"`
+      const run = { command: checking('SHOP_API_KEY'), setup: checking('SHOP_PASSWORD') }
+      yield* launches.keep({ projectId, run, actorId: instance.personId })
+      const started = yield* launches.start({ projectId, taskId: task.taskId, threadId: null })
+      assert.strictEqual(started.command, run.command)
+      yield* until(launches.ofProject(projectId), (all) => all[0]?.ended?.code === 0)
+      const kept = yield* sql<{ purpose: string; args: string }>`
+        SELECT purpose, args_redacted AS args FROM processes WHERE purpose IN ('run', 'setup') ORDER BY purpose`
+      assert.deepStrictEqual(
+        kept.map(({ purpose, args }) => [purpose, (JSON.parse(args) as Array<string>).join(' ').match(/SHOP_\w+=\S+/g)]),
+        [
+          // Its setup goes first, in the same line.
+          ['run', ['SHOP_PASSWORD=[REDACTED]', 'SHOP_API_KEY=[REDACTED]']],
+          ['setup', ['SHOP_PASSWORD=[REDACTED]']],
+        ],
+      )
+      assert.notInclude(kept.map(({ args }) => args).join(), '=made-up')
     }).pipe(Effect.provide(withQueries())),
   )
 

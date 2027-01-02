@@ -128,7 +128,7 @@ export function TaskCard({
         )}
         {started && <span className={s.at}>{started}</span>}
       </div>
-      <p className={s.title} id={titleId}>
+      <p dir="auto" className={s.title} id={titleId}>
         {title}
       </p>
       {why !== undefined && why !== '' && (

@@ -280,6 +280,8 @@ export const ListedChange = Schema.Struct({
   forkOwner: Schema.NullOr(Schema.String),
   reviewDecision: Schema.NullOr(ReviewDecision),
   checks: Schema.NullOr(Schema.Literals(['passed', 'failed', 'running'])),
+  /** When it merged or closed; absent while it is open, and where the host doesn't say. */
+  endedAt: Schema.optional(Schema.String),
 })
 export type ListedChange = typeof ListedChange.Type
 
@@ -416,6 +418,8 @@ export interface NewReview {
   readonly commit: string | null
   /** Comments on lines of the change as it now reads (its new side), by path and line. */
   readonly comments: ReadonlyArray<{ readonly path: string; readonly line: number; readonly body: string }>
+  /** A person had it before them and may have written of it, so it goes as it is; else nothing in it that looks like a credential does. */
+  readonly typed?: boolean
 }
 
 /** A review the host took: its id, and its link where the host gives one. */
@@ -788,6 +792,8 @@ export interface CodeHost extends HostReleases {
   leaveQueue(repository: Repository, change: ChangeRequest): Effect.Effect<ChangeRequest, ConnectorFailed>
   /** The commit a branch is at on the host now. */
   branchHead(repository: Repository, branch: string): Effect.Effect<string, ConnectorFailed>
+  /** Whether the host protects a branch from plain pushes. Absent where it doesn't say; read-only, one call. */
+  isProtected?(repository: Repository, branch: string): Effect.Effect<boolean, ConnectorFailed>
   /** Whether a change's branch has a commit in it already: up to date with its target where that is the target's head. */
   contains(repository: Repository, change: ChangeRequest, sha: string): Effect.Effect<boolean, ConnectorFailed>
   /**

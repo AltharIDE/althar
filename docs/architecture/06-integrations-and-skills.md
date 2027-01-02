@@ -179,8 +179,9 @@ and so are Jira Cloud and Jira Data Center. Each adapter declares its
 capabilities; screens and agents' tools offer only what it has, in the
 service's own words ("merge request !12" on GitLab, "pull request #12"
 elsewhere). Each model has a fake, which tests and the desktop's end-to-end
-suite use, and a contract suite that runs against the fake in CI and against
-real accounts on demand, as the agents' does.
+suite use, and a contract suite that runs against the fake and every adapter
+in CI, each over a stand-in for its service, and against real accounts on
+demand, as the agents' does.
 
 Both models were laid against all six services before any adapter was
 written; ClickUp, the seventh, fit the tracker's model without changing it. A model whose terms only one service has is a sign it is that

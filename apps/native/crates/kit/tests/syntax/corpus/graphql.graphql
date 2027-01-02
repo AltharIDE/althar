@@ -1,0 +1,27 @@
+# The thread's query.
+query Thread($id: ID!, $first: Int = 20) @cached(ttl: 60) {
+  thread(id: $id) {
+    id
+    title
+    items(first: $first, after: null) {
+      edges { node { ...ItemFields } }
+      pageInfo { hasNextPage }
+    }
+  }
+}
+
+fragment ItemFields on Item {
+  id
+  kind
+  ... on Reply { text }
+}
+
+type Item implements Node {
+  id: ID!
+  kind: Kind!
+  tags: [String!]! @deprecated(reason: "Use labels")
+}
+
+enum Kind { REPLY TOOL }
+
+mutation Rename($id: ID!) { rename(id: $id, title: "New \"title\"") { id } }

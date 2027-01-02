@@ -42,7 +42,7 @@ import { keys, reads } from '../../data/reads'
 import { canPick } from '../../shared/models/agents'
 import { type Showing as ShowingOver, useConversation } from '../../shared/conversation/useConversation'
 import { unmovedWhy } from '../../shared/calls/calls'
-import { headsOf } from '../../shared/merges/mergeHere'
+import { headsOf, tipsOf } from '../../shared/merges/mergeHere'
 import { commitsToShip } from '../../shared/tasks/shipping'
 import { type Choice, startOf } from '../../shared/models/models'
 import type { OutputSoFar } from '../../shared/items/handed'
@@ -468,7 +468,10 @@ export const useTask = (threadId: string): TaskModel => {
     noted: (failure) => {
       if (refusedAs(failure, 'ConnectorFailed', 'unauthorized')) setHostSaid(messageOf(failure))
       if (refusedAs(failure, 'NotInWorkspace')) setNotInWorkspaceSaid(messageOf(failure))
-      if (failure instanceof ApiError && (refusedAs(failure, 'PushRefused') || refusedAs(failure, 'GitFailed')))
+      if (
+        failure instanceof ApiError &&
+        (refusedAs(failure, 'PushRefused') || refusedAs(failure, 'GitFailed') || refusedAs(failure, 'GitMissing'))
+      )
         setGitSaid({ message: messageOf(failure), why: refusalOf(failure)?.why ?? null, detail: failure.detail ?? null })
     },
   })
@@ -996,7 +999,11 @@ export const useTask = (threadId: string): TaskModel => {
         }
       }, doing.mergeHere),
     // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
-    pushHere: () => act(async () => (snapshot === null ? undefined : client.pushHere({ taskId: snapshot.task.id })), doing.pushHere),
+    pushHere: () =>
+      act(
+        async () => (snapshot === null ? undefined : client.pushHere({ taskId: snapshot.task.id, ...tipsOf(snapshot.task.merged) })),
+        doing.pushHere,
+      ),
     // Shown gone at once, as the push it asks for would leave it; back, with the worker's reason, where that push fails too.
     pushFromWorker: () =>
       act(

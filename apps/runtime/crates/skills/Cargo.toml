@@ -1,0 +1,33 @@
+# Agent Skills for every agent (packages/skills; docs/plans/native/runtime.md, the crate table): reading and checking a
+# skill, the shared store, adding one from GitHub, and laying one run's skills out.
+[package]
+name = "althar-skills"
+version = "0.0.0"
+publish = false
+description = "Agent Skills for every agent, in Rust: checking one, the shared store, adding from GitHub and a run's copy, held to the TypeScript's"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+althar-kit = { path = "../kit" }
+althar-web = { path = "../web" }
+getrandom.workspace = true
+reqwest.workspace = true
+ryu-js.workspace = true
+saphyr-parser.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true, features = ["preserve_order"] }
+sha1.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt"] }
+tracing.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

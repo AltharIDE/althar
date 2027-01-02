@@ -2,10 +2,11 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, openFirstProject, say, startTask, still } from './support'
+import { expect, launch } from './driver/driver'
+import { openFirstProject, say, startTask } from './driver/flows'
 
 /*
  * The team of a task at work changes from its ••• menu: its plan had no review, so the dialog offers one to add; saved,
@@ -17,10 +18,11 @@ for (const appearance of ['light', 'dark'] as const) {
     const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
     mkdirSync(join(home, 'profile'), { recursive: true })
     writeFileSync(join(home, 'profile', 'desktop.json'), JSON.stringify({ appearance }))
-    const { electronApp, page } = await launch(home, {}, { scheme: 'system' })
+    const app = await launch(home, {}, { scheme: 'system' })
+    const page = app.window
     try {
-      await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1200, 800))
-      await openFirstProject(electronApp, page, repository(home))
+      await page.setSize(1200, 800)
+      await openFirstProject(app, repository(home))
       // A lead that never ends its turn: the task is at work while its team changes.
       await startTask(page, 'Add a retry to checkout', '[lead:wait]')
       await page.getByRole('button', { name: /Open task/ }).click()
@@ -44,8 +46,8 @@ for (const appearance of ['light', 'dark'] as const) {
       await expect(menu.getByRole('menuitem', { name: 'Change the team…' })).toBeVisible()
       await expect(menu.getByRole('menuitem', { name: 'Skip the review' })).toHaveCount(0)
       await page.mouse.move(1180, 780)
-      await still(page)
-      await menu.screenshot({ path: `test-results/team-menu-${appearance}.png`, scale: 'css', animations: 'disabled' })
+      await page.still()
+      await menu.screenshot({ path: `test-results/team-menu-${appearance}.png`, animations: 'disabled' })
       await menu.getByRole('menuitem', { name: 'Change the team…' }).click()
 
       const dialog = page.getByRole('dialog', { name: /team/i })
@@ -60,11 +62,11 @@ for (const appearance of ['light', 'dark'] as const) {
       await dialog.getByRole('button', { name: /^Review:/ }).click()
       await page.getByRole('button', { name: 'Remove from this step' }).click()
       await expect(dialog.getByText('No review')).toBeVisible()
-      await dialog.screenshot({ path: `test-results/team-no-review-${appearance}.png`, scale: 'css', animations: 'disabled' })
+      await dialog.screenshot({ path: `test-results/team-no-review-${appearance}.png`, animations: 'disabled' })
       await dialog.getByRole('button', { name: 'Add a review' }).click()
       await page.mouse.move(1180, 780)
-      await still(page)
-      await dialog.screenshot({ path: `test-results/team-dialog-${appearance}.png`, scale: 'css', animations: 'disabled' })
+      await page.still()
+      await dialog.screenshot({ path: `test-results/team-dialog-${appearance}.png`, animations: 'disabled' })
 
       await dialog.getByRole('button', { name: 'Save' }).click()
       await expect(dialog).toHaveCount(0)
@@ -74,10 +76,10 @@ for (const appearance of ['light', 'dark'] as const) {
       await expect(page.getByRole('radio', { name: /, via Codex\b/ })).toHaveAttribute('aria-checked', 'true')
       await page.keyboard.press('Escape')
       await page.mouse.move(1180, 780)
-      await still(page)
-      await page.screenshot({ path: `test-results/team-saved-${appearance}.png`, scale: 'css', animations: 'disabled' })
+      await page.still()
+      await page.screenshot({ path: `test-results/team-saved-${appearance}.png`, animations: 'disabled' })
     } finally {
-      await electronApp.close()
+      await app.close()
     }
   })
 }

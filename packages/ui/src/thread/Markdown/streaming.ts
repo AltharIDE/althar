@@ -41,12 +41,15 @@ export const inOpenFence = (text: string): boolean => {
 
 /** The text without the lines a table is still being started with: its rows until the rule under its first one arrives. */
 const withoutUnsureTable = (lines: ReadonlyArray<string>): ReadonlyArray<string> => {
-  let start = lines.length
+  // Cut just after a row's end, the line after it is there and empty: it says no more of the table than the row did.
+  const ended = lines.length > 1 && lines.at(-1) === '' ? 1 : 0
+  const last = lines.length - ended
+  let start = last
   while (start > 0 && TABLE_ROW.test(lines[start - 1] ?? '')) start -= 1
-  const rows = lines.slice(start)
-  if (rows.length === 0) return lines
+  const rows = last - start
+  if (rows === 0) return lines
   // A line after the rule under its header, and it is sure, a table or not: only its header and its rule still being written wait.
-  return rows.length >= 3 ? lines : lines.slice(0, start)
+  return rows + ended >= 3 ? lines : lines.slice(0, start)
 }
 
 /**
@@ -136,5 +139,9 @@ export const streamable = (text: string): string => {
   const linked = withoutOpenLink(paragraph)
   const { marks, dangling } = openMarks(linked)
   const kept = dangling > 0 ? linked.slice(0, linked.length - dangling) : linked
-  return sure.slice(0, start) + kept + [...marks].reverse().join('')
+  if (marks.length === 0) return sure.slice(0, start) + kept
+  // A mark closes after a word, never after the space that follows one, where it would be a star.
+  let word = kept.length
+  while (kept[word - 1] === ' ') word -= 1
+  return sure.slice(0, start) + kept.slice(0, word) + [...marks].reverse().join('') + kept.slice(word)
 }

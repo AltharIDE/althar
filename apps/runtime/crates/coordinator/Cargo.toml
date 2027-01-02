@@ -1,0 +1,62 @@
+# The runtime's coordinator layer (docs/plans/native/runtime.md, 1.2): the coordinator, its tools and its canvases
+# (packages/runtime/src/coordinator). So far what is said to it, which starts it, the tools that keep notes, draft, plan,
+# start and steer tasks and change settings, and what the person says of a project's artifacts that needs no git: that they
+# opened one, and where they go.
+[package]
+name = "althar-rt-coordinator"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# The tests over the scripted fake agent, which Bun runs from its sources (tests/live): in CI, where the packages are
+# installed.
+fake-agent = ["althar-rt-sessions/fake-agent"]
+
+[[test]]
+name = "live"
+path = "tests/live/main.rs"
+required-features = ["fake-agent"]
+
+[dependencies]
+althar-agents = { path = "../agents" }
+althar-connectors = { path = "../connectors" }
+althar-domain = { path = "../domain" }
+althar-git = { path = "../git" }
+althar-kit = { path = "../kit" }
+althar-record = { path = "../record" }
+althar-rt-place = { path = "../place" }
+althar-rt-read = { path = "../read" }
+althar-rt-sessions = { path = "../sessions" }
+althar-rt-store = { path = "../store" }
+althar-rt-workers = { path = "../workers" }
+althar-rt-workflow = { path = "../workflow" }
+althar-rules = { path = "../rules" }
+althar-skills = { path = "../skills" }
+althar-tools = { path = "../tools" }
+althar-wire = { path = "../../../../packages/contracts/rust" }
+bytes.workspace = true
+futures-util = { workspace = true, features = ["std"] }
+getrandom.workspace = true
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["http1", "server"] }
+hyper-util = { workspace = true, features = ["tokio"] }
+regex.workspace = true
+ring.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "time"] }
+tracing.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+althar-web = { path = "../web" }
+base64.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "io-util", "rt-multi-thread", "test-util"] }

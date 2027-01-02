@@ -1,0 +1,171 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 14:04:36 +0000
+Subject: [PATCH] A picture's next frame takes its place on show
+
+`Window::swap_image(old, new)` draws `new` wherever the frame on show drew
+`old`, and presents it, with nothing laid out or painted again: for what is
+drawn elsewhere and changes many times a second, as a web page beside a
+conversation, which had the whole window drawn each time. It says `false` where
+the window has to be drawn: another size, one drawn in part or not at all, or a
+draw already due. The scene's operations are changed too, so a part copied from
+the last frame keeps it.
+---
+ gpui/src/scene.rs  | 28 +++++++++++++
+ gpui/src/window.rs | 97 ++++++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 125 insertions(+)
+
+diff --git a/gpui/src/scene.rs b/gpui/src/scene.rs
+index e2702fd..087c630 100644
+--- a/gpui/src/scene.rs
++++ b/gpui/src/scene.rs
+@@ -1075,6 +1075,34 @@ impl Scene {
+         }
+     }
+ 
++    /// Whether it draws all of the picture in `tile`, and no part of it alone.
++    pub(crate) fn draws_whole(&self, tile: &AtlasTile) -> bool {
++        let of_it = |sprite: &&PolychromeSprite| {
++            (sprite.tile.texture_id, sprite.tile.tile_id) == (tile.texture_id, tile.tile_id)
++        };
++        // What a loop moves is drawn from the loop, which keeps its own.
++        let looped = self.looped.iter().any(|looped| match &looped.primitive {
++            Primitive::PolychromeSprite(sprite) => of_it(&sprite),
++            _ => false,
++        });
++        let mut drawn = self.polychrome_sprites.iter().filter(of_it).peekable();
++        !looped && drawn.peek().is_some() && drawn.all(|sprite| sprite.tile == *tile)
++    }
++
++    /// Draws what is in `to` wherever it drew what is in `from`, on show and where a later frame copies it from.
++    pub(crate) fn swap_tile(&mut self, from: &AtlasTile, to: &AtlasTile) {
++        let kept = self.paint_operations.iter_mut();
++        let kept = kept.filter_map(|operation| match operation {
++            PaintOperation::Primitive(Primitive::PolychromeSprite(sprite)) => Some(sprite),
++            _ => None,
++        });
++        for sprite in self.polychrome_sprites.iter_mut().chain(kept) {
++            if sprite.tile == *from {
++                sprite.tile = *to;
++            }
++        }
++    }
++
+     pub fn replay(&mut self, range: Range<usize>, prev_scene: &Scene) {
+         // What is replayed was kept as it was drawn: already turned, faded and clipped, where it was.
+         let turn = self.turn.take();
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index e86e4f1..98ac2df 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -7610,6 +7610,57 @@ impl Window {
+         Ok(())
+     }
+ 
++    /// Puts `new` where the frame on show drew `old`, and shows it, with nothing laid out or painted again: for a picture
++    /// whose next frame is all that changed, as a film's or a page's drawn elsewhere, which would otherwise have the
++    /// window drawn whole each time. What draws it draws `new` from then on.
++    ///
++    /// `false` where the window has to be drawn instead, by a `notify`: one that is about to be, a picture of another
++    /// size, or one the frame didn't draw, or drew in part.
++    pub fn swap_image(&mut self, old: &Arc<RenderImage>, new: &Arc<RenderImage>) -> bool {
++        let moves = |image: &RenderImage| image.is_made() || image.frame_count() != 1;
++        if self.invalidator.is_dirty()
++            || moves(old)
++            || moves(new)
++            || old.id == new.id
++            || old.size(0) != new.size(0)
++        {
++            return false;
++        }
++        let [was, now] = [old, new].map(|image| RenderImageParams {
++            image_id: image.id,
++            frame_index: 0,
++        });
++        if !self.rendered_frame.painted_images.contains(&was) {
++            return false;
++        }
++        let atlas = self.sprite_atlas.clone();
++        let there = atlas.get_or_insert_with(AtlasKey::from(was), &mut || Ok(None));
++        let Some(from) = there.log_err().flatten() else {
++            return false;
++        };
++        if !self.rendered_frame.scene.draws_whole(&from) {
++            return false;
++        }
++        let drawn = atlas.get_or_insert_with(AtlasKey::from(now), &mut || {
++            Ok(new.as_bytes(0).map(|bytes| (new.size(0), bytes)))
++        });
++        let Some(to) = drawn.log_err().flatten() else {
++            return false;
++        };
++        self.rendered_frame.scene.swap_tile(&from, &to);
++        for painted in &mut self.rendered_frame.painted_images {
++            if *painted == was {
++                *painted = now;
++            }
++        }
++        let bytes = atlas.texture_bytes(to.texture_id);
++        self.image_atlas_cache
++            .record_painted(new, 0, to.texture_id, bytes);
++        self.needs_present.set(true);
++        self.invalidator.wake_platform();
++        true
++    }
++
+     /// Paint a surface into the scene for the next frame at the current z-index.
+     ///
+     /// This method should only be called as part of the paint phase of element drawing.
+@@ -14797,6 +14848,52 @@ mod tests {
+         assert!(!cx.update(|window, _| window.has_image_frame_atlas_entry(image_id, 0)));
+     }
+ 
++    /// A picture's next frame takes its place on show with the view that draws it not drawn again, and stays there as a
++    /// frame is copied from the last; the one before leaves the atlas as it is dropped.
++    #[gpui::test]
++    fn a_picture_s_next_frame_takes_its_place_with_nothing_drawn_again(cx: &mut TestAppContext) {
++        let [first, second, larger] = [(8, 8), (8, 8), (9, 8)]
++            .map(|(width, height)| make_test_render_image(1, width, height));
++        let renders = Rc::new(Cell::new(0usize));
++        let (view, cx) = cx.add_window_view(|_, cx| AtlasTestView {
++            image: None,
++            frame_index: Rc::default(),
++            cached_child: Some(cx.new(|_| CachedImageChild {
++                image: Some(first.clone()),
++                render_count: renders.clone(),
++            })),
++        });
++        cx.update(|window, cx| window.draw(cx).clear(cx));
++        let drawn = |window: &Window| -> Vec<crate::AtlasTile> {
++            let sprites = window.rendered_frame.scene.polychrome_sprites.iter();
++            sprites.map(|sprite| sprite.tile).collect()
++        };
++        let before = cx.update(|window, _| drawn(window));
++
++        assert!(!cx.update(|window, _| window.swap_image(&first, &larger)));
++        assert!(!cx.update(|window, _| window.swap_image(&second, &first)));
++        assert_eq!(cx.update(|window, _| drawn(window)), before);
++
++        assert!(cx.update(|window, _| window.swap_image(&first, &second)));
++        let after = cx.update(|window, _| drawn(window));
++        assert_eq!(after.len(), before.len());
++        assert_ne!(after, before);
++        assert!(cx.update(|window, _| window.needs_present.get()));
++        cx.update(|window, cx| cx.drop_image(first.clone(), Some(window)));
++        assert!(!cx.update(|window, _| window.has_image_atlas_entry(&first)));
++        assert_eq!(renders.get(), 1);
++
++        // The view it is in is drawn again, and its part copied from the last frame.
++        assert!(!cx.update(|window, cx| {
++            view.update(cx, |_, cx| cx.notify());
++            window.swap_image(&second, &first)
++        }));
++        cx.update(|window, cx| window.draw(cx).clear(cx));
++        assert_eq!(renders.get(), 1);
++        assert_eq!(cx.update(|window, _| drawn(window)), after);
++        assert!(cx.update(|window, _| window.has_image_atlas_entry(&second)));
++    }
++
+     #[gpui::test]
+     fn test_app_drop_image_with_none_reaches_current_window_and_respects_cached_paint(
+         cx: &mut TestAppContext,

@@ -7,6 +7,7 @@ import { ComputerPhase } from '../../foundations/vocabulary'
 import { COMPUTER_ASK, COMPUTER_ASK_LONG, COMPUTER_LATEST, COMPUTER_LATEST_TALL } from '../../fixtures/thread/computer'
 import { States } from '../../storybook/States'
 import { threadDecorator } from '../../storybook/ThreadFrame'
+import { ThreadShellProvider } from '../Shell/Shell'
 import { type ComputerAnswer, ComputerUse, type ComputerUseProps } from './ComputerUse'
 
 const meta = {
@@ -86,6 +87,18 @@ export const Observed: Story = {
     await userEvent.click(c.getByRole('button', { name: 'View the latest view of Reader full size' }))
     await expect(within(canvasElement.ownerDocument.body).findByRole('dialog', { name: 'Latest view of Reader' })).resolves.toBeTruthy()
   },
+}
+
+/** Where the window can keep a picture, Download in its corner. */
+export const ObservedToKeep: Story = {
+  args: { ...session, activity: 'Observed Reader.', latest: COMPUTER_LATEST },
+  decorators: [
+    (Story) => (
+      <ThreadShellProvider value={{ savePicture: fn() }}>
+        <Story />
+      </ThreadShellProvider>
+    ),
+  ],
 }
 
 /** A window taller than wide keeps its shape, in the same place. */

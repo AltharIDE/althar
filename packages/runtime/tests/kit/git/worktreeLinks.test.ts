@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -8,7 +8,7 @@ import { Effect } from 'effect'
 
 import { git, mendingUnder } from '../../../src/kit/git/git'
 
-import { linkBroke, linkOf, takenFrom, worktreeAt } from '../../../src/kit/git/worktreeLinks'
+import { isWorktreeOf, linkBroke, linkOf, takenFrom, worktreeAt } from '../../../src/kit/git/worktreeLinks'
 
 /*
  * The link between a worktree and its repository, read from git's own files
@@ -62,6 +62,25 @@ describe('linkOf', () => {
     mkdirSync(join(other, 'gitdir'))
     write(join(root, 'other', '.git'), `gitdir: ${other}\n`)
     assert.deepStrictEqual(linkOf(join(root, 'other')), { state: 'broken', why: 'back_link', gitdir: other })
+  })
+})
+
+describe('isWorktreeOf', () => {
+  it('knows a repository’s own worktree from a clone of it, a folder with no .git, and its main checkout', () => {
+    const at = realpathSync(mkdtempSync(join(tmpdir(), 'althar-of-')))
+    const git = (cwd: string, ...args: ReadonlyArray<string>) =>
+      execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@t.test', ...args], { cwd })
+    const [root, tree, clone, bare] = [join(at, 'root'), join(at, 'tree'), join(at, 'clone'), join(at, 'bare')] as const
+    for (const folder of [root, bare]) mkdirSync(folder)
+    git(root, 'init', '-q')
+    git(root, 'commit', '-q', '--allow-empty', '-m', 'Start')
+    git(root, 'worktree', 'add', '-q', '--detach', tree)
+    git(at, 'clone', '-q', root, clone)
+    git(clone, 'worktree', 'add', '-q', '--detach', join(at, 'theirs'))
+    assert.isTrue(isWorktreeOf(tree, root))
+    // Asked of a repository that is a worktree itself, as one opened from one is.
+    assert.isTrue(isWorktreeOf(tree, tree))
+    for (const other of [clone, bare, root, join(at, 'theirs'), join(at, 'nowhere')]) assert.isFalse(isWorktreeOf(other, root), other)
   })
 })
 
@@ -127,6 +146,18 @@ describe('worktreeAt', () => {
     assert.isNull(worktreeAt(join(root, 'plain', 'c'), join(root, 'plain')))
     assert.isNull(worktreeAt(join(root, 'plain'), join(root, 'repo')))
     assert.isNull(worktreeAt('/', '/'))
+  })
+
+  it('finds none outside where it looks, a folder whose name only starts the same too', () => {
+    const root = place()
+    mkdirSync(join(root, 'trees-old', 'a'), { recursive: true })
+    write(join(root, 'trees-old', '.git'), 'gitdir: x\n')
+    write(join(root, '.git'), 'gitdir: x\n')
+    assert.isNull(worktreeAt(join(root, 'trees-old', 'a'), join(root, 'trees')))
+    assert.isNull(worktreeAt(join(root, 'trees-old'), join(root, 'trees')))
+    // A folder whose own name starts with two dots is in it.
+    write(join(root, 'trees', '..task', '.git'), 'gitdir: x\n')
+    assert.strictEqual(worktreeAt(join(root, 'trees', '..task'), join(root, 'trees')), join(root, 'trees', '..task'))
   })
 })
 

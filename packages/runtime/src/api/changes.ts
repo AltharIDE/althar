@@ -38,7 +38,7 @@ export const changesHandlers = ({ actorId, api, envelope }: ApiKit) =>
       DropChange: ({ taskId, change }) => api(pullRequests.dropChange(taskId, change, actorId)),
       MarkReady: ({ taskId, url }) => api(pullRequests.markReady(taskId, url)),
       PostScreenshots: ({ taskId, url, leftOut }) => api(screenshots.post({ taskId, url, leftOut })),
-      OpenChange: ({ taskId }) => api(runs.publish(taskId)),
+      OpenChange: ({ taskId }) => api(runs.publish(taskId, 'person')),
       Ship: ({ commandId, taskId, change, route }) =>
         api(
           Effect.flatMap(envelope('task.ship', { taskId, change: change ?? null, route: route ?? null }, commandId), (said) =>
@@ -63,7 +63,7 @@ export const changesHandlers = ({ actorId, api, envelope }: ApiKit) =>
             : how === undefined
               ? pullRequests.merge(taskId, head, url, bypassQueue)
               : Effect.flatMap(envelope('task.merge', { taskId, how }, commandId), (said) =>
-                  runs.mergeWaiting({ envelope: said, taskId, how, ...(url === undefined ? {} : { url }) }),
+                  runs.mergeWaiting({ envelope: said, taskId, how, head, ...(url === undefined ? {} : { url }) }),
                 ),
         ),
       ClosePullRequest: ({ taskId, url, deleteBranch }) =>
@@ -92,7 +92,7 @@ export const changesHandlers = ({ actorId, api, envelope }: ApiKit) =>
       Push: ({ taskId, head, url }) => api(Effect.asVoid(pullRequests.push(taskId, head, url))),
       ReplacePullRequest: ({ taskId, head, replaces, url }) => api(Effect.asVoid(pullRequests.replace(taskId, head, replaces, url))),
       MergeNote: ({ taskId, url }) => api(Effect.map(pullRequests.mergeNote(taskId, url), ({ note }) => ({ note }))),
-      PushHere: ({ taskId }) => api(Effect.asVoid(pullRequests.pushHere(taskId))),
+      PushHere: ({ taskId, heads }) => api(Effect.asVoid(pullRequests.pushHere(taskId, undefined, heads))),
       PushFromWorker: ({ taskId }) => api(pullRequests.pushFromWorker(taskId)),
       PushBranch: ({ taskId, heads }) => api(Effect.asVoid(pullRequests.pushBranch(taskId, heads))),
       RefreshTask: ({ taskId }) => pullRequests.refresh(taskId),

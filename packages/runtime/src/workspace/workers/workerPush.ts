@@ -37,11 +37,18 @@ const FROM_WORKER = 'refs/remotes/althar-worker/'
 const LEFT_HERE = 'refs/althar/left/'
 
 interface TaskFolder {
+  readonly id: string
   readonly worktree: string
   readonly branch: string
   readonly projectId: string
   readonly base: string
   readonly baseCommit: string | null
+}
+
+/** Where a send from its worker moved the workspace's copy of a folder: from the head it had to the one it has now. */
+export interface Brought {
+  readonly from: string | null
+  readonly to: string
 }
 
 /** Why a task's latest send from its worker failed, by task, in the words its card says: until one goes. */
@@ -196,7 +203,7 @@ const madeAgainHere = (
  * for a pull request after a squash-merge holds it (`rebranch`), the branch stays on it and takes only the worker's commits
  * since, made again there (`madeAgainHere`): never back onto the history it left. Where those don't go on cleanly, nothing
  * moves, and it says so. Nothing is published by it: the branch goes up from the workspace's copy, as a task's that works here
- * does.
+ * does. Where the copy moved, from where to where; null where it stayed.
  */
 const takenIn = (folder: TaskFolder, sent: { readonly commit: string; readonly bundle: string | null }) =>
   Effect.gen(function* () {
@@ -210,7 +217,7 @@ const takenIn = (folder: TaskFolder, sent: { readonly commit: string; readonly b
       )
     // What the workspace took counts as taken once its branch has moved to it: where anything after the fetch fails, the send is
     // taken in again next time from where the workspace was, and what it sent is kept by its own ref meanwhile.
-    yield* Effect.gen(function* () {
+    return yield* Effect.gen(function* () {
       const [at = null, here = null, ...tips] = yield* commitsOf(folder.worktree, [
         into,
         'HEAD',
@@ -218,7 +225,7 @@ const takenIn = (folder: TaskFolder, sent: { readonly commit: string; readonly b
         `refs/remotes/origin/${folder.base}`,
       ])
       if (at !== sent.commit) return yield* new GitFailed({ args: ['fetch'], cwd: folder.worktree, stderr: 'what it sent wasn’t its head' })
-      if (here === at) return
+      if (here === at) return null
       let to = at
       let behind = here === null ? true : (yield* gitOutcome(folder.worktree, 'merge-base', '--is-ancestor', here, at)).code === 0
       if (!behind && here !== null) {
@@ -229,7 +236,7 @@ const takenIn = (folder: TaskFolder, sent: { readonly commit: string; readonly b
           here,
           tips.filter((tip) => tip !== null),
         )
-        if (made === 'unchanged') return
+        if (made === 'unchanged') return null
         if (made === 'refused')
           return yield* new GitFailed({
             args: ['merge-tree'],
@@ -257,6 +264,7 @@ const takenIn = (folder: TaskFolder, sent: { readonly commit: string; readonly b
       if (kept.files !== null) yield* git(folder.worktree, 'update-ref', `${LEFT_HERE}${folder.branch}/files`, kept.files)
       if (!behind && here !== null) yield* git(folder.worktree, 'update-ref', `${LEFT_HERE}${folder.branch}/commits`, here)
       yield* git(folder.worktree, 'reset', '--hard', '--quiet', to)
+      return { from: here, to } satisfies Brought
     }).pipe(
       Effect.tapError(() =>
         Effect.gen(function* () {
@@ -272,9 +280,10 @@ const sending = makeKeyedLock()
 
 /**
  * A task's work on its worker sent from there and taken into the workspace's worktree: null where it came, or the task works
- * here; else why not, said on its card until one comes (`pushFailedOf`). One at a time for a task, whoever asks.
+ * here; else why not, said on its card until one comes (`pushFailedOf`). One at a time for a task, whoever asks. `brought`
+ * is told, by folder, where each copy it moved is now.
  */
-export const fromWorker = (taskId: string) =>
+export const fromWorker = (taskId: string, brought?: Map<string, Brought>) =>
   sending.withLock(
     taskId,
     Effect.gen(function* () {
@@ -284,7 +293,7 @@ export const fromWorker = (taskId: string) =>
       const sql = yield* SqlClient.SqlClient
       const instance = yield* Instance
       const folders = yield* sql<TaskFolder>`
-      SELECT w.path AS worktree, w.branch, w.project_id, coalesce(w.toward, b.default_base_ref, w.base_ref) AS base,
+      SELECT w.id, w.path AS worktree, w.branch, w.project_id, coalesce(w.toward, b.default_base_ref, w.base_ref) AS base,
         w.base_commit
       FROM folders w
       JOIN repository_bindings b ON b.id = w.binding_id
@@ -325,6 +334,7 @@ export const fromWorker = (taskId: string) =>
             'push',
             `It came from there, but this computer couldn’t take it in: ${taken.failure.reason ?? taken.failure.stderr}`,
           )
+        if (taken.success !== null) brought?.set(folder.id, taken.success)
       }
       // Come back: what its card said of the last send that didn't is past.
       away.delete(taskId)

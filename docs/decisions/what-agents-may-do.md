@@ -103,6 +103,10 @@ flowchart TB
 - **Beside a Never, an unreadable command runs.** Never refuses only what a
   line's words plainly show; the agent is trusted with what the rules can't
   see.
+- **A command made to take long to read is refused.** Reading one is bounded
+  work (`effort.ts`), as it runs on the thread that answers the person: a
+  hundred `xargs` in a row is refused and told to run in smaller parts. A
+  file of a megabyte written by heredoc is still read.
 - **`gh` and `glab` are read as git is.** An edit that can be undone goes
   ahead; a merge, a release, a post and a credential export are on the list.
   Approving the agent's own work, or widening what the host lets agents do,

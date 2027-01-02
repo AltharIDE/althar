@@ -3,6 +3,7 @@ import { RelayReaches } from './api/clients/relayReach'
 import { Commands, Database, Ledger, type Migration, migrations } from '@althar/persistence-sqlite'
 import { usingLocated } from '@althar/provider-adapters'
 import { Context, Effect, Layer } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 
 import { startupLayer } from './kit/background/startup'
 
@@ -123,6 +124,8 @@ export interface RuntimeLayerOptions extends RuntimeOptions {
    * end-to-end tests do, so that what this computer has installed isn't what they find (`agents/installs/installs.ts`).
    */
   readonly agentSearch?: InstallsOptions['search']
+  /** What ids are made from: the platform's randomness, unless a harness gives its own (`@althar/runtime/testing`). Never in a packaged app. */
+  readonly random?: Layer.Layer<SecureRandom.SecureRandom>
 }
 
 /**
@@ -155,7 +158,6 @@ const registry = (stderr?: AgentStderr): Layer.Layer<Agents, never, Installs | C
  * can't be copied or migrated fails the build, so nothing runs on it.
  */
 export const layer = (options: RuntimeLayerOptions) => {
-  const copilotClientId = options.copilotClientId ?? options.clientIds?.github
   const clientIds =
     options.loopbackSignIn === false && options.clientIds !== undefined ? deviceSignInsOnly(options.clientIds) : options.clientIds
   const store = Layer.mergeAll(Ledger.layer, Commands.layer).pipe(
@@ -170,7 +172,7 @@ export const layer = (options: RuntimeLayerOptions) => {
         }),
       ),
     ),
-    Layer.provideMerge(WebCrypto),
+    Layer.provideMerge(options.random ?? WebCrypto),
     // What runs in the background, by name: this runtime's own (kit/background/background.ts).
     Layer.provideMerge(backgroundLayer),
     // A release never refuses a move its lifecycle forbids, whatever the environment says (store/records/records.ts).
@@ -205,7 +207,8 @@ export const layer = (options: RuntimeLayerOptions) => {
     Layer.provideMerge(options.agents ?? registry(options.agentStderr)),
     Layer.provideMerge(
       Copilot.layer({
-        ...(copilotClientId ? { clientId: copilotClientId } : {}),
+        // Its own app's alone: Copilot takes no token of the GitHub App's.
+        ...(options.copilotClientId ? { clientId: options.copilotClientId } : {}),
         ...(options.copilotEnterpriseClientIds === undefined ? {} : { enterpriseClientIds: options.copilotEnterpriseClientIds }),
         ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
         appVersion: options.appVersion,
@@ -334,7 +337,10 @@ export const layer = (options: RuntimeLayerOptions) => {
         Context.get(services, Busy).launched,
         Effect.andThen(
           Context.get(services, FollowUps).resume,
-          Effect.andThen(Effect.andThen(sessions.recoverQueued, sessions.recoverGoals), Context.get(services, Shelves).catchUp),
+          Effect.andThen(
+            Effect.andThen(Effect.andThen(sessions.recoverQueued, Context.get(services, Coordinator).carryOn), sessions.recoverGoals),
+            Context.get(services, Shelves).catchUp,
+          ),
         ),
       )
     }),

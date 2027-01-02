@@ -136,12 +136,15 @@ export interface Xvfb {
 }
 
 /** Starts Xvfb on a free display, which it picks and names on a pipe of its own (-displayfd), with a cookie of this run's. */
-export const startXvfb = (program: string, wait = 10_000): Xvfb => {
+export const startXvfb = (program: string, wait = 10_000, room?: string): Xvfb => {
   const folder = mkdtempSync(join(tmpdir(), 'althar-xvfb-'))
   const authority = join(folder, 'Xauthority')
   const cookie = randomBytes(16)
   writeFileSync(authority, authorityFile(cookie), { mode: 0o600 })
-  const server = spawn(program, ['-displayfd', '3', '-screen', '0', '1280x1024x24', '-nolisten', 'tcp', '-auth', authority], {
+  // The native app's pictures are the display's own, which has of a window only what is on it: room for the largest a spec asks for.
+  const screen = room ?? (process.env.ALTHAR_E2E_APP === 'native' ? '1920x1200x24' : '1280x1024x24')
+  // -noreset: a display that starts over as its last window closes refuses the app that opens just then.
+  const server = spawn(program, ['-displayfd', '3', '-screen', '0', screen, '-noreset', '-nolisten', 'tcp', '-auth', authority], {
     stdio: ['ignore', 'ignore', 'pipe', 'pipe'],
   })
   const stop = () => {

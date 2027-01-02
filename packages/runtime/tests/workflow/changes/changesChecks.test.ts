@@ -156,7 +156,8 @@ describe('a change whose checks Althar sees through', () => {
       const sql = yield* SqlClient.SqlClient
       yield* connect('github', HOST)
       const projectId = yield* ask(working, 'Add a retry. [coordinator:plan-no-review] [coordinator:plan] [lead:finish] [lead:edit]')
-      const [ready] = yield* until(cards(projectId), (all) => all[0]?.phase === 'ready')
+      // Ready with its checks read: its card can be ready a moment before its first look has them.
+      const [ready] = yield* until(cards(projectId), (all) => all[0]?.phase === 'ready' && all[0].change?.checks?.outcome === 'passed')
       const taskId = ready?.taskId ?? ''
       const [before] = yield* (yield* Changes).ofTask(taskId)
       const head = before?.headSha
@@ -779,6 +780,27 @@ describe('what failed, in full', () => {
         ready?.change?.checks?.list.map((check) => check.state),
         ['passed', 'cancelled'],
       )
+    }).pipe(Effect.provide(runtimeWith({ github })))
+  })
+
+  it.live('runs no cancelled check again once its pull request merged', () => {
+    const { working, bare } = hosted()
+    let lint: 'passed' | 'cancelled' = 'passed'
+    const github: FakeService = makeFakeService({
+      pushUrl: () => bare,
+      headOf: tipOf(bare),
+      checksFor: () => [passing, { name: 'lint', state: lint }],
+    })
+    github.addRepository(['meridian', 'api'])
+    return Effect.gen(function* () {
+      yield* connect('github', HOST)
+      const projectId = yield* ask(working, 'Add a retry. [coordinator:plan-no-review] [coordinator:plan] [lead:finish] [lead:edit]')
+      yield* until(cards(projectId), (all) => all[0]?.phase === 'ready' && all[0].change?.checks?.outcome === 'passed')
+      lint = 'cancelled'
+      github.mergeByHand(1)
+      // The look that hears it merged runs any check again before it keeps so.
+      yield* until(cards(projectId), (all) => all[0]?.change?.state === 'merged')
+      assert.lengthOf(github.reruns, 0)
     }).pipe(Effect.provide(runtimeWith({ github })))
   })
 

@@ -20,7 +20,7 @@ import { Changes } from '../../../src/workflow/changes/changes'
 import { Folders } from '../../../src/workspace/projects/folders'
 import { Instance } from '../../../src/store/instance/instance'
 import { Secrets } from '../../../src/connections/secrets'
-import { Setups } from '../../../src/workspace/launches/setups'
+import { setUpOf, Setups } from '../../../src/workspace/launches/setups'
 import { Plans } from '../../../src/workflow/plans/plans'
 import { Projects } from '../../../src/workspace/projects/projects'
 import * as Runtime from '../../../src/runtime'
@@ -364,7 +364,7 @@ describe('an aside opened with +', () => {
           assert.isNull((yield* copy())[0]?.setup ?? null)
           // Made a task, it is work: its copy is set up behind, as the person's press lands.
           yield* client.ShelveTask({ commandId: commandId(), taskId, shelf: null })
-          yield* until(copy(), (rows) => rows[0]?.setup != null)
+          yield* until(copy(), (rows) => setUpOf(rows[0]?.setup ?? null) !== null)
           assert.isTrue(existsSync(join(made?.path ?? '', 'installed.txt')))
         }),
       ),

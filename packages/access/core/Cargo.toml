@@ -7,6 +7,9 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[lints]
+workspace = true
+
 [lib]
 # A library for Althar Cloud, and WebAssembly for the homes' TypeScript (`../src`).
 crate-type = ["cdylib", "rlib"]

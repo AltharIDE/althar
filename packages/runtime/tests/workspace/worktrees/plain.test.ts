@@ -179,7 +179,7 @@ describe('a plain task', () => {
         assert.isNotNull(thread.task.worktree)
         assert.isNull((yield* queries.board(place.projectId)).tasks.find((one) => one.taskId === task.id)?.changed)
         // There is nothing to open a pull request for, to merge here or to push.
-        const refused = yield* Effect.flip(runs.publish(task.id))
+        const refused = yield* Effect.flip(runs.publish(task.id, 'person'))
         assert.instanceOf(refused, NoChangeToOpen)
         assert.strictEqual((refused as NoChangeToOpen).why, 'nothing')
         const merging = yield* Effect.flip(changes.mergeHere(task.id, [{ repository: 'x', head: worktree.baseCommit }]))
@@ -985,6 +985,28 @@ describe('making a quick task a change', () => {
       assert.include(said, "This task is a change now: reviewed by Fake codex's default model, it ends on its branch.")
       assert.include(said, 'The task ends on its branch.')
       assert.strictEqual(gitIn((yield* worktreeOf(task.id)).path, 'log', '-1', '--format=%s'), 'Change it')
+    }).pipe(Effect.provide(withQueries())),
+  )
+
+  it.live('keeps all else its plan holds, as the worker it was placed on: its work is still read there', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const place = yield* opened
+      const task = yield* started(place, 'Look around', 'Look. [lead:finish] [lead:terse]')
+      yield* cardOnce(task.id, (one) => one.phase === 'ready')
+      for (const table of ['task_plans', 'runs'])
+        yield* sql`UPDATE ${sql(table)} SET parameters = json_set(parameters, '$.runsOn', 'auto', '$.workerId', 'worker_far')
+          WHERE task_id = ${task.id}`
+      yield* (yield* Runs).makeChange(task.id, null, 'draft', (yield* Instance).systemId)
+      const kept = yield* sql<{ parameters: string }>`
+        SELECT parameters FROM task_plans WHERE task_id = ${task.id} UNION ALL SELECT parameters FROM runs WHERE task_id = ${task.id}`
+      assert.deepStrictEqual(
+        kept.map((row) => {
+          const { runsOn, workerId, end, here } = JSON.parse(row.parameters) as Record<string, unknown>
+          return { runsOn, workerId, end, here }
+        }),
+        [0, 1].map(() => ({ runsOn: 'auto', workerId: 'worker_far', end: 'draft', here: undefined })),
+      )
     }).pipe(Effect.provide(withQueries())),
   )
 

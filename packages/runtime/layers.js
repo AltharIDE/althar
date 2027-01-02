@@ -37,7 +37,7 @@ export const layers = {
       ],
     },
     {
-      /* What the coordinator and the agents' tools do: the coordinator, steering a task as the person's buttons do, the merge line, canvases, helpers, and the tool modules of Settings, pages, the computer and integrations. */
+      /* What the coordinator and the agents' tools do: the coordinator, steering a task as the person's buttons do, the merge line, canvases, helpers, and the tool modules of automations, Settings, pages, the computer and integrations. */
       name: 'coordinator · tools',
       modules: ['coordinator/**'],
     },

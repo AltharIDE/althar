@@ -1,12 +1,9 @@
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
-import { makeBitbucketCloud } from '../../src/codeHosts/bitbucket/bitbucketCloud'
-import { makeBitbucketDataCenter } from '../../src/codeHosts/bitbucket/bitbucketDataCenter'
-import { makeGitHub } from '../../src/codeHosts/github/github'
-import { makeGitLab } from '../../src/codeHosts/gitlab/gitlab'
 import type { Repository } from '../../src/model/model'
 import { type Route, stubFetch } from '../stub'
+import { makeBitbucketCloud, makeBitbucketDataCenter, makeGitHub, makeGitLab } from '../held'
 
 /*
  * Releases on each host's own API (ADR-081, "A release"): what each adapter
@@ -272,6 +269,51 @@ describe('GitHub’s releases', () => {
       }
     }),
   )
+
+  it.effect('reads a release and a run with little said of them, and publishes one with only what was given', () =>
+    Effect.gen(function* () {
+      const draft = { id: 9, tag_name: 'v0.8.0', draft: true }
+      const { host, sent } = github([
+        [
+          'GET',
+          `${API}/releases?per_page=100`,
+          { json: [{ id: 8, tag_name: 'v0.7.0', draft: false, assets: [{ name: 'a.zip' }] }, draft] },
+        ],
+        ['PATCH', `${API}/releases/9`, { json: { ...draft, draft: false, name: 'Eight' } }],
+        [
+          'GET',
+          /\/actions\/runs\?/,
+          {
+            json: {
+              workflow_runs: [
+                { id: 5, head_branch: 'v0.8.0', status: 'waiting' },
+                { id: 6, status: 'in_progress' },
+              ],
+            },
+          },
+        ],
+        ['GET', `${API}/actions/runs/5/pending_deployments`, { json: [{ environment: { id: 1, name: 'live' } }] }],
+      ])
+      assert.deepStrictEqual(yield* host.release(repo, 'v0.7.0'), {
+        id: '8',
+        tag: 'v0.7.0',
+        name: null,
+        state: 'published',
+        url: null,
+        files: [{ name: 'a.zip', size: null, url: null }],
+      })
+      assert.isNull(yield* host.release(repo, 'v9'))
+      yield* host.publishRelease(repo, 'v0.8.0', { name: 'Eight', notes: 'What is new' })
+      assert.deepInclude(sent.at(-1)?.body as object, { name: 'Eight', body: 'What is new' })
+      yield* host.publishRelease(repo, 'v0.8.0', {})
+      assert.notProperty(sent.at(-1)?.body as object, 'name')
+      const [waiting] = yield* host.runs(repo, 'v0.8.0')
+      assert.deepInclude(waiting, { name: 'Run 5', ref: 'v0.8.0', sha: null, url: null })
+      assert.deepStrictEqual(waiting?.gates, [{ id: '1', name: 'live', kind: 'environment', approvable: false, url: null }])
+      const refused = yield* Effect.flip(host.approveRun(repo, waiting!, waiting!.gates[0]!))
+      assert.notInclude(refused.message, 'Its button')
+    }),
+  )
 })
 
 describe('GitLab’s releases', () => {
@@ -451,6 +493,86 @@ describe('GitLab’s releases', () => {
       assert.deepStrictEqual(runs[0]?.gates, [{ id: '20', name: 'publish', kind: 'manual_job', approvable: true, url: null }])
       assert.isTrue(runs.slice(1).every((run) => run.gates.length === 0))
       assert.lengthOf(sent, 3)
+    }),
+  )
+
+  it.effect('reads a release, a run and a commit with little said of them, and makes one named by its tag', () =>
+    Effect.gen(function* () {
+      const { host, sent } = gitlab([
+        ['GET', `${API}/repository/commits/main`, { json: { id: HEAD } }],
+        [
+          'GET',
+          `${API}/releases/v0.7.0`,
+          { json: { tag_name: 'v0.7.0', assets: { links: [{ name: 'a.zip', url: 'https://gitlab.com/a' }, { name: 'b' }] } } },
+        ],
+        ['GET', `${API}/releases/v0.8.0`, { status: 404 }],
+        ['POST', `${API}/releases`, { status: 201, json: { tag_name: 'v0.8.0' } }],
+        [
+          'GET',
+          `${API}/pipelines?ref=main&order_by=id&sort=desc&per_page=20`,
+          {
+            json: [
+              { id: 47, status: 'running' },
+              { id: 48, status: 'manual' },
+            ],
+          },
+        ],
+        ['GET', `${API}/pipelines/47/jobs?scope[]=manual`, { json: [] }],
+        ['GET', `${API}/pipelines/48/jobs?scope[]=manual`, { json: [{ id: 7, name: 'deploy' }] }],
+        ['GET', /\/deployments\?/, { json: [{ id: 41, deployable: { id: 7 } }] }],
+      ])
+      assert.strictEqual(yield* host.commitOf(repo, 'main'), HEAD)
+      assert.deepInclude(yield* host.release(repo, 'v0.7.0'), {
+        name: null,
+        files: [
+          { name: 'a.zip', size: null, url: 'https://gitlab.com/a' },
+          { name: 'b', size: null, url: null },
+        ],
+      })
+      yield* host.publishRelease(repo, 'v0.8.0', {})
+      assert.deepStrictEqual(sent.at(-1)?.body, { tag_name: 'v0.8.0', name: 'v0.8.0' })
+      const [running, waiting] = yield* host.runs(repo, 'main')
+      assert.deepStrictEqual(running, { id: '47', name: 'Pipeline 47', ref: '', sha: null, state: 'running', url: null, gates: [] })
+      const gate = { id: '41', name: 'deploy', kind: 'deployment', approvable: true, url: null } as const
+      assert.deepStrictEqual(waiting?.gates, [gate])
+      const asked = sent.length
+      const refused = yield* Effect.flip(host.approveRun(repo, waiting!, { ...gate, approvable: false }))
+      assert.strictEqual(refused.reason, 'forbidden')
+      assert.lengthOf(sent, asked)
+    }),
+  )
+
+  it.effect('says an approval GitLab calls a bad request is one the account can’t give, a job it can’t play what it is', () =>
+    Effect.gen(function* () {
+      const { host } = gitlab([
+        ['POST', `${API}/deployments/41/approval`, { status: 400, json: { message: 'Already approved' } }],
+        ['POST', `${API}/jobs/8/play`, { status: 400, json: { message: 'Unplayable Job' } }],
+      ])
+      const run = { id: '47', name: 'Pipeline 47', ref: '', sha: null, state: 'running', url: null, gates: [] } as const
+      const gate = { id: '41', name: 'deploy', kind: 'deployment', approvable: true, url: null } as const
+      assert.include((yield* Effect.flip(host.approveRun(repo, run, gate))).message, 'can’t approve deploy')
+      const unplayable = yield* Effect.flip(host.approveRun(repo, run, { ...gate, id: '8', kind: 'manual_job' }))
+      assert.include(unplayable.message, 'Unplayable Job')
+    }),
+  )
+
+  it.effect('takes a tag made meanwhile on its commit, and refuses one made elsewhere or that isn’t there', () =>
+    Effect.gen(function* () {
+      const pushing = (made: string | null) => {
+        let asked = 0
+        const { host } = gitlab([
+          [
+            'GET',
+            `${API}/repository/tags/v0.7.0`,
+            () => (asked++ === 0 || made === null ? { status: 404 } : { json: { name: 'v0.7.0', commit: { id: made } } }),
+          ],
+          ['POST', `${API}/repository/tags`, { status: 400, json: { message: 'Tag v0.7.0 already exists' } }],
+        ])
+        return host.pushTag(repo, { name: 'v0.7.0', commit: HEAD })
+      }
+      assert.strictEqual((yield* pushing(HEAD)).commit, HEAD)
+      assert.include((yield* Effect.flip(pushing(OTHER))).message, 'is on 7638417d already')
+      assert.include((yield* Effect.flip(pushing(null))).message, 'already exists')
     }),
   )
 })
@@ -686,6 +808,29 @@ describe('Bitbucket Cloud’s releases', () => {
       assert.deepStrictEqual(sent.at(-1)?.body, { target: { ref_name: 'v0.7.0', type: 'x' } })
     }),
   )
+
+  it.effect('refuses a release with no files, and says one whose tag it can’t find is where its files went', () =>
+    Effect.gen(function* () {
+      const { host, sent } = cloud([
+        ['GET', `${API}/refs/tags/v0.7.0`, { status: 404 }],
+        ['GET', `${API}/downloads?pagelen=100`, { json: { values: [{ name: 'a.zip' }] } }],
+      ])
+      assert.strictEqual((yield* Effect.flip(host.publishRelease(repo, 'v0.7.0', {}))).reason, 'rejected')
+      assert.lengthOf(
+        sent.filter((one) => one.method !== 'GET'),
+        0,
+      )
+      const file = { name: 'a.zip', bytes: new Uint8Array([1]), mediaType: 'application/zip' }
+      assert.deepInclude(yield* host.publishRelease(repo, 'v0.7.0', { files: [file] }), {
+        id: 'v0.7.0',
+        state: 'tagged',
+        url: 'https://bitbucket.org/meridian/desktop/downloads/',
+      })
+      const run = { id: '12', name: 'Pipeline 12', ref: '', sha: null, state: 'queued', url: null, gates: [] } as const
+      const gate = { id: '{b}', name: 'Publish', kind: 'manual_step', approvable: false, url: null } as const
+      assert.notInclude((yield* Effect.flip(host.approveRun(repo, run, gate))).message, 'Its button')
+    }),
+  )
 })
 
 describe('Bitbucket Data Center’s releases', () => {
@@ -804,6 +949,18 @@ describe('Bitbucket Data Center’s releases', () => {
       assert.deepInclude(run, { id: 'REL', name: 'REL', url: null, state: 'passed' })
       const rerun = yield* Effect.flip(host.rerunFailed(repo, run!))
       assert.notInclude(rerun.message, 'Its page')
+    }),
+  )
+
+  it.effect('reads the commit a ref names, and says a build with no page is another service’s', () =>
+    Effect.gen(function* () {
+      const { host } = center([['GET', `${API}/commits/main`, { json: { id: HEAD } }]])
+      assert.strictEqual(yield* host.commitOf(repo, 'main'), HEAD)
+      const run = { id: 'REL', name: 'Release', ref: '', sha: null, state: 'failed', url: null, gates: [] } as const
+      const gate = { id: 'x', name: 'Release', kind: 'environment', approvable: true, url: null } as const
+      const refused = yield* Effect.flip(host.approveRun(repo, run, gate))
+      assert.include(refused.message, 'only it can approve it')
+      assert.notInclude(refused.message, 'Its page')
     }),
   )
 })

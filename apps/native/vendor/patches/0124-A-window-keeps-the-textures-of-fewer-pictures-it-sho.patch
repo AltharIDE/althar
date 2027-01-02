@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 10:15:04 +0000
+Subject: [PATCH] A window keeps the textures of fewer pictures it shows no
+ more
+
+It kept 64 MB of them, a few screens' worth of what had gone by: an hour's use held them all. 16 MB are enough to go
+back and forth between two screens, and one shown again past that is sent to the graphics card once more.
+---
+ gpui/src/window.rs | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index bcb71e2..2889696 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -1391,7 +1391,9 @@ impl Frame {
+     }
+ }
+ 
+-const MAX_INACTIVE_IMAGE_ATLAS_BYTES: usize = 64 * 1024 * 1024;
++/// The textures of pictures a window shows no more that it keeps, to show them again without sending them to the graphics
++/// card again: a few large ones. Each is kept decoded by whoever holds the picture.
++const MAX_INACTIVE_IMAGE_ATLAS_BYTES: usize = 16 * 1024 * 1024;
+ 
+ struct ResidentImageTile {
+     texture_id: AtlasTextureId,

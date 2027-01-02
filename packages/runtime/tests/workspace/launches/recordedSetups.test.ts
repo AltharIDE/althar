@@ -13,7 +13,7 @@ import { Questions } from '../../../src/policy/permissions/questions'
 import { timestamp } from '../../../src/store/records/records'
 import * as Runtime from '../../../src/runtime'
 import { copyInto } from '../../../src/workspace/launches/fromCheckout'
-import { copyablePath, lineOf, type SetUp } from '../../../src/workspace/launches/setups'
+import { copyablePath, lineOf, type SetUp, setUpOf as setUpIn } from '../../../src/workspace/launches/setups'
 import { type Recorded, recordedOf } from '../../../src/workspace/launches/recordedSetup'
 import { Sessions } from '../../../src/sessions/sessions'
 import type { ToolAccess } from '../../../src/agents/tools/toolServer'
@@ -75,7 +75,7 @@ const setUpOf = (taskId: string) =>
     const sql = yield* SqlClient.SqlClient
     const [row] = yield* until(
       sql<{ setup: string | null }>`SELECT setup FROM folders WHERE task_id = ${taskId}`,
-      (rows) => rows.length > 0 && rows.every((one) => one.setup !== null),
+      (rows) => rows.length > 0 && rows.every((one) => setUpIn(one.setup) !== null),
     )
     return JSON.parse(row?.setup ?? 'null') as SetUp
   })

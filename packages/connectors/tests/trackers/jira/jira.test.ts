@@ -2,21 +2,11 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
 import type { Credential } from '../../../src/credentials/credential'
-import {
-  categoryOf,
-  type Found,
-  jiraLabelOf,
-  jqlFor,
-  levelOf,
-  makeJiraCloud,
-  makeJiraDataCenter,
-  priorityFor,
-  siteOf,
-  withoutTrailingSlashes,
-} from '../../../src/trackers/jira/jira'
+import { categoryOf, type Found, priorityFor, withoutTrailingSlashes } from '../../../src/trackers/jira/jira'
 import type { Issue, IssueQuery } from '../../../src/model/model'
 import { products } from '../../../src/products/products'
 import { type Route, stubFetch } from '../../stub'
+import { jiraLabelOf, jqlFor, levelOf, makeJiraCloud, makeJiraDataCenter, siteOf } from '../../held'
 
 /*
  * The answers here are real ones, trimmed: Jira Cloud's from the Hibernate
@@ -397,6 +387,21 @@ describe('Jira Cloud', () => {
       const { tracker, sent } = cloud([['GET', `${CLOUD}/issue/HHH-20844?${FIELDS}`, { json: cloudIssue() }]])
       assert.strictEqual((yield* tracker.issue(' hhh-20844 ')).ref, 'HHH-20844')
       assert.strictEqual(sent[0]?.url, `${CLOUD}/issue/HHH-20844?${FIELDS}`)
+    }),
+  )
+
+  it.effect('names a site to the gateway by its id alone, whatever is in it', () =>
+    Effect.gen(function* () {
+      const { tracker, sent } = cloud([
+        ['GET', `${CLOUD}/issue/HHH-20844?${FIELDS}`, { status: 401, text: '' }],
+        ['GET', `${SITE}/_edge/tenant_info`, { json: { cloudId: '../../me?a=b#c' } }],
+        ['GET', /^https:\/\/api\.atlassian\.com\/ex\/jira\//, { json: cloudIssue() }],
+      ])
+      yield* tracker.issue('HHH-20844')
+      assert.strictEqual(
+        sent.at(-1)?.url,
+        `https://api.atlassian.com/ex/jira/..%2F..%2Fme%3Fa%3Db%23c/rest/api/3/issue/HHH-20844?${FIELDS}`,
+      )
     }),
   )
 
@@ -1987,6 +1992,117 @@ describe('Jira Data Center', () => {
       const second = yield* tracker.find({ container: 'KAFKA', state: 'open', assignee: 'chia', limit: 2, cursor: first.next ?? '' })
       assert.deepStrictEqual([second.issues.length, second.next], [1, null])
       assert.strictEqual(new URL(sent.at(-1)?.url ?? '').searchParams.get('startAt'), '2')
+    }),
+  )
+
+  it.effect('reads an issue’s parent by its key where it has no summary, and no day it was made where none is said', () =>
+    Effect.gen(function* () {
+      const { tracker } = dataCenter([
+        [
+          'GET',
+          `${DC}/issue/KAFKA-21043?${FIELDS}`,
+          {
+            json: dcIssue({
+              parent: { key: 'KAFKA-1' },
+              created: undefined,
+              issuetype: undefined,
+              duedate: undefined,
+              components: undefined,
+            }),
+          },
+        ],
+      ])
+      const read = yield* tracker.issue('KAFKA-21043')
+      assert.deepInclude(read, { parent: { key: 'KAFKA-1', title: 'KAFKA-1' }, type: null, due: null, components: [] })
+      assert.notProperty(read, 'createdAt')
+    }),
+  )
+
+  it.effect('lists everyone and every label where no name is wanted, and a project’s types where they come as values', () =>
+    Effect.gen(function* () {
+      const { tracker } = dataCenter([
+        [
+          'GET',
+          `${DC}/user/assignable/search?project=KAFKA&maxResults=50`,
+          { json: [{ name: 'chia7712', key: 'JIRAUSER1' }, { accountId: '557058:f1' }] },
+        ],
+        [
+          'GET',
+          `${DC}/issue/createmeta/KAFKA/issuetypes`,
+          {
+            json: {
+              values: [
+                { id: '5', name: 'Sub-task', subtask: true },
+                { id: '1', name: 'Bug', subtask: false },
+              ],
+            },
+          },
+        ],
+      ])
+      assert.deepStrictEqual(yield* tracker.choicesIn('KAFKA', 'assignee', ' '), [
+        { id: 'chia7712', name: 'chia7712', also: ['chia7712'] },
+        { id: '557058:f1', name: '557058:f1', also: ['557058:f1'] },
+      ])
+      assert.deepStrictEqual(yield* tracker.choicesIn('KAFKA', 'labels'), [])
+      assert.deepStrictEqual(yield* tracker.choicesIn('KAFKA', 'labels', ' '), [])
+      assert.deepStrictEqual(yield* tracker.choicesIn('KAFKA', 'type'), [{ id: '1', name: 'Bug' }])
+    }),
+  )
+})
+
+describe('changing and finding, where little is offered', () => {
+  const transitions = [
+    { id: '71', name: 'Close', to: { name: 'Closed', id: '71', statusCategory: { key: 'done' } } },
+    { id: '11', name: 'Back', to: { name: 'Backlog', id: '11' } },
+  ]
+
+  it.effect('closes an issue into any of Done’s category where there is no Done, and says where there is no way there', () =>
+    Effect.gen(function* () {
+      const closing = (offered: ReadonlyArray<unknown>) =>
+        cloud([
+          ['GET', `${CLOUD}/issue/HHH-20844/transitions`, { json: { transitions: offered } }],
+          ['POST', `${CLOUD}/issue/HHH-20844/transitions`, { status: 204 }],
+          ['GET', `${CLOUD}/issue/HHH-20844?${FIELDS}`, { json: cloudIssue() }],
+        ])
+      const into = closing(transitions)
+      yield* into.tracker.update(issue(), { close: true })
+      assert.deepStrictEqual(into.sent[1]?.body, { transition: { id: '71' } })
+      const none = yield* Effect.flip(closing(transitions.slice(1)).tracker.update(issue(), { close: true }))
+      assert.strictEqual(none.message, 'Its workflow has no way from Waiting for review into Done')
+    }),
+  )
+
+  it.effect('adds a label with no field beside it, and files at the default where the site won’t say its priorities', () =>
+    Effect.gen(function* () {
+      const { tracker, sent } = cloud([
+        ['PUT', `${CLOUD}/issue/HHH-20844`, { status: 204 }],
+        ['GET', `${CLOUD}/issue/HHH-20844?${FIELDS}`, { json: cloudIssue() }],
+        ['GET', `${CLOUD}/priority`, { status: 403 }],
+        ['POST', `${CLOUD}/issue`, { json: { id: '115161', key: 'HHH-20844' } }],
+      ])
+      yield* tracker.update(issue(), { labels: { add: [{ id: 'orm', name: 'orm' }], remove: [] } })
+      assert.deepStrictEqual(sent[0]?.body, { update: { labels: [{ add: 'orm' }] } })
+      yield* tracker.create('HHH', { title: 'T', body: '', labels: [], priority: 'high', fields: { type: { id: '1', name: 'Bug' } } })
+      assert.notNestedProperty(sent.find((one) => one.method === 'POST')?.body as object, 'fields.priority')
+    }),
+  )
+
+  it.effect('refuses to find by a project or a part Jira hasn’t, and keeps what it finds to those changed since', () =>
+    Effect.gen(function* () {
+      const { tracker, sent } = cloud([
+        [
+          'GET',
+          /\/search\/jql\?/,
+          { json: { issues: [cloudIssue(), { ...cloudIssue({ updated: '2020-01-01T00:00:00.000+0000' }), key: 'HHH-1' }] } },
+        ],
+      ])
+      const project = yield* Effect.flip(tracker.find({ state: 'all', limit: 10, project: 'Hibernate' }))
+      assert.include(project.message, 'find in it as the container')
+      assert.lengthOf(sent, 0)
+      const since = yield* tracker.find({ state: 'all', limit: 10, updatedSince: '2026-01-01' })
+      assert.deepStrictEqual([since.issues.map((one) => one.key), since.next], [['HHH-20844'], null])
+      yield* tracker.find({ state: 'all', limit: 10, updatedSince: 'last week' })
+      assert.include(jqlOf(sent.at(-1)?.url), 'updated >= "last week"')
     }),
   )
 })

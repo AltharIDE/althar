@@ -3,7 +3,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } f
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { makeFakeService } from '@althar/connectors/testing'
+import { type FakeService, makeFakeService } from '@althar/connectors/testing'
 import type { ProjectId } from '@althar/domain'
 import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect, Layer, Option } from 'effect'
@@ -15,10 +15,11 @@ import { Instance } from '../../../src/store/instance/instance'
 import { Plans } from '../../../src/workflow/plans/plans'
 import { Projects } from '../../../src/workspace/projects/projects'
 import { Queries } from '../../../src/read/queries/queries'
+import { Runs } from '../../../src/workflow/runs/runs'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
 import { Tasks } from '../../../src/workflow/tasks/tasks'
-import { fakeConnectors, HOST, notices, runtime, until } from '../../support/support'
+import { fakeConnectors, HOST, hosted, notices, runtime, until } from '../../support/support'
 
 /*
  * A done task of two repositories, one merged through its pull request and
@@ -27,6 +28,11 @@ import { fakeConnectors, HOST, notices, runtime, until } from '../../support/sup
  */
 
 const git = (cwd: string, ...args: Array<string>) => execFileSync('git', args, { cwd }).toString().trim()
+
+const runtimeWith = (github: FakeService) =>
+  Queries.layer.pipe(
+    Layer.provideMerge(runtime(':memory:', {}, { connectors: fakeConnectors({ github }), listenEvery: Duration.hours(1) })),
+  )
 
 const commitIn = (path: string, file: string, message: string) => {
   appendFileSync(join(path, file), `${message}\n`)
@@ -116,12 +122,74 @@ describe('a done task of two repositories with commits after in each', () => {
         Effect.map(sessions.running(task.threadId), (running) => (Option.isNone(running) ? [true] : [])),
         (gone) => gone.length === 1,
       )
-    }).pipe(
-      Effect.provide(
-        Queries.layer.pipe(
-          Layer.provideMerge(runtime(':memory:', {}, { connectors: fakeConnectors({ github }), listenEvery: Duration.hours(1) })),
-        ),
-      ),
-    )
+
+      // What comes after opens a pull request in each without them, web's first too.
+      commitIn(api?.path ?? '', 'after.txt', 'After for api')
+      commitIn(web?.path ?? '', 'after.txt', 'After for web')
+      yield* until(Effect.orDie(card), (all) => all[0]?.unshipped?.commits === 2)
+      yield* (yield* Runs).publish(task.taskId, 'person')
+      const sent = github.changes.slice(1).map((change) => {
+        const name = change.url.includes('/web/') ? 'web' : 'api'
+        return [name, git(bares[name] ?? '', 'log', '--format=%s', `main..${change.source}`)]
+      })
+      assert.deepStrictEqual(sent, [
+        ['api', 'After for api'],
+        ['web', 'After for web'],
+      ])
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+})
+
+describe('a task merged here, with commits after it the person left out', () => {
+  it.live('opens its first pull request without them', () => {
+    const { working, bare } = hosted()
+    const github = makeFakeService({ pushUrl: () => bare })
+    github.addRepository(['meridian', 'api'])
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const instance = yield* Instance
+      const projects = yield* Projects
+      const changes = yield* Changes
+      const runs = yield* Runs
+      const queries = yield* Queries
+      yield* (yield* Connections).connectToken({ product: 'github', token: 't', actorId: instance.personId, webUrl: HOST })
+      const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: working })
+      const task = yield* projects.createTask({
+        envelope: yield* Runtime.envelope('task.create', {}),
+        projectId: project.projectId,
+        title: 'Share the retry',
+        description: '[lead:finish]',
+        draft: true,
+      })
+      const [folder] = yield* sql<{ path: string; slug: string }>`
+          SELECT w.path, b.slug FROM folders w JOIN repository_bindings b ON b.id = w.binding_id WHERE w.task_id = ${task.taskId}`
+      const path = folder?.path ?? ''
+      const plans = yield* Plans
+      const planId = yield* plans.propose({
+        projectId: project.projectId as ProjectId,
+        taskId: task.taskId,
+        steps: [{ key: 'implement', agentId: 'codex', model: null, skipped: false }],
+        reason: null,
+        actorId: instance.personId,
+        end: 'none',
+      })
+      const card = Effect.map(queries.coordinator(project.projectId), (snapshot) =>
+        snapshot.items.flatMap((item) => (item.kind === 'task' ? [item.content] : [])),
+      )
+      commitIn(path, 'retry.txt', 'Retry')
+      yield* plans.start(planId, instance.personId)
+      yield* until(Effect.orDie(card), (all) => all[0]?.phase === 'ready')
+      yield* changes.mergeHere(task.taskId, [{ repository: folder?.slug ?? '', head: git(path, 'rev-parse', 'HEAD') }])
+      yield* until(sql<{ state: string }>`SELECT state FROM tasks WHERE id = ${task.taskId}`, ([row]) => row?.state === 'done')
+      commitIn(path, 'left.txt', 'Left out')
+      yield* (yield* Tasks).leaveOut({ envelope: yield* Runtime.envelope('task.leave_out', {}), taskId: task.taskId })
+      commitIn(path, 'after.txt', 'After')
+      // The person goes on with it, which opens it again.
+      yield* sql`UPDATE tasks SET state = 'open', settled_at = NULL WHERE id = ${task.taskId}`
+      yield* runs.publish(task.taskId, 'person')
+      const sent = github.changes[0]?.source ?? ''
+      assert.strictEqual(git(bare, 'log', '--format=%s', `main..${sent}`), 'After')
+      assert.strictEqual(git(path, 'rev-parse', '--abbrev-ref', 'HEAD'), sent)
+    }).pipe(Effect.provide(runtimeWith(github)))
   })
 })

@@ -1,0 +1,533 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 05:29:09 +0000
+Subject: [PATCH] A block sets its children in columns, as CSS's columns do
+
+`Style::columns` says how many, how wide each is at least, or both, `gap.width` apart. Taffy lays the children out one
+under another at a column's width and deals them out before it keeps where they are, so the columns are right in the one
+pass, at whatever width the block comes to: in order, none broken between two, as even as that lets them be, and the
+margins at a break dropped.
+---
+ gpui/src/style.rs          |  13 +++++
+ gpui/src/taffy.rs          |  90 ++++++++++++++++++++++++++++++++
+ taffy/src/compute/block.rs | 103 +++++++++++++++++++++++++++++++++++--
+ taffy/src/style/block.rs   |  48 ++++++++++++++++-
+ taffy/src/style/mod.rs     |  45 ++++++++++++++--
+ 5 files changed, 292 insertions(+), 7 deletions(-)
+
+diff --git a/gpui/src/style.rs b/gpui/src/style.rs
+index ce6b6ab..c235ade 100644
+--- a/gpui/src/style.rs
++++ b/gpui/src/style.rs
+@@ -308,6 +308,16 @@ pub enum GridAutoFlow {
+     ColumnDense,
+ }
+ 
++/// CSS's `columns`: how many a block sets its children in, how wide each is at least, or both. No child is broken
++/// between two, and they are as even as that lets them be.
++#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
++pub struct Columns {
++    /// `column-count`: as many, or at most as many where a width is given too.
++    pub count: Option<u16>,
++    /// `column-width`: as many as fit at this width, each then as wide as they are together.
++    pub width: Option<AbsoluteLength>,
++}
++
+ /// The CSS styling that can be applied to an element via the `Styled` trait
+ #[derive(Clone, Refineable, Debug)]
+ #[refineable(Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+@@ -405,6 +415,8 @@ pub struct Style {
+     /// How large should the gaps between items in a flex container be?
+     #[refineable]
+     pub gap: Size<DefiniteLength>,
++    /// The columns a block's children are set in, `gap.width` apart, where they are (CSS's `columns`).
++    pub columns: Option<Columns>,
+ 
+     // Flexbox properties
+     /// Which direction does the main axis flow in?
+@@ -1085,6 +1097,7 @@ impl Default for Style {
+             max_size: Size::auto(),
+             aspect_ratio: None,
+             gap: Size::default(),
++            columns: None,
+             // Alignment
+             align_items: None,
+             align_self: None,
+diff --git a/gpui/src/taffy.rs b/gpui/src/taffy.rs
+index f8fc285..25e6e44 100644
+--- a/gpui/src/taffy.rs
++++ b/gpui/src/taffy.rs
+@@ -800,6 +800,7 @@ layout_style! {
+     align_content: Option<crate::AlignContent>,
+     justify_content: Option<crate::JustifyContent>,
+     gap: Size<DefiniteLength>,
++    columns: Option<crate::Columns>,
+     flex_direction: crate::FlexDirection,
+     flex_wrap: crate::FlexWrap,
+     flex_basis: Length,
+@@ -961,6 +962,12 @@ impl LayoutStyle {
+             align_content: self.align_content.map(Into::into).unwrap_or_default(),
+             justify_content: self.justify_content.map(Into::into).unwrap_or_default(),
+             gap: self.gap.to_taffy(rem_size, scale_factor),
++            columns: self.columns.map(|columns| taffy::Columns {
++                count: columns.count,
++                width: columns
++                    .width
++                    .map(|width| f32::from(width.to_pixels(rem_size)) * scale_factor),
++            }),
+             flex_direction: self.flex_direction.into(),
+             flex_wrap: self.flex_wrap.into(),
+             flex_basis: self.flex_basis.to_taffy(rem_size, scale_factor),
+@@ -1876,6 +1883,89 @@ mod tests {
+         assert_eq!(at["d"], (0., 20., 100., 10.));
+     }
+ 
++    /// `columns: 2; column-gap: 40px` in 440px: each child whole in the first column that holds it, in order, both
++    /// as short as they can be, and what follows them under the tallest.
++    #[crate::test]
++    fn columns_hold_their_children_in_order_and_as_even_as_they_can(cx: &mut TestAppContext) {
++        let tall = |name: &'static str, height: f32| {
++            div()
++                .h(px(height))
++                .debug_selector(move || name.into())
++                .into_any_element()
++        };
++        let set = move |columns: crate::Columns, heights: [f32; 4]| {
++            let mut list = div().debug_selector(|| "list".into());
++            list.style().columns = Some(columns);
++            div()
++                .w(px(440.))
++                .child(
++                    list.gap(px(40.)).children(
++                        ["a", "b", "c", "d"]
++                            .into_iter()
++                            .zip(heights)
++                            .map(|(name, height)| tall(name, height)),
++                    ),
++                )
++                .child(tall("after", 10.))
++                .into_any_element()
++        };
++        let two = crate::Columns {
++            count: Some(2),
++            width: None,
++        };
++        let at = laid_out(cx, move |_| set(two, [30., 30., 30., 50.]));
++        assert_eq!(at["a"], (0., 0., 200., 30.));
++        assert_eq!(at["b"], (0., 30., 200., 30.));
++        assert_eq!(at["c"], (240., 0., 200., 30.));
++        assert_eq!(at["d"], (240., 30., 200., 50.));
++        assert_eq!(at["list"], (0., 0., 440., 80.));
++        assert_eq!(at["after"], (0., 80., 440., 10.));
++
++        // `columns: 140px`: as many of that width as fit, which is two 40px apart.
++        let at = laid_out(cx, move |_| {
++            set(
++                crate::Columns {
++                    count: None,
++                    width: Some(px(140.).into()),
++                },
++                [80., 10., 10., 10.],
++            )
++        });
++        assert_eq!(at["a"], (0., 0., 200., 80.));
++        assert_eq!(at["b"], (240., 0., 200., 10.));
++        assert_eq!(at["d"], (240., 20., 200., 10.));
++        assert_eq!(at["list"], (0., 0., 440., 80.));
++
++        // A margin at a break is dropped, as at the end of the last of several; the one column of a narrow list
++        // keeps its last child's.
++        let with_margins = |width: f32| {
++            let mut list = div().debug_selector(|| "list".into());
++            list.style().columns = Some(crate::Columns {
++                count: None,
++                width: Some(px(100.).into()),
++            });
++            div()
++                .flex()
++                .flex_col()
++                .w(px(width))
++                .child(
++                    list.children(["a", "b", "c"].map(|name| {
++                        div()
++                            .h(px(30.))
++                            .mb(px(12.))
++                            .debug_selector(move || name.into())
++                    })),
++                )
++                .into_any_element()
++        };
++        let at = laid_out(cx, move |_| with_margins(200.));
++        assert_eq!(at["b"], (0., 42., 100., 30.));
++        assert_eq!(at["c"], (100., 0., 100., 30.));
++        assert_eq!(at["list"], (0., 0., 200., 72.));
++        let at = laid_out(cx, move |_| with_margins(150.));
++        assert_eq!(at["list"], (0., 0., 150., 126.));
++    }
++
+     #[crate::test]
+     fn auto_fill_repeats_as_many_tracks_as_fit(cx: &mut TestAppContext) {
+         use crate::{GridRepetition, GridTrack, TrackMax, TrackMin, TrackSize};
+diff --git a/taffy/src/compute/block.rs b/taffy/src/compute/block.rs
+index 72182f1..2cecee9 100644
+--- a/taffy/src/compute/block.rs
++++ b/taffy/src/compute/block.rs
+@@ -434,6 +434,7 @@ pub fn compute_block_layout(
+     // Layout and paint containment also establish an independent formatting context.
+     // <https://drafts.csswg.org/css-contain-2/#containment-layout>
+     let establishes_new_bfc = is_scroll_container
++        || style.columns().is_some()
+         || style.align_content().keyword != AlignContentKeyword::Normal
+         || contain.establishes_independent_formatting_context();
+     let aspect_ratio = style.aspect_ratio();
+@@ -598,6 +599,7 @@ fn compute_inner(
+     let overflow = style.overflow();
+     let is_scroll_container = overflow.x.is_scroll_container() || overflow.y.is_scroll_container();
+     let establishes_new_bfc = is_scroll_container
++        || style.columns().is_some()
+         || style.align_content().keyword != AlignContentKeyword::Normal
+         || style.contain().establishes_independent_formatting_context();
+ 
+@@ -633,6 +635,8 @@ fn compute_inner(
+     let text_align = style.text_align();
+     let align_content = style.align_content();
+     let justify_items = style.justify_items();
++    let columns = style.columns();
++    let raw_column_gap = style.column_gap();
+     drop(style);
+ 
+     // 1. Generate items
+@@ -641,8 +645,19 @@ fn compute_inner(
+     // 2. Compute container width
+     let container_outer_width = known_dimensions.width.unwrap_or_else(|| {
+         let available_width = available_space.width.maybe_sub(content_box_inset.horizontal_axis_sum());
+-        let intrinsic_width = determine_content_based_container_width(tree, &items, available_width)
+-            + content_box_inset.horizontal_axis_sum();
++        let mut intrinsic_width = determine_content_based_container_width(tree, &items, available_width);
++        // Each column as wide as the widest child
++        if let Some(count) = columns.and_then(|columns| columns.count) {
++            let gap = raw_column_gap.resolve_or_zero(None, |val, basis| tree.calc(val, basis));
++            let count = f32::from(count.max(1));
++            intrinsic_width = match available_width {
++                AvailableSpace::Definite(available) => {
++                    intrinsic_width.max((intrinsic_width * count + gap * (count - 1.0)).min(available))
++                }
++                _ => intrinsic_width * count + gap * (count - 1.0),
++            };
++        }
++        let intrinsic_width = intrinsic_width + content_box_inset.horizontal_axis_sum();
+         // A flex item's base size is its content's, which its own `min-width` and `max-width` don't clamp
+         // (https://drafts.csswg.org/css-flexbox/#algo-main-item): the share it shrinks or grows by is of that.
+         // Asked its height too, that is of the width it is clamped to.
+@@ -686,6 +701,14 @@ fn compute_inner(
+     let resolved_border =
+         raw_border.resolve_or_zero(Some(percentage_resolution_width), |val, basis| tree.calc(val, basis));
+     let resolved_content_box_inset = resolved_padding + resolved_border + scrollbar_gutter;
++    // Set in columns, the children are laid out in one as wide as each is, and then dealt out
++    let column_layout = columns.map(|columns| {
++        let inner_width = f32_max(container_outer_width - resolved_content_box_inset.horizontal_axis_sum(), 0.0);
++        let gap = raw_column_gap.resolve_or_zero(Some(inner_width), |val, basis| tree.calc(val, basis));
++        let (count, width) = columns.used(inner_width, gap);
++        (count, width, gap, inner_width - width)
++    });
++    let flow_outer_width = container_outer_width - column_layout.map_or(0.0, |(_, _, _, beside)| beside);
+     #[cfg_attr(not(feature = "content_size"), allow(unused_mut))]
+     let (
+         mut inflow_overflow_rect,
+@@ -697,7 +720,7 @@ fn compute_inner(
+         tree,
+         run_mode,
+         &mut items,
+-        container_outer_width,
++        flow_outer_width,
+         container_percentage_resolution_height,
+         content_box_inset,
+         resolved_content_box_inset,
+@@ -722,6 +745,17 @@ fn compute_inner(
+             .max(block_ctx.floated_content_height_contribution() + resolved_content_box_inset.bottom);
+     }
+ 
++    if let Some((count, width, gap, beside)) = column_layout {
++        let start = resolved_content_box_inset.top;
++        let end = intrinsic_outer_height - resolved_content_box_inset.bottom;
++        let across = match direction {
++            Direction::Ltr => (0.0, width + gap),
++            Direction::Rtl => (beside, -(width + gap)),
++        };
++        intrinsic_outer_height =
++            deal_into_columns(&mut items, count, start, end, across) + resolved_content_box_inset.vertical_axis_sum();
++    }
++
+     let container_outer_height = known_dimensions
+         .height
+         .unwrap_or(intrinsic_outer_height.maybe_clamp(min_size.height, max_size.height))
+@@ -760,6 +794,10 @@ fn compute_inner(
+                 item.static_position.y += group_offset;
+             }
+         }
++    }
++
++    // Moved, they reach elsewhere than where they were laid out
++    if align_content.keyword != AlignContentKeyword::Normal || column_layout.is_some() {
+         let any_in_flow = items.iter().any(|item| item.final_layout.is_some());
+         if any_in_flow {
+             #[cfg(feature = "content_size")]
+@@ -940,6 +978,64 @@ fn compute_inner(
+     output
+ }
+ 
++/// Moves the in-flow children, laid out one under another from `start` to `end`, into `count` columns, in order and
++/// as even as they let it: the columns are as tall as the least height that holds them all, and no child is broken
++/// between two (<https://www.w3.org/TR/css-multicol-1/#cb>, every child as `break-inside: avoid`). The margins
++/// about a break are dropped. `across` is where the first column is from where they were laid out, and how far
++/// each is from the one before it. Returns the height of the tallest column.
++fn deal_into_columns(items: &mut [BlockItem], count: usize, start: f32, end: f32, across: (f32, f32)) -> f32 {
++    let mut tops: Vec<f32> = Vec::new();
++    let mut bottoms: Vec<f32> = Vec::new();
++    for layout in items.iter().filter_map(|item| item.final_layout.as_ref()) {
++        tops.push(layout.location.y);
++        bottoms.push(layout.location.y + layout.size.height);
++    }
++    // The margin at the top is kept, and, where there is one column, the one at the end: the end of several is a
++    // break as any other
++    let (Some(first), Some(last)) = (tops.first_mut(), bottoms.last_mut()) else {
++        return end - start;
++    };
++    *first = start;
++    if count == 1 {
++        *last = f32_max(*last, end);
++    }
++
++    // The column each child is in where none may be taller than `most`
++    let filled = |most: f32| {
++        let (mut column, mut top) = (0, tops[0]);
++        let mut columns: Vec<usize> = Vec::new();
++        for index in 0..tops.len() {
++            if bottoms[index] - top > most && tops[index] > top {
++                column += 1;
++                top = tops[index];
++            }
++            columns.push(column);
++        }
++        columns
++    };
++    let mut heights: Vec<f32> = Vec::new();
++    for (index, top) in tops.iter().enumerate() {
++        heights.extend(bottoms[index..].iter().map(|bottom| bottom - top));
++    }
++    // None is less than the tallest child, which no column breaks
++    let tallest = tops.iter().zip(&bottoms).map(|(top, bottom)| bottom - top).fold(0.0, f32_max);
++    heights.retain(|height| *height >= tallest);
++    heights.sort_by(f32::total_cmp);
++    let least = heights.partition_point(|most| filled(*most).last().is_some_and(|last| *last >= count));
++    let height = heights[least.min(heights.len() - 1)];
++
++    let (mut column, mut top) = (0, tops[0]);
++    let placed = items.iter_mut().filter_map(|item| item.final_layout.as_mut());
++    for ((layout, place), item_top) in placed.zip(filled(height)).zip(tops.iter()) {
++        if place != column {
++            (column, top) = (place, *item_top);
++        }
++        layout.location.x += across.0 + across.1 * column as f32;
++        layout.location.y += start - top;
++    }
++    height
++}
++
+ /// Create a `Vec` of `BlockItem` structs where each item in the `Vec` represents a child of the current node
+ #[inline]
+ fn generate_item_list(
+@@ -992,6 +1088,7 @@ fn generate_item_list(
+                 && is_not_floated
+                 && !is_scroll_container
+                 && !contain.establishes_independent_formatting_context()
++                && !child_style.has_columns()
+                 && child_style.align_content().keyword == AlignContentKeyword::Normal;
+ 
+             BlockItem {
+diff --git a/taffy/src/style/block.rs b/taffy/src/style/block.rs
+index fb1c7a3..baef011 100644
+--- a/taffy/src/style/block.rs
++++ b/taffy/src/style/block.rs
+@@ -1,7 +1,35 @@
+ //! Style types for Block layout
+-use crate::style::{AlignContent, AlignItems, AlignSelf};
++use crate::style::{AlignContent, AlignItems, AlignSelf, LengthPercentage};
++use crate::util::sys::{f32_max, floor};
+ use crate::{CoreStyle, Style};
+ 
++/// `columns` (<https://www.w3.org/TR/css-multicol-1/#columns>): how many columns a block container sets its
++/// children in, how wide each is at least, or both.
++#[derive(Copy, Clone, PartialEq, Debug, Default)]
++#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
++pub struct Columns {
++    /// `column-count`: as many, or at most as many where a width is given too
++    pub count: Option<u16>,
++    /// `column-width`: as many as fit at this width, each then as wide as they are together
++    pub width: Option<f32>,
++}
++
++impl Columns {
++    /// How many columns a content box `width` wide holds, `gap` apart, and how wide each is.
++    pub(crate) fn used(self, width: f32, gap: f32) -> (usize, f32) {
++        let most = self.count.map_or(usize::MAX, |count| usize::from(count.max(1)));
++        let fitting = self.width.map_or(usize::MAX, |least| {
++            let step = f32_max(least, 1.0) + gap;
++            f32_max(floor((width + gap) / step), 1.0) as usize
++        });
++        let count = match most.min(fitting) {
++            usize::MAX => 1,
++            count => count,
++        };
++        (count, f32_max((width - gap * (count - 1) as f32) / count as f32, 0.0))
++    }
++}
++
+ /// The set of styles required for a Block layout container
+ pub trait BlockContainerStyle: CoreStyle {
+     /// Defines which row in the grid the item should start and end at
+@@ -23,6 +51,18 @@ pub trait BlockContainerStyle: CoreStyle {
+     fn justify_items(&self) -> AlignItems {
+         Style::<Self::CustomIdent>::DEFAULT.justify_items
+     }
++
++    /// The columns this container sets its children in (`columns`), where it does
++    #[inline(always)]
++    fn columns(&self) -> Option<Columns> {
++        None
++    }
++
++    /// The gap between its columns (`column-gap`)
++    #[inline(always)]
++    fn column_gap(&self) -> LengthPercentage {
++        LengthPercentage::length(0.0)
++    }
+ }
+ 
+ /// The set of styles required for a Block layout item (child of a Block container)
+@@ -56,6 +96,12 @@ pub trait BlockItemStyle: CoreStyle {
+         AlignContent::NORMAL
+     }
+ 
++    /// Whether the item sets its children in columns, which establishes an independent formatting context
++    #[inline(always)]
++    fn has_columns(&self) -> bool {
++        false
++    }
++
+     /// Whether the item is a floated
+     #[cfg(feature = "float_layout")]
+     #[inline(always)]
+diff --git a/taffy/src/style/mod.rs b/taffy/src/style/mod.rs
+index 58b45d2..c2cd9e7 100644
+--- a/taffy/src/style/mod.rs
++++ b/taffy/src/style/mod.rs
+@@ -26,7 +26,7 @@ pub use self::dimension::{
+ use crate::sys::DefaultCheapStr;
+ 
+ #[cfg(feature = "block_layout")]
+-pub use self::block::{BlockContainerStyle, BlockItemStyle, TextAlign};
++pub use self::block::{BlockContainerStyle, BlockItemStyle, Columns, TextAlign};
+ #[cfg(feature = "flexbox")]
+ pub use self::flex::{FlexDirection, FlexWrap, FlexboxContainerStyle, FlexboxItemStyle};
+ #[cfg(feature = "float_layout")]
+@@ -805,6 +805,10 @@ pub struct Style<S: CheapCloneStr = DefaultCheapStr> {
+     /// How items elements should aligned in the inline axis
+     #[cfg(feature = "block_layout")]
+     pub text_align: TextAlign,
++    /// The columns its children are set in, `gap.width` apart, where they are (`columns`)
++    #[cfg(feature = "block_layout")]
++    #[cfg_attr(feature = "serde", serde(default))]
++    pub columns: Option<Columns>,
+ 
+     // Flexbox container properties
+     /// Which direction does the main axis flow in?
+@@ -917,6 +921,8 @@ impl<S: CheapCloneStr> Style<S> {
+         // Block
+         #[cfg(feature = "block_layout")]
+         text_align: TextAlign::Auto,
++        #[cfg(feature = "block_layout")]
++        columns: None,
+         // Flexbox
+         #[cfg(feature = "flexbox")]
+         flex_direction: FlexDirection::Row,
+@@ -1190,6 +1196,17 @@ impl<S: CheapCloneStr> BlockContainerStyle for Style<S> {
+     fn justify_items(&self) -> AlignItems {
+         self.justify_items
+     }
++
++    #[inline(always)]
++    fn columns(&self) -> Option<Columns> {
++        self.columns
++    }
++
++    #[cfg(any(feature = "flexbox", feature = "grid"))]
++    #[inline(always)]
++    fn column_gap(&self) -> LengthPercentage {
++        self.gap.width
++    }
+ }
+ 
+ #[cfg(feature = "block_layout")]
+@@ -1208,10 +1225,25 @@ impl<T: BlockContainerStyle> BlockContainerStyle for &'_ T {
+     fn justify_items(&self) -> AlignItems {
+         (*self).justify_items()
+     }
++
++    #[inline(always)]
++    fn columns(&self) -> Option<Columns> {
++        (*self).columns()
++    }
++
++    #[inline(always)]
++    fn column_gap(&self) -> LengthPercentage {
++        (*self).column_gap()
++    }
+ }
+ 
+ #[cfg(feature = "block_layout")]
+ impl<S: CheapCloneStr> BlockItemStyle for Style<S> {
++    #[inline(always)]
++    fn has_columns(&self) -> bool {
++        self.columns.is_some()
++    }
++
+     #[inline(always)]
+     fn is_table(&self) -> bool {
+         self.item_is_table
+@@ -1247,6 +1279,11 @@ impl<S: CheapCloneStr> BlockItemStyle for Style<S> {
+ 
+ #[cfg(feature = "block_layout")]
+ impl<T: BlockItemStyle> BlockItemStyle for &'_ T {
++    #[inline(always)]
++    fn has_columns(&self) -> bool {
++        (*self).has_columns()
++    }
++
+     #[inline(always)]
+     fn is_table(&self) -> bool {
+         (*self).is_table()
+@@ -1676,6 +1713,8 @@ mod tests {
+             gap: Size::zero(),
+             #[cfg(feature = "block_layout")]
+             text_align: Default::default(),
++            #[cfg(feature = "block_layout")]
++            columns: None,
+             #[cfg(feature = "flexbox")]
+             flex_grow: 0.0,
+             #[cfg(feature = "flexbox")]
+@@ -1810,12 +1849,12 @@ mod tests {
+         assert_type_size::<GridTemplateComponent<String>>(56);
+         assert_type_size::<GridPlacement<String>>(32);
+         assert_type_size::<Line<GridPlacement<String>>>(64);
+-        assert_type_size::<Style<String>>(560);
++        assert_type_size::<Style<String>>(568);
+ 
+         // String-type dependent (Arc<str>)
+         assert_type_size::<GridTemplateComponent<Arc<str>>>(56);
+         assert_type_size::<GridPlacement<Arc<str>>>(24);
+         assert_type_size::<Line<GridPlacement<Arc<str>>>>(48);
+-        assert_type_size::<Style<Arc<str>>>(528);
++        assert_type_size::<Style<Arc<str>>>(536);
+     }
+ }

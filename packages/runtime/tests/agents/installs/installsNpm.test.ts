@@ -6,9 +6,11 @@ import { join } from 'node:path'
 
 import { type AgentDefinition, agents, type NpmDownload } from '@althar/provider-adapters'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Exit } from 'effect'
+import { Effect, Exit, Fiber } from 'effect'
+import { TestClock } from 'effect/testing'
 
 import { Installs } from '../../../src/agents/installs/installs'
+import { bringOutgrown } from '../../../src/agents/installs/outgrown'
 
 /** These run a `#!/bin/sh` program and keep `current` as a symlink, as on Linux, which Windows can do neither of. */
 const windows = process.platform === 'win32'
@@ -182,6 +184,75 @@ describe('a program the lockfile pins, downloaded from npm', () => {
       if (Exit.isSuccess(after)) assert.deepStrictEqual(after.value, { command: now, whose: 'althar' })
       assert.deepStrictEqual(readdirSync(join(root, 'claude-code')).toSorted(), ['0.3.333', 'current'])
     },
+  )
+
+  const CLAUDE = { claude: '#!/bin/sh\necho "2.1.331 (Claude Code)"\n' }
+
+  it.skipIf(windows)('is brought as Althar opens where an earlier pin’s copy was here, and never where none was', async () => {
+    const { bytes, integrity } = await tarball(CLAUDE)
+    const root = mkdtempSync(join(tmpdir(), 'althar-agents-'))
+    const pinned = pinnedTo(bytes, integrity)
+    const came: string[] = []
+    const opens = () =>
+      using(root, pinned, (installs) =>
+        Effect.as(
+          bringOutgrown(installs, [pinned.agent], (id) => Effect.sync(() => came.push(id))),
+          installs.locate(pinned.agent)?.command,
+        ),
+      )
+    // Nobody had it here: it stays the person's to download. What a download cut short left is no copy.
+    mkdirSync(join(root, 'claude-code', '.download-1'), { recursive: true })
+    await opens()
+    assert.deepStrictEqual([came, pinned.asked], [[], []])
+    mkdirSync(join(root, 'claude-code', '0.3.330'))
+    await opens()
+    assert.deepStrictEqual([came, pinned.asked], [['claude-code'], [TARBALL]])
+    const again = await opens()
+    assert.deepStrictEqual(again, Exit.succeed(join(root, 'claude-code', '0.3.333', 'claude')))
+    assert.deepStrictEqual([came, pinned.asked], [['claude-code'], [TARBALL]])
+  })
+
+  it.skipIf(windows)('is brought where the person’s own is too old for its adapter', async () => {
+    const { bytes, integrity } = await tarball(CLAUDE)
+    const theirs = mkdtempSync(join(tmpdir(), 'althar-their-claude-'))
+    writeFileSync(join(theirs, 'claude'), '#!/bin/sh\necho "2.1.300 (Claude Code)"\n', { mode: 0o755 })
+    const { agent, fetch } = pinnedTo(bytes, integrity)
+    const layer = Installs.layer({
+      root: mkdtempSync(join(tmpdir(), 'althar-agents-')),
+      platform: 'linux',
+      arch: 'x64',
+      musl: false,
+      fetch,
+      search: { env: { PATH: theirs }, dirs: [] },
+    })
+    const outgrown = (fits: boolean) =>
+      Effect.runPromise(
+        Effect.provide(
+          Effect.map(Installs, (installs) => installs.outgrown({ ...agent, cli: { ...agent.cli!, fits: () => fits } })),
+          layer,
+        ),
+      )
+    assert.isTrue(await outgrown(false))
+    assert.isFalse(await outgrown(true))
+  })
+
+  it.effect.skipIf(windows)('is tried again a while after it couldn’t be downloaded, then left', () =>
+    Effect.gen(function* () {
+      const root = mkdtempSync(join(tmpdir(), 'althar-agents-'))
+      mkdirSync(join(root, 'claude-code', '0.3.330'), { recursive: true })
+      const { agent } = pinnedTo(new Uint8Array(), '')
+      let asked = 0
+      const fetch = (() => Promise.reject(new Error(`offline ${asked++}`))) as unknown as typeof globalThis.fetch
+      const layer = Installs.layer({ root, platform: 'linux', arch: 'x64', musl: false, fetch, search: { env: { PATH: '' }, dirs: [] } })
+      const work = Effect.flatMap(Installs, (installs) => bringOutgrown(installs, [agent], () => Effect.die('it never came')))
+      const fiber = yield* Effect.forkChild(Effect.provide(work, layer))
+      while (fiber.pollUnsafe() === undefined) {
+        yield* TestClock.adjust('1 hour')
+        yield* Effect.promise(() => new Promise((next) => setTimeout(next, 5)))
+      }
+      yield* Fiber.join(fiber)
+      assert.strictEqual(asked, 4)
+    }),
   )
 
   it.skipIf(windows)('keeps nothing that isn’t exactly the package pinned, or holds no program, or whose program won’t run', async () => {

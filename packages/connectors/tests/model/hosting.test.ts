@@ -1,17 +1,12 @@
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
-import { makeServiceApi } from '../../src/serviceApi/api'
-import { makeBitbucketCloud } from '../../src/codeHosts/bitbucket/bitbucketCloud'
-import { makeBitbucketDataCenter } from '../../src/codeHosts/bitbucket/bitbucketDataCenter'
-import { makeGitHub } from '../../src/codeHosts/github/github'
-import { makeGitLab } from '../../src/codeHosts/gitlab/gitlab'
-import { commentOnIssue } from '../../src/serviceApi/issueDiscussion'
 import type { ChangeRequest, Hosting, Product, Repository } from '../../src/model/model'
 import { products } from '../../src/products/products'
 import { makeFakeService } from '../../src/testing'
 import { trackerCapabilities } from '../../src/trackers/trackers'
 import { type Route, stubFetch } from '../stub'
+import { commentOnIssue, heldHosting, makeBitbucketCloud, makeBitbucketDataCenter, makeGitHub, makeGitLab, makeServiceApi } from '../held'
 
 /*
  * What each code host does its own way, behind its adapter (`Hosting`): what
@@ -23,7 +18,7 @@ import { type Route, stubFetch } from '../stub'
 const HOSTS = ['github', 'gitlab', 'bitbucket_cloud', 'bitbucket_dc'] as const
 type HostProduct = (typeof HOSTS)[number]
 
-const hostingOf = (product: HostProduct): Hosting => products[product].hosting!
+const hostingOf = (product: HostProduct): Hosting => heldHosting(product, products[product].hosting!)
 
 const repository: Repository = {
   id: '42',
@@ -333,6 +328,8 @@ describe('the calls a host takes past the model', () => {
         hostingOf('github').calls.resolve(answering('https://github.test/meridian/api/pull/8').api, '/pulls/7', url, 'PRRT_1', true),
       )
       assert.strictEqual(elsewhere._tag, 'CallRefused')
+      const resolving = yield* hostingOf('github').calls.resolve(answering(url).api, '/repos/meridian/api/pulls/7', url, 'PRRT_1', true)
+      assert.include(resolving.query, 'resolveReviewThread')
       assert.strictEqual(elsewhere.message, 'That review thread belongs to another pull request.')
       const none = apiOf('gitlab')
       assert.deepStrictEqual(yield* hostingOf('gitlab').calls.resolve(none.api, '/mr/7', url, 'a b', true), {
@@ -479,9 +476,12 @@ describe('a tracker whose issues are a repository’s', () => {
           'https://api.host.test/repos/meridian/api/issues/comments/6',
           { json: { issue_url: 'https://api.host.test/repos/meridian/api/issues/13' } },
         ],
+        ['GET', 'https://api.host.test/repos/meridian/api/issues/comments/7', { json: { issue_url: 'no address' } }],
       ])
       assert.isTrue(yield* commentOnIssue('github', github.api, issue, '5'))
       assert.isFalse(yield* commentOnIssue('github', github.api, issue, '6'))
+      // Whose it is can't be read from an address that can't: it says so, and is neither.
+      assert.strictEqual((yield* Effect.flip(commentOnIssue('github', github.api, issue, '7'))).reason, 'invalid_response')
       const linear = apiOf('linear', [
         [
           'POST',

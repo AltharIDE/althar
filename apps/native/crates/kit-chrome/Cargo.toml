@@ -1,0 +1,26 @@
+[package]
+name = "althar-kit-chrome"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+althar-kit = { path = "../kit" }
+althar-tokens = { path = "../tokens" }
+althar-words = { path = "../words" }
+base64 = "=0.22.1"
+gpui-kit.workspace = true
+jiff.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+gpui-kit = { workspace = true, features = ["test-support"] }
+# The parts' nodes, read in tests as the gallery reads them.
+althar-kit = { path = "../kit", features = ["test-support"] }
+
+[features]
+# A module still being written, behind its group's switch, so the crate everyone else builds keeps compiling
+# (crates/kit/PORTING.md, "Rules"); the switch comes off each module once it compiles. Nothing is ever left behind one.

@@ -1,0 +1,204 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 06:38:45 +0000
+Subject: [PATCH] A press by assistive technology is the one its part takes
+
+A screen reader's press on a part that takes the focus was Enter whatever it was. A radio, a checkbox and a switch take
+Space and no Enter, so nothing happened; and a field took it as a person's Enter, which sent what it held. The first
+three are pressed by Space, and a field is given the focus alone, as Chromium does.
+---
+ gpui/src/window.rs      | 82 ++++++++++++++++++++++++++++++++++++++++-
+ gpui/src/window/a11y.rs | 28 +++++++++++---
+ 2 files changed, 104 insertions(+), 6 deletions(-)
+
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index 89a677e..b7e6ecc 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -10312,9 +10312,28 @@ impl Window {
+                     .and_then(|focus| FocusHandle::for_id(*focus, &cx.focus_handles)) =>
+             {
+                 self.focus(&handle, cx);
++                use accesskit::Role;
++                let role = self.a11y.focus_roles.get(&request.target_node).copied();
++                let key = match role.unwrap_or(Role::Unknown) {
++                    // A press on a field puts the caret in it: Enter would send what it holds.
++                    Role::TextInput
++                    | Role::MultilineTextInput
++                    | Role::SearchInput
++                    | Role::EmailInput
++                    | Role::NumberInput
++                    | Role::PasswordInput
++                    | Role::PhoneNumberInput
++                    | Role::TimeInput
++                    | Role::UrlInput
++                    | Role::SpinButton
++                    | Role::EditableComboBox => return,
++                    // Which take no Enter.
++                    Role::CheckBox | Role::RadioButton | Role::Switch => "space",
++                    _ => "enter",
++                };
+                 // The keys go to what has the focus as it is drawn.
+                 self.draw(cx).clear(cx);
+-                let keystroke = Keystroke::parse("enter").expect("a key");
++                let keystroke = Keystroke::parse(key).expect("a key");
+                 self.dispatch_event(
+                     PlatformInput::KeyDown(KeyDownEvent {
+                         keystroke: keystroke.clone(),
+@@ -13395,6 +13414,67 @@ mod tests {
+         );
+     }
+ 
++    /// A part of each kind that takes the focus, and the keys each heard.
++    struct Kinds {
++        heard: Rc<RefCell<Vec<(&'static str, String)>>>,
++        parts: Vec<(&'static str, accesskit::Role, crate::FocusHandle)>,
++    }
++
++    impl Render for Kinds {
++        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++            div().children(self.parts.iter().map(|(name, role, focus)| {
++                let (name, heard) = (*name, self.heard.clone());
++                div()
++                    .id(name)
++                    .role(*role)
++                    .track_focus(focus)
++                    .on_key_down(move |event, _, _| {
++                        heard.borrow_mut().push((name, event.keystroke.key.clone()));
++                    })
++            }))
++        }
++    }
++
++    #[gpui::test]
++    fn assistive_technology_presses_a_part_by_the_key_its_kind_takes_and_a_field_by_none(
++        cx: &mut TestAppContext,
++    ) {
++        let heard = Rc::new(RefCell::new(Vec::new()));
++        let (pressed, cx) = cx.add_window_view(|_, cx| Kinds {
++            heard: heard.clone(),
++            parts: vec![
++                ("button", accesskit::Role::Button, cx.focus_handle()),
++                ("radio", accesskit::Role::RadioButton, cx.focus_handle()),
++                ("check", accesskit::Role::CheckBox, cx.focus_handle()),
++                ("words", accesskit::Role::MultilineTextInput, cx.focus_handle()),
++            ],
++        });
++        cx.simulate_accessibility_activation();
++        for at in 0..4 {
++            cx.update(|window, cx| {
++                window.refresh();
++                window.draw(cx).clear(cx);
++                let focus = pressed.read(cx).parts[at].2.clone();
++                let ids = &window.a11y.focus_ids;
++                let target = *ids
++                    .iter()
++                    .find(|(_, id)| **id == focus.id)
++                    .expect("a node")
++                    .0;
++                let press = accesskit::ActionRequest {
++                    action: accesskit::Action::Click,
++                    target_tree: accesskit::TreeId::ROOT,
++                    target_node: target,
++                    data: None,
++                };
++                window.handle_a11y_action(press, cx);
++                assert!(focus.is_focused(window));
++            });
++        }
++        let keys = [("button", "enter"), ("radio", "space"), ("check", "space")];
++        assert_eq!(*heard.borrow(), keys.map(|(on, key)| (on, key.to_owned())));
++    }
++
+     /// A page that stays as it is, a dialog that opens over it, and a part of it that changes by itself.
+     struct Covered {
+         page: Entity<Read>,
+diff --git a/gpui/src/window/a11y.rs b/gpui/src/window/a11y.rs
+index a77b385..d2f1830 100644
+--- a/gpui/src/window/a11y.rs
++++ b/gpui/src/window/a11y.rs
+@@ -105,7 +105,7 @@ use crate::*;
+ pub(crate) mod debug;
+ 
+ use crate::{App, Bounds, FocusId, Pixels, SharedString, Window};
+-use accesskit::{Action, NodeId, TreeUpdate};
++use accesskit::{Action, NodeId, Role, TreeUpdate};
+ use gpui_util::collections::{FxHashMap, FxHashSet};
+ use smallvec::SmallVec;
+ use std::hash::{Hash, Hasher};
+@@ -151,6 +151,8 @@ pub(crate) struct A11y {
+     was_sent: bool,
+     pub(crate) nodes: A11yNodeBuilder,
+     pub(crate) focus_ids: FxHashMap<NodeId, FocusId>,
++    /// What each of those is, which says how it is pressed.
++    pub(crate) focus_roles: FxHashMap<NodeId, Role>,
+     pub(crate) node_bounds: FxHashMap<NodeId, Bounds<Pixels>>,
+     pub(crate) action_listeners: FxHashMap<NodeId, Vec<(Action, A11yActionListener)>>,
+     /// The last frame's, for what is drawn from it.
+@@ -188,6 +190,7 @@ impl A11y {
+             was_sent: false,
+             nodes: A11yNodeBuilder::new(),
+             focus_ids: FxHashMap::default(),
++            focus_roles: FxHashMap::default(),
+             node_bounds: FxHashMap::default(),
+             action_listeners: FxHashMap::default(),
+             last_action_listeners: FxHashMap::default(),
+@@ -262,8 +265,8 @@ impl A11y {
+                 Logged::Leaf(id) => self.nodes.replay_leaf(id),
+                 Logged::Part(id, view) => self.nodes.replay_part(id, view),
+                 Logged::Pop => self.nodes.replay_pop(),
+-                Logged::Focusable(id, focus) => {
+-                    self.set_focusable(id, focus);
++                Logged::Focusable(id, focus, role) => {
++                    self.set_focusable_as(id, focus, role);
+                     if focused == Some(focus) && self.nodes.has_node(id) {
+                         self.nodes.set_focus(id);
+                     }
+@@ -318,8 +321,16 @@ impl A11y {
+     }
+ 
+     pub(crate) fn set_focusable(&mut self, node_id: NodeId, focus_id: FocusId) {
++        let role = self.nodes.role_at(node_id).unwrap_or(Role::Unknown);
++        self.set_focusable_as(node_id, focus_id, role);
++    }
++
++    fn set_focusable_as(&mut self, node_id: NodeId, focus_id: FocusId, role: Role) {
+         self.focus_ids.insert(node_id, focus_id);
+-        self.nodes.log.push(Logged::Focusable(node_id, focus_id));
++        self.focus_roles.insert(node_id, role);
++        self.nodes
++            .log
++            .push(Logged::Focusable(node_id, focus_id, role));
+     }
+ 
+     /// Report `node_id` as the currently-focused node, if it is present in the
+@@ -371,6 +382,7 @@ impl A11y {
+     /// Clear per-frame state and push the root node to start a new frame.
+     pub(crate) fn begin_frame(&mut self) {
+         self.focus_ids.clear();
++        self.focus_roles.clear();
+         self.node_bounds.clear();
+         self.last_action_listeners.clear();
+         std::mem::swap(&mut self.action_listeners, &mut self.last_action_listeners);
+@@ -519,7 +531,7 @@ enum Logged {
+     /// One with no id of its own, and the view that drew it where it is in a node of another.
+     Part(NodeId, Option<EntityId>),
+     Pop,
+-    Focusable(NodeId, FocusId),
++    Focusable(NodeId, FocusId, Role),
+     Focus(NodeId),
+     ActiveDescendant(NodeId),
+ }
+@@ -633,6 +645,12 @@ impl A11yNodeBuilder {
+         true
+     }
+ 
++    /// What the node `id` is, while it is open.
++    fn role_at(&self, id: NodeId) -> Option<Role> {
++        let at = self.ids_stack.iter().rposition(|open| *open == id)?;
++        self.nodes_stack.get(at).map(|node| node.role())
++    }
++
+     /// Add a leaf node as a child of the current top-of-stack node, without
+     /// pushing it onto the stack. Semantically equivalent to a [`Self::push`]
+     /// followed by a [`Self::pop`].

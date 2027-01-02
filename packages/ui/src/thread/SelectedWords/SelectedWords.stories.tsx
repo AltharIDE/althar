@@ -133,6 +133,9 @@ function UnderTheBar({ onQuote }: { onQuote?: (words: string) => void }) {
   )
 }
 
+/** The next frame, by which a quote has put the caret and the focus in the field. */
+const drawn = () => new Promise((frame) => requestAnimationFrame(frame))
+
 /** Selects what an element holds, as the pointer does, and lets go. */
 const select = async (element: Element) => {
   const range = document.createRange()
@@ -195,13 +198,14 @@ export const Quoted: Story = {
     await userEvent.click(await screen.findByRole('button', { name: 'Quote' }))
     const first = '> Queue them, and retry from the worker.\n\n'
     await expect(field).toHaveValue(first)
-    await waitFor(() => expect(field).toHaveFocus())
+    await drawn()
+    await expect(field).toHaveFocus()
     await expect(field.selectionStart).toBe(first.length)
     await userEvent.type(field, 'Not this one: the worker restarts too often.')
     await select(third(canvasElement))
     await userEvent.click(await screen.findByRole('button', { name: 'Quote' }))
     // The field kept the focus through the press: the caret goes under the second quote as the next frame draws.
-    await new Promise((drawn) => requestAnimationFrame(drawn))
+    await drawn()
     const second = `${first}Not this one: the worker restarts too often.\n\n> Both, with the client giving up after two tries.\n\n`
     await expect(field.selectionStart).toBe(second.length)
     await userEvent.type(field, 'This, if the migration can wait for Monday.')
@@ -220,7 +224,8 @@ export const UndoTakesItBack: Story = {
     const field = within(canvasElement).getByRole<HTMLTextAreaElement>('textbox', { name: 'Tell the lead' })
     await select(third(canvasElement))
     await userEvent.click(await screen.findByRole('button', { name: 'Quote' }))
-    await waitFor(() => expect(field).toHaveFocus())
+    await drawn()
+    await expect(field).toHaveFocus()
     await userEvent.type(field, 'Yes')
     await userEvent.keyboard(UNDO)
     await expect(field).toHaveValue('> Both, with the client giving up after two tries.\n\n')

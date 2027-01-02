@@ -1,0 +1,11 @@
+# Ubuntu (24.04 and later) lets only programs a profile names make user namespaces, which Chromium's sandbox round a
+# page is made of: Althar's web helper is the one that runs Chromium.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile "${executable}" "/opt/${sanitizedProductName}/althar-web-helper" flags=(unconfined) {
+  userns,
+
+  # Site-specific additions and overrides. See local/README for details.
+  include if exists <local/${executable}>
+}

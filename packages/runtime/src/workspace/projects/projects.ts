@@ -44,6 +44,7 @@ import {
   RepositoriesNeeded,
   TaskRefused,
 } from '../../kit/errors/errors'
+import type { ToolRefused } from '../../kit/errors/toolErrors'
 import { forkOf, onRemote } from '../../kit/git/forks'
 import { makeKeyedLock } from '../../kit/background/keyedLock'
 import { makeScratch } from '../worktrees/firstWrite'
@@ -387,6 +388,17 @@ export const startCommitOf = (repository: string, base: string, from = 'origin',
     return { baseRef, baseCommit, fetched }
   })
 
+/** Refuses a branch for new tasks to work toward that a repository of a project doesn't have, where they start. */
+export const towardThere = (
+  binding: { readonly name: string; readonly path: string | null; readonly base: string | null; readonly changeTarget: string | null },
+  branch: string,
+) =>
+  Effect.gen(function* () {
+    const { name, path, base, changeTarget } = binding
+    const { remote } = yield* startOf({ repository: path ?? '', base, changeTarget, toward: branch })
+    if (path === null || !(yield* hasBranch(path, branch, remote))) return yield* new BranchNotFound({ branch, repository: name })
+  })
+
 /**
  * Adds a task's worktree. The base is the default branch as origin has it now:
  * fetched first, so the task doesn't start from a stale commit (and its pull
@@ -550,9 +562,17 @@ export class Projects extends Context.Service<
       readonly shelf?: 'scratch'
       /** With `shelf`, an artifact's own chat rather than an aside: about the canvas by its id, or one it draws first with null. */
       readonly artifact?: { readonly canvasId: string | null }
+      /**
+       * What else must hold of it as it is made, and what is said of it, in the transaction that makes it: refused, nothing is
+       * made. A lead's counts what it started already here, so tasks asked for side by side can't pass its most.
+       */
+      readonly also?: (made: {
+        readonly taskId: string
+        readonly slug: string
+      }) => Effect.Effect<void, ToolRefused | Failure, SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom>
     }): Effect.Effect<
       CreatedTask,
-      NotFound | RepositoriesNeeded | BranchNotFound | GitFailed | NoRoom | Failure | ChangeRefused | TaskRefused
+      ToolRefused | NotFound | RepositoriesNeeded | BranchNotFound | GitFailed | NoRoom | Failure | ChangeRefused | TaskRefused
     >
     /**
      * Starts another change in a task (a task is a conversation plus parts,
@@ -1092,6 +1112,10 @@ export class Projects extends Context.Service<
          * id, or one it draws first with null. Never listed as a task or an aside, even for a moment.
          */
         readonly artifact?: { readonly canvasId: string | null }
+        readonly also?: (made: {
+          readonly taskId: string
+          readonly slug: string
+        }) => Effect.Effect<void, ToolRefused | Failure, SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom>
       }) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
@@ -1268,12 +1292,14 @@ export class Projects extends Context.Service<
               // A task started by hand shows in the coordinator's thread as its card; a draft's card comes with its plan, or
               // with it, where it is the coordinator's.
               if (input.draft !== true || input.card === true) yield* postCard(first.projectId, taskId)
+              if (input.also !== undefined) yield* input.also({ taskId, slug })
               const [made] = folders
               return { taskId, slug, threadId, folderId: made?.id ?? '', worktree: made?.worktree ?? '', branch: made?.branch ?? '' }
             }),
           })
 
-          // The worktrees, after the task is committed: each one marked ready, or failed, once git has finished with it.
+          // The worktrees, after the task is committed: each one marked ready, or failed, once git has finished with it. A task
+          // asked for again once it is over gets none: its own may have been cleaned up since.
           const planned = yield* sql<{
             id: string
             bindingId: string
@@ -1282,12 +1308,14 @@ export class Projects extends Context.Service<
             branch: string
             kind: string | null
             toward: string | null
+            over: 0 | 1
           }>`
-            SELECT w.id, w.binding_id, w.state, w.path, w.branch, w.kind, w.toward FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
+            SELECT w.id, w.binding_id, w.state, w.path, w.branch, w.kind, w.toward, t.state IN ('done', 'abandoned') AS over
+            FROM folders w JOIN repository_bindings b ON b.id = w.binding_id JOIN tasks t ON t.id = w.task_id
             WHERE w.task_id = ${created.taskId} AND w.device_id = ${instance.deviceId} ORDER BY b.created_at, b.rowid`
           const ready: Array<{ worktree: string; branch: string }> = []
           for (const folder of planned) {
-            if (folder.state === 'ready') {
+            if (folder.state === 'ready' || folder.over === 1) {
               ready.push({ worktree: folder.path, branch: folder.branch })
               continue
             }
@@ -1340,8 +1368,9 @@ export class Projects extends Context.Service<
           }
           // Found by the branches it has now: a repository's docs may have named them otherwise.
           yield* indexTask(created.taskId)
-          // Set up now, without waiting, so a draft's worktree is ready by the time its plan starts.
-          yield* (yield* Setups).begin(created.taskId)
+          // Set up now, without waiting, so a draft's worktree is ready by the time its plan starts. One to run on a worker is set up
+          // there: set up here too, its lead would be told of this one.
+          if (input.workerRepositoryLimit === undefined) yield* (yield* Setups).begin(created.taskId)
           const [made] = ready
           return made === undefined ? created : { ...created, worktree: made.worktree, branch: made.branch }
         })
@@ -1645,6 +1674,10 @@ export class Projects extends Context.Service<
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           const binding = yield* bindingOf(input.projectId, input.repositoryId)
+          // Each part is looked at before any is written, and they are written together: one refused changes nothing.
+          const role = input.role
+          if (role !== undefined && !Schema.is(RepositoryRole)(role)) return yield* new ProjectRefused({ reason: 'no_role' })
+          const writes: Array<Effect.Effect<void, Failure | NotFound, Store>> = []
           if (input.workToward !== undefined) {
             const [bound] = yield* sql<{ base: string | null; changeTarget: string | null; workToward: string | null }>`
               SELECT default_base_ref AS base, change_target, work_toward FROM repository_bindings WHERE id = ${binding.id}`
@@ -1655,16 +1688,12 @@ export class Projects extends Context.Service<
             if (workToward !== (bound?.workToward ?? null)) {
               // A branch its remote has, where new tasks start: else nothing changes.
               if (workToward !== null) {
-                const { remote } = yield* startOf({
-                  repository: binding.path ?? '',
-                  base: bound?.base ?? null,
-                  changeTarget: bound?.changeTarget ?? null,
-                  toward: workToward,
-                })
-                if (binding.path === null || !(yield* hasBranch(binding.path, workToward, remote)))
-                  return yield* new BranchNotFound({ branch: workToward, repository: binding.name })
+                yield* towardThere(
+                  { name: binding.name, path: binding.path, base: bound?.base ?? null, changeTarget: bound?.changeTarget ?? null },
+                  workToward,
+                )
               }
-              yield* sql.withTransaction(
+              writes.push(
                 Effect.gen(function* () {
                   yield* sql`UPDATE repository_bindings SET work_toward = ${workToward} WHERE id = ${binding.id}`
                   yield* changed(input.projectId, 'project.work_toward_set', { repository: binding.name, workToward }, input.commandId)
@@ -1674,7 +1703,7 @@ export class Projects extends Context.Service<
           }
           if (input.setup === null) {
             // Cleared: nothing is kept, so the next task's lead works it out and records it again.
-            yield* sql.withTransaction(
+            writes.push(
               Effect.gen(function* () {
                 yield* sql`UPDATE repository_bindings SET recorded_setup = NULL WHERE id = ${binding.id}`
                 yield* changed(input.projectId, 'project.setup_cleared', { repository: binding.name }, input.commandId)
@@ -1691,34 +1720,33 @@ export class Projects extends Context.Service<
             const teardown = input.setup.teardown ?? recordedOf(bound?.recorded ?? null)?.teardown ?? []
             const tidy = setupOf({ ...input.setup, teardown })
             if ('refused' in tidy) return yield* new ProjectRefused({ reason: 'bad_setup' })
-            // The person's: no task's lead recorded it (taskId null), so a lead asks before replacing it.
-            const recorded = JSON.stringify({ ...tidy, at: yield* timestamp, taskId: null })
-            yield* sql.withTransaction(
+            writes.push(
               Effect.gen(function* () {
+                // The person's: no task's lead recorded it (taskId null), so a lead asks before replacing it.
+                const recorded = JSON.stringify({ ...tidy, at: yield* timestamp, taskId: null })
                 yield* sql`UPDATE repository_bindings SET recorded_setup = ${recorded} WHERE id = ${binding.id}`
                 yield* changed(input.projectId, 'project.setup_changed', { repository: binding.name, ...tidy }, input.commandId)
               }),
             )
           }
-          const role = input.role
-          if (role !== undefined && !Schema.is(RepositoryRole)(role)) return yield* new ProjectRefused({ reason: 'no_role' })
           const target = input.changeTarget
           const forked = target !== undefined || input.notNow === true
           if (forked && ((target !== undefined && !Schema.is(ChangeTarget)(target)) || (yield* forkAt(binding.path)) === null))
             return yield* new ProjectRefused({ reason: 'not_a_fork' })
-          // Pushing upstream, chosen here or from the offer, answers the offer, as not now does: it isn't made again, switched back or not.
-          const set = {
-            ...(role === undefined ? {} : { role }),
-            ...(target === undefined ? {} : { changeTarget: target }),
-            ...(target === 'upstream_branch' || input.notNow === true ? { upstreamOfferAt: yield* timestamp } : {}),
-          }
-          if (Object.keys(set).length === 0) return
-          yield* sql.withTransaction(
-            Effect.gen(function* () {
-              yield* sql`UPDATE repository_bindings SET ${sql.update(set)} WHERE id = ${binding.id}`
-              yield* changed(input.projectId, 'project.repository_changed', { repository: binding.name, ...set }, input.commandId)
-            }),
-          )
+          if (role !== undefined || forked)
+            writes.push(
+              Effect.gen(function* () {
+                // Pushing upstream, chosen here or from the offer, answers the offer, as not now does: it isn't made again, switched back or not.
+                const set = {
+                  ...(role === undefined ? {} : { role }),
+                  ...(target === undefined ? {} : { changeTarget: target }),
+                  ...(target === 'upstream_branch' || input.notNow === true ? { upstreamOfferAt: yield* timestamp } : {}),
+                }
+                yield* sql`UPDATE repository_bindings SET ${sql.update(set)} WHERE id = ${binding.id}`
+                yield* changed(input.projectId, 'project.repository_changed', { repository: binding.name, ...set }, input.commandId)
+              }),
+            )
+          if (writes.length > 0) yield* sql.withTransaction(Effect.all(writes, { discard: true }))
         })
 
       /** One add of a parent remote at a time in a clone, so two asked at once add it once: the second finds it there. */
@@ -1795,7 +1823,8 @@ export class Projects extends Context.Service<
                   SELECT a.id FROM node_attempts a JOIN nodes n ON n.id = a.node_id JOIN workflow_executions e ON e.id = n.execution_id
                   WHERE e.run_id = ${runRow.id} AND a.state IN ('ready', 'admitted', 'running', 'waiting_attention', 'verifying', 'held', 'reconciling')`
                 for (const attempt of attempts)
-                  yield* moveAttempt(attempt.id, { to: 'cancelled', set: { endedAt: at }, by: 'Projects.remove' })
+                  // One held is held no longer: its row refuses a reason to hold once it is over.
+                  yield* moveAttempt(attempt.id, { to: 'cancelled', set: { endedAt: at, holdReason: null }, by: 'Projects.remove' })
                 const live = yield* sql<{ id: string; kind: 'run_attempts' | 'workflow_executions' }>`
                   SELECT id, 'run_attempts' AS kind FROM run_attempts WHERE run_id = ${runRow.id} AND state = 'active'
                   UNION ALL SELECT id, 'workflow_executions' AS kind FROM workflow_executions WHERE run_id = ${runRow.id} AND state = 'running'`

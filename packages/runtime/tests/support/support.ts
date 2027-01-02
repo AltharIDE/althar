@@ -6,7 +6,8 @@ import { basename, join } from 'node:path'
 
 import { type AgentDefinition, type AgentId, agents as registry, PLAIN_STRATEGY, type SessionOptions } from '@althar/provider-adapters'
 import { codexLikeMeanings, fakeAgent, type FakeAgentOptions, fakeAgentMain } from '@althar/provider-adapters/testing'
-import { Clock, Duration, Effect, Layer } from 'effect'
+import { Clock, Duration, Effect, Layer, Option } from 'effect'
+import { until } from '@althar/testing/effect'
 import { SqlClient } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 
@@ -467,6 +468,8 @@ export const runtime = (
     readonly device?: RuntimeOptions['device']
     /** Whether agents' services answer, and how long a step waits to try one again; no service answers any test unless it says. */
     readonly connectivity?: RuntimeOptions['connectivity']
+    /** When finished tasks' folders are first swept: as Althar does, two minutes in, unless a test says. */
+    readonly foldersFirst?: Duration.Duration
     /** When what settled tasks left running is first looked for, and how often after; not within a test unless it says. */
     readonly leftFirst?: Duration.Duration
     readonly leftEvery?: Duration.Duration
@@ -478,13 +481,15 @@ export const runtime = (
     readonly workers?: RuntimeOptions['workers']
     /** A release, as a packaged app starts it: a move its lifecycle forbids made, not refused. */
     readonly release?: boolean
+    /** Where Althar keeps its worktrees, as an earlier launch left it; an empty folder of its own unless a test says. */
+    readonly worktreeRoot?: string
     /** This computer as the person's own, which keeps a place for their chats with no project; none unless a test says. */
     readonly ownComputer?: RuntimeOptions['ownComputer']
   } = {},
 ) =>
   Runtime.layer({
     database,
-    worktreeRoot: mkdtempSync(join(tmpdir(), 'althar-worktrees-')),
+    worktreeRoot: more.worktreeRoot ?? mkdtempSync(join(tmpdir(), 'althar-worktrees-')),
     accountsRoot: mkdtempSync(join(tmpdir(), 'althar-accounts-')),
     ...(more.artifactsRoot === null ? {} : { artifactsRoot: more.artifactsRoot ?? mkdtempSync(join(tmpdir(), 'althar-artifacts-')) }),
     // Nothing opens on the Mac running the tests: what would have is kept.
@@ -543,6 +548,7 @@ export const runtime = (
     ...(more.device === undefined ? {} : { device: more.device }),
     // No test reaches a real service: one asked about answers, as it would online, unless the test says.
     connectivity: { answers: () => Effect.succeed(true), ...more.connectivity },
+    ...(more.foldersFirst === undefined ? {} : { foldersFirst: more.foldersFirst }),
     leftFirst: more.leftFirst ?? Duration.hours(1),
     ...(more.leftEvery === undefined ? {} : { leftEvery: more.leftEvery }),
     local: { every: more.localEvery ?? Duration.millis(100) },
@@ -608,6 +614,14 @@ export const atReset = (at: number) => TestClock.setTime(Math.ceil(at / 1000) * 
 
 /** Waits until a query returns rows that pass the check, as long as its test may take (@althar/testing). */
 export { until } from '@althar/testing/effect'
+
+/** Waits until no turn runs in a thread: a pull request that couldn't open is tried again only once its task's lead rests. */
+export const leadRests = (threadId: string) =>
+  Effect.gen(function* () {
+    const sessions = yield* Sessions
+    const at = Effect.map(sessions.running(threadId), (one) => Option.exists(one, (running) => running.turnRunning))
+    yield* until(at, (runs) => !runs)
+  })
 
 /**
  * Runs a test on its TestClock (`it.effect`), set to now and kept going with real time: what the runtime waits a

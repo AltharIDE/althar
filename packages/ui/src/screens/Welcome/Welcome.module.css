@@ -11,6 +11,8 @@
   /* clip, not hidden: a field focused as it arrives mustn't scroll the card off its place */
   overflow: clip;
   background: var(--n-2);
+  /* what a project's colour lights, in the ink: the first project hasn't one yet */
+  --ink: var(--ink-fill);
 }
 .field {
   position: absolute;

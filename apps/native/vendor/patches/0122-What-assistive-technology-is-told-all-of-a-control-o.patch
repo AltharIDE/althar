@@ -1,0 +1,784 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 13:25:34 +0000
+Subject: [PATCH] What assistive technology is told: all of a control on Linux
+ and a Mac, and the page again once a dialog closes
+
+AccessKit's adapters for Linux and a Mac left out what opens, what is open, where one is and a heading's level, which its
+tree has and its adapter for Windows says. Each is said as Chromium says it there, and a Mac's heading has VoiceOver's role.
+
+A tree drawn in part from the last frame's counts on the platform having what was sent then. It hasn't what a modal
+dialog took out of it, so the page kept behind one named nodes AccessKit had let go of as the dialog closed, which it
+panics on. A tree that says something of all of it, what a dialog covers or which option a field is on, is read whole now,
+and so is the one after it.
+
+Words with no id were known by how many came before them in the node around them, which a part drawn alone can't say: a
+frame with one was drawn whole again wherever assistive technology listened. They are known by the view that draws them.
+
+`Window::read_accessibility_tree`, for tests alone, gives the tree as it is now.
+---
+ accesskit_atspi_common/src/node.rs |  57 ++++++++++-
+ accesskit_macos/src/event.rs       |   8 +-
+ accesskit_macos/src/node.rs        |  63 ++++++++++--
+ gpui/src/element.rs                |   4 +
+ gpui/src/window.rs                 |  76 +++++++++++++-
+ gpui/src/window/a11y.rs            | 157 +++++++++++++++++++++++++----
+ gpui/src/window/a11y/debug.rs      |   5 +
+ 7 files changed, 339 insertions(+), 31 deletions(-)
+
+diff --git a/accesskit_atspi_common/src/node.rs b/accesskit_atspi_common/src/node.rs
+index ce197b1..56e19c6 100644
+--- a/accesskit_atspi_common/src/node.rs
++++ b/accesskit_atspi_common/src/node.rs
+@@ -9,8 +9,8 @@
+ // found in the LICENSE.chromium file.
+ 
+ use accesskit::{
+-    Action, ActionData, ActionRequest, Affine, Live, NodeId as LocalNodeId, Orientation, Point,
+-    Rect, Role, Toggled, TreeId,
++    Action, ActionData, ActionRequest, Affine, AriaCurrent, HasPopup, Live, NodeId as LocalNodeId,
++    Orientation, Point, Rect, Role, Toggled, TreeId,
+ };
+ use accesskit_consumer::{FilterResult, Node, NodeId, Tree, TreeState};
+ use atspi_common::{
+@@ -32,6 +32,30 @@ use crate::{
+     util::*,
+ };
+ 
++/// What it opens, as `aria-haspopup` names it, which is what browsers give here.
++fn popup_name(popup: HasPopup) -> &'static str {
++    match popup {
++        HasPopup::Menu => "menu",
++        HasPopup::Listbox => "listbox",
++        HasPopup::Tree => "tree",
++        HasPopup::Grid => "grid",
++        HasPopup::Dialog => "dialog",
++    }
++}
++
++/// Which of its set is the current one, as `aria-current` names it.
++fn current_name(current: AriaCurrent) -> Option<&'static str> {
++    Some(match current {
++        AriaCurrent::False => return None,
++        AriaCurrent::True => "true",
++        AriaCurrent::Page => "page",
++        AriaCurrent::Step => "step",
++        AriaCurrent::Location => "location",
++        AriaCurrent::Date => "date",
++        AriaCurrent::Time => "time",
++    })
++}
++
+ pub(crate) struct NodeWrapper<'a>(pub(crate) &'a Node<'a>);
+ 
+ impl NodeWrapper<'_> {
+@@ -339,6 +363,21 @@ impl NodeWrapper<'_> {
+         if state.is_modal() {
+             atspi_state.insert(State::Modal);
+         }
++        if state.is_busy() {
++            atspi_state.insert(State::Busy);
++        }
++        if state.data().invalid().is_some() {
++            atspi_state.insert(State::InvalidEntry);
++        }
++        if state.has_popup().is_some() {
++            atspi_state.insert(State::HasPopup);
++        }
++        if let Some(expanded) = state.data().is_expanded() {
++            atspi_state.insert(State::Expandable);
++            if expanded {
++                atspi_state.insert(State::Expanded);
++            }
++        }
+         if let Some(selected) = state.is_selected() {
+             if !state.is_disabled() {
+                 atspi_state.insert(State::Selectable);
+@@ -372,7 +411,7 @@ impl NodeWrapper<'_> {
+ 
+         if state.is_read_only_supported() && state.is_read_only_or_disabled() {
+             atspi_state.insert(State::ReadOnly);
+-        } else {
++        } else if !state.is_disabled() {
+             atspi_state.insert(State::Enabled | State::Sensitive);
+         }
+ 
+@@ -416,6 +455,18 @@ impl NodeWrapper<'_> {
+         if let Some(size_of_set) = self.size_of_set() {
+             attributes.insert("setsize", size_of_set);
+         }
++        if let Some(level) = self.0.level() {
++            attributes.insert("level", level.to_string());
++        }
++        if let Some(popup) = self.0.has_popup() {
++            attributes.insert("haspopup", popup_name(popup).to_string());
++        }
++        if let Some(current) = self.0.aria_current().and_then(current_name) {
++            attributes.insert("current", current.to_string());
++        }
++        if let Some(keys) = self.0.data().keyboard_shortcut() {
++            attributes.insert("keyshortcuts", keys.to_string());
++        }
+         if let Some(label) = self.braille_label() {
+             attributes.insert("braillelabel", label.to_string());
+         }
+diff --git a/accesskit_macos/src/event.rs b/accesskit_macos/src/event.rs
+index 5a1cdc4..2437de5 100644
+--- a/accesskit_macos/src/event.rs
++++ b/accesskit_macos/src/event.rs
+@@ -8,7 +8,7 @@ use accesskit_consumer::{FilterResult, Node, NodeId, TreeChangeHandler};
+ use hashbrown::HashSet;
+ use objc2::runtime::{AnyObject, ProtocolObject};
+ use objc2_app_kit::*;
+-use objc2_foundation::{NSMutableDictionary, NSNumber, NSString};
++use objc2_foundation::{NSMutableDictionary, NSNumber, NSString, ns_string};
+ use std::{collections::VecDeque, rc::Rc};
+ 
+ use crate::{
+@@ -286,6 +286,12 @@ impl TreeChangeHandler for EventGenerator {
+                 });
+             }
+         }
++        if old_node.data().is_expanded() != new_node.data().is_expanded() {
++            self.events.push(QueuedEvent::Generic {
++                node_id,
++                notification: ns_string!("AXExpandedChanged"),
++            });
++        }
+         if old_wrapper.supports_text_ranges()
+             && new_wrapper.supports_text_ranges()
+             && old_wrapper.raw_text_selection() != new_wrapper.raw_text_selection()
+diff --git a/accesskit_macos/src/node.rs b/accesskit_macos/src/node.rs
+index 16314b5..763e001 100644
+--- a/accesskit_macos/src/node.rs
++++ b/accesskit_macos/src/node.rs
+@@ -11,7 +11,8 @@
+ #![allow(non_upper_case_globals)]
+ 
+ use accesskit::{
+-    Action, ActionData, ActionRequest, Orientation, Role, TextAlign, TextSelection, Toggled,
++    Action, ActionData, ActionRequest, AriaCurrent, HasPopup, Orientation, Role, TextAlign,
++    TextSelection, Toggled,
+ };
+ use accesskit_consumer::{FilterResult, Node, NodeId, Tree};
+ use objc2::{
+@@ -65,6 +66,9 @@ fn ns_role(node: &Node) -> &'static NSAccessibilityRole {
+             Role::Button => {
+                 if node.toggled().is_some() {
+                     NSAccessibilityCheckBoxRole
++                } else if matches!(node.has_popup(), Some(HasPopup::Menu | HasPopup::Listbox)) {
++                    // As Chromium has it: said to open a menu, and pressed to.
++                    NSAccessibilityPopUpButtonRole
+                 } else {
+                     NSAccessibilityButtonRole
+                 }
+@@ -122,7 +126,7 @@ fn ns_role(node: &Node) -> &'static NSAccessibilityRole {
+             Role::Grid => NSAccessibilityTableRole,
+             Role::Group => NSAccessibilityGroupRole,
+             Role::Header => NSAccessibilityGroupRole,
+-            Role::Heading => ns_string!("Heading"),
++            Role::Heading => ns_string!("AXHeading"),
+             Role::Iframe => NSAccessibilityGroupRole,
+             Role::IframePresentational => NSAccessibilityGroupRole,
+             Role::ImeCandidate => NSAccessibilityUnknownRole,
+@@ -298,6 +302,30 @@ pub(crate) enum Value {
+ 
+ pub(crate) struct NodeWrapper<'a>(pub(crate) &'a Node<'a>);
+ 
++/// What it opens, as `aria-haspopup` names it, which is what browsers give in `AXPopupValue`.
++fn popup_name(popup: HasPopup) -> &'static str {
++    match popup {
++        HasPopup::Menu => "menu",
++        HasPopup::Listbox => "listbox",
++        HasPopup::Tree => "tree",
++        HasPopup::Grid => "grid",
++        HasPopup::Dialog => "dialog",
++    }
++}
++
++/// Which of its set is the current one, as `aria-current` names it, which is what browsers give in `AXARIACurrent`.
++fn current_name(current: AriaCurrent) -> Option<&'static str> {
++    Some(match current {
++        AriaCurrent::False => return None,
++        AriaCurrent::True => "true",
++        AriaCurrent::Page => "page",
++        AriaCurrent::Step => "step",
++        AriaCurrent::Location => "location",
++        AriaCurrent::Date => "date",
++        AriaCurrent::Time => "time",
++    })
++}
++
+ impl NodeWrapper<'_> {
+     fn is_root(&self) -> bool {
+         self.0.is_root()
+@@ -332,6 +360,10 @@ impl NodeWrapper<'_> {
+         if let Some(value) = self.0.value() {
+             return Some(Value::String(value));
+         }
++        if self.0.role() == Role::Heading {
++            // A heading's level is its value, as Safari and Chromium give it.
++            return self.0.level().map(|level| Value::Number(level as f64));
++        }
+         if let Some(value) = self.0.numeric_value() {
+             return Some(Value::Number(value));
+         }
+@@ -1063,12 +1095,19 @@ declare_class!(
+         }
+ 
+         #[method_id(accessibilityAttributeValue:)]
+-        fn accessibility_attribute_value(&self, attr: &NSString) -> Option<Id<NSString>> {
++        fn accessibility_attribute_value(&self, attr: &NSString) -> Option<Id<NSObject>> {
++            let string = |value: &str| Some(Id::into_super(NSString::from_str(value)));
+             self.resolve(|node| {
+                 if attr == ns_string!("AXBrailleLabel") && node.has_braille_label() {
+-                    return Some(NSString::from_str(node.braille_label().unwrap()))
++                    return string(node.braille_label().unwrap());
+                 } else if attr == ns_string!("AXBrailleRoleDescription") && node.has_braille_role_description() {
+-                    return Some(NSString::from_str(node.braille_role_description().unwrap()))
++                    return string(node.braille_role_description().unwrap());
++                } else if attr == ns_string!("AXHasPopup") && node.has_popup().is_some() {
++                    return Some(Id::into_super(Id::into_super(NSNumber::new_bool(true))));
++                } else if attr == ns_string!("AXPopupValue") {
++                    return node.has_popup().map(popup_name).and_then(string);
++                } else if attr == ns_string!("AXARIACurrent") {
++                    return node.aria_current().and_then(current_name).and_then(string);
+                 }
+ 
+                 None
+@@ -1164,6 +1203,12 @@ declare_class!(
+             .flatten()
+         }
+ 
++        #[method(isAccessibilityExpanded)]
++        fn is_expanded(&self) -> bool {
++            self.resolve(|node| node.data().is_expanded().unwrap_or(false))
++                .unwrap_or(false)
++        }
++
+         #[method(isAccessibilityModal)]
+         fn is_modal(&self) -> bool {
+             self.resolve(|node| node.is_modal())
+@@ -1263,7 +1308,13 @@ declare_class!(
+                     return node.is_dialog();
+                 }
+                 if selector == sel!(accessibilityAttributeValue:) {
+-                    return node.has_braille_label() || node.has_braille_role_description()
++                    return node.has_braille_label()
++                        || node.has_braille_role_description()
++                        || node.has_popup().is_some()
++                        || node.aria_current().and_then(current_name).is_some();
++                }
++                if selector == sel!(isAccessibilityExpanded) {
++                    return node.data().is_expanded().is_some();
+                 }
+                 if selector == sel!(accessibilityURL) {
+                     return node.supports_url();
+diff --git a/gpui/src/element.rs b/gpui/src/element.rs
+index d46042f..be9d45b 100644
+--- a/gpui/src/element.rs
++++ b/gpui/src/element.rs
+@@ -451,6 +451,10 @@ impl<E: Element> Drawable<E> {
+                             self.element.write_a11y_info(&mut node);
+                             let shown = window.paint_scale().map_bounds(bounds);
+                             pushed_a11y_node = window.a11y.push(node_id, node, shown);
++                            if pushed_a11y_node {
++                                let view = window.rendered_entity_stack.last().copied();
++                                window.a11y.nodes.opened_by(view);
++                            }
+                             #[cfg(debug_assertions)]
+                             if pushed_a11y_node {
+                                 let view = window
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index e86e4f1..dc60eaa 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -5376,6 +5376,7 @@ impl Window {
+         self.a11y.sync_active_flag();
+         let a11y_active_end_of_frame = self.a11y.is_active();
+ 
++        self.keeping.unsound |= a11y_active_start_of_frame && self.a11y.needs_the_whole();
+         let should_send_a11y_update = a11y_active_start_of_frame
+             && a11y_active_end_of_frame
+             // A tree that isn't true isn't sent: the frame is drawn whole in its place.
+@@ -5398,6 +5399,8 @@ impl Window {
+                     "Sending a11y tree update: {} nodes",
+                     tree_update.nodes.len()
+                 );
++                #[cfg(test)]
++                self.a11y.given(&tree_update);
+                 self.platform_window.a11y_tree_update(tree_update);
+             }
+         }
+@@ -9801,7 +9804,8 @@ impl Window {
+             return;
+         }
+         let bounds = self.accessible_bounds(bounds);
+-        self.a11y.nodes.push_text(text, bounds);
++        let view = self.current_view();
++        self.a11y.nodes.push_text(text, bounds, view);
+     }
+ 
+     /// A line drawn at `bounds` between two groups, for assistive technology, as `role="separator"` is.
+@@ -9809,7 +9813,8 @@ impl Window {
+         if self.a11y.is_active() {
+             let mut node = accesskit::Node::new(accesskit::Role::Splitter);
+             node.set_bounds(self.accessible_bounds(bounds));
+-            self.a11y.nodes.push_part(node);
++            let view = self.current_view();
++            self.a11y.nodes.push_part(node, view);
+         }
+     }
+ 
+@@ -9868,6 +9873,16 @@ impl Window {
+         self.a11y.debug_tree_json()
+     }
+ 
++    /// All that assistive technology is given of the window as it is now, for a test that holds it: given from then on, as
++    /// where a screen reader runs.
++    #[cfg(any(test, feature = "test-support"))]
++    pub fn read_accessibility_tree(&mut self, cx: &mut App) -> Option<accesskit::TreeUpdate> {
++        self.a11y.activate();
++        self.refresh();
++        self.draw(cx).clear(cx);
++        self.a11y.last_tree()
++    }
++
+     /// Register a listener for an accessibility action on a specific node.
+     /// The listener will be called when a screen reader requests the given
+     /// action on the node identified by `node_id`.
+@@ -12778,6 +12793,63 @@ mod tests {
+         );
+     }
+ 
++    /// A page that stays as it is, a dialog that opens over it, and a part of it that changes by itself.
++    struct Covered {
++        page: Entity<Read>,
++        dialog: Entity<Read>,
++        open: bool,
++    }
++
++    impl Render for Covered {
++        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++            div()
++                .child(self.page.clone().kept())
++                .children(self.open.then(|| self.dialog.clone().kept()))
++        }
++    }
++
++    #[gpui::test]
++    fn a_page_kept_behind_a_dialog_is_given_again_once_the_dialog_closes(cx: &mut TestAppContext) {
++        let (covered, cx) = cx.add_window_view(|_, cx| {
++            let read = |dialog, cx: &mut Context<Covered>| {
++                cx.new(|cx| Read {
++                    dialog,
++                    opened: Rc::default(),
++                    focus: cx.focus_handle(),
++                })
++            };
++            Covered {
++                page: read(false, cx),
++                dialog: read(true, cx),
++                open: false,
++            }
++        });
++        cx.simulate_accessibility_activation();
++        // What the platform has, which is held to be whole as each tree is sent.
++        let has = |cx: &mut crate::VisualTestContext| {
++            cx.run_until_parked();
++            cx.update(|window, _| window.a11y.platform_has())
++        };
++        let page = has(cx);
++        assert_eq!(page, 4, "the window, its words and two buttons");
++        for _ in 0..2 {
++            covered.update(cx, |covered, cx| {
++                covered.open = true;
++                cx.notify();
++            });
++            assert_eq!(has(cx), 3, "the window, the dialog and its words");
++            covered.update(cx, |covered, cx| {
++                covered.dialog.update(cx, |_, cx| cx.notify())
++            });
++            assert_eq!(has(cx), 3);
++            covered.update(cx, |covered, cx| {
++                covered.open = false;
++                cx.notify();
++            });
++            assert_eq!(has(cx), page);
++        }
++    }
++
+     #[gpui::test]
+     fn callback_queued_during_a_frame_requests_a_follow_up(cx: &mut TestAppContext) {
+         let window = cx.add_window(|_, _| Empty);
+diff --git a/gpui/src/window/a11y.rs b/gpui/src/window/a11y.rs
+index 0ef0a45..a77b385 100644
+--- a/gpui/src/window/a11y.rs
++++ b/gpui/src/window/a11y.rs
+@@ -167,6 +167,9 @@ pub(crate) struct A11y {
+     /// Retains the last tree update (and, in debug builds, per-node provenance)
+     /// so it can be dumped via [`crate::Window::debug_a11y_tree_json`].
+     debug: debug::A11yDebug,
++    /// The nodes the platform has, and what each holds, as AccessKit keeps them.
++    #[cfg(test)]
++    platform: FxHashMap<NodeId, Vec<NodeId>>,
+     /// Maps a view's [`EntityId`] to its `Render` type name
+     #[cfg(debug_assertions)]
+     pub(crate) view_type_names: FxHashMap<EntityId, &'static str>,
+@@ -193,6 +196,8 @@ impl A11y {
+             window_title,
+             last_focus_without_node: None,
+             debug: debug::A11yDebug::default(),
++            #[cfg(test)]
++            platform: FxHashMap::default(),
+             #[cfg(debug_assertions)]
+             view_type_names: FxHashMap::default(),
+         }
+@@ -231,9 +236,16 @@ impl A11y {
+         self.active_this_frame && !self.was_sent
+     }
+ 
+-    /// Whether the frame's tree, read, was sent.
++    /// Whether the frame's tree, read, was sent. One that says more than what each node is in, what a dialog covers or
++    /// which option a field is on, can't stand for a part of the next: the platform hasn't what was left out.
+     pub(crate) fn sent(&mut self, sent: bool) {
+-        self.was_sent = sent;
++        self.was_sent = sent && !self.nodes.says_of_all();
++    }
++
++    /// Whether the frame's tree can't be made of what was read, as some of it is the last frame's and what is said of all
++    /// of it reaches only what was drawn anew: it is drawn whole in its place.
++    pub(crate) fn needs_the_whole(&self) -> bool {
++        self.nodes.has_replayed && self.nodes.says_of_all()
+     }
+ 
+     /// Has the nodes logged in `range` of the last frame in this one's tree, where they are now: the platform has them, so
+@@ -248,6 +260,7 @@ impl A11y {
+                     self.nodes.replay_push(id, bounds);
+                 }
+                 Logged::Leaf(id) => self.nodes.replay_leaf(id),
++                Logged::Part(id, view) => self.nodes.replay_part(id, view),
+                 Logged::Pop => self.nodes.replay_pop(),
+                 Logged::Focusable(id, focus) => {
+                     self.set_focusable(id, focus);
+@@ -382,12 +395,47 @@ impl A11y {
+         update
+     }
+ 
++    /// Holds an update to what AccessKit does, which panics on one that names a node the platform hasn't: it lets go of
++    /// what nothing holds any more.
++    #[cfg(test)]
++    pub(crate) fn given(&mut self, update: &TreeUpdate) {
++        for (id, node) in &update.nodes {
++            self.platform.insert(*id, node.children().to_vec());
++        }
++        let mut held = FxHashMap::default();
++        let mut reached = vec![ROOT_NODE_ID];
++        while let Some(id) = reached.pop() {
++            let children = (self.platform.remove(&id))
++                .unwrap_or_else(|| panic!("{id:?} is named, and the platform hasn't it"));
++            reached.extend(&children);
++            held.insert(id, children);
++        }
++        self.platform = held;
++    }
++
++    #[cfg(test)]
++    pub(crate) fn platform_has(&self) -> usize {
++        self.platform.len()
++    }
++
+     /// What the last tree says of each node, in the order of their ids: for a test to compare with another's.
+     #[cfg(any(test, feature = "test-support"))]
+     pub(crate) fn said(&self) -> Vec<String> {
+         self.debug.said()
+     }
+ 
++    /// As where assistive technology asks for the tree.
++    #[cfg(any(test, feature = "test-support"))]
++    pub(crate) fn activate(&mut self) {
++        self.active_flag.store(true, Ordering::SeqCst);
++    }
++
++    /// The last frame's whole tree.
++    #[cfg(any(test, feature = "test-support"))]
++    pub(crate) fn last_tree(&self) -> Option<TreeUpdate> {
++        self.debug.last_tree()
++    }
++
+     pub(crate) fn debug_tree_json(&self) -> Option<String> {
+         self.debug.to_json()
+     }
+@@ -468,6 +516,8 @@ enum Logged {
+     /// A node opened, and where it is.
+     Push(NodeId, Bounds<Pixels>),
+     Leaf(NodeId),
++    /// One with no id of its own, and the view that drew it where it is in a node of another.
++    Part(NodeId, Option<EntityId>),
+     Pop,
+     Focusable(NodeId, FocusId),
+     Focus(NodeId),
+@@ -480,6 +530,8 @@ pub(crate) struct A11yNodeBuilder {
+     last_log: Vec<Logged>,
+     /// Which of the nodes open now are the last frame's, which the platform has.
+     replayed: SmallVec<[NodeId; 16]>,
++    /// Whether any node this frame was the last frame's.
++    has_replayed: bool,
+     /// Those open around a part drawn anew in them ([`Self::begin_alone`]).
+     around: SmallVec<[NodeId; 16]>,
+     ids_stack: SmallVec<[NodeId; 16]>,
+@@ -496,8 +548,12 @@ pub(crate) struct A11yNodeBuilder {
+     /// pattern, which allows a focused container to act as if a descendant is
+     /// focused.
+     active_descendant: Option<NodeId>,
+-    /// How many texts and other parts with no id each node on the stack holds, which their ids are made of.
+-    texts: SmallVec<[usize; 16]>,
++    /// Which view opened each node on the stack, and how many texts and other parts with no id it drew in it, which their
++    /// ids are made of.
++    texts: SmallVec<[(Option<EntityId>, usize); 16]>,
++    /// How many of those each view drew in nodes others opened. Known by the view alone, as such a node can come and go
++    /// around a view that is drawn from the last frame, and isn't at hand where it is the view that is drawn alone.
++    loose: FxHashMap<EntityId, usize>,
+     /// How many of what is being drawn say they are hidden from assistive technology.
+     hidden: usize,
+     /// The option the field that has the focus is on, of a list it stands apart from.
+@@ -514,6 +570,7 @@ impl A11yNodeBuilder {
+             log: Vec::new(),
+             last_log: Vec::new(),
+             replayed: SmallVec::new(),
++            has_replayed: false,
+             around: SmallVec::new(),
+             ids_stack: SmallVec::new(),
+             nodes_stack: SmallVec::new(),
+@@ -522,6 +579,7 @@ impl A11yNodeBuilder {
+             focus: None,
+             active_descendant: None,
+             texts: SmallVec::new(),
++            loose: FxHashMap::default(),
+             hidden: 0,
+             option: None,
+             modals: SmallVec::new(),
+@@ -571,7 +629,7 @@ impl A11yNodeBuilder {
+         }
+         self.ids_stack.push(id);
+         self.nodes_stack.push(node);
+-        self.texts.push(0);
++        self.texts.push((None, 0));
+         true
+     }
+ 
+@@ -581,6 +639,14 @@ impl A11yNodeBuilder {
+     ///
+     /// Returns `true` if the node was successfully pushed.
+     pub(crate) fn push_leaf(&mut self, id: NodeId, node: accesskit::Node) -> bool {
++        let added = self.add_leaf(id, node);
++        if added {
++            self.log.push(Logged::Leaf(id));
++        }
++        added
++    }
++
++    fn add_leaf(&mut self, id: NodeId, node: accesskit::Node) -> bool {
+         if !self.can_push(id) {
+             return false;
+         }
+@@ -589,10 +655,16 @@ impl A11yNodeBuilder {
+             parent.push_child(id);
+         }
+         self.all_nodes.push((id, node));
+-        self.log.push(Logged::Leaf(id));
+         true
+     }
+ 
++    /// The current node was opened by `view`.
++    pub(crate) fn opened_by(&mut self, view: Option<EntityId>) {
++        if let Some((opened, _)) = self.texts.last_mut() {
++            *opened = view;
++        }
++    }
++
+     /// How much was said of the tree so far this frame.
+     pub(crate) fn logged(&self) -> usize {
+         self.log.len()
+@@ -604,10 +676,20 @@ impl A11yNodeBuilder {
+         let mut gone = FxHashSet::default();
+         for logged in self.log.drain(len..) {
+             match logged {
+-                Logged::Push(id, _) | Logged::Leaf(id) => {
++                Logged::Push(id, _) | Logged::Leaf(id) | Logged::Part(id, _) => {
+                     self.seen_ids.remove(&id);
+                     if depth == 0 {
+                         gone.insert(id);
++                        if let (Logged::Part(_, None), Some((_, count))) =
++                            (logged, self.texts.last_mut())
++                        {
++                            *count = count.saturating_sub(1);
++                        }
++                    }
++                    if let Logged::Part(_, Some(view)) = logged
++                        && let Some(count) = self.loose.get_mut(&view)
++                    {
++                        *count = count.saturating_sub(1);
+                     }
+                     depth += usize::from(matches!(logged, Logged::Push(..)));
+                 }
+@@ -635,6 +717,7 @@ impl A11yNodeBuilder {
+     /// Whether `id` can stand in this frame's tree: said to the node it is in, unless that is the last frame's too, which
+     /// has it already.
+     fn replay_child(&mut self, id: NodeId) {
++        self.has_replayed = true;
+         if !self.can_push(id) {
+             return;
+         }
+@@ -656,6 +739,14 @@ impl A11yNodeBuilder {
+         self.replay_child(id);
+     }
+ 
++    fn replay_part(&mut self, id: NodeId, view: Option<EntityId>) {
++        self.log.push(Logged::Part(id, view));
++        if let Some(view) = view {
++            *self.loose.entry(view).or_default() += 1;
++        }
++        self.replay_child(id);
++    }
++
+     fn replay_pop(&mut self) {
+         self.log.push(Logged::Pop);
+         self.replayed.pop();
+@@ -666,6 +757,10 @@ impl A11yNodeBuilder {
+         // Hears the nodes it has: the one it is in is the last frame's.
+         self.nodes_stack
+             .push(accesskit::Node::new(accesskit::Role::Unknown));
++        if let Some(holder) = self.replayed.last().or(self.ids_stack.last()).copied() {
++            self.ids_stack.push(holder);
++        }
++        self.texts.push((None, 0));
+         let around = self.around.len();
+         self.around.extend(self.replayed.iter().copied());
+         (std::mem::take(&mut self.replayed), around)
+@@ -680,6 +775,8 @@ impl A11yNodeBuilder {
+     ) -> bool {
+         self.replayed = replayed;
+         self.around.truncate(around);
++        self.ids_stack.pop();
++        self.texts.pop();
+         let Some(heard) = self.nodes_stack.pop() else {
+             return true;
+         };
+@@ -699,7 +796,9 @@ impl A11yNodeBuilder {
+                     had.extend((depth == 0).then_some(*id));
+                     depth += 1;
+                 }
+-                Logged::Leaf(id) => had.extend((depth == 0).then_some(*id)),
++                Logged::Leaf(id) | Logged::Part(id, _) => {
++                    had.extend((depth == 0).then_some(*id));
++                }
+                 Logged::Pop => depth = depth.saturating_sub(1),
+                 Logged::Focusable(..) | Logged::Focus(_) | Logged::ActiveDescendant(_) => {}
+             }
+@@ -725,7 +824,7 @@ impl A11yNodeBuilder {
+ 
+     /// Words drawn in the current node, as a node of their own: nothing where they have no letter or digit, where what
+     /// is drawn is hidden from assistive technology, or in what is read by its name, or its value, alone.
+-    pub(crate) fn push_text(&mut self, text: &str, bounds: accesskit::Rect) {
++    pub(crate) fn push_text(&mut self, text: &str, bounds: accesskit::Rect, view: EntityId) {
+         if self.hidden > 0 || !text.contains(char::is_alphanumeric) {
+             return;
+         }
+@@ -747,21 +846,31 @@ impl A11yNodeBuilder {
+         let mut node = accesskit::Node::new(accesskit::Role::Label);
+         node.set_value(text);
+         node.set_bounds(bounds);
+-        self.push_part(node);
++        self.push_part(node, view);
+     }
+ 
+-    /// A node of what has no id, in the current one: known from frame to frame by how many such came before it there.
+-    pub(crate) fn push_part(&mut self, node: accesskit::Node) {
+-        let (Some(parent), Some(at)) = (self.ids_stack.last(), self.texts.last_mut()) else {
+-            return;
+-        };
++    /// A node of what has no id, in the current one: known from frame to frame by how many such `view`, which draws it, drew
++    /// before it there.
++    pub(crate) fn push_part(&mut self, node: accesskit::Node, view: EntityId) {
+         if self.hidden > 0 {
+             return;
+         }
++        let (Some(holder), Some((opened, held))) = (self.ids_stack.last(), self.texts.last_mut())
++        else {
++            return;
++        };
++        let its_own = *opened == Some(view);
++        let count = match its_own {
++            true => held,
++            false => self.loose.entry(view).or_default(),
++        };
+         let mut hasher = std::hash::DefaultHasher::default();
+-        (parent.0, "part", *at).hash(&mut hasher);
+-        *at += 1;
+-        self.push_leaf(NodeId(hasher.finish()), node);
++        let holder = its_own.then_some(holder.0);
++        (holder, "part", view.as_u64(), *count).hash(&mut hasher);
++        *count += 1;
++        let id = NodeId(hasher.finish());
++        self.add_leaf(id, node);
++        self.log.push(Logged::Part(id, (!its_own).then_some(view)));
+     }
+ 
+     /// Whether what is drawn from now on is hidden from assistive technology, until as many say it isn't.
+@@ -785,6 +894,11 @@ impl A11yNodeBuilder {
+         self.option = self.current();
+     }
+ 
++    /// Whether something drawn says what the tree is beyond it: a modal dialog, or the option a field is on.
++    fn says_of_all(&self) -> bool {
++        !self.modals.is_empty() || self.option.is_some()
++    }
++
+     pub(crate) fn is_hidden(&self) -> bool {
+         self.hidden > 0
+     }
+@@ -838,6 +952,7 @@ impl A11yNodeBuilder {
+         self.last_log.clear();
+         std::mem::swap(&mut self.log, &mut self.last_log);
+         self.replayed.clear();
++        self.has_replayed = false;
+         self.around.clear();
+         self.all_nodes.clear();
+         self.ids_stack.clear();
+@@ -853,7 +968,8 @@ impl A11yNodeBuilder {
+         self.ids_stack.push(ROOT_NODE_ID);
+         self.nodes_stack.push(root_node);
+         self.texts.clear();
+-        self.texts.push(0);
++        self.texts.push((None, 0));
++        self.loose.clear();
+         self.hidden = 0;
+         self.option = None;
+         self.modals.clear();
+@@ -958,6 +1074,9 @@ impl A11yNodeBuilder {
+ 
+         let mut nodes = std::mem::take(&mut self.all_nodes);
+         self.leave_the_modal(&mut nodes);
++        if !self.modals.is_empty() {
++            self.seen_ids = nodes.iter().map(|(id, _)| *id).collect();
++        }
+         // Left behind what the dialog covers, focus is on the dialog.
+         let focus = match self.modals.last() {
+             Some(modal) if !nodes.iter().any(|(id, _)| *id == focus) => *modal,
+diff --git a/gpui/src/window/a11y/debug.rs b/gpui/src/window/a11y/debug.rs
+index c17fd14..f7fafd0 100644
+--- a/gpui/src/window/a11y/debug.rs
++++ b/gpui/src/window/a11y/debug.rs
+@@ -122,6 +122,11 @@ impl A11yDebug {
+ 
+     /// Serialize the last tree update to a readable JSON string. Node ids are
+     /// replaced with short ephemeral ids (`a`, `b`, ..., `z`, `aa`, ...).
++    #[cfg(any(test, feature = "test-support"))]
++    pub(crate) fn last_tree(&self) -> Option<TreeUpdate> {
++        self.last_tree_update.clone()
++    }
++
+     pub(crate) fn to_json(&self) -> Option<String> {
+         let update = self.last_tree_update.as_ref()?;
+ 

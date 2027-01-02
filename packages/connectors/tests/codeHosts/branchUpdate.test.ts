@@ -5,11 +5,12 @@ import { join } from 'node:path'
 
 import { assert, afterAll, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
+import { vi } from 'vitest'
 
 import { mergeInCopy } from '../../src/codeHosts/branchCopy'
 import { updateInCopy } from '../../src/codeHosts/branchUpdate'
 import { type BranchUpdate, type ChangeRequest, type Product, type Repository } from '../../src/model/model'
-import { makeFakeService } from '../../src/testing'
+import { makeFakeService } from '../held'
 
 /*
  * Bringing a branch up to date (ADR-081), on every host's fake: the same
@@ -286,6 +287,48 @@ describe('The merge in a copy', () => {
       assert.strictEqual(merged.outcome, 'refused')
       assert.include(merged.outcome === 'refused' ? merged.message : '', 'protected branch')
       assert.strictEqual(tip('refunds'), before)
+    }),
+  )
+
+  it.effect('says a push that landed is done, though its answer was lost on the way', () =>
+    Effect.gen(function* () {
+      const { bare, tip } = hosting()
+      // The host's end goes away once the branch is written, before it says so.
+      const hook = join(bare, 'hooks', 'reference-transaction')
+      writeFileSync(hook, '#!/bin/sh\nif [ "$1" = committed ]; then kill -9 $PPID; fi\n')
+      chmodSync(hook, 0o755)
+      const before = tip('refunds')
+      const merged = yield* mergeInCopy({
+        into: { target: target(bare), branch: 'refunds', head: before },
+        from: { target: target(bare), branch: 'main' },
+        push: true,
+      })
+      assert.notStrictEqual(tip('refunds'), before)
+      assert.deepStrictEqual(merged, { outcome: 'updated', head: tip('refunds') })
+    }),
+  )
+
+  it.effect('says a branch git can’t be given, and a folder that can’t be made, as refused', () =>
+    Effect.gen(function* () {
+      const { root, bare, tip } = hosting()
+      const merge = (branch: string) =>
+        mergeInCopy({
+          into: { target: target(bare), branch, head: tip('refunds') },
+          from: { target: target(bare), branch: 'main' },
+          push: true,
+        })
+      assert.deepStrictEqual(yield* merge('refu\0nds'), {
+        outcome: 'refused',
+        message: 'Althar could not read the branch refu\0nds: git failed',
+      })
+      // Windows reads another of them than the rest.
+      for (const name of ['TMPDIR', 'TEMP', 'TMP']) vi.stubEnv(name, join(root, 'nowhere'))
+      const refused = yield* Effect.ensuring(
+        merge('refunds'),
+        Effect.sync(() => vi.unstubAllEnvs()),
+      )
+      assert.strictEqual(refused.outcome, 'refused')
+      assert.match(refused.outcome === 'refused' ? refused.message : '', /^Althar could not make a folder to merge in: /)
     }),
   )
 

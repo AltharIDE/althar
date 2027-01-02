@@ -5,8 +5,9 @@ export default defineConfig({
   test: {
     ...testing('medium'),
     include: ['tests/**/*.test.ts'],
-    // tests/real runs by hand against this computer's disk (vite.real.config.ts).
-    exclude: [...configDefaults.exclude, 'tests/real/**'],
+    // tests/real runs by hand against this computer's disk (vite.real.config.ts), and the store both ways where Rust is
+    // built (vite.rust.config.ts).
+    exclude: [...configDefaults.exclude, 'tests/real/**', 'tests/database/rustMade.test.ts'],
     environment: 'node',
     coverage: {
       include: ['src/**/*.ts'],

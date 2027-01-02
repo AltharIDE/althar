@@ -1,0 +1,431 @@
+name: runtime
+
+# The runtime in Rust (docs/plans/native/runtime.md): its crates (apps/runtime/crates/*) and the wire they serve
+# (packages/contracts/rust), in the repository's root workspace.
+#
+# - `generated`: what the crates take from the TypeScript (vocabularies, lifecycles, error codes, the wire) is what it
+#   would write now, and the vectors they are held to are what the TypeScript answers now, so a word, an edge or a code
+#   can't change on one side only.
+# - `verify`: the crates formatted, linted with warnings as errors, and tested on each platform the runtime switches on
+#   together, since processes, their groups, Job Objects and file locks differ on each.
+# - `together`: the two languages on the same thing. A profile either store made opens in the other, and neither opens
+#   one the other holds; the contract's clients, the TypeScript one and the native app's, call the Rust protocol; the two
+#   clients of coding agents say and hear the same of one agent; and the clients of the tool server, the protocol's own
+#   in each language, hear one thing of either server.
+# - `hosts`: the Linux host and the worker's program of either language, each on a server of its own: what they say and leave,
+#   and what they make of a release, one cut short or damaged too (apps/runtime/compare).
+# - `compared`: the harness that holds one runtime to the other (packages/runtime-conformance), each a process: the
+#   protocol's cases, and every scenario run on two of the TypeScript's, which must differ in nothing; then the Rust
+#   one held to the TypeScript's on the scenarios whose calls it serves.
+# - `specs`: the app's own end-to-end specs on the native app with this runtime in the TypeScript's place, on Linux: those
+#   held to pass there (apps/runtime/specs.json). On macOS and Windows native.yml runs them, by hand.
+#
+# Until the Rust runtime ships it holds up nobody else's change: the merge queue doesn't wait for this workflow.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'apps/runtime/**'
+      - 'apps/host/src/**'
+      - 'apps/host/tests/**/*Vectors.test.ts'
+      - 'apps/cli/src/**'
+      - 'packages/contracts/**'
+      - 'packages/domain/**'
+      - 'packages/connectors/src/**'
+      - 'packages/connectors/tests/**'
+      - 'packages/persistence-sqlite/**'
+      - 'packages/transport-node/src/**'
+      - 'packages/transport-node/tests/stream/rustServer.test.ts'
+      - 'packages/provider-adapters/src/**'
+      - 'packages/provider-adapters/tests/vectors/**'
+      - 'packages/connectors/src/products/links.ts'
+      - 'packages/runtime-conformance/**'
+      - 'packages/skills/**'
+      - 'packages/runtime/scripts/**'
+      - 'packages/runtime/src/agents/**'
+      - 'packages/runtime/src/api/testing/**'
+      - 'packages/runtime/src/connections/**'
+      - 'packages/runtime/src/coordinator/checkoutWaits.ts'
+      - 'packages/runtime/src/coordinator/coordinator.ts'
+      - 'packages/runtime/src/coordinator/tools/settingWords.ts'
+      - 'packages/runtime/src/coordinator/upNextWords.ts'
+      - 'packages/runtime/src/kit/**'
+      - 'packages/runtime/src/policy/**'
+      - 'packages/runtime/src/sessions/**'
+      - 'packages/runtime/src/store/artifacts/**'
+      - 'packages/runtime/src/store/instance/clientContext.ts'
+      - 'packages/runtime/src/store/instance/reserve.ts'
+      - 'packages/runtime/src/store/plans/**'
+      - 'packages/runtime/src/store/records/**'
+      - 'packages/runtime/src/store/threads/**'
+      - 'packages/runtime/src/store/tools/**'
+      - 'packages/runtime/tests/agents/**/*Vectors.test.ts'
+      - 'packages/runtime/tests/agents/tools/tool*'
+      - 'packages/runtime/tests/connections/**/*Vectors.test.ts'
+      - 'packages/runtime/src/store/words/**'
+      - 'packages/runtime/src/workspace/launches/**'
+      - 'packages/runtime/src/workspace/projects/**'
+      - 'packages/runtime/src/workspace/tasks/search.ts'
+      - 'packages/runtime/src/workspace/worktrees/**'
+      - 'packages/runtime/tests/coordinator/*Vectors.test.ts'
+      - 'packages/runtime/tests/coordinator/tools/*Vectors.test.ts'
+      - 'packages/runtime/tests/kit/**'
+      - 'packages/runtime/tests/policy/**'
+      - 'packages/runtime/tests/sessions/**/*Vectors.test.ts'
+      - 'packages/runtime/tests/store/artifacts/*Vectors.test.ts'
+      - 'packages/runtime/tests/store/threads/*Vectors.test.ts'
+      - 'packages/runtime/tests/store/tools/mcpActs.test.ts'
+      - 'packages/runtime/tests/store/tools/toolWordVectors.test.ts'
+      - 'packages/runtime/tests/store/words/gitWordVectors.test.ts'
+      - 'packages/runtime/tests/support/agent*.ts'
+      - 'packages/runtime/tests/support/heldRules.ts'
+      - 'packages/runtime/tests/support/rule*.ts'
+      - 'packages/runtime/tests/support/sessionSeeds.ts'
+      - 'packages/runtime/tests/support/storeVectors.ts'
+      - 'packages/runtime/tests/support/tool*.ts'
+      - 'packages/runtime/tests/workflow/tasks/automationVectors.test.ts'
+      - 'packages/runtime/tests/workflow/tasks/patternVectors.test.ts'
+      - 'packages/runtime/tests/workspace/launches/launchVectors.test.ts'
+      - 'packages/runtime/tests/workspace/launches/setupVectors.test.ts'
+      - 'packages/runtime/tests/workspace/tasks/automationWords.test.ts'
+      - 'packages/runtime/tests/workspace/worktrees/vectors/**'
+      - 'packages/runtime/tests/api/clients/callAuthority.test.ts'
+      - 'packages/runtime/tests/api/clients/rpcFrames.test.ts'
+      - 'packages/runtime/tools.json'
+      - 'packages/runtime/bundledApps.json'
+      - 'packages/runtime/tools.md'
+      - 'apps/desktop/e2e/startupProfile.ts'
+      - 'apps/desktop/src/runtime/parent/**'
+      - 'apps/desktop/src/runtime/testing/**'
+      - 'apps/native/crates/contract/**'
+      - 'apps/native/crates/words/**'
+      - '.github/workflows/runtime.yml'
+      - '.bun-version'
+      - '.node-version'
+      - 'bun.lock'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+
+permissions:
+  contents: read
+  # native-specs.yml's, which may take an earlier run's build.
+  actions: read
+
+concurrency:
+  group: runtime-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  generated:
+    name: Runtime in Rust, generated and checked
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - run: bun scripts/rust.ts --check
+        working-directory: packages/contracts
+      - run: bun scripts/rust.ts --check
+        working-directory: packages/domain
+      - run: bun scripts/rustErrors.ts --check
+        working-directory: packages/runtime
+      - run: bun scripts/sql.ts --check
+        working-directory: packages/persistence-sqlite
+      - run: bun run test tests/states/lifecycles.test.ts tests/values/ids.test.ts tests/values/time.test.ts --maxWorkers=1
+        working-directory: packages/domain
+      - run: bunx vitest run tests/kit/time/slotVectors.test.ts tests/kit/errors/codeVectors.test.ts tests/kit/git/vectors tests/store/words/gitWordVectors.test.ts tests/workspace/worktrees/vectors tests/agents/tools/inPlaceVectors.test.ts --maxWorkers=1
+        working-directory: packages/runtime
+      # What each card of a thread keeps, and what the store writes of a thread (packages/runtime/tests/support/storeVectors.ts).
+      - run: bun scripts/rustCards.ts --check
+        working-directory: packages/runtime
+      - run: >-
+          bunx vitest run tests/store/threads/itemVectors.test.ts tests/store/threads/recorderVectors.test.ts
+          tests/store/threads/threadStoreVectors.test.ts tests/store/threads/threadWordVectors.test.ts
+          tests/store/tools/toolWordVectors.test.ts tests/store/artifacts/evidenceVectors.test.ts --maxWorkers=1
+        working-directory: packages/runtime
+      # The permission rules' own tests keep every call they make of a rule (packages/runtime/tests/support/heldRules.ts); and
+      # what an automation is.
+      - run: >-
+          bunx vitest run tests/policy/rules tests/policy/permissions/callAccess.test.ts tests/store/tools/mcpActs.test.ts
+          tests/workspace/tasks/automationWords.test.ts tests/workflow/tasks/automationVectors.test.ts
+          tests/workflow/tasks/patternVectors.test.ts --maxWorkers=1
+        working-directory: packages/runtime
+      # A project's rules, its conventions, and each request and question from asked to answered, over a store the test makes.
+      - run: >-
+          bunx vitest run tests/policy/policyVectors.test.ts tests/policy/conventionVectors.test.ts
+          tests/policy/permissions/permissionVectors.test.ts tests/policy/permissions/judgeVectors.test.ts --maxWorkers=1
+        working-directory: packages/runtime
+      # What a run and a setup are started as, and what is read of what they print.
+      - run: >-
+          bunx vitest run tests/workspace/launches/launchVectors.test.ts
+          tests/workspace/launches/setupVectors.test.ts --maxWorkers=1
+        working-directory: packages/runtime
+      # Every word a session or a turn is sent, what an errand says of itself, and what goes with a message, over stores and
+      # repositories the tests make (packages/runtime/tests/support/sessionSeeds.ts).
+      - run: >-
+          bunx vitest run tests/sessions/briefs/briefVectors.test.ts tests/sessions/briefs/newsVectors.test.ts
+          tests/sessions/briefs/openingVectors.test.ts
+          tests/sessions/input/inputVectors.test.ts tests/sessions/leadVectors.test.ts tests/sessions/readingVectors.test.ts
+          tests/sessions/turns/steeringVectors.test.ts tests/sessions/wordVectors.test.ts
+          tests/sessions/turns/undoVectors.test.ts tests/sessions/goalVectors.test.ts tests/sessions/stateVectors.test.ts
+          tests/sessions/startVectors.test.ts
+          tests/sessions/stalls/stallVectors.test.ts
+          tests/connections/errands/errandVectors.test.ts tests/coordinator/askedReviewVectors.test.ts
+          tests/coordinator/tools/settingWordsVectors.test.ts
+          tests/kit/files/fileVectors.test.ts --maxWorkers=1
+        working-directory: packages/runtime
+      # The agents' accounts, models, installs, servers and skills, and the connections to code hosts and trackers, over homes
+      # and stores the tests make (packages/runtime/tests/support/agentVectors.ts).
+      - run: >-
+          bunx vitest run tests/agents/accounts/accountVectors.test.ts tests/agents/accounts/planUsageVectors.test.ts
+          tests/agents/models/modelNameVectors.test.ts tests/agents/models/modelVectors.test.ts
+          tests/agents/installs/catalogVectors.test.ts tests/agents/installs/installVectors.test.ts
+          tests/agents/installs/localCauseVectors.test.ts tests/agents/tools/setupVectors.test.ts
+          tests/agents/tools/skillVectors.test.ts tests/agents/tools/syncVectors.test.ts
+          tests/agents/tools/toolReadsVectors.test.ts tests/connections/connectionVectors.test.ts
+          tests/connections/connectionWordVectors.test.ts --maxWorkers=1
+        working-directory: packages/runtime
+      - run: bunx vitest run tests/vectors --maxWorkers=1
+        working-directory: packages/provider-adapters
+      # What the connectors' own tests make every adapter ask and answer (packages/connectors/tests/held.ts).
+      - run: bunx vitest run --maxWorkers=1
+        working-directory: packages/connectors
+      # Every tool as data (packages/runtime/tools.json), how their inputs are read, and the tool server's answers.
+      - run: >-
+          bunx vitest run tests/agents/tools/toolCatalog.test.ts tests/agents/tools/toolVectors.test.ts
+          tests/agents/tools/toolWire.test.ts --maxWorkers=1
+        working-directory: packages/runtime
+
+  verify:
+    name: Runtime in Rust (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    # Built from nothing on each system, on macOS' few cores the slowest.
+    timeout-minutes: 70
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-26, windows-2025]
+    env:
+      # A failure's lines, not all a debugger reads: that is much of what a build writes and links.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CRATES: -p althar-domain -p althar-kit -p althar-web -p althar-git -p althar-record -p althar-wire -p althar-protocol -p althar-rules -p althar-agents -p althar-tools -p althar-connectors -p althar-skills -p althar-rt-store -p althar-rt-place -p althar-rt-sessions -p althar-rt-workflow -p althar-rt-coordinator -p althar-rt-read -p althar-rt-reach -p althar-rt-workers -p althar-rt-api -p althar-rt-host -p althar-runtime -p althar-cli
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup show
+      - if: runner.os == 'Linux'
+        run: cargo fmt --all -- --check
+      - run: cargo clippy --locked $CRATES --all-targets -- -D warnings
+      # Every crate's tests, though one fails: what differs on a system is said in one run.
+      - run: cargo test --locked --no-fail-fast $CRATES
+      # The conformance harness's hold on it, which a build for people doesn't have. Run too where a test above failed.
+      - if: success() || failure()
+        run: cargo clippy --locked -p althar-runtime --features althar-runtime/testing --all-targets -- -D warnings
+      - if: success() || failure()
+        run: cargo test --locked --no-fail-fast -p althar-runtime --features althar-runtime/testing
+      # And the app starts it, as people will have it: its one pipe, windows, a crash and a clean stop, on each system.
+      - if: success() || failure()
+        run: |
+          cargo build --locked -p althar-runtime --features althar-runtime/testing
+          program="$PWD/target/debug/althar-runtime"
+          # Named whole: cygpath adds a program's `.exe` by itself where it finds one, so adding it after named it twice.
+          if [ "$RUNNER_OS" = Windows ]; then program="$(cygpath -m "$program.exe")"; fi
+          ls -l "$program"
+          cd apps/native
+          export ALTHAR_RUNTIME_PROGRAM="$program"
+          python3 ../../.github/scripts/ran.py hosts_the_runtime_in_rust -- cargo test --locked -p althar-shell --test rust_runtime -- --ignored --nocapture
+
+  together:
+    name: Runtime in Rust, with the TypeScript
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup show
+      - run: cargo build --locked -p althar-record -p althar-protocol -p althar-agents -p althar-tools --examples
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      # The store's test makes a populated profile with the desktop app's own seed (apps/desktop/e2e/startupProfile.ts).
+      - uses: ./.github/actions/electron
+        with:
+          binary: 'false'
+      - name: A profile opens in either store
+        working-directory: packages/persistence-sqlite
+        run: bun run test:rust
+      - name: The protocol's vectors are what the TypeScript runtime says
+        working-directory: packages/runtime
+        run: bunx vitest run tests/api/clients/callAuthority.test.ts tests/api/clients/rpcFrames.test.ts --maxWorkers=1
+      - name: The TypeScript client on the Rust protocol
+        working-directory: packages/transport-node
+        env:
+          ALTHAR_RUST_CONTRACT_SERVER: ${{ github.workspace }}/target/debug/examples/contract_server
+        run: bunx vitest run tests/stream/rustServer.test.ts --maxWorkers=1
+      - name: The native client on the Rust protocol
+        working-directory: apps/native
+        env:
+          ALTHAR_CONTRACT_SERVER: ${{ github.workspace }}/target/debug/examples/contract_server
+        run: cargo test --locked -p althar-contract --test server
+      - name: The TypeScript's client and the Rust's with the same agents
+        working-directory: packages/provider-adapters
+        env:
+          ALTHAR_RUST_AGENT_CLIENT: ${{ github.workspace }}/target/debug/examples/heard
+        run: bunx vitest run tests/vectors/heardLive.test.ts tests/vectors/scriptedLive.test.ts tests/vectors/usageLive.test.ts tests/vectors/signInLive.test.ts tests/vectors/nativeLive.test.ts --maxWorkers=1
+      # Its sessions' own tests start the TypeScript's scripted agent, which Bun runs from its sources.
+      - name: The sessions and the coordinators with the fake agent as a process
+        run: |
+          cargo clippy --locked -p althar-rt-sessions --features althar-rt-sessions/fake-agent --all-targets -- -D warnings
+          cargo test --locked -p althar-rt-sessions --features althar-rt-sessions/fake-agent --test live
+          cargo clippy --locked -p althar-rt-coordinator --features althar-rt-coordinator/fake-agent --all-targets -- -D warnings
+          cargo test --locked -p althar-rt-coordinator --features althar-rt-coordinator/fake-agent --test live
+      - name: The clients of the tool server hear one thing of either
+        working-directory: packages/runtime
+        env:
+          ALTHAR_RUST_TOOL_SERVER: ${{ github.workspace }}/target/debug/examples/tool_server
+          ALTHAR_RUST_TOOL_CLIENT: ${{ github.workspace }}/target/debug/examples/tool_client
+        run: bunx vitest run tests/agents/tools/toolClients.test.ts --maxWorkers=1
+      # The host's are held in `hosts`.
+      - name: The Rust runtime's answers are the TypeScript's
+        working-directory: packages/runtime
+        run: >-
+          bunx vp test run --config ../../apps/runtime/compare/vite.config.ts
+          --exclude '**/{host,updates,updatesCutShort,worker}.test.ts'
+
+  # The Linux host and a worker's own program, of either language: what each says, leaves and does of a release, one cut short too.
+  hosts:
+    name: Hosts compared
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup show
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/electron
+        with:
+          binary: 'false'
+      - name: The Rust host and worker do as the TypeScript's
+        working-directory: packages/runtime
+        run: bunx vp test run --config ../../apps/runtime/compare/vite.config.ts host.test worker.test updates.test updatesCutShort.test
+
+  # The harness, and the TypeScript runtime held to itself on a seventh of the scenarios, and those that reach all of the harness:
+  # what it gives twice alike is what the Rust one is held to. All of them are held in `again`, twice.
+  compared:
+    name: Runtimes compared
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/electron
+        with:
+          binary: 'false'
+      - run: bun run check
+        working-directory: packages/runtime-conformance
+      - run: bun run test:coverage
+        working-directory: packages/runtime-conformance
+        env:
+          ALTHAR_SCENARIOS_PART: '1/7'
+          ALTHAR_SCENARIOS_EACH_STEP: '1'
+
+  # Every scenario twice, for what differs only now and then, a seventh of them on each machine.
+  again:
+    name: Runtimes compared again (${{ matrix.part }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ['1/7', '2/7', '3/7', '4/7', '5/7', '6/7', '7/7']
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/electron
+        with:
+          binary: 'false'
+      - run: bun run scenarios
+        working-directory: packages/runtime-conformance
+        env:
+          ALTHAR_SCENARIO_TIMES: '2'
+          ALTHAR_SCENARIOS_PART: ${{ matrix.part }}
+
+  # The Rust runtime on the protocol's cases, and against the TypeScript one on every scenario: those whose calls it serves
+  # (apps/runtime/owed.json).
+  rust:
+    name: Runtime in Rust, compared (${{ matrix.part }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ['1/7', '2/7', '3/7', '4/7', '5/7', '6/7', '7/7']
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/electron
+        with:
+          binary: 'false'
+      - run: rustup show
+      - run: cargo build --locked -p althar-runtime --features althar-runtime/testing
+      - run: bun run test tests/conformance.test.ts tests/scenarios.test.ts --maxWorkers=1
+        working-directory: packages/runtime-conformance
+        env:
+          ALTHAR_RUNTIME_PROGRAM: ${{ github.workspace }}/target/debug/althar-runtime
+          ALTHAR_SCENARIOS_SERVED: '1'
+          ALTHAR_SCENARIOS_PART: ${{ matrix.part }}
+
+  held:
+    name: The specs held on it
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      specs: ${{ steps.held.outputs.specs }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: held
+        # Pairing runs apart from the others, on a keyring (native-specs.yml).
+        run: echo "specs=$(jq -r '.held - ["pairing"] | join(" ")' apps/runtime/specs.json)" >> "$GITHUB_OUTPUT"
+
+  specs:
+    name: The app's specs on it
+    needs: held
+    uses: ./.github/workflows/native-specs.yml
+    with:
+      os: ubuntu-24.04
+      specs: ${{ needs.held.outputs.specs }}
+      parts: '[1, 2, 3, 4, 5, 6, 7, 8]'
+      web: true
+      electron: true
+      rust: true
+      apart: all

@@ -11,6 +11,7 @@ import { touchCard } from '../../store/threads/cards'
 import { addItem } from '../../store/threads/threads'
 import { shelve } from '../../workspace/tasks/scratch'
 import { Changes } from '../changes/changes'
+import { leaveHolds } from '../changes/shipping'
 import { NotFound, TaskRefused } from '../../kit/errors/errors'
 import { bringBack as bringFoldersBack } from '../../workspace/worktrees/bringBack'
 import { Instance } from '../../store/instance/instance'
@@ -130,7 +131,7 @@ export const standingOf = (taskId: string) =>
     const [row] = yield* sql<{ projectId: ProjectId; state: string; planId: string | null; runState: string | null; starting: number }>`
       SELECT k.project_id, k.state,
         (SELECT id FROM task_plans WHERE task_id = k.id AND state = 'proposed' ORDER BY proposed_at DESC LIMIT 1) AS plan_id,
-        (SELECT state FROM runs WHERE task_id = k.id ORDER BY created_at DESC LIMIT 1) AS run_state,
+        (SELECT state FROM runs WHERE task_id = k.id ORDER BY created_at DESC, rowid DESC LIMIT 1) AS run_state,
         -- An agent on its way: starting, its lead about to be asked about a conflict once it has a place, or a turn of
         -- its lead or reviewer waiting for one (Busy.ts).
         (SELECT count(*) FROM provider_sessions s JOIN threads h ON h.id = s.thread_id
@@ -291,7 +292,8 @@ export class Tasks extends Context.Service<
       /*
        * A task's course changes one at a time, through stopping its agents
        * and starting them: a resume pressed while a stop still waits for its
-       * agents to go runs once they have.
+       * agents to go runs once they have. Not through what a resume goes on
+       * to, which a stop cuts short.
        */
       const inTurn = makeKeyedLock().withLock
       const oneAtATime = <A, E>(taskId: string, effect: Effect.Effect<A, E, Store>) => provide(inTurn(taskId, effect))
@@ -305,7 +307,10 @@ export class Tasks extends Context.Service<
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           const threads = yield* sql<{ id: string }>`SELECT id FROM threads WHERE task_id = ${taskId}`
-          yield* Effect.forEach(threads, (thread) => Effect.ignore(sessions.stop(thread.id)), { concurrency: 'unbounded', discard: true })
+          yield* Effect.forEach(threads, (thread) => Effect.ignore(sessions.stop(thread.id, 'task_stop')), {
+            concurrency: 'unbounded',
+            discard: true,
+          })
         })
 
       /**
@@ -397,8 +402,8 @@ export class Tasks extends Context.Service<
 
       const resume = (input: { readonly envelope: CommandEnvelope; readonly taskId: string; readonly lead?: Lead }) =>
         Effect.gen(function* () {
-          if (!actionsOf(yield* standingOf(input.taskId)).includes('resume')) return
-          yield* runs.resume(input)
+          if (!actionsOf(yield* standingOf(input.taskId)).includes('resume')) return undefined
+          return yield* runs.resume(input)
         })
 
       // Whether there is anything to leave out, and whether an open task's pull requests all merged, are git's and its host's to say:
@@ -474,12 +479,11 @@ export class Tasks extends Context.Service<
                 type: 'task.abandoned',
                 ...said,
               })
+              yield* leaveHolds(instance, input.taskId)
               return true
             }),
           )
           if (!abandoned) return
-          // What waited for Ship stays on its branch: nothing holds it any more.
-          yield* changes.releaseHolds(input.taskId, 'left')
           // Its run is suspended, so no step answers an agent going: each one on it stops, and what it runs with them.
           yield* stopAgents(input.taskId)
           yield* launches.stopAll(standing.projectId, input.taskId)
@@ -503,13 +507,15 @@ export class Tasks extends Context.Service<
           const back = yield* bringFoldersBack(input.taskId, input.envelope.actorId)
           // Local, its checkout gone back as it was settled: it carries on in a worktree of its own, on its branch (ADR-091).
           for (const spot of yield* spotsOf(input.taskId)) yield* reopenedSpot(spot)
-          const reopened = yield* sql.withTransaction(
+          yield* sql.withTransaction(
             Effect.gen(function* () {
               // Read again where it is written: reopened meanwhile, the lifecycle refuses it.
               const [task] = yield* sql<{ state: string }>`SELECT state FROM tasks WHERE id = ${input.taskId}`
               const now = yield* Schema.decodeUnknownEffect(TaskState)(task?.state)
-              // Abandoned before its plan started, its plan comes back held, and it is a draft again, which starts when the person says.
-              const [ran] = yield* sql<{ id: string }>`SELECT id FROM runs WHERE task_id = ${input.taskId} LIMIT 1`
+              // Abandoned before its plan started, its plan comes back held, and it is a draft again, which starts when the person
+              // says. A run taken back as its plan was held, off its plan and cancelled, started nothing.
+              const [ran] = yield* sql<{ id: string }>`
+                SELECT id FROM runs WHERE task_id = ${input.taskId} AND (plan_id IS NOT NULL OR state <> 'cancelled') LIMIT 1`
               const [declined] =
                 ran === undefined
                   ? yield* sql<{ parameters: string }>`
@@ -529,25 +535,25 @@ export class Tasks extends Context.Service<
                 actorId: input.envelope.actorId,
                 commandId: input.envelope.commandId,
               })
-              return { declined }
+              // Its plan with it: a task open again is never left a draft with none, whatever stops here.
+              if (declined !== undefined) {
+                const plan = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(PlanParameters))(declined.parameters)
+                yield* plans.propose({
+                  projectId: standing.projectId,
+                  taskId: input.taskId,
+                  steps: plan.steps,
+                  reason: plan.reason,
+                  end: plan.end ?? null,
+                  actorId: input.envelope.actorId,
+                  held: true,
+                  // A quick task's stays on this Mac, as it was started.
+                  ...(plan.here === true ? { here: true } : {}),
+                  ...(plan.workspaceOnly === undefined ? {} : { workspaceOnly: plan.workspaceOnly }),
+                  ...(plan.reads === true ? { reads: true } : {}),
+                })
+              }
             }),
           )
-          if (reopened.declined !== undefined) {
-            const plan = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(PlanParameters))(reopened.declined.parameters)
-            yield* plans.propose({
-              projectId: standing.projectId,
-              taskId: input.taskId,
-              steps: plan.steps,
-              reason: plan.reason,
-              end: plan.end ?? null,
-              actorId: input.envelope.actorId,
-              held: true,
-              // A quick task's stays on this Mac, as it was started.
-              ...(plan.here === true ? { here: true } : {}),
-              ...(plan.workspaceOnly === undefined ? {} : { workspaceOnly: plan.workspaceOnly }),
-              ...(plan.reads === true ? { reads: true } : {}),
-            })
-          }
           if (back) yield* setups.begin(input.taskId)
           yield* touchCard(input.taskId)
         })
@@ -708,15 +714,14 @@ export class Tasks extends Context.Service<
                 actorId: input.envelope.actorId,
                 commandId: input.envelope.commandId,
               })
+              // Settled by the person, it is read: an answer of its lead's they hadn't opened doesn't bring it back to Needs you.
+              yield* see({ taskId: input.taskId })
+              yield* leaveHolds(instance, input.taskId)
               return true
             }),
           )
           // The person's clear still applies if something opened between the two eligibility reads.
           if (!settled) return input.clear === true ? yield* clearing(input) : false
-          // Settled by the person, it is read: an answer of its lead's they hadn't opened doesn't bring it back to Needs you.
-          yield* see({ taskId: input.taskId })
-          // What waited for Ship stays on its branch, settled with it: nothing holds it any more.
-          yield* changes.releaseHolds(input.taskId, 'left')
           // What it runs stops too: nothing is left to stop it from. What its agents left running stops in the background, then
           // they do once their turns end, and what wouldn't is said in its thread (leftBehind.ts).
           yield* launches.stopAll(ready.projectId, input.taskId)
@@ -784,12 +789,12 @@ export class Tasks extends Context.Service<
                 actorId: input.envelope.actorId,
                 commandId: input.envelope.commandId,
               })
+              yield* see({ taskId: input.taskId })
+              yield* leaveHolds(instance, input.taskId)
               return task.projectId
             }),
           )
           if (cleared === undefined) return false
-          yield* see({ taskId: input.taskId })
-          yield* changes.releaseHolds(input.taskId, 'left')
           yield* stopAgents(input.taskId)
           yield* launches.stopAll(cleared, input.taskId)
           yield* leftBehind.settled(input.taskId)
@@ -823,11 +828,11 @@ export class Tasks extends Context.Service<
                 actorId: input.envelope.actorId,
                 commandId: input.envelope.commandId,
               })
+              yield* see({ taskId: input.taskId })
               return chat.projectId
             }),
           )
           if (away === undefined) return false
-          yield* see({ taskId: input.taskId })
           yield* launches.stopAll(away, input.taskId)
           yield* leftBehind.settled(input.taskId)
           yield* touchCard(input.taskId)
@@ -925,7 +930,9 @@ export class Tasks extends Context.Service<
         writtenTo,
         rename: (input) => provide(rename(input)),
         stop: (input) => oneAtATime(input.taskId, stop(input)),
-        resume: (input) => oneAtATime(input.taskId, resume(input)),
+        // What goes on once it runs again is done with its turn over: a stop while its lead starts, or its work goes up, waits for
+        // neither.
+        resume: (input) => Effect.flatMap(oneAtATime(input.taskId, resume(input)), (goesOn) => goesOn ?? Effect.void),
         leaveOut: (input) => oneAtATime(input.taskId, leaveOut(input)),
         abandon: (input) => oneAtATime(input.taskId, abandon(input)),
         reopen: (input) => oneAtATime(input.taskId, reopen(input)),

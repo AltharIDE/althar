@@ -9,7 +9,13 @@ export const workerCertificates = (root: string, extra = false) => {
   const openssl = (...args: string[]): void => {
     execFileSync('openssl', args, { cwd: root, timeout: budget.medium, stdio: 'pipe' })
   }
+  // Its extensions from a file of its own, not `-addext`: beside those of the system's own settings, as a Mac's openssl adds
+  // them, a certificate would say twice whether it is an authority, and be none.
   const authority = (name: string): void => {
+    writeFileSync(
+      path(`${name}.cnf`),
+      '[req]\ndistinguished_name=name\nx509_extensions=authority\n[name]\n[authority]\nbasicConstraints=critical,CA:true\nkeyUsage=critical,keyCertSign\nsubjectKeyIdentifier=hash\n',
+    )
     openssl(
       'req',
       '-new',
@@ -27,10 +33,8 @@ export const workerCertificates = (root: string, extra = false) => {
       `${name}.key`,
       '-out',
       `${name}.pem`,
-      '-addext',
-      'basicConstraints=critical,CA:true',
-      '-addext',
-      'keyUsage=critical,keyCertSign',
+      '-config',
+      `${name}.cnf`,
     )
   }
   const issue = (name: string, use: 'serverAuth' | 'clientAuth', issuer = 'home-ca'): void => {

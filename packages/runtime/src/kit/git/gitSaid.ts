@@ -54,8 +54,8 @@ export const redacted = (text: string): string => {
     .replace(/((?:^|[\s"'])(?:proxy-)?authorization\s*[:=]\s*)[^\n"']*/gim, `$1${HIDDEN}`)
     .replace(/((?:http\.)?(?:[^\s.=]+\.)?extraheader\s*[:=]?\s*)[^\n"']*/gim, `$1${HIDDEN}`)
     .replace(/(GIT_CONFIG_VALUE_\d+\s*[:=]\s*)[^\n"']*/g, `$1${HIDDEN}`)
-    // Credentials in a URL: whoever and whatever, the host stays.
-    .replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@'"]+@/gi, `$1${HIDDEN}@`)
+    // Credentials in a URL: whoever and whatever, up to the last `@` before its path, as a password may have one; the host stays.
+    .replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/'"]+@/gi, `$1${HIDDEN}@`)
   for (const token of TOKENS)
     out = out.replace(token, (found, scheme?: string) => (typeof scheme === 'string' && scheme !== '' ? `${scheme} ${HIDDEN}` : HIDDEN))
   return out

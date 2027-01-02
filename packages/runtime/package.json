@@ -21,10 +21,11 @@
     "./workerWorkspace": "./src/api/workerWorkspace/index.ts",
     "./installs": "./src/agents/installs/installs.ts",
     "./windowActions": "./src/api/clients/windowActions.ts",
-    "./repositories": "./src/workspace/projects/repositoriesFound.ts"
+    "./repositories": "./src/workspace/projects/repositoriesFound.ts",
+    "./testing": "./src/api/testing/index.ts"
   },
   "scripts": {
-    "check": "vp check && bun scripts/checkSourceSize.ts",
+    "check": "vp check && bun scripts/checkSourceSize.ts && bun scripts/rustErrors.ts --check && bun scripts/rustCards.ts --check",
     "fix": "vp check --fix",
     "test": "vp test run",
     "probe:tools": "bun scripts/probeTools.ts",

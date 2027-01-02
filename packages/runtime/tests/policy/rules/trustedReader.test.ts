@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path'
 
 import { assert, describe, it } from '@effect/vitest'
 
-import { decideReader } from '../../../src/policy/rules/readerRules'
+import { decideReader } from '../../support/heldRules'
 
 /*
  * The coordinator as a trusted reader (ADR-058): in its own copies of the

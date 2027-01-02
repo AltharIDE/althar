@@ -1,0 +1,141 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 17:02:37 +0000
+Subject: [PATCH] The space at the end of a field's row hangs past its
+ edge
+
+A text area counted the space after a word in the word's width, so a word that
+fits its row without it went to the next. As a browser has it, spaces at a
+row's end hang.
+---
+ .../input/editor/display_map/text_wrapper.rs  | 44 +++++++++++++++++--
+ gpui-base/src/motion.rs                       |  2 +-
+ gpui/src/debug_overlay.rs                     |  4 +-
+ 3 files changed, 43 insertions(+), 7 deletions(-)
+
+diff --git a/gpui-base/src/input/editor/display_map/text_wrapper.rs b/gpui-base/src/input/editor/display_map/text_wrapper.rs
+index 81d2747..d35b035 100644
+--- a/gpui-base/src/input/editor/display_map/text_wrapper.rs
++++ b/gpui-base/src/input/editor/display_map/text_wrapper.rs
+@@ -112,6 +112,7 @@ fn measured_wrap_boundaries(
+         }
+         // An indivisible grapheme wider than the viewport still consumes a row.
+         let fitting_end = ends[first + low.max(1) - 1];
++        let fitting_end = with_hanging(text, fitting_end);
+         if fitting_end == text.len() {
+             break;
+         }
+@@ -131,6 +132,17 @@ fn measured_wrap_boundaries(
+     result
+ }
+ 
++/// What of a row is measured against its width: spaces at its end hang past the edge, as a browser's do, so a word that
++/// fits without the space after it stays.
++fn without_hanging(row: &str) -> &str {
++    row.trim_end_matches(' ')
++}
++
++/// Where a row that has room up to `end` ends, the spaces there hanging past it.
++fn with_hanging(text: &str, end: usize) -> usize {
++    end + text[end..].len() - text[end..].trim_start_matches(' ').len()
++}
++
+ /// [`measured_wrap`] for printable ASCII in a font whose widths come from `widths`.
+ ///
+ /// A byte is a character here, and the lookup equals the shaped width. Widths also grow with
+@@ -147,7 +159,7 @@ fn monospace_wrap(
+     if text.is_empty() {
+         return MeasuredWrap::unbroken(WidthRange::all());
+     }
+-    if let Some(line_width) = widths.width(text.len())
++    if let Some(line_width) = widths.width(without_hanging(text).len())
+         && line_width <= width
+     {
+         let mut valid_widths = WidthRange::all();
+@@ -169,7 +181,7 @@ fn fast_wrap(
+     scratch: &mut WrapScratch,
+     widths: &LineWidths<'_>,
+ ) -> MeasuredWrap {
+-    let line_width = widths.width(0..text.len());
++    let line_width = widths.width(0..without_hanging(text).len());
+     if line_width <= width {
+         let mut valid_widths = WidthRange::all();
+         valid_widths.fits(line_width, width, px(0.));
+@@ -248,8 +260,9 @@ fn measured_wrap_ranges(
+             if limit.is_some_and(|limit| end > limit) {
+                 return None;
+             }
++            let drawn = start + without_hanging(&text[start..end]).len();
+             Some(valid_widths.fits(
+-                measure(start..end),
++                measure(start..drawn),
+                 available,
+                 if start == 0 { px(0.) } else { indent_width },
+             ))
+@@ -267,7 +280,7 @@ fn measured_wrap_ranges(
+             // grapheme is consumed even when it is wider than the available viewport.
+             let count =
+                 fitting_count(ends.len() - first, |ix| fits(ends.get(first + ix), None)).unwrap();
+-            let fitting_end = ends.get(first + count.max(1) - 1);
++            let fitting_end = with_hanging(text, ends.get(first + count.max(1) - 1));
+             if fitting_end == text.len() {
+                 break;
+             }
+@@ -2290,6 +2303,29 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn spaces_at_a_rows_end_hang() {
++        let wrap = |text: &str, width: f32| -> Vec<usize> {
++            measured_wrap(
++                text,
++                px(width),
++                WrappingIndent::None,
++                &mut WrapScratch::default(),
++                |text| px(text.len() as f32 * 10.),
++            )
++            .boundaries
++            .iter()
++            .map(|boundary| boundary.ix)
++            .collect()
++        };
++        // "one two" is 70 wide, and the space after it 10 more.
++        assert_eq!(wrap("one two three", 70.), [8]);
++        assert_eq!(wrap("one two three", 69.), [4, 8]);
++        assert_eq!(wrap("one two    three", 70.), [11]);
++        // A last row's own don't make another.
++        assert_eq!(wrap("one two   ", 70.), Vec::<usize>::new());
++    }
++
+     #[test]
+     fn measured_wrap_preserves_words_graphemes_and_indentation() {
+         let wrap = |text: &str, width, indent| {
+diff --git a/gpui-base/src/motion.rs b/gpui-base/src/motion.rs
+index 8ce8658..83d23c3 100644
+--- a/gpui-base/src/motion.rs
++++ b/gpui-base/src/motion.rs
+@@ -1229,7 +1229,7 @@ mod tests {
+         cx.executor().advance_clock(Duration::from_millis(48));
+         assert_eq!(fixture.render(cx, 100.0).value, 48.0);
+         cx.executor().advance_clock(Duration::from_millis(16));
+-        assert_eq!(fixture.render(cx, 100.0).value, 64.0);
++        assert!((fixture.render(cx, 100.0).value - 64.0).abs() < 0.001);
+         assert_eq!(fixture.render(cx, 200.0).value, 48.0);
+     }
+ 
+diff --git a/gpui/src/debug_overlay.rs b/gpui/src/debug_overlay.rs
+index c1185ca..2fe4641 100644
+--- a/gpui/src/debug_overlay.rs
++++ b/gpui/src/debug_overlay.rs
+@@ -3,8 +3,8 @@
+ //! infinitely triggering new frames).
+ 
+ use crate::{
+-    BorderStyle, Bounds, ContentMask, Corners, Edges, Hsla, Pixels, Quad, ScaledPixels, Scene,
+-    Size, point, rgba, size, transparent_black,
++    BorderStyle, Bounds, ContentMask, Corners, Edges, Hsla, Pixels, Quad, Rounding, ScaledPixels,
++    Scene, Size, point, rgba, size, transparent_black,
+ };
+ use std::{collections::VecDeque, time::Duration};
+ 

@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from 'react'
+import { type ReactNode, useRef, useState } from 'react'
 
 import { type Words, words } from '@althar/words'
 
@@ -130,11 +130,23 @@ export interface ShipGuideProps {
   /** Ships on the route as it stands: offered once the route has changed here. */
   onShip?: () => void
   onClose: () => void
+  /** Where focus goes as it closes, when what opened it is gone: its menu's item. */
+  returnFocus?: () => HTMLElement | null
   text?: Partial<ShipButtonText>
 }
 
 /** How Ship works: the stops as a path, in plain words for this route; a click on a stop's icon turns it on or off. */
-export function ShipGuide({ route, about, readyAlready = false, reviewable = true, onRoute, onShip, onClose, text }: ShipGuideProps) {
+export function ShipGuide({
+  route,
+  about,
+  readyAlready = false,
+  reviewable = true,
+  onRoute,
+  onShip,
+  onClose,
+  returnFocus,
+  text,
+}: ShipGuideProps) {
   const t = { ...shipButtonText, ...text }
   // The route it opened on: once it changes here, the dialog ends on the Ship it makes.
   const [opened] = useState(route)
@@ -146,6 +158,7 @@ export function ShipGuide({ route, about, readyAlready = false, reviewable = tru
       width={480}
       tall
       onClose={onClose}
+      {...(returnFocus === undefined ? {} : { returnFocus })}
       actions={
         changed && onShip !== undefined ? (
           <>
@@ -256,6 +269,7 @@ export function ShipButton({
 }: ShipButtonProps) {
   const t = { ...shipButtonText, ...text }
   const [guide, setGuide] = useState(false)
+  const more = useRef<HTMLButtonElement>(null)
   const going = underWay !== null
   const fars = [ShipFar.Push, ShipFar.Ready, ShipFar.Merge].filter(
     // A pull request ready already can't go back to a draft: as far as a push is as far as Ready.
@@ -324,6 +338,7 @@ export function ShipButton({
         {...(going ? { 'aria-disabled': true } : {})}
         onClick={going ? undefined : onShip}
         moreLabel={t.more}
+        moreRef={more}
         menu={(trigger) => (
           <Menu trigger={trigger} label={t.more} align="end" width={310} {...(note === undefined || going ? {} : { note })}>
             {menu}
@@ -359,6 +374,7 @@ export function ShipButton({
           reviewable={reviewable}
           {...(going ? {} : { onRoute, ...(onShip === undefined ? {} : { onShip }) })}
           onClose={() => setGuide(false)}
+          returnFocus={() => more.current}
           text={t}
         />
       )}

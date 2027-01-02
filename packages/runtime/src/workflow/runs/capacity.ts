@@ -165,10 +165,18 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
   const lighterModel = (run: RunRow, agentId: string, model: string | null) =>
     model === null
       ? Effect.succeed(undefined)
-      : autoModels.lighter({ taskId: run.taskId, projectId: run.projectId, threadId: run.threadId, agentId, model }).pipe(
-          Effect.flatMap((next) =>
-            Effect.map(workerChoice(run, 'implement'), (worker) =>
-              next === undefined || worker?.accepts(next) === false ? undefined : next,
+      : workerChoice(run, 'implement').pipe(
+          Effect.flatMap((worker) =>
+            Effect.map(
+              autoModels.lighter({
+                taskId: run.taskId,
+                projectId: run.projectId,
+                threadId: run.threadId,
+                agentId,
+                model,
+                ...(worker === undefined ? {} : { accepts: worker.accepts }),
+              }),
+              (next) => (next === undefined || worker?.accepts(next) === false ? undefined : next),
             ),
           ),
           Effect.catchCause(() => Effect.succeed(undefined)),
@@ -463,6 +471,8 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
           if (notice !== undefined) yield* sayOut(on.run.threadId, on.run.projectId, notice.said)
         }),
       )
+      // Its reset is watched from now, whoever takes it over meanwhile: where they can't start, that is what brings it back.
+      yield* Queue.offer(holdsChanged, undefined)
     })
 
   /**
@@ -627,7 +637,6 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
         plannedModel,
       )
       yield* touchCard(on.run.taskId)
-      yield* Queue.offer(holdsChanged, undefined)
     })
 
   /** A new step held or asked before it starts, its agent nearly out (`lowAtStart`): out until the reset of its tightest window. */
@@ -660,7 +669,10 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
       const live = yield* sessions.running(threadId)
       const [session] = Option.isNone(live)
         ? []
-        : yield* sql<{ model: string | null }>`SELECT model FROM provider_sessions WHERE id = ${live.value.sessionId}`
+        : yield* sql<{
+            model: string | null
+            effort: string | null
+          }>`SELECT model, effort FROM provider_sessions WHERE id = ${live.value.sessionId}`
       const currentModel = session?.model ?? (yield* limits.modelFor({ agentId, projectId: thread.projectId }))
       const out = Option.getOrNull(yield* accountId === null ? limits.out(agentId, thread.projectId) : limits.outAccount(accountId))
       const resetsAt = out?.resetsAt ?? null
@@ -697,6 +709,8 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
               threadId,
               agentId: next.agentId,
               ...(model === null ? {} : { model }),
+              // The same model on another account goes on at the effort picked for it, which another agent's may not have.
+              ...(next.agentId === agentId && model === currentModel && session?.effort != null ? { effort: session.effort } : {}),
               ...('accountId' in next ? { accountId: next.accountId } : {}),
               said: outWords({
                 from,

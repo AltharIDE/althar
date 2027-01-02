@@ -43,7 +43,14 @@ const git = (cwd: string, ...args: Array<string>) => execFileSync('git', args, {
 /** A repository on the fake GitHub, its lead committing as the person does. */
 const onGitHub = () => {
   const { working, bare } = hosted()
-  const github = makeFakeService({ pushUrl: () => bare })
+  const github: FakeService = makeFakeService({
+    pushUrl: () => bare,
+    // A pull request is at what its branch has on the host.
+    headOf: (number) => {
+      const source = github.changes[number - 1]?.source
+      return source === undefined ? null : git(bare, 'rev-parse', source)
+    },
+  })
   github.addRepository(['meridian', 'api'])
   identify(working, 'Fake', 'fake@althar.test')
   return { working, bare, github }
@@ -231,7 +238,7 @@ describe('a pull request after the last merged', () => {
       // Then the person commits something new by hand, and opens its pull request from the task.
       commitIn(task.path, 'slider.txt', 'Add the slider')
       yield* until(cards(task.projectId), (all) => all[0]?.phase === 'ready')
-      yield* runs.publish(task.taskId)
+      yield* runs.publish(task.taskId, 'person')
       const second = github.changes[1] ?? assert.fail('no second pull request')
       // It follows #1, and says nothing of the tweak, which merged in #1: neither in its title nor in its description.
       assert.deepStrictEqual(
@@ -289,7 +296,7 @@ describe('Merge now, with commits not shipped', () => {
   // whose review the person took off (the plan card's toggle, Change the team's Remove) is still owed one after Merge now.
   // Flips to passing when fixed.
   it.live('owes no review after the merge where the person took the task’s review off', () => {
-    const { working, github } = onGitHub()
+    const { working, bare, github } = onGitHub()
     return Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       // Its plan had a reviewer, which the person took off before it started: the row stays, skipped, to add back.
@@ -306,6 +313,7 @@ describe('Merge now, with commits not shipped', () => {
         envelope: yield* Runtime.envelope('task.merge', { taskId: task.taskId, how: 'now', url: task.url }),
         taskId: task.taskId,
         how: 'now',
+        head: git(bare, 'rev-parse', 'althar/add-a-retry'),
         url: task.url,
       })
       assert.deepStrictEqual(

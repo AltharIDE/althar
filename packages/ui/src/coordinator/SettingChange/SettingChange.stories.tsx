@@ -125,8 +125,8 @@ const MANY = [
   'Turned off GPT-6 Luna in Codex',
   'Turned off GPT-6 Terra in Codex',
   'Turned off GPT-6 Astra in Codex',
-  'Turned on Kimi K3.1 Pro in OpenCode',
-  'Turned on Kimi K3 in OpenCode',
+  'Turned off Kimi K3.1 Pro in OpenCode',
+  'Turned off Kimi K3 in OpenCode',
   'Turned off Grok 4.7 in OpenCode',
   'Default effort for Claude Opus 5.5: high → xhigh',
 ]
@@ -153,16 +153,25 @@ export const ManyAtOnce: Story = {
   },
 }
 
-/** A card of many changes shows the first few, the rest behind Show all. */
+/** A card of many changes shows all that lets agents do more, then the first few others, the rest behind Show all. */
 export const AsksManyFirst: Story = {
   render: () => (
     <Asking
       section="Agents"
       project={null}
-      moves={[{ label: 'Models turned off', before: '3 models', after: '9 models', changes: MANY }]}
+      moves={[
+        { label: 'Default efforts', before: 'high', after: 'xhigh', changes: MANY.slice(6), widens: true },
+        { label: 'Models turned off', before: '3 models', after: '7 models', changes: MANY.slice(0, 6) },
+      ]}
       why="Those models were failing on every call."
     />
   ),
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('Default effort for Claude Opus 5.5: high → xhigh')).toBeInTheDocument()
+    await expect(c.queryByText('Turned off Grok 4.7 in OpenCode')).not.toBeInTheDocument()
+    await expect(c.getByText('The agent says: “Those models were failing on every call.”')).toBeInTheDocument()
+  },
 }
 
 /** A change kept before its lines were words: only that the setting changed, never its whole list. */

@@ -2,10 +2,12 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, openFirstProject, sizeWindow, startTask, still } from './support'
+import { expect, launch } from './driver/driver'
+import { openFirstProject, startTask } from './driver/flows'
+import { dragDivider } from './driver/internals'
 
 /*
  * The board's cards stay in their lanes while the divider beside the
@@ -27,22 +29,23 @@ import { launch, openFirstProject, sizeWindow, startTask, still } from './suppor
 
 test('the board’s cards stay in their lanes while the divider moves', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
-  const { electronApp, page } = await launch(home)
+  const app = await launch(home)
+  const page = app.window
   try {
-    await sizeWindow(electronApp, page, 1440, 860)
-    await openFirstProject(electronApp, page, repository(home))
+    await page.setSize(1440, 860)
+    await openFirstProject(app, repository(home))
     await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     // A card running, and one that needs the person: a lane each.
     await startTask(page, 'Keep the session alive', '[lead:wait]')
     await startTask(page, 'Cache the rates', '[lead:finish]')
     await page.getByRole('radio', { name: 'Tasks' }).click()
     const work = page.getByRole('region', { name: 'The project’s work' })
-    const running = work.locator('[data-lane="running"] [data-move]')
-    const yours = work.locator('[data-lane="you"] [data-move]')
+    const running = work.marked('data-lane', 'running').marked('data-move')
+    const yours = work.marked('data-lane', 'you').marked('data-move')
     await expect(running).toHaveCount(1)
     await expect(yours).toHaveCount(1)
-    await still(page)
-    await work.screenshot({ path: 'test-results/divider-cards-before.png', scale: 'css' })
+    await page.still()
+    await work.screenshot({ path: 'test-results/divider-cards-before.png' })
 
     const divider = page.getByRole('separator', { name: 'Width of the conversation' })
     const box = (await divider.boundingBox())!
@@ -50,60 +53,17 @@ test('the board’s cards stay in their lanes while the divider moves', async ()
     await page.mouse.move(x, box.y + box.height / 2)
     await page.mouse.down()
 
-    /**
-     * Moves the divider `by` px a frame for `frames` frames from `from`: how far a card was drawn outside its lane at most,
-     * in px, and where it ended. Where `hold`, what moves on the page is held where it is at the last frame, for a shot of
-     * it, until `go` lets it on.
-     */
-    const drag = (by: number, frames: number, from: number, hold = false) =>
-      page.evaluate(
-        async ({ by, frames, from, hold }) => {
-          const handle = document.querySelector<HTMLElement>('[role="separator"][aria-label="Width of the conversation"]')!
-          const board = document.querySelector<HTMLElement>('[aria-label="The project’s work"]')!
-          const card = (lane: string) => board.querySelector<HTMLElement>(`[data-lane="${lane}"] [data-move]`)!
-          const frame = () => new Promise<void>((done) => requestAnimationFrame(() => done()))
-          /** How far each card is drawn outside its lane, at most. */
-          const outside = () =>
-            Math.max(
-              0,
-              ...[...board.querySelectorAll<HTMLElement>('[data-move]')].map((one) => {
-                const lane = one.closest('[data-lane]')!.getBoundingClientRect()
-                const at = one.getBoundingClientRect()
-                return Math.max(lane.left - at.left, at.right - lane.right)
-              }),
-            )
-          let worst = 0
-          let at = from
-          for (let i = 0; i < frames; i += 1) {
-            at += by
-            // In one task, so in one commit: the divider's next width, and the board drawn again, the pointer in another lane.
-            handle.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 1, pointerType: 'mouse', clientX: at }))
-            card(i % 2 === 0 ? 'running' : 'you').dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }))
-            await frame()
-            worst = Math.max(worst, outside())
-          }
-          if (hold) {
-            const held = document.getAnimations().filter((one) => one.playState === 'running')
-            for (const one of held) one.pause()
-            Object.assign(window, { held })
-          }
-          return { worst, at }
-        },
-        { by, frames, from, hold },
-      )
-    const go = () => page.evaluate(() => (window as unknown as { held: Animation[] }).held.forEach((one) => one.play()))
-
     // Narrowing the board, slowly, until a lane turns to a rail; then widening it past where it began.
-    const narrowed = await drag(3, 80, x)
-    const widened = await drag(-3, 150, narrowed.at, true)
-    await work.screenshot({ path: 'test-results/divider-cards-mid-drag.png', scale: 'css' })
-    await go()
+    const narrowed = await dragDivider(app, { by: 3, frames: 80, from: x })
+    const widened = await dragDivider(app, { by: -3, frames: 150, from: narrowed.at, hold: true })
+    await work.screenshot({ path: 'test-results/divider-cards-mid-drag.png' })
+    await widened.go()
     await page.mouse.up()
     expect(narrowed.worst).toBeLessThanOrEqual(1)
     expect(widened.worst).toBeLessThanOrEqual(1)
-    await still(page)
-    await work.screenshot({ path: 'test-results/divider-cards-after.png', scale: 'css' })
+    await page.still()
+    await work.screenshot({ path: 'test-results/divider-cards-after.png' })
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

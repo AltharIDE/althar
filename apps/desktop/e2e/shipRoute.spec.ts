@@ -3,10 +3,11 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { connectGitHub, launch, openFirstProject, say, showPanes, toConversation } from './support'
+import { expect, launch } from './driver/driver'
+import { connectGitHub, openFirstProject, say, showPanes, toConversation } from './driver/flows'
 
 /*
  * Ship takes a route (code hosts, "Ship takes a route"), in a real window with the fake agent and the fake GitHub
@@ -28,17 +29,18 @@ test('Ship to merged waits in place on a required check, nothing to press beside
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote])
   execFileSync('git', ['remote', 'add', 'origin', 'https://github.test/kestrel/api.git'], { cwd: repo })
   execFileSync('git', ['push', '-q', remote, 'main'], { cwd: repo })
-  const { electronApp, page } = await launch(home, {
+  const app = await launch(home, {
     ALTHAR_FAKE_REMOTE: remote,
     ALTHAR_FAKE_CHECKS: JSON.stringify([{ name: 'test', state: 'running' }]),
     ALTHAR_FAKE_CHECKS_PASS: passes,
     ALTHAR_FAKE_RULES: JSON.stringify({ requiredChecks: ['test'], needs: [] }),
   })
+  const page = app.window
   const title = 'Add a retry to the checkout call'
   const branch = 'althar/add-a-retry-to-the-checkout-call'
   try {
-    await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1440, 900))
-    await openFirstProject(electronApp, page, repo)
+    await page.setSize(1440, 900)
+    await openFirstProject(app, repo)
     await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await connectGitHub(page)
 
@@ -52,7 +54,7 @@ test('Ship to merged waits in place on a required check, nothing to press beside
     await page.getByRole('button', { name: /Open task/ }).click()
     await toConversation(page)
     await say(page, 'Make it retry twice. [lead:finish]')
-    const header = page.locator(`header[aria-label="${title}"]`)
+    const header = page.getByRole('banner', { name: `${title}` })
     await expect(header.getByText('1 commit not shipped')).toBeVisible()
     await page
       .getByRole('radiogroup', { name: 'Face' })
@@ -73,7 +75,7 @@ test('Ship to merged waits in place on a required check, nothing to press beside
     const toMerged = page.getByRole('button', { name: 'Ship push, then ready, then merge', exact: true })
     await expect(toMerged).toBeVisible()
     await page.mouse.move(1400, 300)
-    await page.screenshot({ path: 'test-results/ship-route-before.png', animations: 'disabled', scale: 'css' })
+    await page.screenshot({ path: 'test-results/ship-route-before.png', animations: 'disabled' })
 
     // Pressed: the commit goes up, the draft is marked ready, and Ship waits in place on the check main requires, greyed,
     // with nothing to press beside it.
@@ -90,17 +92,17 @@ test('Ship to merged waits in place on a required check, nothing to press beside
     await expect(header.getByText('Merges once checks pass')).toBeVisible()
     await expect(page.getByText('Opening the pull request')).toHaveCount(0)
     await page.mouse.move(1400, 300)
-    await page.screenshot({ path: 'test-results/ship-route-waiting.png', animations: 'disabled', scale: 'css' })
+    await page.screenshot({ path: 'test-results/ship-route-waiting.png', animations: 'disabled' })
     await page.getByRole('button', { name: 'Back to kestrel' }).click()
     await showPanes(page, { conversation: false, board: true })
     const card = page.getByRole('region', { name: 'Running' }).getByRole('article').filter({ hasText: title })
     await expect(card.getByText('Merges once checks pass')).toBeVisible()
-    await card.screenshot({ path: 'test-results/ship-route-board.png', animations: 'disabled', scale: 'css' })
+    await card.screenshot({ path: 'test-results/ship-route-board.png', animations: 'disabled' })
 
     // The check passes: it merges, and the task settles.
     writeFileSync(passes, '')
     await expect(page.getByRole('region', { name: 'Settled' }).getByText(title)).toBeAttached()
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

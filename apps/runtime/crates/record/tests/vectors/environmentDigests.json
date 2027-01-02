@@ -1,0 +1,7 @@
+[
+{"name":"none","input":{},"output":"4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"},
+{"name":"a few","input":{"PATH":"/usr/bin:/bin","HOME":"/home/a","LANG":"C.UTF-8"},"output":"f7729fdc9eaa8c99cc05baf0c702924a685af8a7cf3bd15427e7df1d6c5bb6b6"},
+{"name":"out of order","input":{"b":"2","a":"1","B":"3","_":"4","A":"5"},"output":"80e23b92dc75ece64ab18f29cef7141b15f344526a8c8a52fd426d8b787dcafa"},
+{"name":"values to escape","input":{"A":"a \"b\" \\ c\n","B":"é 😀","C":""},"output":"f6dbd8e7f3970bcdfc8a39236ed345238b74ea2c276aebf852884f9be4bc7034"},
+{"name":"names to order by UTF-16","input":{"9":"3","10":"4","😀":"1","￿":"2"},"output":"4033dd7194e36ccb94ff59eea682b1a8f81ac543a3e178021cf1cad8dcd5bb5c"}
+]

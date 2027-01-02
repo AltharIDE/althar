@@ -155,10 +155,11 @@ export class SignIns extends Context.Service<
           const spec = agents.list.find((candidate) => candidate.definition.id === of.agentId)?.definition.signIn.providers
           if (spec === undefined) return undefined
           // The latest turn of each provider that said whether its sign-in works; a cancelled or failed-otherwise one says nothing.
+          // From the account's sessions to their turns (`CROSS JOIN` keeps that order), never every turn there is.
           const turns = yield* sql<{ model: string; endedAt: string; errorClass: string | null }>`
-            SELECT t.model, t.ended_at, t.error_class FROM turn_deliveries t
-            JOIN provider_sessions s ON s.id = t.provider_session_id
-            WHERE s.account_id = ${of.id} AND t.model IS NOT NULL AND t.ended_at IS NOT NULL
+            SELECT t.model, t.ended_at, t.error_class FROM provider_sessions s
+            CROSS JOIN turn_deliveries t ON t.provider_session_id = s.id
+            WHERE s.agent_id = ${of.agentId} AND s.account_id = ${of.id} AND t.model IS NOT NULL AND t.ended_at IS NOT NULL
               AND (t.error_class = 'auth_required' OR (t.error_class IS NULL AND t.state = 'completed'))
             ORDER BY t.ended_at DESC LIMIT 300`.pipe(Effect.orElseSucceed(() => []))
           const latest = latestRefusals(turns, spec.of)

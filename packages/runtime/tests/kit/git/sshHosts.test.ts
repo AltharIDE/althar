@@ -30,6 +30,8 @@ describe('a host’s real name', () => {
       assert.strictEqual(yield* reachedRemote('ssh://ssh.github.com/meridian/api.git', knows), 'ssh://github.com/meridian/api.git')
       assert.strictEqual(yield* reachedRemote('ssh.github.com:meridian/api.git', knows), 'github.com:meridian/api.git')
       assert.strictEqual(yield* reachedRemote('git@ssh.github.com:', knows), 'git@github.com:')
+      // A user with an @ in it is before the last of them.
+      assert.strictEqual(yield* reachedRemote('ssh://me@corp@ssh.github.com/a/b', knows), 'ssh://me@corp@github.com/a/b')
     }),
   )
 })

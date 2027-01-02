@@ -3,13 +3,15 @@ import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { ConnectorFailed } from '@althar/connectors'
 import { type FakeService, makeFakeService } from '@althar/connectors/testing'
 import type { ProjectId } from '@althar/domain'
 import { type FakeAgentOptions, holds } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Layer } from 'effect'
+import { Effect, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { Changes } from '../../../src/workflow/changes/changes'
 import { Connections } from '../../../src/connections/connections'
 import { Instance } from '../../../src/store/instance/instance'
 import type { TaskEnd } from '../../../src/store/plans/parameters'
@@ -19,8 +21,9 @@ import { Queries } from '../../../src/read/queries/queries'
 import { Runs } from '../../../src/workflow/runs/runs'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
+import { Tasks } from '../../../src/workflow/tasks/tasks'
 import type { ToolAccess } from '../../../src/agents/tools/toolServer'
-import { callTool, fakeConnectors, HOST, runtime, until } from '../../support/support'
+import { callTool, fakeConnectors, HOST, leadRests, runtime, until } from '../../support/support'
 
 /*
  * A task of several repositories through its steps, where packages/runtime/tests/workspace/projects/repositories.test.ts
@@ -47,8 +50,7 @@ const folderOf = (...names: ReadonlyArray<string>) => {
 }
 
 /** Each of the folder's repositories on the fake GitHub, as meridian/<name>, with a remote of its own to push to: each by name. */
-const onGitHub = (folder: string, ...names: ReadonlyArray<string>) => {
-  const bares: Record<string, string> = {}
+const onGitHub = (folder: string, names: ReadonlyArray<string>, bares: Record<string, string> = {}) => {
   for (const name of names) {
     const path = join(folder, name)
     git(path, 'remote', 'add', 'origin', `${HOST}/meridian/${name}.git`)
@@ -146,7 +148,7 @@ describe('a task of several repositories', () => {
     const lead = holds()
     // On a code host, where its pull requests open: Ship sends a turn's commits to them, its review first.
     const folder = folderOf('api', 'web')
-    const github = onGitHub(folder, 'api', 'web')
+    const github = onGitHub(folder, ['api', 'web'])
     return Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const sessions = yield* Sessions
@@ -183,5 +185,128 @@ describe('a task of several repositories', () => {
       )
       assert.include(told?.body, `Review what changed since, \n- api: \`git diff ${heads.api}\`\n- web: \`git diff ${heads.web}\`.`)
     }).pipe(Effect.provide(withQueries({ holds: lead }, github)))
+  })
+
+  /**
+   * api and web, their steps' commits made and the lead's report given: api's pull request opens, and the host refuses web's.
+   * Then a turn of the person's commits a tweak in api and web, and is over: the task, the call, and what api's branch is on.
+   */
+  const refusedInOne = Effect.fnUntraced(function* (bares: Readonly<Record<string, string>>, folder: string) {
+    const sql = yield* SqlClient.SqlClient
+    const sessions = yield* Sessions
+    const instance = yield* Instance
+    yield* (yield* Connections).connectToken({ product: 'github', token: 't', actorId: instance.personId, webUrl: HOST })
+    const task = yield* across('Work on it. [lead:wait]', false, 'draft', folder)
+    const [lead] = yield* until(
+      sql<{ id: string }>`SELECT id FROM provider_sessions WHERE thread_id = ${task.threadId} AND state = 'active'`,
+      (rows) => rows.length === 1,
+    )
+    const commits = (file: string, message: string) => {
+      for (const path of Object.values(task.worktree)) {
+        writeFileSync(join(path, file), `${message}\n`)
+        git(path, 'add', '.')
+        git(path, 'commit', '-q', '-m', message)
+      }
+    }
+    commits('retry.txt', 'Retry')
+    const access: ToolAccess = {
+      role: 'lead',
+      projectId: task.projectId,
+      threadId: task.threadId,
+      sessionId: lead?.id ?? '',
+      taskId: task.taskId,
+    }
+    yield* callTool(access, 'finish_step', {
+      summary: 'Shared the retry.',
+      built: 'A shared retry.',
+      descriptions: ['api', 'web'].map((repository) => ({ repository, text: 'Shares the retry.' })),
+    })
+    const [call] = yield* until(
+      sql<{ id: string }>`SELECT id FROM attention_requests WHERE task_id = ${task.taskId} AND kind = 'stuck' AND state = 'open'`,
+      (rows) => rows.length === 1,
+    )
+    yield* sessions.interrupt(task.threadId)
+    yield* leadRests(task.threadId)
+    yield* sessions.send({
+      envelope: yield* Runtime.envelope('thread.send', { threadId: task.threadId }),
+      threadId: task.threadId,
+      body: 'Log each retry too. [lead:hang]',
+    })
+    yield* until(
+      Effect.map(sessions.running(task.threadId), (one) => Option.exists(one, (its) => its.turnRunning)),
+      (running) => running,
+    )
+    commits('log.txt', 'Log each retry')
+    yield* sessions.interrupt(task.threadId)
+    yield* leadRests(task.threadId)
+    const [branch] = yield* sql<{ branch: string }>`SELECT branch FROM folders WHERE task_id = ${task.taskId} LIMIT 1`
+    const on = (name: string) =>
+      git(bares[name] ?? '', 'log', '-1', '--format=%s', branch?.branch ?? '')
+        .toString()
+        .trim()
+    const held = sql<{ name: string }>`
+      SELECT b.display_name AS name FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
+      WHERE w.task_id = ${task.taskId} AND w.held_at IS NOT NULL ORDER BY name`
+    return { ...task, access, call: call?.id ?? '', on, held: Effect.map(held, (rows) => rows.map((one) => one.name)) }
+  })
+
+  /** api and web on the fake GitHub, which refuses to open web's pull request. */
+  const refusesWeb = () => {
+    const folder = folderOf('api', 'web')
+    const bares: Record<string, string> = {}
+    const github = onGitHub(folder, ['api', 'web'], bares)
+    const service: FakeService = {
+      ...github,
+      openChange: (repository, change) =>
+        repository.path[1] === 'web'
+          ? Effect.fail(new ConnectorFailed({ product: 'github', reason: 'rejected', message: 'The host refused it', status: 422 }))
+          : github.openChange(repository, change),
+    }
+    return { folder, bares, service }
+  }
+
+  it.live('holds for Ship, in each, what was committed while its publishing waited on the person, who goes on without it', () => {
+    const { folder, bares, service } = refusesWeb()
+    return Effect.gen(function* () {
+      const task = yield* refusedInOne(bares, folder)
+      const changes = yield* Changes
+      // While it waits, nothing but the run sends any of it.
+      yield* changes.publishLeft(task.taskId)
+      assert.strictEqual(task.on('api'), 'Retry')
+      yield* (yield* Runs).answerStuck({
+        envelope: yield* Runtime.envelope('attention.answer_stuck', {}),
+        attentionId: task.call,
+        answer: { kind: 'abandon' },
+      })
+      assert.deepStrictEqual(yield* runsOf(task.taskId), [{ state: 'succeeded' }])
+      assert.deepStrictEqual(yield* task.held, ['api', 'web'])
+      yield* changes.publishLeft(task.taskId)
+      assert.strictEqual(task.on('api'), 'Retry')
+    }).pipe(Effect.provide(withQueries({}, service)))
+  })
+
+  it.live('asks the person before its lead pushes what it committed while its publishing waited on them', () => {
+    const { folder, bares, service } = refusesWeb()
+    return Effect.gen(function* () {
+      const task = yield* refusedInOne(bares, folder)
+      const push = callTool(task.access, 'push_to_pull_request', {})
+      assert.include(yield* push, "It doesn't go up by itself: The task's own publishing isn't done yet.")
+      assert.strictEqual(task.on('api'), 'Retry')
+      // Stopped too, the run still has it to send.
+      yield* (yield* Tasks).stop({ envelope: yield* Runtime.envelope('task.stop', {}), taskId: task.taskId })
+      assert.include(yield* push, 'Already asked the person to push 1 commit')
+      assert.strictEqual(task.on('api'), 'Retry')
+    }).pipe(Effect.provide(withQueries({}, service)))
+  })
+
+  it.live('sends nothing of what was committed since its publishing stopped, once the person stops the task too', () => {
+    const { folder, bares, service } = refusesWeb()
+    return Effect.gen(function* () {
+      const task = yield* refusedInOne(bares, folder)
+      yield* (yield* Tasks).stop({ envelope: yield* Runtime.envelope('task.stop', {}), taskId: task.taskId })
+      assert.deepStrictEqual(yield* runsOf(task.taskId), [{ state: 'suspended' }])
+      yield* (yield* Changes).publishLeft(task.taskId)
+      assert.strictEqual(task.on('api'), 'Retry')
+    }).pipe(Effect.provide(withQueries({}, service)))
   })
 })

@@ -3,6 +3,7 @@ import { builtinModules } from 'node:module'
 import { defineConfig, loadEnv, type ViteUserConfig } from 'vite-plus'
 
 import { oneByte } from './scripts/oneByte'
+import bundled from '../../packages/runtime/bundledApps.json' with { type: 'json' }
 
 /*
  * The parts that run on Electron's Node, as ES modules: the runtime's utility
@@ -43,8 +44,9 @@ const signInFor = (mode: string) => {
     gitlab: env.ALTHAR_GITLAB_CLIENT_ID ?? '',
     linear: env.ALTHAR_LINEAR_CLIENT_ID ?? '',
     trello: env.ALTHAR_TRELLO_CLIENT_ID ?? '',
-    // Copilot's own app, never the GitHub App sign-in's: its token is the OAuth app's, which Copilot takes.
-    copilot: env.ALTHAR_COPILOT_CLIENT_ID || 'Ov23liI3MfkqFXCKYuNh',
+    // Copilot's own app, never the GitHub App sign-in's: its token is the OAuth app's, which Copilot takes. In the repository,
+    // where the runtime in Rust reads it too.
+    copilot: env.ALTHAR_COPILOT_CLIENT_ID || bundled.copilot,
   }
 }
 
@@ -104,5 +106,7 @@ export default defineConfig(({ mode }) =>
     'runtime/runtime': 'src/runtime/boot.ts',
     'speech/speech': 'src/speech/speech.ts',
     'computer/worker': 'src/computer/worker.ts',
+    // What the native app runs for a report with no runtime to ask.
+    'runtime/agents': 'src/main/report/agents.ts',
   }),
 )

@@ -432,7 +432,7 @@ export const readAgentUsage = (agent: AgentDefinition, options: ReadUsageOptions
 
 /* Claude Code: the Agent SDK's `rate_limit_event`, which claude-agent-acp puts in `usage_update` `_meta["_claude/rateLimit"]`. */
 
-const CLAUDE_WINDOWS: Readonly<
+export const CLAUDE_WINDOWS: Readonly<
   Record<string, { readonly kind: WindowKind; readonly label?: string; readonly model?: string; readonly spend?: boolean }>
 > = {
   five_hour: { kind: 'five_hour' },

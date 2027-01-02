@@ -3,10 +3,12 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { _electron as electron, expect, type Page, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { author, repository } from '../tests/repository'
-import { connectGitHub, displaySwitches, mainWindow, openFirstProject, say } from './support'
+import { expect } from './driver/driver'
+import { connectGitHub, openFirstProject, say } from './driver/flows'
+import { byApp, launchReal, pickModel, realAgent as agent } from './driver/realAgent'
 
 /*
  * What a real agent does through Althar's tools rather than around its
@@ -15,12 +17,10 @@ import { connectGitHub, displaySwitches, mainWindow, openFirstProject, say } fro
  * again, runs the project in its worktree, takes a screenshot, stops it,
  * and, once its pull request's checks fail, runs them again, told which it
  * can't. It uses the agent's own sign-in on this machine, so it runs only
- * when asked: ALTHAR_REAL_AGENT=claude-code (or codex), and
- * ALTHAR_REAL_MODEL to pick a model by words in its name, else the first.
+ * when asked: ALTHAR_REAL_AGENT=claude-code (or codex),
+ * ALTHAR_REAL_MODEL to pick a model by words in its name, else the first,
+ * and ALTHAR_E2E_APP=native for the native app.
  */
-
-const agent = process.env.ALTHAR_REAL_AGENT
-const names: Record<string, string> = { 'claude-code': 'Claude Code', codex: 'Codex' }
 
 test.skip(agent === undefined, 'Set ALTHAR_REAL_AGENT to run it against a real agent')
 
@@ -65,61 +65,36 @@ const project = (home: string) => {
   return repo
 }
 
-/** The agent's model, by words in its name where ALTHAR_REAL_MODEL says, else its first, in the picker whose button `picker` names. */
-const modelOf = async (page: Page, picker: RegExp, name: string) => {
-  await page.getByRole('button', { name: picker }).click()
-  await page.getByRole('button', { name: /All models/ }).click()
-  const models = page.getByRole('dialog')
-  await models.getByRole('radio', { name: new RegExp(`^${name}`) }).click()
-  const wanted = process.env.ALTHAR_REAL_MODEL
-  const choices = models.getByRole('button', { name: /^Use / })
-  await (wanted === undefined ? choices.first() : choices.filter({ hasText: new RegExp(wanted, 'i') }).first()).click()
-}
-
 test('a real coordinator and lead install, run, screenshot, stop, and run checks again through Althar', async () => {
   test.setTimeout(900_000)
-  const name = names[agent ?? ''] ?? agent ?? ''
   const home = mkdtempSync(join(tmpdir(), 'althar-real-tools-'))
   const repo = project(home)
   const remote = join(home, 'api.git')
   execFileSync('git', ['init', '-q', '--bare', remote])
-  const inherited = Object.fromEntries(
-    Object.entries(process.env).filter(
-      ([key]) => key !== 'ELECTRON_RUN_AS_NODE' && key !== 'ALTHAR_FAKE_AGENTS' && !key.startsWith('GIT_'),
-    ),
-  )
-  const app = await electron.launch({
-    args: [join(import.meta.dirname, '..'), ...displaySwitches],
-    env: {
-      ...inherited,
-      ALTHAR_PROFILE: join(home, 'profile'),
-      ALTHAR_WORKTREES: join(home, 'worktrees'),
-      ALTHAR_CODE_HOME: home,
-      ALTHAR_QUIT_WITHOUT_ASKING: '1',
-      ALTHAR_FAKE_CONNECTORS: 'github',
-      ALTHAR_FAKE_REMOTE: remote,
-      // A flaky test GitHub runs again, and a build another service reported, which it can't.
-      ALTHAR_FAKE_CHECKS: JSON.stringify([
-        { name: 'test', state: 'failed', log: 'FAIL retry.test.ts: timed out after 5000 ms' },
-        { name: 'Workers Builds: kestrel', state: 'failed', url: 'https://dash.cloudflare.com/builds/7', rerun: false },
-      ]),
-    },
+  const app = await launchReal(home, {
+    ALTHAR_FAKE_CONNECTORS: 'github',
+    ALTHAR_FAKE_REMOTE: remote,
+    // A flaky test GitHub runs again, and a build another service reported, which it can't.
+    ALTHAR_FAKE_CHECKS: JSON.stringify([
+      { name: 'test', state: 'failed', log: 'FAIL retry.test.ts: timed out after 5000 ms' },
+      { name: 'Workers Builds: kestrel', state: 'failed', url: 'https://dash.cloudflare.com/builds/7', rerun: false },
+    ]),
   })
+  const { window: page } = app
   try {
-    const page = await mainWindow(app)
-    await (await app.browserWindow(page)).evaluate((window) => window.setSize(1440, 960))
-    await openFirstProject(app, page, repo)
+    await page.setSize(1440, 960)
+    await openFirstProject(app, repo)
     await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await connectGitHub(page)
 
     // The coordinator runs the project, and sees it.
-    await modelOf(page, /^Coordinator:/, name)
+    await pickModel(page, /^Coordinator:/)
     await say(
       page,
       'Run the project with run_project, then take a screenshot of the address it gives with your screenshot tool, and tell me in one sentence what the page’s heading says.',
     )
     await expect(page.getByText(/Checkout retries/).last()).toBeVisible({ timeout: 240_000 })
-    await page.screenshot({ path: 'test-results/real-tools-coordinator.png', scale: 'css' })
+    await page.screenshot({ path: `test-results/${byApp('real-tools-coordinator')}.png` })
 
     // A task whose lead does the same in its worktree, then runs its pull request's checks again.
     await say(
@@ -135,7 +110,7 @@ test('a real coordinator and lead install, run, screenshot, stop, and run checks
       ].join('\n'),
     )
     await page.getByRole('button', { name: 'Hold' }).click({ timeout: 240_000 })
-    await modelOf(page, /^Lead for this task:/, name)
+    await pickModel(page, /^Lead for this task:/)
     const skip = page.getByRole('button', { name: 'Skip', exact: true })
     if ((await skip.count()) > 0) await skip.first().click()
     await page.getByRole('button', { name: 'Start', exact: true }).click()
@@ -143,9 +118,9 @@ test('a real coordinator and lead install, run, screenshot, stop, and run checks
     await expect(page.getByRole('heading', { name: 'Try the lead tools', level: 1 })).toBeVisible()
 
     await expect(page.getByText('PR #1').first()).toBeVisible({ timeout: 480_000 })
-    await page.screenshot({ path: 'test-results/real-tools-lead.png', scale: 'css', fullPage: true })
+    await page.screenshot({ path: `test-results/${byApp('real-tools-lead')}.png` })
     await expect(page.getByText(/can.t be run again here/).last()).toBeVisible({ timeout: 480_000 })
-    await page.screenshot({ path: 'test-results/real-tools-rerun.png', scale: 'css', fullPage: true })
+    await page.screenshot({ path: `test-results/${byApp('real-tools-rerun')}.png` })
   } finally {
     await app.close()
   }

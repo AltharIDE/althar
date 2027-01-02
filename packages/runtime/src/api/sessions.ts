@@ -10,14 +10,14 @@ import { Changes } from '../workflow/changes/changes'
 import { RetryRefused } from '../kit/errors/errors'
 import type { Instance } from '../store/instance/instance'
 import { Permissions } from '../policy/permissions/permissions'
-import { answerTold, Questions } from '../policy/permissions/questions'
+import { answerEnvelope, Questions, tellAnswer } from '../policy/permissions/questions'
 import { Busy } from '../workflow/busy/busy'
-import * as Runtime from '../runtime'
 import { Coordinator } from '../coordinator/coordinator'
 import { Runs } from '../workflow/runs/runs'
 import { Tasks } from '../workflow/tasks/tasks'
 import { Sessions } from '../sessions/sessions'
 import { Queries } from '../read/queries/queries'
+import type { FollowUps } from '../store/records/followUps'
 import { askToFix } from '../agents/installs/startCause'
 import { cancelWaitingTurn } from '../workflow/busy/upNextMoves'
 import type { ApiKit } from './kit'
@@ -44,6 +44,8 @@ export const sessionsHandlers = ({ sender, callSender, callAnswersFrom, actorId,
     const busy = yield* Busy
     const automations = yield* Automations
     const queries = yield* Queries
+    // What ends the telling of an answer whose agent has gone.
+    const tellStore = yield* Effect.context<SqlClient.SqlClient | FollowUps>()
     return {
       StartSession: ({ threadId, agentId, model, effort }) =>
         api(
@@ -89,7 +91,7 @@ export const sessionsHandlers = ({ sender, callSender, callAnswersFrom, actorId,
         api(
           Effect.andThen(
             Effect.provideContext(pauseGoal(threadId), store),
-            Effect.andThen(sessions.stop(threadId), pullRequests.leadStopped({ threadId })),
+            Effect.andThen(sessions.stop(threadId, 'person'), pullRequests.leadStopped({ threadId })),
           ),
         ),
       UndoTurn: ({ commandId, itemId }) =>
@@ -160,29 +162,22 @@ export const sessionsHandlers = ({ sender, callSender, callAnswersFrom, actorId,
                       // A call already closed, here or by a run that started since, starts nothing. The run that "Run it now"
                       // starts is the record of that answer, and takes the call back; "Leave it" answers it.
                       if (on.state !== 'open') return
-                      if (answers.next?.values.includes('run') === true) return yield* automations.runNow(on.automationId, actorId)
-                      yield* Effect.ensuring(
-                        questions.answer({ envelope: said, sender: answersFrom, attentionId, answers }),
-                        answerTold(attentionId),
-                      )
+                      if (answers.next?.values.includes('run') === true) return yield* automations.runAsApproved(on.automationId, actorId)
+                      yield* questions.answer({ envelope: said, sender: answersFrom, attentionId, answers })
                       return
                     }
                     const answered = yield* questions.answer({ envelope: said, sender: answersFrom, attentionId, answers })
                     if (answered.told) return
                     // The coordinator that asked has gone: the answer is told to the one on its thread next.
-                    yield* coordinator
-                      .say({
-                        envelope: yield* Effect.provideContext(
-                          Runtime.envelope('thread.send', { threadId: answered.threadId, answered: attentionId }),
-                          context,
-                        ),
-                        threadId: answered.threadId,
-                        body: answered.body,
-                        disposition: 'after_current',
-                        quiet: true,
-                        answers: attentionId,
-                      })
-                      .pipe(Effect.ensuring(answerTold(attentionId)))
+                    const telling = coordinator.say({
+                      envelope: yield* Effect.provideContext(answerEnvelope(answered.threadId, attentionId), context),
+                      threadId: answered.threadId,
+                      body: answered.body,
+                      disposition: 'after_current',
+                      quiet: true,
+                      answers: attentionId,
+                    })
+                    yield* Effect.provideContext(tellAnswer(attentionId, answered, telling), tellStore)
                   })
                 : runs.answer({ envelope: said, sender: answersFrom, attentionId, answers })
             // A task's question is answered in the task's turn: stopping it comes first, and the question is withdrawn, or

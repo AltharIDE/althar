@@ -75,7 +75,8 @@ const nameFrom = (login: string) => {
  */
 export const reviewerBot = (login: string): ReviewerBot | null => {
   const said = botLogin(login)
-  const known = KNOWN[said]
+  // Only what is listed: an account can be called `constructor`, which every object has.
+  const known = Object.hasOwn(KNOWN, said) ? KNOWN[said] : undefined
   if (known !== undefined) return { login: said, name: known }
   if (!said.endsWith('[bot]') || NOT_REVIEWERS.has(said)) return null
   const bare = said.slice(0, -'[bot]'.length)

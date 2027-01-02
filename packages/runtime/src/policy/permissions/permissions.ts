@@ -246,6 +246,11 @@ export class Permissions extends Context.Service<
      * makes it again, and `AttentionClosed` says the lead is to be told. False where it isn't waiting.
      */
     setAside(attentionId: string): Effect.Effect<boolean>
+    /**
+     * Forgets what the person allowed on a task while its agent went on without it, as its conversation is undone: the
+     * call they answered is no longer in it, so one made afresh is asked about again.
+     */
+    forgetAllowed(on: { readonly taskId: string; readonly threadId: string }): Effect.Effect<void>
     /** Withdraws every request a session is still waiting on, as when its agent has gone. */
     withdrawAll(sessionId: string): Effect.Effect<void>
     /** Decides again every request of a project still waiting on the person, by its rules as they now are: what they no longer keep for the person is answered. */
@@ -355,14 +360,19 @@ export class Permissions extends Context.Service<
 
       const release = releaseSession
 
-      /** Ends a wait without a decision: the turn was cancelled or the session ended. Only the first call does anything. */
+      /**
+       * Ends a wait without a decision: the turn was cancelled or the session ended. Only the first call does anything, and
+       * one set aside just before it is left to the person, whose it is by then.
+       */
       const withdraw = (attentionId: string, waiter: Waiting) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
-          waiting.delete(attentionId)
           const withdrawn = yield* sql.withTransaction(
             Effect.gen(function* () {
-              const [attention] = yield* sql<{ state: string }>`SELECT state FROM attention_requests WHERE id = ${attentionId}`
+              const [attention] = yield* sql<{ state: string; payload: string }>`
+                SELECT state, payload FROM attention_requests WHERE id = ${attentionId}`
+              if (attention?.state === 'open' && (JSON.parse(attention.payload) as { setAside?: boolean }).setAside === true) return false
+              waiting.delete(attentionId)
               if (attention?.state !== 'open') return false
               const attentionRevision = yield* moveAttention(attentionId, { to: 'withdrawn', by: 'Permissions.withdraw' })
               yield* fact({
@@ -800,11 +810,15 @@ export class Permissions extends Context.Service<
               Effect.onExit((exit) => (exit._tag === 'Success' ? Effect.void : Effect.ignore(run(withdraw(attentionId, waiter))))),
             )
           }).pipe(
-            Effect.onInterrupt(() =>
+            // Let go of, or not decided after all: it never stays open for an agent that has gone or was answered.
+            Effect.onError(() =>
               sql
                 .withTransaction(
                   Effect.gen(function* () {
-                    const [row] = yield* sql<{ state: string }>`SELECT state FROM permission_requests WHERE id = ${requestId}`
+                    // One whose call is still open is the person's: it was set aside just before.
+                    const [row] = yield* sql<{ state: string }>`
+                      SELECT state FROM permission_requests WHERE id = ${requestId} AND NOT EXISTS (
+                        SELECT 1 FROM attention_requests WHERE permission_request_id = ${requestId} AND state = 'open')`
                     if (row?.state !== 'open') return
                     const revision = yield* change('permission_requests', requestId, { state: 'cancelled' })
                     yield* fact({
@@ -983,14 +997,15 @@ export class Permissions extends Context.Service<
           run(
             Effect.gen(function* () {
               const sql = yield* SqlClient.SqlClient
-              const [row] = yield* sql<{ projectId: ProjectId; payload: string; state: string }>`
-                SELECT project_id, payload, state FROM attention_requests WHERE id = ${attentionId}`
-              if (row === undefined) return yield* new NotFound({ kind: 'attention_request', id: attentionId })
-              // Only the first device it reached is kept, and only while it waits.
-              const kept = JSON.parse(row.payload) as Record<string, unknown>
-              if (row.state !== 'open' || kept['reached'] !== undefined) return
-              yield* sql.withTransaction(
+              // Read with what it writes: what else is noted on it meanwhile, as that it was set aside, stays.
+              const noted = yield* sql.withTransaction(
                 Effect.gen(function* () {
+                  const [row] = yield* sql<{ projectId: ProjectId; payload: string; state: string }>`
+                    SELECT project_id, payload, state FROM attention_requests WHERE id = ${attentionId}`
+                  if (row === undefined) return yield* new NotFound({ kind: 'attention_request', id: attentionId })
+                  // Only the first device it reached is kept, and only while it waits.
+                  const kept = JSON.parse(row.payload) as Record<string, unknown>
+                  if (row.state !== 'open' || kept['reached'] !== undefined) return false
                   const revision = yield* change('attention_requests', attentionId, {
                     payload: JSON.stringify({ ...kept, reached: { device, at } }),
                   })
@@ -1003,8 +1018,10 @@ export class Permissions extends Context.Service<
                     payload: { device, at },
                     actorId: instance.systemId,
                   })
+                  return true
                 }),
               )
+              if (!noted) return
               const waiter = waiting.get(attentionId)
               if (waiter !== undefined)
                 yield* live.publish({
@@ -1018,6 +1035,13 @@ export class Permissions extends Context.Service<
               Effect.catchTags({ SqlError: Effect.die, SchemaError: Effect.die, RowNotFound: Effect.die, RevisionConflict: Effect.die }),
             ),
           ),
+
+        forgetAllowed: ({ taskId, threadId }) =>
+          Effect.sync(() => {
+            for (const [attentionId, waiter] of waiting)
+              if (waiter.context.threadId === threadId && aside.delete(attentionId)) waiting.delete(attentionId)
+            for (const action of [...granted]) if (action.startsWith(`${taskId}\u0000`)) granted.delete(action)
+          }),
 
         setAside: (attentionId) =>
           run(

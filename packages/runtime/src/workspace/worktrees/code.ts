@@ -6,6 +6,7 @@ import type { CodeFile, CodeFound, CodeText } from '@althar/contracts'
 import { Effect } from 'effect'
 
 import { NotFound } from '../../kit/errors/errors'
+import { asHere } from '../../kit/files/separators'
 import { blobBase64, git, gitExactly } from '../../kit/git/git'
 import { countLines, inside } from '../../store/artifacts/handed'
 
@@ -72,6 +73,16 @@ export const parseName = (raw: string): Name | null => {
   if (line < 1) return { name }
   const end = Number(at[3] ?? at[5] ?? 0)
   return { name, line, ...(end > line ? { end } : {}) }
+}
+
+/** A name with `/` between its folders, as git lists files: on Windows agents write `\` there too. */
+const slashed = (name: string, platform: NodeJS.Platform = process.platform) => (platform === 'win32' ? name.replaceAll('\\', '/') : name)
+
+/** Where a whole path is in `folder`, as git says it; null where it isn't in it. Windows writes either separator, and any case. */
+export const withinFolder = (folder: string, path: string, platform: NodeJS.Platform = process.platform): string | null => {
+  const [root, at] = [`${slashed(folder, platform)}/`, slashed(path, platform)]
+  const same = platform === 'win32' ? at.toLowerCase().startsWith(root.toLowerCase()) : at.startsWith(root)
+  return same ? at.slice(root.length) : null
 }
 
 /** A path, or a file's name: with a folder in it, or a kind after a dot. */
@@ -374,8 +385,10 @@ export const findCode = (place: CodeRoots, messages: ReadonlyArray<Asked>): Effe
     const candidatesOf = (path: string) => {
       if (isAbsolute(path)) {
         for (const root of place.roots)
-          for (const folder of [root.path, ...root.seen])
-            if (path.startsWith(`${folder}/`)) return [`${prefixOf(root)}${path.slice(folder.length + 1)}`]
+          for (const folder of [root.path, ...root.seen]) {
+            const within = withinFolder(folder, path)
+            if (within !== null) return [`${prefixOf(root)}${within}`]
+          }
         return []
       }
       return [
@@ -399,7 +412,7 @@ export const findCode = (place: CodeRoots, messages: ReadonlyArray<Asked>): Effe
 
     const one = (raw: string, named: Name, at: string | null, hints: ReadonlyArray<string>): Effect.Effect<CodeFound | null> =>
       Effect.gen(function* () {
-        const name = named.name.replace(/^\.\//, '')
+        const name = slashed(named.name).replace(/^\.\//, '')
         const lines = { ...(named.line === undefined ? {} : { line: named.line }), ...(named.end === undefined ? {} : { end: named.end }) }
         if (!looksLikePath(name)) {
           if (!looksLikeSymbol(name)) return null
@@ -477,10 +490,11 @@ export const codeRootOf = (place: CodeRoots, path: string) => {
  */
 export const namedIn = (place: CodeRoots, path: string): string => {
   if (!isAbsolute(path)) return path
+  const here = asHere(path)
   for (const root of place.roots)
     for (const folder of [root.editor, ...root.seen])
-      if (path.startsWith(`${folder}${sep}`)) {
-        const within = relative(folder, path).split(sep).join('/')
+      if (here.startsWith(`${folder}${sep}`)) {
+        const within = relative(folder, here).split(sep).join('/')
         return place.roots.length > 1 ? `${root.slug}/${within}` : within
       }
   return path

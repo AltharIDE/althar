@@ -32,6 +32,7 @@ import {
   repository,
   runtime,
   turns,
+  settle,
   until,
   withWork,
 } from '../../support/support'
@@ -94,6 +95,14 @@ const idle = (threadId: string) =>
   Effect.gen(function* () {
     const sessions = yield* Sessions
     yield* until(sessions.running(threadId), (one) => Option.isSome(one) && !one.value.turnRunning)
+  })
+
+/** Lets the lead at rest go, as for its worker's update (`Busy.letGoForUpdate`). */
+const letGo = (threadId: string) =>
+  Effect.gen(function* () {
+    const sessions = yield* Sessions
+    const lead = yield* sessions.running(threadId)
+    assert.isTrue(Option.isSome(lead) && (yield* sessions.retireIdle(threadId, lead.value.sessionId)))
   })
 
 const ready = (projectId: ProjectId, taskId: string) =>
@@ -268,6 +277,7 @@ describe('a lead waiting for an external condition', () => {
           envelope: yield* Runtime.envelope('thread.send', {}),
           threadId: task.threadId,
           body: 'Carry on with the task now; there is no need to wait.',
+          sender: { kind: 'window' },
         })
         yield* ready(task.projectId, task.taskId)
         assert.lengthOf(yield* held(task.taskId), 0)
@@ -288,11 +298,146 @@ describe('a lead waiting for an external condition', () => {
         })
         gate.open('[lead:slowly]')
         yield* idle(task.threadId)
-        yield* (yield* Sessions).stop(task.threadId)
+        yield* (yield* Sessions).stop(task.threadId, 'person')
         yield* until(held(task.taskId), (rows) => rows.length === 0)
         yield* TestClock.adjust(Duration.seconds(31))
         assert.lengthOf(yield* turns(task.threadId), 1)
       }).pipe(Effect.provide(withQueries(':memory:', { holds: gate }))),
+    )
+  })
+
+  it.effect('a lead at rest let go for its worker to update still waits, and starts again once its wait is over', () => {
+    const gate = holds()
+    return onTestClock(
+      Effect.gen(function* () {
+        const task = yield* planned(repository())
+        const now = yield* Clock.currentTimeMillis
+        yield* callTool(task.access, 'wait_for', {
+          reason: 'Wait briefly',
+          conditions: [{ kind: 'time', at: new Date(now + 60_000).toISOString() }],
+        })
+        gate.open('[lead:slowly]')
+        yield* idle(task.threadId)
+        yield* letGo(task.threadId)
+        const sql = yield* SqlClient.SqlClient
+        yield* until(
+          sql<{ state: string }>`SELECT state FROM work_items WHERE kind = 'session_ended'`,
+          (rows) => rows.length === 1 && rows[0]?.state === 'done',
+        )
+        assert.lengthOf(yield* held(task.taskId), 1)
+        yield* TestClock.adjust(Duration.seconds(61))
+        yield* ready(task.projectId, task.taskId)
+        assert.lengthOf(yield* turns(task.threadId), 2)
+      }).pipe(Effect.provide(withQueries(':memory:', { holds: gate }))),
+    )
+  })
+
+  it.effect('a lead whose session Althar stops, gone quiet twice, still waits; once the person stops it, its wait is over', () => {
+    const gate = holds()
+    return onTestClock(
+      Effect.gen(function* () {
+        const task = yield* planned(repository())
+        const now = yield* Clock.currentTimeMillis
+        yield* callTool(task.access, 'wait_for', {
+          reason: 'Wait briefly',
+          conditions: [{ kind: 'time', at: new Date(now + 60_000).toISOString() }],
+        })
+        gate.open('[lead:slowly]')
+        yield* idle(task.threadId)
+        const sessions = yield* Sessions
+        const sql = yield* SqlClient.SqlClient
+        const ends = (count: number) =>
+          until(
+            sql<{ state: string }>`SELECT state FROM work_items WHERE kind = 'session_ended'`,
+            (rows) => rows.length === count && rows.every((row) => row.state === 'done'),
+          )
+        yield* sessions.stop(task.threadId, 'stall')
+        yield* ends(1)
+        assert.lengthOf(yield* held(task.taskId), 1)
+        yield* sessions.start({ threadId: task.threadId, agentId: 'claude-code' })
+        yield* sessions.stop(task.threadId, 'person')
+        yield* ends(2)
+        assert.lengthOf(yield* held(task.taskId), 0)
+      }).pipe(Effect.provide(withQueries(':memory:', { holds: gate }))),
+    )
+  })
+
+  it.effect('a socket client’s words leave the wait as it is, though its lead reads them at once', () => {
+    const gate = holds()
+    return onTestClock(
+      Effect.gen(function* () {
+        const task = yield* planned(repository())
+        const now = yield* Clock.currentTimeMillis
+        yield* callTool(task.access, 'wait_for', {
+          reason: 'Wait briefly',
+          conditions: [{ kind: 'time', at: new Date(now + 60_000).toISOString() }],
+        })
+        gate.open('[lead:slowly]')
+        yield* idle(task.threadId)
+        yield* letGo(task.threadId)
+        yield* (yield* Sessions).send({
+          envelope: yield* Runtime.envelope('thread.send', {}),
+          threadId: task.threadId,
+          body: 'The backlog is down to three.',
+          sender: { kind: 'socket' },
+        })
+        yield* until(turns(task.threadId), (all) => all[1]?.state === 'completed')
+        assert.lengthOf(yield* held(task.taskId), 1)
+        yield* TestClock.adjust(Duration.seconds(61))
+        yield* ready(task.projectId, task.taskId)
+        const said = yield* turns(task.threadId)
+        assert.lengthOf(said, 3)
+        assert.include(said[1]?.prompt ?? '', 'The backlog is down to three.')
+        assert.include(said[2]?.prompt ?? '', 'The external wait resolved: Wait briefly')
+      }).pipe(Effect.provide(withQueries(':memory:', { holds: gate }))),
+    )
+  })
+
+  it.effect('a wait newer words fence, which nothing releases yet, is looked at now and then, never back to back', () => {
+    const gate = holds()
+    const { working, bare } = hosted()
+    const github = makeFakeService({ pushUrl: () => bare })
+    github.addRepository(['meridian', 'api'])
+    github.addPullRequest({ path: ['meridian', 'api'], title: 'A change', author: 'ada' })
+    const reads = () => github.calls.filter((one) => one === 'change').length
+    return onTestClock(
+      Effect.gen(function* () {
+        yield* (yield* Connections).connectToken({ product: 'github', token: 't', actorId: (yield* Instance).personId, webUrl: HOST })
+        const task = yield* planned(working)
+        yield* callTool(task.access, 'wait_for', {
+          reason: 'Merge PR #1',
+          conditions: [{ kind: 'pull_request', repository: 'meridian/api', number: 1, until: 'merged' }],
+        })
+        gate.open('[lead:slowly]')
+        yield* idle(task.threadId)
+        yield* TestClock.adjust(Duration.seconds(2))
+        yield* until(held(task.taskId), (rows) => externalWaitOf(rows[0]?.output ?? null)?.lastCheck != null)
+        yield* letGo(task.threadId)
+        // Their words, whose taking the wait back never came: noted, which starts nothing, and counted as theirs after.
+        yield* (yield* Sessions).send({
+          envelope: yield* Runtime.envelope('thread.send', {}),
+          threadId: task.threadId,
+          body: 'Merge it whenever you like.',
+          quiet: true,
+          note: true,
+        })
+        const theirs = (yield* Instance).personId
+        const sql = yield* SqlClient.SqlClient
+        yield* sql`UPDATE user_inputs SET sender_kind = 'window', author_actor_id = ${theirs} WHERE thread_id = ${task.threadId}`
+        const before = yield* held(task.taskId)
+        for (const looked of [1, 2]) {
+          const read = reads()
+          yield* TestClock.adjust(Duration.seconds(31))
+          yield* until(Effect.sync(reads), (count) => count > read)
+          yield* TestClock.adjust(Duration.seconds(5))
+          assert.strictEqual(reads(), read + 1, `look ${looked}`)
+        }
+        assert.deepStrictEqual(yield* held(task.taskId), before)
+      }).pipe(
+        Effect.provide(
+          withQueries(':memory:', { holds: gate }, { connectors: fakeConnectors({ github }), listenEvery: Duration.hours(1) }),
+        ),
+      ),
     )
   })
 
@@ -363,6 +508,7 @@ describe('a lead waiting for an external condition', () => {
           envelope: yield* Runtime.envelope('thread.send', {}),
           threadId: task.threadId,
           body: 'Carry on now; do not wait for the review.',
+          sender: { kind: 'window' },
         })
         yield* Deferred.succeed(release, undefined)
         assert.include(yield* Deferred.await(result), 'instruction changed')
@@ -663,6 +809,116 @@ describe('a lead waiting for an external condition', () => {
           withQueries(':memory:', { holds: gate }, { connectors: fakeConnectors({ github }), listenEvery: Duration.hours(1) }),
         ),
       ),
+    )
+  })
+
+  it.effect('a wait whose condition came to be by its deadline is met, not expired, though nothing looked meanwhile', () => {
+    const gate = holds()
+    const { working, bare } = hosted()
+    const github = makeFakeService({ pushUrl: () => bare })
+    github.addRepository(['meridian', 'api'])
+    github.addPullRequest({ path: ['meridian', 'api'], title: 'A change', author: 'ada' })
+    return onTestClock(
+      Effect.gen(function* () {
+        yield* (yield* Connections).connectToken({ product: 'github', token: 't', actorId: (yield* Instance).personId, webUrl: HOST })
+        const task = yield* planned(working)
+        yield* callTool(task.access, 'wait_for', {
+          reason: 'Merge the backlog',
+          timeout_seconds: 5,
+          conditions: [{ kind: 'pull_request', repository: 'meridian/api', number: 1, until: 'merged' }],
+        })
+        gate.open('[lead:slowly]')
+        yield* idle(task.threadId)
+        yield* TestClock.adjust(Duration.seconds(2))
+        yield* until(held(task.taskId), (rows) => externalWaitOf(rows[0]?.output ?? null)?.lastCheck != null)
+        github.mergeByHand(1)
+        yield* TestClock.adjust(Duration.minutes(3))
+        yield* ready(task.projectId, task.taskId)
+        assert.lengthOf(yield* turns(task.threadId), 2)
+      }).pipe(
+        Effect.provide(
+          withQueries(':memory:', { holds: gate }, { connectors: fakeConnectors({ github }), listenEvery: Duration.hours(1) }),
+        ),
+      ),
+    )
+  })
+
+  /** A lead that waits for a merge for five seconds, on a host that can't be reached while `away` says so. */
+  const cutOff = (gate: ReturnType<typeof holds>) => {
+    const { working, bare } = hosted()
+    const host = { away: false }
+    const github = makeFakeService({
+      pushUrl: () => bare,
+      waitsFor: (method) => {
+        if (host.away && method === 'change') github.failNext('change', 'unreachable')
+        return Effect.void
+      },
+    })
+    github.addRepository(['meridian', 'api'])
+    github.addPullRequest({ path: ['meridian', 'api'], title: 'A change', author: 'ada' })
+    const waits = Effect.gen(function* () {
+      yield* (yield* Connections).connectToken({ product: 'github', token: 't', actorId: (yield* Instance).personId, webUrl: HOST })
+      const task = yield* planned(working)
+      yield* callTool(task.access, 'wait_for', {
+        reason: 'Merge the backlog',
+        timeout_seconds: 5,
+        conditions: [{ kind: 'pull_request', repository: 'meridian/api', number: 1, until: 'merged' }],
+      })
+      gate.open('[lead:slowly]')
+      yield* idle(task.threadId)
+      yield* TestClock.adjust(Duration.seconds(2))
+      yield* until(held(task.taskId), (rows) => externalWaitOf(rows[0]?.output ?? null)?.lastCheck != null)
+      host.away = true
+      return task
+    })
+    const layer = withQueries(':memory:', { holds: gate }, { connectors: fakeConnectors({ github }), listenEvery: Duration.hours(1) })
+    return { github, host, layer, waits }
+  }
+  const asked = (taskId: string) =>
+    Effect.flatMap(
+      SqlClient.SqlClient,
+      (sql) => sql<{ payload: string }>`SELECT payload FROM attention_requests WHERE task_id = ${taskId} AND state = 'open'`,
+    )
+
+  it.effect('a wait past its deadline isn’t over while its host can’t be reached: it is met once it can', () => {
+    const gate = holds()
+    const { github, host, layer, waits } = cutOff(gate)
+    return onTestClock(
+      Effect.gen(function* () {
+        const task = yield* waits
+        github.mergeByHand(1)
+        yield* TestClock.adjust(Duration.minutes(30))
+        yield* until(held(task.taskId), (rows) => externalWaitOf(rows[0]?.output ?? null)?.unreadSince !== undefined)
+        assert.lengthOf(yield* asked(task.taskId), 0)
+        host.away = false
+        yield* TestClock.adjust(Duration.minutes(15))
+        yield* ready(task.projectId, task.taskId)
+        assert.lengthOf(yield* turns(task.threadId), 2)
+      }).pipe(Effect.provide(layer)),
+    )
+  })
+
+  it.effect('a wait past its deadline that can’t be read for an hour asks the person, saying so', () => {
+    const gate = holds()
+    const { layer, waits } = cutOff(gate)
+    return onTestClock(
+      Effect.gen(function* () {
+        const task = yield* waits
+        const from = yield* Clock.currentTimeMillis
+        while ((yield* asked(task.taskId)).length === 0) {
+          const now = yield* Clock.currentTimeMillis
+          assert.isBelow(now - from, 70 * 60_000)
+          const [step] = yield* held(task.taskId)
+          const next = Date.parse(externalWaitOf(step?.output ?? null)?.nextCheck ?? '')
+          if (next > now) yield* TestClock.adjust(Duration.millis(next - now))
+          else yield* settle()
+        }
+        assert.isAtLeast((yield* Clock.currentTimeMillis) - from, 60 * 60_000)
+        const payload = (yield* asked(task.taskId))[0]?.payload ?? ''
+        assert.include(payload, 'Wait over, but Althar couldn’t read whether it was met: Merge the backlog.')
+        assert.include(payload, 'Last check: The fake change failed (unreachable)')
+        assert.lengthOf(yield* turns(task.threadId), 1)
+      }).pipe(Effect.provide(layer)),
     )
   })
 

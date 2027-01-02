@@ -8,7 +8,7 @@ import { type FakeService, makeFakeService } from '@althar/connectors/testing'
 import type { ProjectId } from '@althar/domain'
 import { type FakeAgentOptions, holds } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
-import { Duration, Effect, Layer, Option } from 'effect'
+import { Duration, Effect, Exit, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Changes } from '../../../src/workflow/changes/changes'
@@ -200,7 +200,7 @@ describe('a task that goes back to work', () => {
 
       // Where main can't be fetched, nothing moves: as this Mac last saw it, main hasn't what merged.
       pushes.to = join(bare, 'nowhere')
-      yield* runs.publish(task.taskId)
+      yield* runs.publish(task.taskId, 'person')
       const unavailable = yield* publicationStuck(task.taskId)
       assert.isNotEmpty(unavailable.detail ?? '')
       assert.strictEqual(git(task.path, 'rev-parse', '--abbrev-ref', 'HEAD'), 'althar/add-a-retry')
@@ -463,22 +463,22 @@ describe('a task that goes back to work', () => {
       yield* until(notices(ready?.threadId ?? ''), (all) =>
         all.some((notice) => notice.title === 'Not done yet: 1 commit in no pull request.'),
       )
-      yield* runs.publish(taskId)
+      yield* runs.publish(taskId, 'person')
       assert.strictEqual(github.changes[1]?.source, 'althar/add-a-retry-2')
       assert.strictEqual(git(bare, 'log', '-1', '--format=%s', 'althar/add-a-retry-2'), 'Later')
       // Nothing new now, there is nothing to open, and its pull request is open: the card pushes to it.
-      assert.strictEqual(((yield* Effect.flip(runs.publish(taskId))) as NoChangeToOpen).why, 'opened')
+      assert.strictEqual(((yield* Effect.flip(runs.publish(taskId, 'person'))) as NoChangeToOpen).why, 'opened')
 
       // Closed without merging, a next pull request has all of the branch: nothing of it is in.
       github.close(2)
       yield* (yield* Changes).refresh(taskId)
       yield* until(cards(project.projectId), (all) => all[0]?.change?.state === 'closed')
-      assert.strictEqual(((yield* Effect.flip(runs.publish(taskId))) as NoChangeToOpen).why, 'nothing')
+      assert.strictEqual(((yield* Effect.flip(runs.publish(taskId, 'person'))) as NoChangeToOpen).why, 'nothing')
       appendFileSync(join(path, 'more.txt'), 'more\n')
       git(path, 'add', '-A')
       git(path, '-c', 'user.name=Fake', '-c', 'user.email=fake@althar.test', 'commit', '-q', '-m', 'More')
       yield* until(cards(project.projectId), (all) => all[0]?.unshipped != null)
-      yield* runs.publish(taskId)
+      yield* runs.publish(taskId, 'person')
       assert.strictEqual(github.changes[2]?.source, 'althar/add-a-retry-3')
       assert.strictEqual(git(bare, 'rev-list', '--count', 'main..althar/add-a-retry-3'), '2')
       // Merged, it is done: the pull request closed before it is history, not one still open.
@@ -505,7 +505,7 @@ describe('a task that goes back to work', () => {
       // Its lead changes that line again after the merge, as a commit of its own, in no pull request yet.
       commitIn(task.path, 'change.txt', 'Once more')
       yield* until(cards(task.projectId), (all) => all[0]?.phase === 'ready' && all[0].unshipped != null)
-      yield* runs.publish(task.taskId)
+      yield* runs.publish(task.taskId, 'person')
       const refused = yield* publicationStuck(task.taskId)
       assert.match(refused.detail ?? '', /conflicts with the default branch, in change\.txt/)
       assert.strictEqual(git(task.path, 'rev-parse', '--abbrev-ref', 'HEAD'), 'althar/add-a-retry')
@@ -584,7 +584,7 @@ describe('a task’s next pull request, in its repositories', () => {
         commitIn(api, 'retry.txt', 'More for api')
         const [mixed] = yield* until(cards(project.projectId), (all) => all[0]?.unshipped != null)
         assert.deepStrictEqual([mixed?.phase, mixed?.change?.number, mixed?.unshipped?.commits], ['ready', 2, 1])
-        yield* runs.publish(task.taskId)
+        yield* runs.publish(task.taskId, 'person')
         assert.lengthOf(github.changes, 3)
         assert.strictEqual(github.changes[2]?.source, `${task.branch}-2`)
         assert.strictEqual(git(bares.api ?? '', 'log', '-1', '--format=%s', `${task.branch}-2`), 'More for api')
@@ -602,11 +602,11 @@ describe('a task’s next pull request, in its repositories', () => {
         yield* until(cards(project.projectId), (all) => all[0]?.unshipped?.commits === 2)
         const refuse = join(bares.web ?? '', 'hooks', 'pre-receive')
         writeFileSync(refuse, '#!/bin/sh\nexit 1\n', { mode: 0o755 })
-        yield* Effect.flip(runs.publish(task.taskId))
+        yield* Effect.flip(runs.publish(task.taskId, 'person'))
         assert.lengthOf(github.changes, 4)
         assert.strictEqual(github.changes[3]?.source, `${task.branch}-3`)
         rmSync(refuse)
-        yield* runs.publish(task.taskId)
+        yield* runs.publish(task.taskId, 'person')
         assert.lengthOf(github.changes, 5)
         assert.strictEqual(github.changes[4]?.source, `${task.branch}-2`)
         assert.strictEqual(git(bares.web ?? '', 'log', '-1', '--format=%s', `${task.branch}-2`), 'More for web')
@@ -653,7 +653,7 @@ describe('a task’s next pull request, in its repositories', () => {
       commitIn(folder?.path ?? '', 'change.txt', 'Once more')
       yield* until(cards(project.projectId), (all) => all[0]?.unshipped != null)
       // It edits the line the merged pull request added: from upstream's main it applies, from the fork's stale main it wouldn't.
-      yield* runs.publish(ready?.taskId ?? '')
+      yield* runs.publish(ready?.taskId ?? '', 'person')
       assert.strictEqual(github.changes[1]?.source, 'althar/add-a-retry-2')
       assert.strictEqual(github.forkOf(2), 'you/api')
       assert.strictEqual(git(fork, 'rev-parse', 'althar/add-a-retry-2^'), git(upstream, 'rev-parse', 'main'))
@@ -743,7 +743,7 @@ describe('a task’s first pull request in a repository, and a reported round wi
         assert.strictEqual(said, 'Althar has your summary.')
         assert.lengthOf(github.changes, 1)
         // Opened as the person says, web's first, from the task's branch, as a first one does; api's merged one stays as it is.
-        yield* (yield* Runs).publish(task.taskId)
+        yield* (yield* Runs).publish(task.taskId, 'person')
         yield* until(
           Effect.sync(() => github.changes),
           (all) => all.length === 2,
@@ -775,7 +775,7 @@ describe('a task’s first pull request in a repository, and a reported round wi
           'Althar has your summary.',
         )
         yield* until(cards(project.projectId), (all) => all[0]?.unshipped?.commits === 2)
-        yield* (yield* Runs).publish(task.taskId)
+        yield* (yield* Runs).publish(task.taskId, 'person')
         yield* until(
           Effect.sync(() => github.changes),
           (all) => all.length === 4,
@@ -853,12 +853,14 @@ describe('a task’s first pull request in a repository, and a reported round wi
       assert.strictEqual((yield* taskRow(task.taskId))?.state, 'open')
       assert.isFalse(yield* (yield* Changes).merged(task.taskId))
 
-      // Leaving out wouldn't settle it, so Abandon abandons it, and leaving out leaves nothing out.
+      // Leaving out wouldn't settle it, so Abandon abandons it, and leaving out leaves nothing out, nor lets go of what waits for Ship.
+      yield* sql`UPDATE folders SET held_at = '2026-11-02T08:00:00.000Z' WHERE path = ${api}`
       const actions = (yield* (yield* Queries).thread(task.threadId)).task.actions
       assert.isTrue(actions.includes('abandon') && !actions.includes('leaveOut'))
       yield* (yield* Tasks).leaveOut({ envelope: yield* Runtime.envelope('task.leave_out', {}), taskId: task.taskId })
       assert.strictEqual((yield* taskRow(task.taskId))?.state, 'open')
       assert.isFalse((yield* notices(task.threadId)).some((notice) => notice.title?.startsWith('Abandoned ') === true))
+      assert.strictEqual((yield* sql`SELECT id FROM folders WHERE held_at IS NOT NULL`).length, 1)
       assert.isNotNull((yield* cards(project.projectId))[0]?.unshipped)
     }).pipe(Effect.provide(runtimeWith(github)))
   })
@@ -1086,7 +1088,7 @@ describe('a merged task with commits after its pull request', () => {
       assert.deepStrictEqual(ready?.unshipped, { commits: 1, add: 1, del: 0 })
 
       // The pull request has what the card said, and nothing the person left out.
-      yield* runs.publish(task.taskId)
+      yield* runs.publish(task.taskId, 'person')
       yield* until(cards(task.projectId), (all) => all[0]?.phase === 'ready' && all[0].change?.number === 2)
       assert.strictEqual(github.changes[1]?.source, 'althar/add-a-retry-2')
       assert.strictEqual(git(bare, 'log', '--format=%s', 'main..althar/add-a-retry-2'), 'Kept')
@@ -1104,7 +1106,7 @@ describe('a merged task with commits after its pull request', () => {
       assert.isTrue(actions.includes('abandon') && !actions.includes('leaveOut'))
       yield* tasks.leaveOut({ envelope: yield* Runtime.envelope('task.leave_out', {}), taskId: task.taskId })
       yield* until(cards(task.projectId), (all) => all[0]?.unshipped?.commits === 1)
-      yield* runs.publish(task.taskId)
+      yield* runs.publish(task.taskId, 'person')
       yield* until(cards(task.projectId), (all) => all[0]?.phase === 'ready' && all[0].change?.number === 3)
       assert.strictEqual(github.changes[2]?.source, 'althar/add-a-retry-3')
       // Its next has all of the closed one, and what came after it, and still nothing left out before.
@@ -1368,6 +1370,39 @@ describe('changing the team of a task that has begun', () => {
       yield* until(results(task.threadId), (all) => all.some((one) => one.step === 'review' && one.verdict === 'pass'))
       yield* until(cards(task.projectId), (all) => all[0]?.phase === 'ready')
     }).pipe(Effect.provide(runtimeWith(github, ':memory:', { holds: slow })))
+  })
+
+  it.live('hands the lead over though its review couldn’t be skipped, and again as its session was never told', () => {
+    const { working, github } = onGitHub()
+    return Effect.gen(function* () {
+      const sessions = yield* Sessions
+      const sql = yield* SqlClient.SqlClient
+      const task = yield* start(working, '[lead:finish] [lead:edit] [review:wait]')
+      yield* until(
+        sql`SELECT s.id FROM threads t JOIN provider_sessions s ON s.thread_id = t.id
+          WHERE t.task_id = ${task.taskId} AND t.node_key = 'review' AND s.state = 'active'`,
+        (reviewers) => reviewers.length > 0,
+      )
+      const next = Effect.map(sessions.running(task.threadId), (one) => Option.getOrUndefined(one)?.nextLead?.agentId)
+      const leads = Effect.map(planOf(task.taskId), (plan) => plan.steps.find((one) => one.key === 'implement')?.agentId)
+
+      // The skip fails once its plan has the new lead: the session is told of them all the same.
+      yield* sql`CREATE TRIGGER skips_nothing BEFORE INSERT ON record_events WHEN NEW.type = 'run.review_skipped'
+        BEGIN SELECT RAISE(ABORT, 'not now'); END`
+      const both = [step('implement', 'codex'), step('review', 'codex', null, true)]
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(changeTeam(task.taskId, both))))
+      assert.deepStrictEqual([yield* leads, yield* next], ['codex', 'codex'])
+
+      // Told of nobody, as a change cut short between the two leaves it: the same press again tells it.
+      yield* sql`CREATE TRIGGER tells_nobody BEFORE INSERT ON record_events WHEN NEW.type = 'provider_session.lead_choice_changed'
+        BEGIN SELECT RAISE(ABORT, 'not now'); END`
+      const back = [step('implement', 'claude-code', 'large'), step('review', 'codex', null, true)]
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(changeTeam(task.taskId, back))))
+      assert.deepStrictEqual([yield* leads, yield* next], ['claude-code', 'codex'])
+      yield* sql`DROP TRIGGER tells_nobody`
+      assert.deepStrictEqual(yield* changeTeam(task.taskId, back), {})
+      assert.strictEqual(yield* next, 'claude-code')
+    }).pipe(Effect.provide(runtimeWith(github)))
   })
 
   it.live('changes the reviewer in the middle of a review round without stopping it, and the next round has the new one', () => {
@@ -1652,6 +1687,32 @@ describe('changing the team of a task that has begun', () => {
       )
       assert.strictEqual(yield* offer(), undefined)
       slow.open('[lead:slowly]')
+    }).pipe(Effect.provide(runtimeWith(github, ':memory:', { holds: slow })))
+  })
+
+  it.live('starts no round for a review added in its lead’s turn and taken off before that turn is over, nor says it was read', () => {
+    const { working, github } = onGitHub()
+    const slow = holds()
+    return Effect.gen(function* () {
+      const task = yield* start(working, '[lead:finish] [lead:edit] [review:pass]')
+      yield* changeTeam(task.taskId, [step('implement', 'claude-code'), step('review', 'codex', null, true)])
+      yield* until(cards(task.projectId), (all) => all[0]?.phase === 'ready' && all[0]?.change != null)
+      const before = yield* runsOf(task.taskId)
+      yield* say(task.threadId, 'And the tests? [lead:slowly]')
+      yield* until((yield* Sessions).busy(task.threadId), (busy) => busy)
+      yield* changeTeam(task.taskId, [step('implement', 'claude-code'), step('review', 'codex')])
+      yield* changeTeam(task.taskId, [step('implement', 'claude-code'), step('review', 'codex', null, true)])
+      slow.open('[lead:slowly]')
+      yield* until((yield* Sessions).busy(task.threadId), (busy) => !busy)
+      // Another turn of its lead's after it, by whose end a round that was to start has.
+      yield* say(task.threadId, 'Thanks.')
+      yield* until(items(task.threadId), (all) => all.filter((item) => item.kind === 'agent_message').length > 2)
+      yield* until((yield* Sessions).busy(task.threadId), (busy) => !busy)
+      assert.deepStrictEqual(yield* runsOf(task.taskId), before)
+      assert.notInclude(
+        (yield* results(task.threadId)).map((result) => result.summary),
+        'Reviewed.',
+      )
     }).pipe(Effect.provide(runtimeWith(github, ':memory:', { holds: slow })))
   })
 

@@ -20,7 +20,7 @@ import {
   writeSync,
 } from 'node:fs'
 import { open } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import type { Fetch } from '@althar/connectors'
 import {
@@ -131,6 +131,15 @@ const pinned = (download: AgentDownload): download is PinnedDownload => 'version
 
 /** The exact npm package the lockfile pins (Claude Code's and Codex's programs). */
 const fromNpm = (download: AgentDownload): download is NpmDownload => 'npm' in download
+
+/**
+ * Whether a release's tag can name the folder its version is kept in, beside `current`: never the folder itself or the one
+ * above, which the version before is removed from, nor `current`, nor a name Althar keeps for what it is working on.
+ */
+const namesFolder = (tag: string) => /^[\w-][\w.-]{0,39}$/.test(tag) && tag.toLowerCase() !== 'current'
+
+/** What an install cut short, as by a crash, leaves beside the versions: where it downloaded, and a link not yet in place. */
+const LEFT = /^\.(?:download|adopt|current)-/
 
 /** Hears a download's bytes as they come, and its whole where known. */
 export type Progress = (received: number, total: number | undefined) => void
@@ -280,6 +289,11 @@ export class Installs extends Context.Service<
     locate(definition: AgentDefinition): Located | null
     /** Where Althar's own copy of its command is kept, whether or not it is there yet; null where Althar keeps none. */
     keptAt(definition: AgentDefinition): string | null
+    /**
+     * Whether the person has it here, but at a version its pin has left behind: an earlier copy Althar downloaded, or one of
+     * their own too old for its adapter. Nothing finds either, so until the one pinned is brought no picker offers its models.
+     */
+    outgrown(definition: AgentDefinition): boolean
     /** Downloads its latest release, checks it and makes it the copy in use; `progress` hears the bytes as they come. */
     install(definition: AgentDefinition, progress?: Progress): Effect.Effect<void, InstallFailed>
     /** Keeps the pinned package from a folder already here, as its download would have (`adopt` above); false where it isn't one. */
@@ -363,6 +377,20 @@ export class Installs extends Context.Service<
           return outThere(cli.name)
         }
 
+        const outgrown = (definition: AgentDefinition): boolean => {
+          const cli = definition.cli
+          const spec = cli?.download
+          if (cli === undefined || spec === undefined || root === undefined || !(pinned(spec) || fromNpm(spec))) return false
+          if (assetOf<unknown>(spec.assets) === undefined || locateOf(definition) !== null) return false
+          const home = join(root, definition.id)
+          if (existsSync(home) && readdirSync(home).some((entry) => !entry.startsWith('.'))) return true
+          if (cli.managed === true || cli.fits === undefined) return false
+          const onDevice = options.onDevice
+          if (onDevice?.reachable === true && onDevice.where(cli.name) !== null) return true
+          const search = options.search === undefined ? {} : { env: options.search.env, dirs: options.search.dirs }
+          return locate(cli.name, { bundled: null, kept: null }, { platform, ...search }) !== null
+        }
+
         /** The agent's latest release, or the newest on its line, and its file for this device with the digest GitHub gives it. */
         const latest = (definition: AgentDefinition, install: Exclude<AgentDownload, PinnedDownload | NpmDownload>) =>
           Effect.gen(function* () {
@@ -414,7 +442,7 @@ export class Installs extends Context.Service<
                   ) ?? {})
             const found = body.assets?.find((each) => each.name === asset)
             const digest = typeof found?.digest === 'string' ? /^sha256:([0-9a-f]{64})$/.exec(found.digest)?.[1] : undefined
-            if (typeof body.tag_name !== 'string' || !/^[\w.-]{1,40}$/.test(body.tag_name) || found === undefined)
+            if (typeof body.tag_name !== 'string' || !namesFolder(body.tag_name) || found === undefined)
               return yield* fail(definition.id, `${definition.name}'s latest release has no download for this computer.`)
             if (digest === undefined || typeof found.browser_download_url !== 'string')
               return yield* fail(definition.id, `${definition.name}'s download can't be checked, so Althar won't run it.`)
@@ -612,9 +640,13 @@ export class Installs extends Context.Service<
           Effect.gen(function* () {
             const already = yield* Ref.modify(installing, (now) => [now.has(definition.id), new Set([...now, definition.id])])
             if (already) return yield* fail(definition.id, `${definition.name} is already downloading.`)
-            return yield* Effect.suspend(() => {
+            return yield* Effect.gen(function* () {
+              const home = dirname(scratch)
+              // No other install of it is under way: whatever one left is nobody's.
+              for (const entry of existsSync(home) ? readdirSync(home) : [])
+                if (LEFT.test(entry)) yield* cleanUp(join(home, entry), `what an earlier download of ${definition.name} left`)
               mkdirSync(scratch, { recursive: true })
-              return work
+              return yield* work
             }).pipe(
               Effect.catchDefect((defect) =>
                 Effect.fail(fail(definition.id, `${definition.name} couldn't be kept on this computer.`, defect)),
@@ -703,6 +735,7 @@ export class Installs extends Context.Service<
         return Installs.of({
           locate: locateOf,
           keptAt: (definition) => (definition.cli?.download === undefined ? null : kept(definition, definition.cli.name)),
+          outgrown,
           version,
           state: (definition) =>
             Effect.map(Ref.get(installing), (now) => ({

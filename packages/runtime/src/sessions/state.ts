@@ -16,7 +16,7 @@ import type { FollowUps, Owed } from '../store/records/followUps'
 import type { Instance } from '../store/instance/instance'
 import { type LeftRunning, type ShownLeftRunning, shownOf } from '../workspace/launches/leftRunning'
 import type { Limits } from '../agents/accounts/limits'
-import type { Live, TurnStopper } from '../store/instance/live'
+import type { Live, SessionStop, TurnStopper } from '../store/instance/live'
 import type { TimeTold } from '../kit/time/localTime'
 import { type Models, modelsOf } from '../agents/models/models'
 import type { Permissions, RequestContext } from '../policy/permissions/permissions'
@@ -353,6 +353,8 @@ export interface Running {
   readonly account: Account
   readonly agent: AgentSession
   readonly connection: AgentConnection
+  /** Its agent runs on its task's worker. */
+  readonly onWorker: boolean
   readonly scope: Scope.Closeable
   readonly wake: Queue.Queue<void>
   /** Held while a turn is delivered, so stopping waits for the turn to be recorded. */
@@ -384,6 +386,8 @@ export interface Running {
   blockedInputs: ReadonlySet<string> | undefined
   /** The failed turn whose input waits, so a later person message can resume even when it arrived as that turn ended. */
   heldTurn?: string | undefined
+  /** How many times in a row what waits couldn't be recorded as delivered, though there was room. */
+  unrecorded?: number
   /** What follows from the end of the turn ending now, owed and not given yet (store/records/followUps.ts). */
   owed?: Owed | undefined
   /**
@@ -412,6 +416,12 @@ export interface Running {
   recording: { readonly outputOf: (itemId: string) => OutputSoFar | undefined } | undefined
   /** Who stopped the turn running (`interrupt`), where it said: its end says so, and the person's in the thread. */
   stoppedBy: TurnStopper | undefined
+  /** The person's stop of the turn running: before its prompt goes out, or refused, it never goes, and what it held waits. */
+  calledOff?: CalledOff | undefined
+  /** The person's stop asked for with no turn begun: it calls off the next one, unless that gives something said since. */
+  stopNext?: (CalledOff & { readonly readied: boolean }) | undefined
+  /** How many stops its thread had been asked for as the person last said something to it. */
+  saidAt?: number | undefined
   /**
    * The ports its process tree listened on as its latest turn began, once
    * read: what a command it leaves running in that turn is told apart from
@@ -545,6 +555,8 @@ export interface RunningSummary {
   readonly context: { readonly used: number; readonly size: number } | null
   /** It is being stopped: on its way out, not one to carry on with. */
   readonly stopping: boolean
+  /** Its agent runs on its task's worker, in the copy made there as it started. */
+  readonly onWorker: boolean
   /** What it left running in the background. */
   readonly background: ReadonlyArray<ShownLeftRunning>
   /** The commands its agent last said it has, its skills among them; absent until it says. */
@@ -569,6 +581,7 @@ export const summaryOf = (running: Running): RunningSummary => ({
   pid: running.connection.process?.pid ?? null,
   context: running.context,
   stopping: running.stopping,
+  onWorker: running.onWorker,
   background: [...running.background.values()].map(shownOf),
   ...(running.commands === undefined ? {} : { commands: running.commands }),
   cwd:
@@ -631,7 +644,12 @@ export const heardContext = (running: Running, event: SessionEvent) => {
 export const accountOf = (input: { readonly accountId?: string }) => (input.accountId === undefined ? {} : { accountId: input.accountId })
 
 export type StopRequest =
-  | { readonly state: 'completed'; readonly reason: 'stopped' | 'shutdown' | 'settled' | 'idle' }
+  | {
+      readonly state: 'completed'
+      readonly reason: SessionStop
+      /** Who stops it, where it is `stopped`: none where Althar does for work of its own. */
+      readonly stoppedBy?: TurnStopper | undefined
+    }
   | { readonly state: 'lost' }
   | { readonly state: 'superseded'; readonly by: string }
 
@@ -806,10 +824,22 @@ export const asTold = (definition: AgentDefinition, prompt: string): string =>
 export const INTERRUPTED = 'Interrupted by you.'
 
 /** A turn running that what is sent now may be said in (`Running.steered`). */
+/** Where a thread's line stood as the person asked its turn to stop, by its newest input's place: what was said by then waits. */
+export interface CalledOff {
+  readonly after: number
+}
+
 export interface SteeredTurn {
   readonly turnId: string
   /** What was said in it, in the order said, as the turn's own input is read where it goes back. */
-  readonly inputs: Array<{ readonly id: string; readonly state: string; readonly author: string; readonly senderKind: string }>
+  readonly inputs: Array<{
+    readonly id: string
+    readonly state: string
+    readonly author: string
+    readonly senderKind: string
+    /** The agent didn't take it, and it couldn't be recorded as put back: the turn's end puts it back, however it ends. */
+    untaken?: true
+  }>
   /** It carries what the person said in the thread: where it began is kept for Ship (`personsTurn`). */
   persons: boolean
   /** Something was said in it since the agent last spoke: what it says next goes after it, as the thread shows it. */

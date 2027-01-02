@@ -5,7 +5,7 @@ import type { Evidence, ShownPicture } from '@althar/contracts'
 import { cleanUp } from '@althar/provider-adapters'
 import { Effect, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
-import { pictureType } from '@althar/contracts'
+import { pictureType, pictureViewKey } from '@althar/contracts'
 
 import { Artifacts } from './artifacts'
 import { inside, keepPicture, type HandedPlace, type KeptPicture, PICTURE_KEPT, picturesOf } from './handed'
@@ -340,6 +340,15 @@ export const evidencePaths = (taskId: string) => Effect.map(handedPictures(taskI
  * (workflow/tasks/folderCleanup.ts). One with no copy is still only in its folder.
  */
 export const keptEvidencePaths = (taskId: string) => Effect.map(handedPictures(taskId), (handed) => among(handed.filter((one) => one.kept)))
+
+/** The views the pictures handed name, as `keepEvidence` keeps them: known before any is kept. */
+export const viewsHanded = (read: ReadonlyArray<{ readonly given: EvidenceGiven; readonly found: Found | null }>) =>
+  read.flatMap(({ given, found }) => {
+    const caption = given.caption.trim()
+    if (found === null || caption === '') return []
+    const view = pictureViewKey({ caption, ...(given.view === undefined ? {} : { view: given.view }), before: given.before === true })
+    return view === null ? [] : [view]
+  })
 
 /** Keeps evidence read: its pictures in the artifact store, for the item they belong to; its texts to their ends. */
 export const keepEvidence = (place: HandedPlace, read: ReadonlyArray<{ readonly given: EvidenceGiven; readonly found: Found | null }>) =>

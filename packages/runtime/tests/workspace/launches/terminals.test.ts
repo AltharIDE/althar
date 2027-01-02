@@ -1,4 +1,6 @@
-import { basename } from 'node:path'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, join } from 'node:path'
 
 import { until } from '@althar/testing/effect'
 import { assert, describe, it } from '@effect/vitest'
@@ -20,6 +22,8 @@ import {
   shellOf,
   Terminals,
 } from '../../../src/workspace/launches/terminals'
+import { withFolder } from '../../../src/workspace/worktrees/bringBack'
+import { programsOf } from '../../../src/workspace/launches/shellsPrograms'
 import type { WorkerExecutionPlatform } from '../../../src/store/plans/workerExecution'
 import { tick } from '../../support/support'
 
@@ -80,20 +84,27 @@ class FakePty implements Pty {
 }
 
 /** The service with fake shells, or with what a test starts them with instead. */
-const setUp = (spawn?: PtySpawner['Service']['spawn']) => {
+const setUp = (
+  spawn?: PtySpawner['Service']['spawn'],
+  programsIn?: PtySpawner['Service']['programsIn'],
+  finds?: () => Effect.Effect<{ readonly path: string; readonly where: string }>,
+) => {
   const ptys: Array<FakePty> = []
   const asked: Array<{ readonly projectId: string; readonly taskId: string | null; readonly launchId?: string }> = []
   const launches = Layer.succeed(
     Launches,
     Launches.of({
       terminalFolder: (input: { readonly projectId: string; readonly taskId: string | null; readonly launchId?: string }) =>
-        Effect.sync(() => {
+        Effect.suspend(() => {
           asked.push(input)
-          return input.launchId !== undefined
-            ? { path: '/runs/ios', where: 'main' }
-            : input.taskId === null
-              ? { path: '/repo', where: 'althar' }
-              : { path: `/worktrees/${input.taskId}`, where: 'A task' }
+          if (finds !== undefined) return finds()
+          return Effect.succeed(
+            input.launchId !== undefined
+              ? { path: '/runs/ios', where: 'main' }
+              : input.taskId === null
+                ? { path: '/repo', where: 'althar' }
+                : { path: `/worktrees/${input.taskId}`, where: 'A task' },
+          )
         }),
     } as unknown as Launches['Service']),
   )
@@ -107,6 +118,7 @@ const setUp = (spawn?: PtySpawner['Service']['spawn']) => {
           ptys.push(pty)
           return pty
         }),
+      ...(programsIn === undefined ? {} : { programsIn }),
     }),
   )
   const layer = Terminals.layer.pipe(Layer.provideMerge(Layer.mergeAll(launches, spawner, Live.layer)))
@@ -143,7 +155,7 @@ describe('terminals', () => {
       assert.deepStrictEqual([project.folder, task.folder, run.folder, again.folder], ['/repo', '/worktrees/t', '/runs/ios', '/repo'])
       assert.deepStrictEqual([project.where, task.where, run.where], ['althar', 'A task', 'main'])
       assert.strictEqual(ptys.length, 3)
-      assert.strictEqual(asked.length, 3)
+      assert.deepStrictEqual([...new Set(asked.map((one) => one.launchId ?? one.taskId))], [null, 't', 'l'])
       assert.deepStrictEqual([ptys[1]?.options.cwd, ptys[1]?.options.cols, ptys[1]?.options.rows], ['/worktrees/t', 100, 30])
       assert.strictEqual(ptys[0]?.options.env.TERM, 'xterm-256color')
       assert.deepStrictEqual(
@@ -154,6 +166,32 @@ describe('terminals', () => {
       yield* settle
       const last = events.findLast((event) => event._tag === 'Terminals')
       assert.strictEqual(last?._tag === 'Terminals' ? last.terminals.length : 0, 3)
+    }).pipe(Effect.provide(layer))
+  })
+
+  it.live('opens elsewhere where its folder went once it was found, so none is left open in a folder that is gone', () => {
+    const folder = mkdtempSync(join(tmpdir(), 'althar-terminal-'))
+    let asked = 0
+    const { ptys, layer } = setUp(undefined, undefined, () =>
+      Effect.gen(function* () {
+        const found = existsSync(folder) ? folder : '/repo'
+        // As a removal does, between the first asking and the shell's start: what is open there closes, and the folder goes.
+        if (asked++ === 0)
+          yield* withFolder(
+            't',
+            Effect.sync(() => rmSync(folder, { recursive: true })),
+          )
+        return { path: found, where: 'A task' }
+      }),
+    )
+    return Effect.gen(function* () {
+      const terminals = yield* Terminals
+      const opened = yield* terminals.open({ id: 'term_task0001', projectId: 'p', taskId: 't', cols: 80, rows: 24 })
+      assert.strictEqual(opened.folder, '/repo')
+      assert.deepStrictEqual(
+        ptys.map((pty) => pty.options.cwd),
+        ['/repo'],
+      )
     }).pipe(Effect.provide(layer))
   })
 
@@ -265,6 +303,70 @@ describe('terminals', () => {
       assert.strictEqual((yield* terminals.ofProject('p')).length, 0)
       assert.strictEqual(yield* terminals.busy, 0)
     }).pipe(Effect.provide(layer))
+  })
+
+  it.live('finds what runs among the processes where the terminal can’t say, once it moved and is still', () => {
+    const asked: Array<ReadonlyArray<number>> = []
+    let runs = new Map<number, string>()
+    const { ptys, layer } = setUp(undefined, (shells) =>
+      Effect.sync(() => {
+        asked.push(shells)
+        return runs
+      }),
+    )
+    return Effect.gen(function* () {
+      const terminals = yield* Terminals
+      yield* terminals.open({ id: 'term_project1', projectId: 'p', taskId: null, cols: 80, rows: 24 })
+      const pty = ptys[0]!
+      // As Windows' says of every shell, whatever runs in it.
+      pty.process = 'xterm-256color'
+      const looks = (many: number) => Effect.forEach(Array.from({ length: many }), () => tick('Terminals.front'), { discard: true })
+      const title = Effect.map(terminals.ofProject('p'), ([one]) => [one?.busy, one?.title])
+      yield* looks(3)
+      assert.deepStrictEqual(asked, [])
+      assert.strictEqual((yield* title)[0], false)
+
+      runs = new Map([[pty.pid, 'PING.EXE']])
+      yield* terminals.write('term_project1', 'ping\r')
+      yield* looks(3)
+      assert.deepStrictEqual(asked, [[pty.pid]])
+      assert.deepStrictEqual(yield* title, [true, 'PING'])
+
+      // It ended, and the shell's prompt says so by printing.
+      runs = new Map()
+      pty.print('PS> ')
+      yield* looks(3)
+      assert.strictEqual((yield* title)[0], false)
+
+      // One that never stops printing is read all the same, now and then.
+      runs = new Map([[pty.pid, 'node.exe']])
+      for (let i = 0; i < 7; i++) {
+        pty.print('.')
+        yield* looks(1)
+      }
+      assert.deepStrictEqual(yield* title, [true, 'node'])
+    }).pipe(Effect.provide(layer))
+  })
+
+  it('reads the last program each shell started, never the console’s own nor another’s whose PID it took', () => {
+    const listing = [
+      '10 1 100 powershell.exe',
+      '11 10 101 conhost.exe',
+      '12 10 120 PING.EXE',
+      '13 10 110 git.exe',
+      '14 12 130 deeper.exe',
+      '20 1 500 powershell.exe',
+      '21 20 90 services.exe',
+      '30 1 500 powershell.exe',
+      '31 30 510 My Program.exe',
+    ].join('\r\n')
+    assert.deepStrictEqual(
+      [...programsOf(listing, [10, 20, 30, 40])],
+      [
+        [10, 'PING.EXE'],
+        [30, 'My Program.exe'],
+      ],
+    )
   })
 
   it.live('is gone once its shell ends well, and stays to say how where it ended badly', () => {

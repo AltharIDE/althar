@@ -1,0 +1,244 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 03:15:52 +0000
+Subject: [PATCH] A picker shows the kinds of file it is for
+
+PathPromptOptions::kinds are shown first, all as one, and every file can be chosen after, as Chromium's picker does
+with a file input's accept.
+---
+ gpui/src/platform.rs                      | 30 +++++++++-
+ gpui_platform_linux/src/linux/platform.rs | 30 ++++++++++
+ gpui_platform_macos/src/platform.rs       | 72 ++++++++++++++++++++++-
+ gpui_platform_windows/src/platform.rs     | 20 +++++++
+ 4 files changed, 148 insertions(+), 4 deletions(-)
+
+diff --git a/gpui/src/platform.rs b/gpui/src/platform.rs
+index 8f3c78f..820a2db 100644
+--- a/gpui/src/platform.rs
++++ b/gpui/src/platform.rs
+@@ -3227,9 +3227,37 @@ pub struct PathPromptOptions {
+     pub directory: Option<PathBuf>,
+     /// Hidden files show. On Linux the picker is the desktop's, which is asked for no such thing.
+     pub hidden: bool,
++    /// The kinds of file it is for, which it shows first, all as one; every file can be chosen after. Without any, every
++    /// file shows.
++    pub kinds: Vec<PathKind>,
++    /// What the choice of every file is called, beside `kinds`: "All files" without it.
++    pub every_kind: Option<SharedString>,
++}
++
++impl PathPromptOptions {
++    /// What the kinds are called as one, each name once; none where there are none, or no files are picked.
++    pub fn kinds_name(&self) -> Option<String> {
++        if self.kinds.is_empty() || !self.files {
++            return None;
++        }
++        let mut names: Vec<&str> = Vec::new();
++        for kind in &self.kinds {
++            if !names.contains(&kind.name.as_str()) {
++                names.push(kind.name.as_str());
++            }
++        }
++        Some(names.join(", "))
++    }
++
++    /// What the choice of every file is called.
++    pub fn every_kind_name(&self) -> &str {
++        self.every_kind
++            .as_ref()
++            .map_or("All files", SharedString::as_str)
++    }
+ }
+ 
+-/// The one kind of file a save dialog offers
++/// A kind of file: the one a save dialog offers, or one of those a picker is for
+ #[derive(Clone, Debug, PartialEq, Eq)]
+ pub struct PathKind {
+     /// What the dialog calls it, as "PNG picture"
+diff --git a/gpui_platform_linux/src/linux/platform.rs b/gpui_platform_linux/src/linux/platform.rs
+index 9a0d4d1..1aeaa63 100644
+--- a/gpui_platform_linux/src/linux/platform.rs
++++ b/gpui_platform_linux/src/linux/platform.rs
+@@ -624,6 +624,21 @@ impl LinuxPlatform {
+     }
+ }
+ 
++/// The glob of an extension's files, in capitals or not: the portal's globs tell them apart.
++#[cfg(any(feature = "wayland", feature = "x11"))]
++fn any_case(extension: &str) -> String {
++    let mut glob = String::from("*.");
++    for letter in extension.chars() {
++        if letter.is_ascii_alphabetic() {
++            let (lower, upper) = (letter.to_ascii_lowercase(), letter.to_ascii_uppercase());
++            glob.extend(['[', lower, upper, ']']);
++        } else {
++            glob.push(letter);
++        }
++    }
++    glob
++}
++
+ impl Drop for LinuxPlatform {
+     fn drop(&mut self) {
+         self.replace_connection(DisplayConnection::Headless(HeadlessConnection::new()));
+@@ -914,6 +929,21 @@ impl Platform for LinuxPlatform {
+                     .accept_label(options.prompt.as_ref().map(gpui::SharedString::as_str))
+                     .multiple(options.multiple)
+                     .directory(options.directories);
++                let request = match options.kinds_name() {
++                    Some(name) => {
++                        let globs = options.kinds.iter().map(|kind| any_case(&kind.extension));
++                        let filter = globs.fold(
++                            ashpd::desktop::file_chooser::FileFilter::new(&name),
++                            |filter, glob| filter.glob(&glob),
++                        );
++                        let every = ashpd::desktop::file_chooser::FileFilter::new(
++                            options.every_kind_name(),
++                        )
++                        .glob("*");
++                        request.filters([filter, every])
++                    }
++                    None => request,
++                };
+                 let request = match options.directory.filter(|path| path.is_dir()) {
+                     Some(directory) => request
+                         .current_folder(directory)
+diff --git a/gpui_platform_macos/src/platform.rs b/gpui_platform_macos/src/platform.rs
+index 1b81a47..82cfc95 100644
+--- a/gpui_platform_macos/src/platform.rs
++++ b/gpui_platform_macos/src/platform.rs
+@@ -25,7 +25,7 @@ use gpui_platform_apple::{
+ use gpui_util::{ResultExt, new_std_command};
+ use itertools::Itertools;
+ use objc2::{
+-    Encode, MainThreadMarker, MainThreadOnly, class, msg_send,
++    DefinedClass, Encode, MainThreadMarker, MainThreadOnly, class, define_class, msg_send,
+     rc::{Retained, autoreleasepool},
+     runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Ivar, Sel},
+     sel,
+@@ -39,8 +39,8 @@ use objc2_app_kit::{
+     NSWorkspaceWillSleepNotification,
+ };
+ use objc2_foundation::{
+-    NSActivityOptions, NSArray, NSBundle, NSError, NSInteger, NSProcessInfo, NSString, NSURL,
+-    NSUTF8StringEncoding,
++    NSActivityOptions, NSArray, NSBundle, NSError, NSInteger, NSObject, NSProcessInfo, NSString,
++    NSURL, NSUTF8StringEncoding,
+ };
+ use parking_lot::Mutex;
+ use semver::Version;
+@@ -534,6 +534,68 @@ impl MacPlatform {
+     }
+ }
+ 
++struct PanelKindsIvars {
++    panel: Retained<NSOpenPanel>,
++    types: Retained<NSArray<NSString>>,
++}
++
++define_class!(
++    // SAFETY: `NSObject` has no subclassing requirements and `PanelKinds` does not implement `Drop`.
++    #[unsafe(super(NSObject))]
++    #[thread_kind = MainThreadOnly]
++    #[ivars = PanelKindsIvars]
++    /// Hears which files an open panel shows: those of the kinds it is for, or every one.
++    struct PanelKinds;
++
++    impl PanelKinds {
++        #[unsafe(method(chooseKinds:))]
++        fn choose_kinds(&self, chooser: &AnyObject) {
++            // SAFETY: the pop-up button this is the target of.
++            let chosen: NSInteger = unsafe { msg_send![chooser, indexOfSelectedItem] };
++            self.show(chosen == 0);
++        }
++    }
++);
++
++impl PanelKinds {
++    /// Has a panel show the kinds it is for, and offer every file beside them; none where it is for no kind.
++    fn offer(panel: &Retained<NSOpenPanel>, options: &PathPromptOptions) -> Option<Retained<Self>> {
++        let name = options.kinds_name()?;
++        let types: Vec<_> = options
++            .kinds
++            .iter()
++            .map(|kind| NSString::from_str(kind.extension.as_str()))
++            .collect();
++        let this = Self::alloc(main_thread_marker()?).set_ivars(PanelKindsIvars {
++            panel: panel.clone(),
++            types: NSArray::from_retained_slice(&types),
++        });
++        // SAFETY: `NSObject`'s plain initializer.
++        let this: Retained<Self> = unsafe { msg_send![super(this), init] };
++        this.show(true);
++        // SAFETY: AppKit's own methods, on the main thread; `this` outlives the panel, whose handler holds it.
++        unsafe {
++            let chooser: Retained<AnyObject> = msg_send![class!(NSPopUpButton), new];
++            for name in [name.as_str(), options.every_kind_name()] {
++                let _: () = msg_send![&*chooser, addItemWithTitle: &*NSString::from_str(name)];
++            }
++            let _: () = msg_send![&*chooser, setTarget: &*this];
++            let _: () = msg_send![&*chooser, setAction: sel!(chooseKinds:)];
++            let _: () = msg_send![&*chooser, sizeToFit];
++            let _: () = msg_send![&**panel, setAccessoryView: &*chooser];
++        }
++        Some(this)
++    }
++
++    fn show(&self, kinds: bool) {
++        let ivars = self.ivars();
++        let types = kinds.then_some(&*ivars.types);
++        // Deprecated for UTType, as the save panel's is.
++        // SAFETY: AppKit's own method, on the main thread; none shows every file.
++        let _: () = unsafe { msg_send![&*ivars.panel, setAllowedFileTypes: types] };
++    }
++}
++
+ impl MacPlatform {
+     /// Asks where a new file goes, of one kind where there is one.
+     fn prompt_for_new(
+@@ -1033,10 +1095,14 @@ impl Platform for MacPlatform {
+                 panel.setCanCreateDirectories(true);
+                 panel.setResolvesAliases(false);
+ 
++                let kinds = PanelKinds::offer(&panel, &options);
++
+                 let done_tx = Cell::new(Some(done_tx));
+                 let handler = RcBlock::new({
+                     let panel = panel.clone();
+                     move |response: NSModalResponse| {
++                        // What the panel's choice of kinds tells, which holds it no more than any control its target.
++                        let _held = &kinds;
+                         let Some(done_tx) = done_tx.take() else {
+                             return;
+                         };
+diff --git a/gpui_platform_windows/src/platform.rs b/gpui_platform_windows/src/platform.rs
+index 2d72b4c..591f8cb 100644
+--- a/gpui_platform_windows/src/platform.rs
++++ b/gpui_platform_windows/src/platform.rs
+@@ -1714,6 +1714,26 @@ fn file_open_dialog(
+     unsafe {
+         folder_dialog.SetOptions(dialog_options)?;
+ 
++        if let Some(name) = options.kinds_name() {
++            let specs: Vec<String> = options
++                .kinds
++                .iter()
++                .map(|kind| format!("*.{}", kind.extension))
++                .collect();
++            let (name, spec) = (HSTRING::from(name), HSTRING::from(specs.join(";")));
++            let every = HSTRING::from(options.every_kind_name());
++            folder_dialog.SetFileTypes(&[
++                Common::COMDLG_FILTERSPEC {
++                    pszName: windows::core::PCWSTR(name.as_ptr()),
++                    pszSpec: windows::core::PCWSTR(spec.as_ptr()),
++                },
++                Common::COMDLG_FILTERSPEC {
++                    pszName: windows::core::PCWSTR(every.as_ptr()),
++                    pszSpec: windows::core::w!("*.*"),
++                },
++            ])?;
++        }
++
+         if let Some(title) = options.title {
+             let title: &str = &title;
+             folder_dialog.SetTitle(&HSTRING::from(title))?;

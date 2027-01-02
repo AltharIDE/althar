@@ -91,3 +91,6 @@ export const Folded: Story = {
 export const NoPicture: Story = {
   args: { picture: null, kind: 'markdown', title: 'Release notes for the first beta' },
 }
+
+/** Its chat asks something before it draws anything: said in the place of a version. */
+export const Asks: Story = { args: { version: null, drawing: false, asks: true, picture: null } }

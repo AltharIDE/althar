@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
-import { expect, fn, userEvent, within } from 'storybook/test'
+import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
 import { CLONE_HOSTS, CLONE_REPOSITORIES } from '../../fixtures/setup/setup'
 import { RepositoryClone, type RepositoryCloneProps } from './RepositoryClone'
@@ -82,6 +82,8 @@ export const ChangingWhere: Story = {
     await expect(await within(document.body).findByRole('menuitemradio', { name: '~/code' })).toHaveAttribute('aria-checked', 'true')
     await userEvent.click(within(document.body).getByRole('menuitem', { name: 'Another folder…' }))
     await expect(args.onWhere).toHaveBeenCalledOnce()
+    // The menu gone, its button has the focus back.
+    await waitFor(() => expect(within(canvasElement).getByRole('button', { name: 'Choose where it goes' })).toHaveFocus())
   },
 }
 
@@ -131,4 +133,9 @@ export const NoHostConnected: Story = {
 export const Reading: Story = { args: { repositories: null } }
 
 /** The same at night, one chosen. */
+/** One is a project of yours on another computer: said where, in place of when it was pushed. */
+export const OnAnotherComputer: Story = {
+  args: { repositories: CLONE_REPOSITORIES.map((one) => (one.id === 'gh:kestrel/mobile' ? { ...one, from: 'On runner-1' } : one)) },
+}
+
 export const Dark: Story = { args: { chosen: 'gh:kestrel/web' }, globals: { theme: 'dark' } }

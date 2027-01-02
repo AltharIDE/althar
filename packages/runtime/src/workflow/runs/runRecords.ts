@@ -118,6 +118,12 @@ export interface ShipOptions {
   readonly onlyChange?: string | undefined
   /** The changes still to ship after the Ship before it, each its folders' ids joined by commas: the next is shipped now. */
   readonly queued?: ReadonlyArray<string> | undefined
+  /** The commit each of those was at as the person pressed Ship, by folder. */
+  readonly queuedHeads?: Readonly<Record<string, string>> | undefined
+  /** What each change was at as the person pressed, by folder, where what asks for this Ship read it first; else as it is asked. */
+  readonly at?: Readonly<Record<string, string>> | undefined
+  /** The commit each open pull request was at as the person pressed Ship, by address, for those queued. */
+  readonly seen?: Readonly<Record<string, string>> | undefined
   /** A review added after the work went up: it reviews what is on the branch now, and sends nothing. */
   readonly reviewOnly?: boolean | undefined
   /** Said as soon as its run is admitted, for the person's press. */
@@ -415,6 +421,8 @@ export interface StuckInfo {
   readonly effort?: string
   readonly round: number
   readonly open: number
+  /** Who the person picked for it, and on what, where that agent couldn't start: tried again, it starts on the same. */
+  readonly picked?: PickedLead
   /** For a lead waiting on the person: whether it waits only for its aside to be made a task, which answers it (toBeTask.ts). */
   readonly toBeTask?: boolean
   /** What Althar did about it before asking, where it did something. */
@@ -480,6 +488,11 @@ export interface Lead {
   readonly effort: string | null
 }
 
+/** Who a first step is carried on with, not its plan's lead: on this account, where one was picked. */
+export interface PickedLead extends Lead {
+  readonly accountId?: string
+}
+
 /**
  * How a step waiting for a place among the agents at work on this machine
  * starts once it has one (workflow/busy/busy.ts): a plan's first, on its lead as the plan
@@ -488,7 +501,8 @@ export interface Lead {
  * back from a usage limit, on the agent, account and model it was held for.
  */
 export type Place =
-  | { readonly how: 'start' }
+  /** `lead` is who the person or Althar picked for it, where not the plan's, as it was carried on before its folder was made. */
+  | { readonly how: 'start'; readonly lead?: PickedLead }
   | { readonly how: 'restart' }
   | { readonly how: 'resume'; readonly lead: Lead; readonly reviewer?: PlanStep }
   /** The step after the one before it, as a review after the lead's, or the lead settling after a review. */
@@ -499,9 +513,16 @@ export type Place =
       readonly info: StuckInfo
       readonly answer: Exclude<StuckAnswer, { readonly kind: 'wait' }>
       readonly sender?: MessageSender | undefined
+      /** Let into its place, but Althar stopped before its agent had started: said as it carries on, as of one a restart stopped. */
+      readonly restarted?: true
     }
   /** A lead's step held for a usage limit that the person handed to another agent: the work of a task under way, so it waits its turn. */
-  | { readonly how: 'handed'; readonly info: StuckInfo; readonly answer: Extract<StuckAnswer, { readonly kind: 'retry' }> }
+  | {
+      readonly how: 'handed'
+      readonly info: StuckInfo
+      readonly answer: Extract<StuckAnswer, { readonly kind: 'retry' }>
+      readonly restarted?: true
+    }
   /** Back from a usage limit, or, `connection`, from waiting for its service (ADR-060), with how often that had failed in a row. */
   | {
       readonly how: 'reset'
@@ -568,12 +589,22 @@ export const planWaits = (taskId: string) =>
     const rows = yield* sql<{ nodeKey: string; state: string; holdReason: string | null; output: string | null }>`
       SELECT n.node_key, a.state, a.hold_reason, a.output FROM runs r JOIN workflow_executions e ON e.run_id = r.id
       JOIN nodes n ON n.execution_id = e.id JOIN node_attempts a ON a.node_id = n.id
-      WHERE r.id = (SELECT id FROM runs WHERE task_id = ${taskId} ORDER BY created_at DESC LIMIT 1) AND r.state = 'running'`
+      WHERE r.id = (SELECT id FROM runs WHERE task_id = ${taskId} ORDER BY created_at DESC, rowid DESC LIMIT 1) AND r.state = 'running'`
     const [only] = rows
     if (rows.length !== 1 || only === undefined) return false
     if (only.nodeKey !== 'implement' || only.state !== 'held') return false
     if (only.holdReason !== 'machine_busy' && only.holdReason !== 'checkout') return false
     return waitingOf(only.output, '').place.how === 'start'
+  })
+
+/** Whether an agent was ever on a step of a run: until then its plan says where it works, and on whom it starts. */
+export const everLed = (executionId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const [led] = yield* sql<{ one: number }>`
+      SELECT 1 AS one FROM nodes n JOIN node_attempts a ON a.node_id = n.id
+      WHERE n.execution_id = ${executionId} AND a.provider_session_id IS NOT NULL LIMIT 1`
+    return led !== undefined
   })
 
 /**
@@ -588,7 +619,7 @@ export const beforeFirstStep = (taskId: string) =>
     const rows = yield* sql<{ nodeKey: string; state: string; holdReason: string | null; output: string | null; session: string | null }>`
       SELECT n.node_key, a.state, a.hold_reason, a.output, a.provider_session_id AS session FROM runs r
       JOIN workflow_executions e ON e.run_id = r.id JOIN nodes n ON n.execution_id = e.id JOIN node_attempts a ON a.node_id = n.id
-      WHERE r.id = (SELECT id FROM runs WHERE task_id = ${taskId} ORDER BY created_at DESC LIMIT 1) AND r.state = 'running'`
+      WHERE r.id = (SELECT id FROM runs WHERE task_id = ${taskId} ORDER BY created_at DESC, rowid DESC LIMIT 1) AND r.state = 'running'`
     const [only] = rows
     if (rows.length !== 1 || only === undefined) return false
     if (only.nodeKey !== 'implement' || only.state !== 'held' || only.session !== null) return false

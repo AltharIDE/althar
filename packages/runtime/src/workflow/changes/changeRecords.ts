@@ -10,14 +10,16 @@ import {
 import { PushRequestItem } from '@althar/contracts'
 import type { ActorId, ChangeTarget, ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
-import { type Cause, Duration, Schema } from 'effect'
+import { type Cause, Duration, Effect, Option, Schema } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
-import type { SqlClient } from 'effect/sql'
+import { SqlClient } from 'effect/sql'
 import type { Busy } from '../busy/busy'
 import type { Agents, RuntimeConfig } from '../../store/instance/config'
 import { type Connections, NotConnected } from '../../connections/connections'
 import type { Errands } from '../../connections/errands/errands'
 import { type GitFailed, NotFound } from '../../kit/errors/errors'
+import { nameOf } from '../../connections/codeHosts/pullRequestWords'
+import { ToolRefused } from '../../kit/errors/toolErrors'
 import type { FastLane } from '../reviews/fastLane'
 import type { FollowUps } from '../../store/records/followUps'
 import { type GitFailure, gitFailureOf, gitLine, gitSummary } from '../../kit/git/gitSaid'
@@ -80,6 +82,8 @@ export const Snapshot = Schema.Struct({
   attached: Schema.optional(Schema.Boolean),
   /** Attached to a contributor's fork using the pull request's maintainer edit setting. */
   maintainerEdit: Schema.optional(Schema.Boolean),
+  /** Attached, and its branch is its repository's default, or one its host protects: only the person's own Push goes there. */
+  guarded: Schema.optional(Schema.Boolean),
   /**
    * In its target branch's merge queue, as Althar put it there or its host
    * says it is, however it got there: the host merges it once the queue's
@@ -110,6 +114,8 @@ export const Snapshot = Schema.Struct({
 })
 
 export type Snapshot = typeof Snapshot.Type
+
+const readSnapshot = Schema.decodeUnknownOption(Schema.fromJsonString(Snapshot))
 
 /** Whether two paths on a host are one repository's: GitHub and GitLab don't mind the case. */
 export const samePath = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) => a.join('/').toLowerCase() === b.join('/').toLowerCase()
@@ -229,6 +235,15 @@ export interface PublishInput {
   readonly ships?: boolean | undefined
   /** Accepted committed endpoints for Ship, by folder. A missing folder is outside this Ship. */
   readonly heads?: Readonly<Record<string, string>> | undefined
+  /** What a run's step sends, by folder, kept with its attempt (stepPublishing.ts): each branch up to that commit. */
+  readonly upTo?:
+    | {
+        readonly attemptId: string
+        readonly heads: Readonly<Record<string, string>>
+        /** One is open, whose host is asked about it once the run says so. */
+        readonly opened: () => void
+      }
+    | undefined
   /** Only these folders: a change pointed at another branch opens its new pull request alone. */
   readonly only?: ReadonlyArray<string> | undefined
 }
@@ -255,6 +270,8 @@ export interface PublishRow {
   readonly changeTarget: ChangeTarget | null
   /** When it was held for Ship; null while nothing waits for it. */
   readonly heldAt: string | null
+  /** The commit its branch was on as publishing it began, which all of it is read from and sent up to. */
+  readonly head?: string | undefined
   /** A bounded Ship carries its accepted endpoint across a branch made for its next pull request. */
   readonly acceptedHead?: string | undefined
 }
@@ -353,7 +370,9 @@ export const listenDue = (input: {
   const every = Duration.toMillis(input.every)
   const quiet = input.now - input.newsAt >= Duration.toMillis(QUIET_AFTER)
   // Half a turn's slack, so a change asked every turn isn't skipped for a few milliseconds.
-  return input.now - input.polledAt >= (quiet ? every * QUIET_SLOWER : every) - every / 2
+  const since = input.now - input.polledAt
+  // Asked at a time yet to come, by a clock set back since: it is due, rather than quiet until that time comes again.
+  return since < 0 || since >= (quiet ? every * QUIET_SLOWER : every) - every / 2
 }
 
 /** How many times a change's lead may try to fix its failing checks alone; the next failure makes the change the person's (ADR-040). */
@@ -369,6 +388,8 @@ export const RERUN_SHOWS = Duration.minutes(3)
 export const LANDING_EVERY = Duration.seconds(2)
 
 export const LANDING_TURNS = 30
+/** How many times a host that hasn't read Althar's last push yet is asked again, `LANDING_EVERY` apart. */
+export const CATCHES_UP = 10
 
 /** How long `push_tag` waits for the person before it returns, and the lead is told later: well within what agents wait for a tool. */
 export const TAG_ANSWERED_WITHIN = Duration.seconds(30)
@@ -427,10 +448,11 @@ export const checksFailed = (failing: ReadonlyArray<string>) =>
 /** Some of something, counted: "1 pull request", "2 pull requests". */
 export const countOf = (n: number, one: string) => (n === 1 ? `1 ${one}` : `${n} ${one}s`)
 
-/** What was pushed, by its branch where there was one, or how many. */
-export const pushedWords = (branches: ReadonlyArray<string>) => {
+/** What was pushed, by its branch where there was one, or how many; and the commits that went, where they are counted. */
+export const pushedWords = (branches: ReadonlyArray<string>, commits: number | null = null) => {
   const unique = [...new Set(branches)]
-  return unique.length === 1 ? `Pushed ${unique[0]}.` : `Pushed ${unique.length} branches.`
+  const what = unique.length === 1 ? unique[0] : `${unique.length} branches`
+  return commits === null || commits === 0 ? `Pushed ${what}.` : `Pushed ${what}, ${countOf(commits, 'commit')}.`
 }
 
 /** Files named in a sentence, the first few. */
@@ -463,6 +485,7 @@ export const snapshotOf = (
   ...(change.queued === true ? { queued: true } : {}),
   ...(change.headRepository !== undefined ? { head: change.headRepository } : before?.head !== undefined ? { head: before.head } : {}),
   ...(before?.maintainerEdit === true ? { maintainerEdit: true } : {}),
+  ...(before?.guarded === true ? { guarded: true } : {}),
   // What merging needs stays as last read until it is read again, on its own turn (DEV-204).
   ...(before?.rules === undefined || change.state !== 'open' ? {} : { rules: before.rules }),
 })
@@ -625,3 +648,79 @@ export const lastRerunAt = (rows: ReadonlyArray<{ readonly at: string; readonly 
     const said = JSON.parse(row.payload) as { readonly sha?: unknown }
     return said.sha === sha && (latest === null || row.at > latest) ? row.at : latest
   }, null)
+
+/**
+ * Whose a push of a task's commits is: the person's own, or one Althar makes: by itself (`althar`), of a Ship, or of a lead's
+ * fix or its merge of a conflict (`lead`), which goes as the person's does.
+ */
+export type PushedBy = 'person' | 'althar' | 'ship' | 'lead'
+
+/**
+ * Why what a lead left goes up: on Althar's own (`itself`), as its turn ended or Althar starts, or `late`, its lead still at work
+ * long after its turn; or as the person `asked`, merging it or having their project's commits pushed from now.
+ */
+export type Goes = 'itself' | 'late' | 'asked'
+
+/**
+ * Whether a pull request into `into`, from `branch` of `own`, is from its own repository's default branch: a fork's is what its
+ * author offered.
+ */
+const isItsDefault = (into: ReadonlyArray<string>, own: Pick<Repository, 'path' | 'defaultBranch'>, branch: string) =>
+  branch === own.defaultBranch && samePath(own.path, into)
+
+/**
+ * Whether only the person's own Push goes to a pull request's branch, `onto` on `own`: what others build on, as the branch a
+ * task was attached to can be, its own repository's default (develop, into main) or one its host protects.
+ */
+export const isGuarded = (snapshot: Snapshot, onto: string, own: Pick<Repository, 'path' | 'defaultBranch'>) =>
+  snapshot.guarded === true || isItsDefault(snapshot.repository, own, onto)
+
+/**
+ * Whether others build on the branch a pull request is from: its own repository's default, or one its host protects, in a fork
+ * too. One that is gone is neither.
+ */
+export const othersBuildOn = (host: CodeHost, into: ReadonlyArray<string>, own: Repository, branch: string) =>
+  isItsDefault(into, own, branch)
+    ? Effect.succeed(true)
+    : host.isProtected === undefined
+      ? Effect.succeed(false)
+      : host
+          .isProtected(own, branch)
+          .pipe(
+            Effect.catchTag('ConnectorFailed', (failed) => (failed.reason === 'not_found' ? Effect.succeed(false) : Effect.fail(failed))),
+          )
+
+/** `isGuarded` as its host says it now: one attached before it was protected is asked about as Althar would push to it. */
+export const guardedNow = (snapshot: Snapshot, onto: string, own: Repository, host: CodeHost) =>
+  isGuarded(snapshot, onto, own) || snapshot.attached !== true
+    ? Effect.succeed(isGuarded(snapshot, onto, own))
+    : othersBuildOn(host, snapshot.repository, own, onto)
+
+/**
+ * Whether only the person pushes to a pull request's branch, whoever's it is: kept as one of a task's (`guarded`), or as its
+ * host says now.
+ */
+export const isOnlyTheirs = (projectId: string, host: CodeHost, repository: Repository, change: ChangeRequest) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const kept = yield* sql<{ snapshot: string }>`
+          SELECT snapshot FROM external_links WHERE project_id = ${projectId} AND kind = 'change' AND url = ${change.url}`
+    for (const { snapshot } of kept) if (Option.exists(readSnapshot(snapshot), (seen) => seen.guarded === true)) return true
+    const from = change.headRepository
+    if (from?.length === 0) return false
+    return yield* othersBuildOn(host, repository.path, from == null ? repository : { ...repository, path: from }, change.source)
+  })
+
+/** One of a task's pull requests, the folder its work is in, and where that goes. */
+export interface PushingTo {
+  readonly link: LinkRow
+  readonly snapshot: Snapshot
+  readonly folder: { readonly id: string; readonly branch: string; readonly heldAt: string | null }
+  readonly destination: { readonly host: CodeHost; readonly own: Repository }
+}
+
+/** What Althar says where it would push to one (`isGuarded`). */
+export const theirsToPush = (snapshot: Snapshot, onto: string) =>
+  `${nameOf(snapshot)} is from ${onto}, a default or protected branch, so its commits are yours to push.`
+
+export const nothingWentUp = (why: ReadonlyArray<string>) => new ToolRefused({ message: `Nothing went up: ${why.join(' ')}` })

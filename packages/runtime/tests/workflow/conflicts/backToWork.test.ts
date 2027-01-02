@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 
 import { assert, describe, it } from '@effect/vitest'
-import { Deferred, Duration, Effect } from 'effect'
+import { Deferred, Duration, Effect, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Changes } from '../../../src/workflow/changes/changes'
@@ -15,7 +15,7 @@ import { Projects } from '../../../src/workspace/projects/projects'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
 import type { ToolAccess } from '../../../src/agents/tools/toolServer'
-import { callTool, hosted, notices, until } from '../../support/support'
+import { callTool, hosted, notices, tick, until } from '../../support/support'
 import {
   asked,
   cards,
@@ -72,9 +72,10 @@ const linkOf = (taskId: string) =>
 
 /**
  * The task's pull request as PR #1007 was left: its checks heard failing on its head, by a look that ended before it told the
- * lead. The host's next read of it is held (`hold`), so no look tells the lead until the test lets it go.
+ * lead. The host's next read of it is held (`hold`), so no look tells the lead until the test lets it go; its checks fail on
+ * the host (`fail`) only once a read is held, as a look under way before it would hear them, and tell the lead, itself.
  */
-const untoldFailure = (github: { readonly calls: ReadonlyArray<string> }, taskId: string, hold: () => void) =>
+const untoldFailure = (github: { readonly calls: ReadonlyArray<string> }, taskId: string, hold: () => void, fail: () => void) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const reads = () => github.calls.filter((method) => method === 'change').length
@@ -84,6 +85,7 @@ const untoldFailure = (github: { readonly calls: ReadonlyArray<string> }, taskId
       Effect.sync(() => [reads()]),
       ([now]) => (now ?? 0) > before,
     )
+    fail()
     const link = yield* linkOf(taskId)
     const [row] = yield* sql<{
       head: string
@@ -340,10 +342,16 @@ describe('failed checks alone', () => {
     })
     return Effect.gen(function* () {
       const { projectId, taskId, threadId } = yield* opened(working, '[lead:fix]')
-      yield* untoldFailure(github, taskId, () => {
-        held = true
-        broken = true
-      })
+      yield* untoldFailure(
+        github,
+        taskId,
+        () => {
+          held = true
+        },
+        () => {
+          broken = true
+        },
+      )
       yield* Effect.sleep('600 millis')
       // Past the moment a look had to tell the lead, nobody is on them: not Fixing the checks, nor under way.
       const untold = yield* cardOf(projectId)
@@ -397,6 +405,7 @@ describe('failed checks alone', () => {
   it.live('go to the person with a line where the lead can’t be started to be told them', () => {
     const { working, bare } = hosted()
     let held = false
+    let staged = false
     // Only the head the failure is staged on fails: none before it, nor what the lead commits after, so no fix of its own,
     // nor its turns ending with them failing, race the hand-off.
     let failing: string | undefined
@@ -404,7 +413,7 @@ describe('failed checks alone', () => {
     const github = hostOf(
       bare,
       (sha) => {
-        if (held && failing === undefined) failing = sha
+        if (staged && failing === undefined) failing = sha
         return sha === failing ? FAILED : PASSED
       },
       undefined,
@@ -413,9 +422,16 @@ describe('failed checks alone', () => {
     return Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const { projectId, taskId, threadId } = yield* opened(working, '[lead:fix]')
-      yield* untoldFailure(github, taskId, () => {
-        held = true
-      })
+      yield* untoldFailure(
+        github,
+        taskId,
+        () => {
+          held = true
+        },
+        () => {
+          staged = true
+        },
+      )
       const [mark] = yield* sql<{
         sequence: number
       }>`SELECT coalesce(max(sequence), 0) AS sequence FROM user_inputs WHERE thread_id = ${threadId}`
@@ -625,17 +641,72 @@ describe('a task the person stopped', () => {
       moveHostMainOn(working, bare)
       held = false
       yield* Deferred.succeed(gate, undefined)
-      const [why] = yield* until(
+      // Two looks may fetch main at once, and git refuses one: the next look says why it is the person's.
+      yield* until(
         Effect.map(cardOf(projectId), (one) => [one?.conflictUnsent ?? null]),
-        ([one]) => one !== null,
+        ([one]) => one === 'It’s stopped.',
       )
-      assert.strictEqual(why, 'It’s stopped.')
       yield* until(cardOf(projectId).pipe(Effect.map((one) => [one])), ([one]) => one?.change?.checks?.outcome === 'failed')
       yield* Effect.sleep('600 millis')
       // Nothing asked of its lead, nor a round begun.
       assert.deepStrictEqual(yield* rounds(taskId), [])
       assert.deepStrictEqual((yield* given(threadId)).slice(before), [])
       assert.strictEqual((yield* cardOf(projectId))?.phase, 'stopped')
+    }).pipe(Effect.provide(runtimeWith({ github })))
+  })
+
+  it.live('stays stopped though the look that heard its checks fail was under way, about to tell its lead', () => {
+    const { working, bare } = hosted()
+    let broken = false
+    let read = false
+    const gate = Effect.runSync(Deferred.make<void>())
+    const github = hostOf(bare, () => (broken ? FAILED : PASSED), undefined, {
+      // Its host says it conflicts too, which it doesn't: what it goes into is fetched to know, and held there.
+      says: () => (broken ? true : undefined),
+      waitsFor: (method) => {
+        if (method === 'checkLog') read = true
+        return method === 'pushTarget' && read ? Deferred.await(gate) : Effect.void
+      },
+    })
+    return Effect.gen(function* () {
+      const { projectId, taskId, threadId } = yield* opened(working, '[lead:fix]')
+      broken = true
+      yield* until(
+        Effect.sync(() => (read ? github.calls.slice(github.calls.lastIndexOf('checkLog')) : [])),
+        (calls) => calls.includes('pushTarget'),
+      )
+      // Heard as its lead's, and not yet told it.
+      yield* stopped(taskId, threadId)
+      assert.isFalse((yield* given(threadId)).some((body) => body.startsWith('Checks failed')))
+      const before = (yield* given(threadId)).length
+      yield* Deferred.succeed(gate, undefined)
+      yield* until(cardOf(projectId).pipe(Effect.map((one) => [one])), ([one]) => one?.change?.checks?.outcome === 'failed')
+      // That look over, and a whole one since.
+      yield* tick('Changes.listen')
+      yield* tick('Changes.listen')
+      assert.deepStrictEqual((yield* given(threadId)).slice(before), [])
+      assert.isTrue(Option.isNone(yield* (yield* Sessions).running(threadId)))
+      assert.strictEqual((yield* cardOf(projectId))?.phase, 'stopped')
+    }).pipe(Effect.provide(runtimeWith({ github })))
+  })
+
+  it.live('stays stopped through the checks of what it opened with, though none were seen before the person stopped it', () => {
+    const { working, bare } = hosted()
+    const gate = Effect.runSync(Deferred.make<void>())
+    const github = hostOf(bare, () => FAILED, undefined, {
+      waitsFor: (method) => (method === 'change' ? Deferred.await(gate) : Effect.void),
+    })
+    return Effect.gen(function* () {
+      const { projectId, taskId, threadId } = yield* opened(working, '[lead:fix]')
+      yield* stopped(taskId, threadId)
+      const before = (yield* given(threadId)).length
+      yield* Deferred.succeed(gate, undefined)
+      yield* until(cardOf(projectId).pipe(Effect.map((one) => [one])), ([one]) => one?.change?.checks?.outcome === 'failed')
+      // That look over, and a whole one since.
+      yield* tick('Changes.listen')
+      yield* tick('Changes.listen')
+      assert.deepStrictEqual((yield* given(threadId)).slice(before), [])
+      assert.deepStrictEqual(github.reruns, [])
     }).pipe(Effect.provide(runtimeWith({ github })))
   })
 })
@@ -695,6 +766,12 @@ describe('checks that keep failing on the merge', () => {
       const { projectId, taskId, threadId } = yield* opened(working, '[lead:resolve] [lead:fix]')
       // Its checks failed on as many commits as its lead may fix, and once more, as main kept moving: its tries are spent.
       const link = yield* linkOf(taskId)
+      // Its checks are heard to pass as it opened, before these failures: heard after them, that starts the count again.
+      yield* until(
+        sql`SELECT 1 FROM observations WHERE subject_id = ${link?.id ?? ''} AND kind = 'checks'
+          AND json_extract(payload, '$.outcome') = 'passed'`,
+        (passed) => passed.length > 0,
+      )
       for (let n = 0; n <= FIX_ROUNDS; n++) {
         const sha = randomBytes(20).toString('hex')
         yield* sql`INSERT INTO observations ${sql.insert({

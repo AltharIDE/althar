@@ -1,9 +1,9 @@
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
-import { makeBitbucketCloud } from '../../../src/codeHosts/bitbucket/bitbucketCloud'
 import type { Check, Repository } from '../../../src/model/model'
 import { type Route, stubFetch } from '../../stub'
+import { makeBitbucketCloud } from '../../held'
 
 /*
  * Bitbucket Cloud's answers that leave things out: people known only by
@@ -64,6 +64,29 @@ describe('Bitbucket Cloud answers that leave things out', () => {
       const seen = yield* host.change(ace, 552)
       assert.strictEqual(seen.mergeCommit, 'landed')
       assert.strictEqual(seen.headSha, '7f9d4e6279c8')
+    }),
+  )
+
+  it.effect('says a time that is none is an answer it can’t read, whichever answer it is in', () =>
+    Effect.gen(function* () {
+      const said = (at: string) => ({ date: at, user: { uuid: '{1}' } })
+      const comment = { id: 1, content: { raw: 'Hello' }, updated_on: 'soon' }
+      const activities = (values: ReadonlyArray<unknown>) =>
+        cloud([
+          ['GET', `${PR}/comments?pagelen=100`, { json: { values: [] } }],
+          ['GET', `${PR}/activity?pagelen=50`, { json: { values } }],
+        ]).host.activity(ace, 552, '2025-08-22T07:42:42.339Z')
+      const failed = [
+        yield* Effect.flip(cloud([['GET', PR, { json: pull({ updated_on: '2025-13-01' }) }]]).host.change(ace, 552)),
+        yield* Effect.flip(cloud([['GET', `${PR}/comments?pagelen=100`, { json: { values: [comment] } }]]).host.activity(ace, 552, null)),
+        yield* Effect.flip(activities([{ approval: said('') }])),
+        yield* Effect.flip(activities([{ update: { date: 'x' } }])),
+        yield* Effect.flip(activities([{ comment: { created_on: 'x' } }])),
+      ]
+      assert.deepStrictEqual(
+        failed.map((error) => [error.reason, error.message.split('\n')[0]]),
+        failed.map(() => ['invalid_response', 'Invalid time value']),
+      )
     }),
   )
 

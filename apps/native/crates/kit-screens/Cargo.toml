@@ -1,0 +1,29 @@
+[package]
+name = "althar-kit-screens"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+althar-kit = { path = "../kit" }
+althar-kit-reads = { path = "../kit-reads" }
+althar-kit-thread = { path = "../kit-thread" }
+althar-kit-coordinator = { path = "../kit-coordinator" }
+althar-kit-board = { path = "../kit-board" }
+althar-kit-home = { path = "../kit-home" }
+althar-kit-chrome = { path = "../kit-chrome" }
+althar-kit-setup = { path = "../kit-setup" }
+althar-tokens = { path = "../tokens" }
+althar-words = { path = "../words" }
+gpui-kit.workspace = true
+# A project's name split into its letters and their accents, for the folder a new repository gets.
+icu_normalizer = { version = "=2.4.0", default-features = false, features = ["compiled_data"] }
+serde.workspace = true
+base64 = "=0.22.1"
+unicode-segmentation = "=1.14.0"
+
+[dev-dependencies]
+althar-kit = { path = "../kit", features = ["test-support"] }
+gpui-kit = { workspace = true, features = ["test-support"] }

@@ -126,7 +126,7 @@ export const viewOfKey = (key: string): string => (key.endsWith(BEFORE_SUFFIX) ?
  * from the view's own picture; one with no name to say which view it is the
  * before of is only a picture.
  */
-export const pictureViewKey = (piece: Evidence): string | null => {
+export const pictureViewKey = (piece: Pick<Evidence, 'caption' | 'view' | 'before'>): string | null => {
   const given = piece.view?.trim()
   const named = given !== undefined && given !== '' ? given : viewOf(piece.caption)
   return named !== null && piece.before === true ? `${named}${BEFORE_SUFFIX}` : named

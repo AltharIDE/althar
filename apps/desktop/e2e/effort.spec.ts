@@ -2,10 +2,11 @@ import { mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, openMadeProject, say, toFirstProject } from './support'
+import { expect, launch } from './driver/driver'
+import { openMadeProject, say, toFirstProject } from './driver/flows'
 
 /*
  * The effort the coordinator picks for a step, in a real window with the
@@ -21,9 +22,10 @@ test('shows on the plan the effort the coordinator picked for its lead, which th
   const projects = join(home, 'Projects')
   mkdirSync(projects)
   repository(projects)
-  const { electronApp, page } = await launch(home)
+  const app = await launch(home)
+  const page = app.window
   try {
-    await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1440, 900))
+    await page.setSize(1440, 900)
     await toFirstProject(page)
     await page
       .getByRole('list', { name: 'Repositories for the project' })
@@ -42,8 +44,6 @@ test('shows on the plan the effort the coordinator picked for its lead, which th
     await expect(conversation.getByText(/^Starts in \d+s$/)).toBeVisible()
     await page.getByRole('button', { name: 'Hold' }).click()
     await expect(conversation.getByText('Held', { exact: true })).toBeVisible()
-    const plan = page.locator('div[data-rhythm]', { has: lead }).last()
-    await plan.screenshot({ path: 'test-results/plan-effort.png', animations: 'disabled' })
     await page.screenshot({ path: 'test-results/plan-effort-window.png', animations: 'disabled' })
 
     // Changed by the person, as their own pick would be.
@@ -59,6 +59,6 @@ test('shows on the plan the effort the coordinator picked for its lead, which th
     await expect(task.getByText(/Large/)).toBeVisible()
     await task.screenshot({ path: 'test-results/task-effort.png', animations: 'disabled' })
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

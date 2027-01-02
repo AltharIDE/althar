@@ -2,10 +2,11 @@ import { mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { type ElectronApplication, expect, type Page, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, sizeWindow, still } from './support'
+import { type App, expect, launch, type Loc, type Win } from './driver/driver'
+import { fitsItsCard } from './driver/edges'
 
 /*
  * The first run, as someone new to Althar has it: the welcome's tour, a
@@ -32,64 +33,28 @@ const SIZES = [
 ] as const
 
 /** The welcome's card, shot at 1× once it is still. */
-const shootCard = async (page: Page, name: string) => {
-  await still(page)
+const shootCard = async (page: Win, name: string) => {
+  await page.still()
   await page
     .getByRole('region')
     .filter({ has: page.getByRole('heading', { level: 1 }) })
     .first()
-    .screenshot({ path: `${SHOTS}/${name}.png`, scale: 'css' })
+    .screenshot({ path: `${SHOTS}/${name}.png` })
 }
 
-/** Nothing of the card is drawn outside it, or outside what holds it: no scene, row or mark hangs past an edge. */
-const fitsItsCard = async (page: Page) =>
-  expect(
-    await page.evaluate(() => {
-      const card = document.querySelector('h1')?.closest('section')
-      if (!card) return ['no card']
-      const box = card.getBoundingClientRect()
-      const out: string[] = []
-      for (const el of Array.from(card.querySelectorAll<HTMLElement>('*'))) {
-        const r = el.getBoundingClientRect()
-        const style = getComputedStyle(el)
-        // Screen-reader-only labels have a 1px layout box but clip all their ink.
-        if (r.width === 0 || r.height === 0 || style.visibility === 'hidden' || style.clip === 'rect(0px, 0px, 0px, 0px)') continue
-        // What a scroller or the scene's frame clips is inside: only what would show past the card counts.
-        const shown = { left: r.left, right: r.right, top: r.top, bottom: r.bottom }
-        for (let up = el.parentElement; up && up !== card; up = up.parentElement)
-          if (getComputedStyle(up).overflow !== 'visible') {
-            const clip = up.getBoundingClientRect()
-            shown.left = Math.max(shown.left, clip.left)
-            shown.right = Math.min(shown.right, clip.right)
-            shown.top = Math.max(shown.top, clip.top)
-            shown.bottom = Math.min(shown.bottom, clip.bottom)
-          }
-        if (shown.right <= shown.left || shown.bottom <= shown.top) continue
-        if (shown.left < box.left - 0.5 || shown.right > box.right + 0.5 || shown.top < box.top - 0.5 || shown.bottom > box.bottom + 0.5)
-          out.push(
-            `${el.tagName.toLowerCase()}.${el.className}: ${el.textContent?.slice(0, 60)} ${JSON.stringify({ shown, box: box.toJSON() })}`,
-          )
-      }
-      return out
-    }),
-  ).toEqual([])
-
 /** The card at each size, light and dark, each shot at 1×, and nothing drawn outside it; then back to the large window, light. */
-const shoot = async (electronApp: ElectronApplication, page: Page, name: string) => {
+const shoot = async (app: App, name: string) => {
+  const page = app.window
   for (const [size, width, height] of SIZES) {
-    await sizeWindow(electronApp, page, width, height)
+    await page.setSize(width, height)
     for (const theme of ['light', 'dark'] as const) {
-      await page.evaluate((one) => {
-        document.documentElement.dataset.theme = one
-      }, theme)
-      await still(page)
-      await fitsItsCard(page)
+      await page.emulate({ colorScheme: theme })
+      await page.still()
+      await fitsItsCard(app)
       await shootCard(page, `${name}-${size}-${theme}`)
     }
   }
-  await page.evaluate(() => {
-    document.documentElement.dataset.theme = 'light'
-  })
+  await page.emulate({ colorScheme: 'light' })
 }
 
 test('walks a first run from the tour to the project, which asks for its code host and a tracker, and goes to the home after', async () => {
@@ -98,12 +63,13 @@ test('walks a first run from the tour to the project, which asks for its code ho
   mkdirSync(projects)
   repository(projects)
   mkdirSync(SHOTS, { recursive: true })
-  let { electronApp, page } = await launch(home, ENV)
+  let app = await launch(home, ENV)
+  let page = app.window
   try {
     // The tour: four pages, each a scene of the real components, walked with Next. With reduced motion each arrives as it
     // ends, as the kit's scenes do, so each is shot played out. Accounts are off, as a release has them: no door before it
     // (account.spec.ts meets the door with them on).
-    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await page.emulate({ reducedMotion: 'reduce' })
     const pages = [
       ['projects', 'Work happens in projects'],
       ['coordinator', 'Meet the coordinator'],
@@ -113,17 +79,20 @@ test('walks a first run from the tour to the project, which asks for its code ho
     let makers: string[] = []
     for (const [name, title] of pages) {
       await expect(page.getByRole('heading', { name: title, level: 1 })).toBeVisible()
+      // Each step's main button takes the focus as it arrives, so Return goes on.
+      await expect(page.getByRole('button', { name: name === 'review' ? 'Set up Althar' : 'Next' })).toBeFocused()
       // Every agent Althar runs, a mark each, named.
       if (name === 'makers')
-        makers = await page
-          .getByRole('list', { name: 'The agents Althar runs' })
-          .getByRole('img')
-          .evaluateAll((marks) => marks.map((mark) => mark.getAttribute('aria-label') ?? ''))
-      await shoot(electronApp, page, `1-tour-${name}`)
+        makers = await Promise.all(
+          (await page.getByRole('list', { name: 'The agents Althar runs' }).getByRole('img').all()).map(
+            async (mark) => (await mark.getAttribute('aria-label')) ?? '',
+          ),
+        )
+      await shoot(app, `1-tour-${name}`)
       await page.getByRole('button', { name: name === 'review' ? 'Set up Althar' : 'Next' }).click()
     }
 
-    await page.emulateMedia({ reducedMotion: null })
+    await page.emulate({ reducedMotion: 'no-preference' })
 
     // The agents on this computer, and those Althar can fetch; one ready is enough.
     await expect(page.getByRole('heading', { name: 'Your agents', level: 1 })).toBeVisible()
@@ -135,11 +104,13 @@ test('walks a first run from the tour to the project, which asks for its code ho
     await expect(codex.getByRole('button', { name: 'Sign in' })).toBeVisible()
     await expect(away.getByRole('listitem').first()).toContainText('OpenCode')
     // The makers' page named every agent here, on this computer or not, and none else.
-    const listed = [...(await rows.locator(':scope > li').allInnerTexts()), ...(await away.getByRole('listitem').allInnerTexts())]
+    const said = async (list: Loc) =>
+      Promise.all((await list.getByRole('listitem').all()).map(async (one) => (await one.textContent()) ?? ''))
+    const listed = [...(await said(rows)), ...(await said(away))]
     expect(makers.length).toBeGreaterThan(4)
     expect(makers).toHaveLength(listed.length)
     for (const name of makers) expect(listed.some((one) => one.includes(name))).toBe(true)
-    await shoot(electronApp, page, '2-agents')
+    await shoot(app, '2-agents')
     // Codex's own account signs in again, in its row, named.
     await codex.getByRole('button', { name: 'Sign in' }).click()
     await expect(page.getByRole('group', { name: 'Signing main in' })).toBeVisible()
@@ -151,20 +122,20 @@ test('walks a first run from the tour to the project, which asks for its code ho
     // The first project, of the repository found: the field that finds one has the focus, and Return ticks what it found.
     const found = page.getByRole('list', { name: 'Repositories for the project' })
     await expect(page.getByRole('searchbox')).toBeFocused()
-    await shoot(electronApp, page, '3-project')
+    await shoot(app, '3-project')
     await page.keyboard.type('kest')
     await expect(found.getByRole('checkbox')).toHaveCount(1)
     await page.keyboard.press('Enter')
     await expect(found.getByRole('checkbox', { name: /kestrel/ })).toBeChecked()
     await expect(page.getByRole('textbox', { name: 'Project name' })).toHaveValue('kestrel')
-    await shoot(electronApp, page, '3-project-found')
+    await shoot(app, '3-project-found')
     await page.getByRole('button', { name: /Make the project/ }).click()
 
     // Made, the welcome stays: where its code is, then a tracker, each can wait.
     await expect(page.getByRole('heading', { name: 'Pull requests', level: 1 })).toBeVisible()
     await expect(page.getByRole('list', { name: 'Code hosts' })).toBeVisible()
     await expect(page.getByRole('button', { name: 'Back', exact: true })).toHaveCount(0)
-    await shoot(electronApp, page, '4-code')
+    await shoot(app, '4-code')
     // A host's walk in, in the welcome's card, from the same left edge as the way back to the hosts.
     await page
       .getByRole('list', { name: 'Code hosts' })
@@ -173,38 +144,38 @@ test('walks a first run from the tour to the project, which asks for its code ho
       .getByRole('button', { name: /^Connect/ })
       .click()
     await expect(page.getByRole('heading', { name: 'Connect GitHub' })).toBeVisible()
-    await shoot(electronApp, page, '4-code-github')
+    await shoot(app, '4-code-github')
     await page.getByRole('button', { name: 'Back to code hosts' }).click()
     await expect(page.getByRole('list', { name: 'Code hosts' })).toBeVisible()
     await page.getByRole('button', { name: 'Not now' }).click()
     await expect(page.getByRole('list', { name: 'Trackers' })).toBeVisible()
-    await shoot(electronApp, page, '5-issues')
+    await shoot(app, '5-issues')
     await page.getByRole('button', { name: 'Open kestrel' }).click()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
+    await page.keyboard.press('Tab')
+    // Tab goes on into the project, from where the welcome's button was: not round from the window's bar.
+    await expect(page.getByRole('button', { name: 'kestrel', exact: true }).last()).toBeFocused()
 
     // The project, ready for its first message, its conversation asking for what the welcome didn't connect.
     await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     const card = page.getByRole('region', { name: 'Before the first pull request' })
     await expect(card).toBeVisible()
-    await still(page)
-    await card.screenshot({ path: `${SHOTS}/6-project-card.png`, scale: 'css' })
-    await page.screenshot({ path: `${SHOTS}/6-project.png`, scale: 'css' })
+    await page.still()
+    await card.screenshot({ path: `${SHOTS}/6-project-card.png` })
+    await page.screenshot({ path: `${SHOTS}/6-project.png` })
 
     // The card's walk in, in place of its rows: GitHub's ways in, a token's step, a company's own server, and back to its
     // rows. Each state shot at the window's smallest size and a large one, light and dark.
     const shootTheCard = async (name: string) => {
       for (const [size, width, height] of SIZES) {
-        await sizeWindow(electronApp, page, width, height)
+        await page.setSize(width, height)
         for (const theme of ['light', 'dark'] as const) {
-          await page.evaluate((one) => {
-            document.documentElement.dataset.theme = one
-          }, theme)
-          await still(page)
-          await card.screenshot({ path: `${SHOTS}/7-card-${name}-${size}-${theme}.png`, scale: 'css' })
+          await page.emulate({ colorScheme: theme })
+          await page.still()
+          await card.screenshot({ path: `${SHOTS}/7-card-${name}-${size}-${theme}.png` })
         }
       }
-      await page.evaluate(() => {
-        document.documentElement.dataset.theme = 'light'
-      })
+      await page.emulate({ colorScheme: 'light' })
     }
     const back = card.getByRole('button', { name: 'Back', exact: true })
     await shootTheCard('rows')
@@ -224,15 +195,16 @@ test('walks a first run from the tour to the project, which asks for its code ho
     await back.click()
     await expect(card.getByRole('button', { name: 'Connect' }).first()).toBeVisible()
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 
   // Opened again: the workspace, and no welcome.
-  ;({ electronApp, page } = await launch(home, ENV))
+  app = await launch(home, ENV)
+  page = app.window
   try {
     await expect(page.getByRole('complementary', { name: 'Projects' })).toBeVisible()
     await expect(page.getByRole('heading', { name: 'Your agents', level: 1 })).toHaveCount(0)
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

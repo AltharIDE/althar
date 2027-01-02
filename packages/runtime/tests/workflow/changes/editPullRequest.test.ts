@@ -140,6 +140,11 @@ describe('a lead’s edit_pull_request', () => {
       const edits = github.calls.filter((call) => call === 'editChange').length
       assert.include(yield* callTool(lead, 'edit_pull_request', { title: 'The homepage opens on the orrery' }), 'already')
       assert.strictEqual(github.calls.filter((call) => call === 'editChange').length, edits)
+      // What looks like a credential goes to neither, however it is asked.
+      const key = `sk-${'words-4-'.repeat(3)}`
+      yield* callTool(lead, 'edit_pull_request', { title: `Open on ${key}` })
+      assert.strictEqual(github.changes[0]?.title, 'MER-231: Open on [REDACTED]')
+      assert.strictEqual(yield* titleOf(taskId), 'Open on [REDACTED]')
       // Too long for the card, or nothing but credit, is refused.
       assert.include(yield* callTool(lead, 'edit_pull_request', { title: 'x'.repeat(61) }), 'Keep it to 60')
       assert.include(
@@ -160,6 +165,12 @@ describe('a lead’s edit_pull_request', () => {
       })
       assert.strictEqual(said, 'PR #1 has the new description.')
       assert.strictEqual(github.changes[0]?.body, `The homepage opens on the orrery.\n\n${CREDIT}`)
+      // What a person added after it goes back as they wrote it, whatever it looks like; the lead's part doesn't.
+      const made = 'words-4-'.repeat(3)
+      const theirs = `Dana: try it with \`Bearer ${made}\`.\n\nThanks!`
+      github.editByHand(1, { body: `${github.changes[0]?.body}\n\n${theirs}` })
+      yield* callTool(lead, 'edit_pull_request', { description: `It opens.\n\nTried with sk-${made}.` })
+      assert.strictEqual(github.changes[0]?.body, `It opens.\n\nTried with [REDACTED].\n\n${CREDIT}\n\n${theirs}`)
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 
@@ -346,10 +357,11 @@ describe('a lead’s later description', () => {
       const said = yield* callTool({ ...lead, sessionId: session?.id ?? '' }, 'finish_step', {
         summary: 'Cut it down.',
         built: 'Retries twice.',
-        descriptions: [{ text: 'Retries twice now, and no more.' }],
+        descriptions: [{ text: `Retries twice now, and no more. Tried with sk-${'words-4-'.repeat(3)}.` }],
       })
       assert.strictEqual(said, 'Althar has your summary. PR #1 has your new description.')
-      assert.strictEqual(github.changes[0]?.body, `Retries twice now, and no more.\n\n${CREDIT}`)
+      // What has a credential's shape never reaches the host.
+      assert.strictEqual(github.changes[0]?.body, `Retries twice now, and no more. Tried with [REDACTED].\n\n${CREDIT}`)
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 })
@@ -427,6 +439,8 @@ describe('the coordinator’s edit_pull_request', () => {
         assert.strictEqual(github.calls.filter((call) => call === 'editChange').length, edits)
         // A description alone, and only it is said.
         assert.strictEqual(yield* edit(member.number, { description: 'New words.' }), `PR #${member.number} has the new description.`)
+        yield* edit(member.number, { title: `Their fix of sk-${'words-4-'.repeat(3)}` })
+        assert.strictEqual(github.changes.find((one) => one.number === member.number)?.title, 'Their fix of [REDACTED]')
         // An answer lost on the way: it can't say whether it changed.
         github.failNext('editChange', 'unreachable')
         assert.include(yield* edit(member.number, { title: 'Fix the retry' }), "Althar couldn't tell whether GitHub changed")

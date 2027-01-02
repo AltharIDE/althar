@@ -5,8 +5,9 @@ import { join } from 'node:path'
 
 import { type AccessLine, type Fetch, type Product, type ProductInfo, products } from '@althar/connectors'
 import { makeFakeService } from '@althar/connectors/testing'
+import { childEnvironment, connect, type NativeProvider } from '@althar/provider-adapters'
 import { assert, describe, it } from '@effect/vitest'
-import { Deferred, Duration, Effect, Fiber, Layer, Option } from 'effect'
+import { Deferred, Duration, Effect, Fiber, Layer, Option, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 import { SqlClient } from 'effect/sql'
 
@@ -320,6 +321,41 @@ describe('a connection', () => {
     }).pipe(Effect.provide(withGitHub(fetch)))
   })
 
+  it.live('makes one connection of two sign-ins to an account at once', () => {
+    const { fetch } = stub([user])
+    // A keychain that takes its time, as the computer's does.
+    const slow = Layer.effect(
+      Secrets,
+      Effect.map(Secrets, (secrets) =>
+        Secrets.of({
+          ...secrets,
+          set: (name, value) =>
+            Effect.andThen(
+              Effect.repeat(
+                Effect.promise(() => new Promise((resolve) => setImmediate(resolve))),
+                { times: 200 },
+              ),
+              secrets.set(name, value),
+            ),
+        }),
+      ),
+    ).pipe(Layer.provide(Secrets.memory()))
+    return Effect.gen(function* () {
+      const connections = yield* Connections
+      const actorId = (yield* Instance).personId
+      const pasted = (token: string) => connections.connectToken({ product: 'github', token, actorId })
+      const [one, two] = yield* Effect.all([pasted('made-up-one'), pasted('made-up-two')], { concurrency: 'unbounded' })
+      assert.strictEqual(one.id, two.id)
+      assert.lengthOf(yield* connections.list, 1)
+      const sql = yield* SqlClient.SqlClient
+      const facts = yield* sql<{ type: string }>`SELECT type FROM record_events WHERE aggregate_id = ${one.id} ORDER BY rowid`
+      assert.deepStrictEqual(
+        facts.map((fact) => fact.type),
+        ['connection.added', 'connection.renewed'],
+      )
+    }).pipe(Effect.provide(withGitHub(fetch, { secrets: slow })))
+  })
+
   it.live('takes Trello’s token with the API key it was made for, and sends both in a header on every call', () => {
     const { fetch, sent } = stub([
       [
@@ -461,6 +497,52 @@ describe('a connection', () => {
       assert.lengthOf(
         sent.filter((request) => request.body.grant_type === 'refresh_token'),
         1,
+      )
+      assert.strictEqual((yield* connections.list)[0]?.state, 'ready')
+    }).pipe(Effect.provide(withGitHub(fetch, { more: [products.trello] })))
+  })
+
+  it.live('uses the token its person pasted while a call waited on a renewal, rather than say it can’t be renewed', () => {
+    const { fetch: answering, sent } = stub([
+      trelloTokens({ refresh_1: { access_token: 'trello_2', refresh_token: 'refresh_2', expires_in: 60 } }, 3_600),
+      ...TRELLO_READS,
+    ])
+    let asked = () => {}
+    const askedFor = new Promise<void>((resolve) => (asked = resolve))
+    let answer = () => {}
+    const answered = new Promise<void>((resolve) => (answer = resolve))
+    const fetch: Fetch = async (url, init) => {
+      if (typeof init?.body === 'string' && init.body.includes('grant_type=refresh_token')) {
+        asked()
+        await answered
+      }
+      return answering(url, init)
+    }
+    return Effect.gen(function* () {
+      const connections = yield* Connections
+      const instance = yield* Instance
+      const secrets = yield* Secrets
+      const { id } = yield* signInToTrello
+      const kept = JSON.parse((yield* secrets.get(id)) ?? '{}') as Record<string, unknown>
+      yield* secrets.set(id, JSON.stringify({ ...kept, expiresAt: new Date(0).toISOString() }))
+      const { tracker } = yield* connections.adapters(id)
+      // The store read over and over: what was just forked has come to where it waits well before that ends.
+      const meanwhile = Effect.repeat(connections.list, { times: 50 })
+      const renewing = yield* Effect.forkChild(tracker?.account ?? Effect.void)
+      yield* Effect.promise(() => askedFor)
+      const pasted = { product: 'trello', key: 'app-key', token: 'made-up-for-a-test', actorId: instance.personId } as const
+      const pasting = yield* Effect.forkChild(connections.connectToken(pasted))
+      yield* meanwhile
+      const waiting = yield* Effect.forkChild(tracker?.account ?? Effect.void)
+      yield* meanwhile
+      answer()
+      yield* Fiber.join(renewing)
+      assert.strictEqual((yield* Fiber.join(pasting)).id, id)
+      yield* Fiber.join(waiting)
+      // Asked once to sign in with it, and once by the call that waited: nothing was refused and looked at again.
+      assert.lengthOf(
+        sent.filter((request) => request.authorization?.includes('made-up-for-a-test') === true),
+        2,
       )
       assert.strictEqual((yield* connections.list)[0]?.state, 'ready')
     }).pipe(Effect.provide(withGitHub(fetch, { more: [products.trello] })))
@@ -1576,6 +1658,73 @@ describe('the agents', () => {
       assert.isUndefined(envOf('opencode', false).OPENCODE_DISABLE_PROJECT_CONFIG)
     }).pipe(Effect.provide(Layer.sync(Agents, () => Agents.fromRegistry()))),
   )
+
+  it.live('start a review’s lead with none of the person’s sign-ins, each agent, and Althar’s own in what it runs', () => {
+    const held = {
+      GH_TOKEN: 'made-up-for-a-test',
+      GH_ENTERPRISE_TOKEN: 'made-up-for-a-test',
+      GITHUB_TOKEN: 'made-up-for-a-test',
+      GITHUB_ENTERPRISE_TOKEN: 'made-up-for-a-test',
+      GLAB_TOKEN: 'made-up-for-a-test',
+      GITLAB_TOKEN: 'made-up-for-a-test',
+      GITLAB_ACCESS_TOKEN: 'made-up-for-a-test',
+      SSH_AUTH_SOCK: '/made/up/socket',
+      SSH_AGENT_PID: '4242',
+      SSH_ASKPASS: '/made/up/askpass',
+      GIT_ASKPASS: '/made/up/askpass',
+      GIT_SSH: '/made/up/ssh',
+      GIT_SSH_COMMAND: 'ssh -i /made/up/key',
+    }
+    const before = Object.fromEntries(Object.keys(held).map((name) => [name, process.env[name]]))
+    const names = Object.keys(held)
+    const kept = (env: Readonly<Record<string, string | undefined>>) => Object.entries(held).filter(([name, value]) => env[name] === value)
+    // What Althar's own agent is asked for: a command that says each, then the end of its turn.
+    const command =
+      process.platform === 'win32' ? names.map((name) => `echo ${name}=%${name}%`).join('&') : `env | grep -E '^(${names.join('|')})='`
+    let ran = ''
+    const provider: NativeProvider = {
+      models: async () => [{ id: 'model', name: 'Test model', context: 128_000, output: 4096, images: false }],
+      complete: async ({ messages }) => {
+        const last = messages.at(-1)
+        if (last?.role !== 'tool') return { text: '', tools: [{ id: 'run-1', name: 'run_command', input: { command } }] }
+        ran = JSON.stringify(last.content)
+        return { text: 'Done.', tools: [] }
+      },
+    }
+    return Effect.gen(function* () {
+      Object.assign(process.env, held)
+      const cwd = mkdtempSync(join(tmpdir(), 'althar-cwd-'))
+      const home = { CODEX_HOME: mkdtempSync(join(tmpdir(), 'althar-codex-home-')) }
+      for (const { definition, transport } of (yield* Agents).list) {
+        const reached = transport(cwd, home, { untrusted: true })
+        if (reached._tag === 'Process') {
+          const own = transport(cwd, home)
+          // The same agent on the team's own work has them (ADR-097).
+          assert.lengthOf(kept(own._tag === 'Process' ? childEnvironment(own.spec) : {}), names.length, definition.id)
+          const env = childEnvironment(reached.spec)
+          assert.deepStrictEqual(kept(env), [], definition.id)
+          assert.include(env.GIT_SSH_COMMAND, 'IdentityAgent=none', definition.id)
+          continue
+        }
+        const connection = yield* connect({ transport: reached, onPermission: () => Effect.succeed({ decision: 'allow' }) })
+        yield* Stream.runDrain((yield* connection.newSession({ cwd, mode: 'ask' })).prompt('Say them'))
+        assert.include(ran, 'GIT_SSH_COMMAND=ssh -F none')
+        for (const value of Object.values(held)) assert.notInclude(ran, value, definition.id)
+      }
+      assert.notStrictEqual(ran, '')
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          for (const [name, value] of Object.entries(before)) {
+            if (value === undefined) delete process.env[name]
+            else process.env[name] = value
+          }
+        }),
+      ),
+      Effect.provide(Layer.sync(Agents, () => Agents.fromRegistry(undefined, undefined, () => provider))),
+      Effect.scoped,
+    )
+  })
 
   it.effect('applies project web tools after review hardening, without changing coordinator defaults', () =>
     Effect.gen(function* () {

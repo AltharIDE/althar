@@ -4,10 +4,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
-import { expect, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { author, repository } from '../tests/repository'
-import { launch, openFirstProject, say, showPanes } from './support'
+import { expect, launch } from './driver/driver'
+import { openFirstProject, say, showPanes } from './driver/flows'
 
 /*
  * A finished task's folder (ADR-056), in a real window with the fake agent,
@@ -62,7 +63,8 @@ test('a finished task’s folder goes from Settings, its work still reads, and i
   writeFileSync(join(repo, '.gitignore'), 'node_modules\n.fixture-install\n')
   execFileSync('git', ['add', '.'], { cwd: repo, env: { ...process.env, ...author } })
   execFileSync('git', ['commit', '-q', '-m', 'Serve'], { cwd: repo, env: { ...process.env, ...author } })
-  const { electronApp, page } = await launch(home)
+  const app = await launch(home)
+  const page = app.window
   const tabs = page.getByRole('navigation', { name: 'Projects' })
   /** Settings › Work on this computer, in the Settings tab. */
   const thisComputer = async () => {
@@ -78,8 +80,8 @@ test('a finished task’s folder goes from Settings, its work still reads, and i
     await tabs.getByRole('button', { name: /^kestrel/ }).click()
   }
   try {
-    await (await electronApp.browserWindow(page)).evaluate((window) => window.setSize(1280, 860))
-    await openFirstProject(electronApp, page, repo)
+    await page.setSize(1280, 860)
+    await openFirstProject(app, repo)
     await showPanes(page, { conversation: true, board: true })
     const work = page.getByRole('region', { name: 'The project’s work' })
 
@@ -135,21 +137,21 @@ test('a finished task’s folder goes from Settings, its work still reads, and i
     await expect(legend).toHaveAccessibleName(/Can go now\s*12 MB/)
     await legend.click()
     await expect(page.getByRole('region', { name: 'Goes with Clean up' }).getByText(TITLE)).toBeVisible()
-    await page.screenshot({ path: 'test-results/folders-1-settings.png', animations: 'disabled', scale: 'css' })
+    await page.screenshot({ path: 'test-results/folders-1-settings.png', animations: 'disabled' })
     await page.keyboard.press('Escape')
     await row.getByRole('button', { name: 'Clean up' }).click()
     await expect(row.getByText(/^Freed 12 MB just now$/)).toBeVisible()
     expect(existsSync(kept)).toBe(false)
-    await page.screenshot({ path: 'test-results/folders-2-freed.png', animations: 'disabled', scale: 'css' })
+    await page.screenshot({ path: 'test-results/folders-2-freed.png', animations: 'disabled' })
     await backToProject()
 
     // The task, where the person left it: a line where its folder went, and what it changed still reads, from the commit kept as it went.
     await expect(header).toBeVisible()
     await expect(page.getByText(/^Folder removed when you cleaned up/)).toBeVisible()
-    await page.screenshot({ path: 'test-results/folders-3-thread.png', animations: 'disabled', scale: 'css' })
+    await page.screenshot({ path: 'test-results/folders-3-thread.png', animations: 'disabled' })
     await outputs.click()
     await expect(change).toBeVisible()
-    await page.screenshot({ path: 'test-results/folders-4-outputs.png', animations: 'disabled', scale: 'css' })
+    await page.screenshot({ path: 'test-results/folders-4-outputs.png', animations: 'disabled' })
     await page.getByRole('radio', { name: /Conversation/ }).click()
 
     // Run brings it back: its header says so while it is set up again, and it runs once it is.
@@ -159,14 +161,14 @@ test('a finished task’s folder goes from Settings, its work still reads, and i
     await page.getByRole('dialog', { name: 'What it runs' }).getByRole('button', { name: /^Run / }).first().click()
     await page.keyboard.press('Escape')
     await expect(header.getByText('Bringing its folder back')).toBeVisible()
-    await header.screenshot({ path: 'test-results/folders-5-coming-back.png', animations: 'disabled', scale: 'css' })
+    await header.screenshot({ path: 'test-results/folders-5-coming-back.png', animations: 'disabled' })
     writeFileSync(gate, '')
     const card = page.getByRole('article', { name: `Run of ${TITLE}` })
     await expect(card.getByRole('button', { name: /^Open localhost:\d+$/ })).toBeVisible()
     await expect(header.getByText('Bringing its folder back')).toHaveCount(0)
     await expect(page.getByText('Folder back from its branch')).toBeVisible()
     expect(existsSync(join(kept, 'node_modules', 'status'))).toBe(true)
-    await page.screenshot({ path: 'test-results/folders-6-back.png', animations: 'disabled', scale: 'css' })
+    await page.screenshot({ path: 'test-results/folders-6-back.png', animations: 'disabled' })
     await card.getByRole('button', { name: /^Stop / }).click()
 
     // Cleaned up again, a message to its lead brings it back before the lead starts.
@@ -180,6 +182,6 @@ test('a finished task’s folder goes from Settings, its work still reads, and i
     await expect(page.getByText('Folder back from its branch')).toHaveCount(2)
     expect(existsSync(kept)).toBe(true)
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

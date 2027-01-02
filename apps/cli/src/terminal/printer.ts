@@ -30,8 +30,8 @@ export interface Printer {
    * The person answers the permission waiting, here, or the answer failed (false): told before it goes, so a read of the
    * thread that finds it gone meanwhile doesn't take it to be withdrawn.
    */
-  answering(attentionId: string, asked: boolean): void
-  /** The text to write once the person answered a permission here. */
+  answering(attentionId: string, asked: boolean, decision?: 'allow' | 'reject'): void
+  /** The text to write once the person answered a permission here; none where a read has said it already. */
   answered(decision: 'allow' | 'reject'): string
   /**
    * The person asked here to stop the turn running, or the ask failed (false): the turn holding what the agent said last, or
@@ -88,6 +88,9 @@ export const printer = (threadId: string): Printer => {
   // newest not answered here already: one answered isn't asked of the person again before the thread is read.
   const waiting = new Map<string, AttentionRequest>()
   const answers = new Set<string>()
+  // A permission allowed here, until it is said: before what a read under way as it was given brings of it, which may be
+  // printed first, and then once.
+  let allowing: 'unsaid' | 'said' | undefined
   const currentPermission = () => Array.from(waiting.values()).findLast((request) => request.kind === 'permission')
   const unanswered = () => Array.from(waiting.values()).findLast((request) => request.kind === 'permission' && !answers.has(request.id))
   // What it left running that has been said: where it answers, and how it ended.
@@ -288,7 +291,12 @@ export const printer = (threadId: string): Printer => {
   const read = (thread: ThreadSnapshot, settle: boolean | ReadonlyArray<string> = false): string => {
     if (thread.threadId !== threadId) return ''
     const now = thread.session
-    let out = session === undefined && now !== null ? startedOn(now) : ''
+    let out = ''
+    if (allowing === 'unsaid') {
+      allowing = 'said'
+      out += line('  allowed')
+    }
+    if (session === undefined && now !== null) out += startedOn(now)
     // A turn's end goes before what came after it: never inside the next turn's message, read with it. Its session's end
     // says how its turns went as the thread tells it.
     const endsBefore = ended(thread, (session !== undefined && now?.id !== session.id) || settle)
@@ -351,12 +359,17 @@ export const printer = (threadId: string): Printer => {
       ([...held.values()].some((last) => event.sequence > last) ||
         !(seen.has(event.itemId) || written.has(event.itemId) || thoughts.has(event.itemId))),
     started: (sessionId, agentId, model) => (sessionId === '' ? '' : started(sessionId, agentId, model ?? null)),
-    answering: (attentionId, asked) => {
+    answering: (attentionId, asked, decision) => {
       if (asked) answers.add(attentionId)
       else answers.delete(attentionId)
+      if (asked && decision === 'allow') allowing = 'unsaid'
     },
     // A refusal shows on its tool call, as it is declined.
-    answered: (decision) => (decision === 'allow' ? line('  allowed') : ''),
+    answered: (decision) => {
+      const early = allowing === 'said'
+      allowing = undefined
+      return decision === 'allow' && !early ? line('  allowed') : ''
+    },
     said: (text) => line(text),
     // A turn runs where the agent has said something no ended turn holds, or where the thread last said one ran.
     stopping: (asked) => {

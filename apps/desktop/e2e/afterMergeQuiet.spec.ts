@@ -3,10 +3,11 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { connectGitHub, launch, openFirstProject, say, showPanes, shown, toConversation } from './support'
+import { expect, launch } from './driver/driver'
+import { openFirstProject, showPanes, shown, say, connectGitHub, toConversation } from './driver/flows'
 
 /*
  * A small change's review after it merges, under Major only (the default), in a real window: its reviewer reports a minor
@@ -25,10 +26,11 @@ test('a small change’s review after its merge with only minor findings ends as
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote])
   execFileSync('git', ['remote', 'add', 'origin', 'https://github.test/kestrel/api.git'], { cwd: repo })
   execFileSync('git', ['push', '-q', remote, 'main'], { cwd: repo })
-  const { electronApp, page } = await launch(home, { ALTHAR_FAKE_REMOTE: remote })
+  const app = await launch(home, { ALTHAR_FAKE_REMOTE: remote })
+  const page = app.window
   try {
-    await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1280, 900))
-    await openFirstProject(electronApp, page, repo)
+    await page.setSize(1280, 900)
+    await openFirstProject(app, repo)
     await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await connectGitHub(page)
 
@@ -68,18 +70,19 @@ test('a small change’s review after its merge with only minor findings ends as
       .getByRole('radiogroup', { name: 'Face' })
       .getByRole('radio', { name: /Conversation/ })
       .click()
-    const line = page.locator('[data-review]').filter({ hasText: '2 findings' }).last()
+    const line = page.getByRole('button', { name: /2 findings/ }).last()
     await expect(line).toContainText('None major')
     await expect(page.getByRole('button', { name: 'Fix it' })).toHaveCount(0)
     await expect(page.getByRole('button', { name: 'Leave it' })).toHaveCount(0)
     await line.scrollIntoViewIfNeeded()
-    await line.screenshot({ path: 'test-results/after-merge-quiet-line.png', animations: 'disabled', scale: 'css' })
+    await line.screenshot({ path: 'test-results/after-merge-quiet-line.png', animations: 'disabled' })
 
     // Opened, its findings are there to read.
-    await line.getByRole('button').first().click()
-    await expect(line).toContainText('minor', { ignoreCase: true })
-    await expect(line).toContainText('nit', { ignoreCase: true })
-    await line.screenshot({ path: 'test-results/after-merge-quiet-open.png', animations: 'disabled', scale: 'css' })
+    await line.click()
+    await expect(line).toHaveAttribute('aria-expanded', 'true')
+    await expect(shown(page, /^minor$/i).first()).toBeVisible()
+    await expect(shown(page, /^nit$/i).first()).toBeVisible()
+    await page.screenshot({ path: 'test-results/after-merge-quiet-open.png', animations: 'disabled' })
 
     // On the board it waits on nobody: settled, not in Needs you.
     await page.getByRole('button', { name: 'Back to kestrel' }).click()
@@ -88,6 +91,6 @@ test('a small change’s review after its merge with only minor findings ends as
     await expect(work.getByText('PR #1 merged')).toBeVisible()
     await expect(work.getByText(/Review found/)).toHaveCount(0)
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

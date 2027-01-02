@@ -5,7 +5,8 @@
 export const structure = {
   root: 'packages/persistence-sqlite/src',
   file: 'packages/persistence-sqlite/structure.js',
-  entries: [{ path: 'index.ts', purpose: "The package's one entry: the store's database, readers, ledger, commands and revisions" }],
+  // Beside it, `./canonicalJson` is writes/canonicalJson.ts alone, for what writes the store's JSON without opening one.
+  entries: [{ path: 'index.ts', purpose: "The package's entry: the store's database, readers, ledger, commands and revisions" }],
   folders: [
     {
       path: 'database',

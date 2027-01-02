@@ -64,6 +64,10 @@ const midwayIn = (gitDir: string): Midway | null => {
   }
 }
 
+/** The step of git's under way in a checkout, if there is one. */
+export const midwayOf = (path: string): Effect.Effect<Midway | null, GitFailed> =>
+  Effect.map(git(path, 'rev-parse', '--absolute-git-dir'), midwayIn)
+
 /** Reads a checkout without changing anything. */
 export const readCheckout = (path: string): Effect.Effect<Checkout, GitFailed> =>
   Effect.gen(function* () {
@@ -71,8 +75,7 @@ export const readCheckout = (path: string): Effect.Effect<Checkout, GitFailed> =
     const branch = (yield* currentBranch(path)) ?? null
     const uncommitted = yield* changedFiles(path)
     const untracked = yield* untrackedFiles(path)
-    const gitDir = yield* git(path, 'rev-parse', '--absolute-git-dir')
-    const midway = midwayIn(gitDir)
+    const midway = yield* midwayOf(path)
     return { branch, head, uncommitted, untracked, midway }
   })
 
@@ -186,6 +189,12 @@ const plainly = (failure: GitFailed) => {
 }
 
 /**
+ * Switches the person's checkout, refused over a file git ignores as over any other it doesn't track, where git would
+ * otherwise write over it without a word: an `.env` of theirs is as much theirs, and nothing else has it.
+ */
+export const switched = (path: string, ...to: ReadonlyArray<string>) => git(path, 'switch', '--quiet', '--no-overwrite-ignore', ...to)
+
+/**
  * Takes a clean checkout for a task: makes its branch at `start` and checks it out, with no upstream of its own, as a worktree's
  * is. Read again first, so changes made since it was read stop it. Returns the branch made and what the checkout was on, a
  * branch or, detached, a commit, which it goes back to. Where `start` has a file the checkout has untracked, git refuses the
@@ -197,7 +206,7 @@ export const takeCheckout = (path: string, planned: string, start: string) =>
     if (!isClean(before)) return yield* new GitFailed({ args: ['switch'], cwd: path, stderr: 'The checkout has changes not committed.' })
     const commit = yield* commitOf(path, start)
     const branch = yield* freeBranch(path, planned)
-    yield* git(path, 'switch', '--quiet', '--no-track', '--create', branch, commit).pipe(Effect.mapError(plainly))
+    yield* switched(path, '--no-track', '--create', branch, commit).pipe(Effect.mapError(plainly))
     return { branch, returnsTo: before.branch ?? before.head }
   })
 
@@ -217,11 +226,9 @@ export const giveBack = (path: string, taskBranch: string, returnsTo: string): E
     if (now.branch !== taskBranch) return { kind: 'moved' }
     if (!isClean(now)) return { kind: 'changes', files: now.uncommitted }
     const toBranch = yield* branchExists(path, returnsTo)
-    const switched = yield* Effect.result(
-      toBranch ? git(path, 'switch', '--quiet', returnsTo) : git(path, 'switch', '--quiet', '--detach', returnsTo),
-    )
-    if (switched._tag === 'Success') return { kind: 'back' }
-    const files = overwrittenBy(switched.failure)
+    const tried = yield* Effect.result(toBranch ? switched(path, returnsTo) : switched(path, '--detach', returnsTo))
+    if (tried._tag === 'Success') return { kind: 'back' }
+    const files = overwrittenBy(tried.failure)
     if (files.length > 0) return { kind: 'overwrites', files }
-    return yield* switched.failure
+    return yield* tried.failure
   })

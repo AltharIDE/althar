@@ -21,7 +21,7 @@ import { change, refusedOr, timestamp } from './records'
  * Everything here is known to the registry from the moment it is owed until it is done, and kept a week after, to read how
  * it went, then swept. Live stays what happens now, for the window and for what looks while work runs. So far: a turn's end,
  * a session's end, the person's answer to a call its agent set aside, the person's words, the start of a turn that carries
- * them, and a task's pull request heard closed on its host.
+ * them, a task's pull request heard closed on its host, and what a lead is told of a draft of its.
  */
 
 /** A turn's end, as Live says it and what follows from it is given it. */
@@ -61,10 +61,23 @@ export interface ChangeClosed {
 }
 
 /**
- * What something follows from: a turn's end, a session's, a call's, the person's words, the turn that carries them, a pull
- * request closed, or an aside made a task.
+ * What became of a draft of a lead's, an issue or changes to issues, in the words it is told (workflow/tasks/draftsTold.ts):
+ * told by the command it keeps, so once. Live doesn't say it: the draft's card does.
  */
-export type End = TurnEnd | SessionEnd | CallClosed | PersonSaid | TurnStart | ChangeClosed | AsideMade
+export interface DraftTold {
+  readonly _tag: 'DraftTold'
+  readonly threadId: string
+  readonly about: 'issueDraft' | 'issueChanges'
+  readonly draftId: string
+  readonly commandId: string
+  readonly words: string
+}
+
+/**
+ * What something follows from: a turn's end, a session's, a call's, the person's words, the turn that carries them, a pull
+ * request closed, an aside made a task, or what became of a lead's draft.
+ */
+export type End = TurnEnd | SessionEnd | CallClosed | PersonSaid | TurnStart | ChangeClosed | AsideMade | DraftTold
 
 /** How a reaction is given an end. */
 export interface Given {
@@ -88,7 +101,8 @@ const PERSON_SAID = 'person_said'
 const TURN_STARTED = 'turn_started'
 const ASIDE_MADE = 'aside_made'
 const CHANGE_CLOSED = 'change_closed'
-const KINDS = [TURN_ENDED, SESSION_ENDED, CALL_CLOSED, PERSON_SAID, TURN_STARTED, CHANGE_CLOSED, ASIDE_MADE]
+const DRAFT_TOLD = 'draft_told'
+const KINDS = [TURN_ENDED, SESSION_ENDED, CALL_CLOSED, PERSON_SAID, TURN_STARTED, CHANGE_CLOSED, ASIDE_MADE, DRAFT_TOLD]
 
 /** The kind of work item an end owes, by its tag: what reads the store for an end still owed names it so. */
 export const kindOf = (tag: End['_tag']) =>
@@ -100,6 +114,7 @@ export const kindOf = (tag: End['_tag']) =>
     TurnStarted: TURN_STARTED,
     AsideMade: ASIDE_MADE,
     ChangeClosed: CHANGE_CLOSED,
+    DraftTold: DRAFT_TOLD,
   })[tag]
 
 /**
@@ -123,8 +138,16 @@ const TurnKept = Schema.Struct({
   errorClass: Schema.optionalKey(Schema.String),
   failure: Schema.optionalKey(Schema.String),
   stopReason: Schema.optionalKey(Schema.String),
+  stoppedBy: Schema.optionalKey(Schema.Literals(['person', 'task_stop', 'stall', 'loop', 'connection', 'agent'])),
+  refused: Schema.optionalKey(Schema.String),
 })
-const SessionKept = Schema.Struct({ threadId: Schema.String, sessionId: Schema.String, state: Schema.String })
+const SessionKept = Schema.Struct({
+  threadId: Schema.String,
+  sessionId: Schema.String,
+  state: Schema.String,
+  reason: Schema.optionalKey(Schema.Literals(['stopped', 'shutdown', 'settled', 'idle'])),
+  stoppedBy: Schema.optionalKey(Schema.Literals(['person', 'task_stop', 'stall', 'loop', 'connection'])),
+})
 const CallKept = Schema.Struct({
   threadId: Schema.String,
   attentionId: Schema.String,
@@ -140,6 +163,13 @@ const StartKept = Schema.Struct({
 })
 const AsideKept = Schema.Struct({ threadId: Schema.String, commandId: Schema.String, attentionId: Schema.NullOr(Schema.String) })
 const ClosedKept = Schema.Struct({ threadId: Schema.String, taskId: Schema.String, linkId: Schema.String })
+const ToldKept = Schema.Struct({
+  threadId: Schema.String,
+  about: Schema.Literals(['issueDraft', 'issueChanges']),
+  draftId: Schema.String,
+  commandId: Schema.String,
+  words: Schema.String,
+})
 const decodeTurn = Schema.decodeUnknownEffect(Schema.fromJsonString(TurnKept))
 const decodeSession = Schema.decodeUnknownEffect(Schema.fromJsonString(SessionKept))
 const decodeCall = Schema.decodeUnknownEffect(Schema.fromJsonString(CallKept))
@@ -147,6 +177,7 @@ const decodePerson = Schema.decodeUnknownEffect(Schema.fromJsonString(PersonKept
 const decodeStart = Schema.decodeUnknownEffect(Schema.fromJsonString(StartKept))
 const decodeAside = Schema.decodeUnknownEffect(Schema.fromJsonString(AsideKept))
 const decodeClosed = Schema.decodeUnknownEffect(Schema.fromJsonString(ClosedKept))
+const decodeTold = Schema.decodeUnknownEffect(Schema.fromJsonString(ToldKept))
 
 /** The work item an end owes: its kind, and what it is of. */
 const itemOf = (end: End) => {
@@ -165,6 +196,8 @@ const itemOf = (end: End) => {
       return { kind: ASIDE_MADE, subjectType: 'thread', subjectId: end.threadId }
     case 'ChangeClosed':
       return { kind: CHANGE_CLOSED, subjectType: 'external_link', subjectId: end.linkId }
+    case 'DraftTold':
+      return { kind: DRAFT_TOLD, subjectType: 'thread', subjectId: end.threadId }
   }
 }
 
@@ -183,6 +216,8 @@ const keptOf = (kind: string, payload: string): Effect.Effect<End, Schema.Schema
       return Effect.map(decodeAside(payload), (kept): End => ({ _tag: 'AsideMade', ...kept }))
     case CHANGE_CLOSED:
       return Effect.map(decodeClosed(payload), (kept): End => ({ _tag: 'ChangeClosed', ...kept }))
+    case DRAFT_TOLD:
+      return Effect.map(decodeTold(payload), (kept): End => ({ _tag: 'DraftTold', ...kept }))
     default:
       return Effect.map(decodeCall(payload), (kept): End => ({ _tag: 'AttentionClosed', ...kept }))
   }
@@ -565,6 +600,8 @@ const saidOf = (end: End) => {
       return 'an aside made a task'
     case 'ChangeClosed':
       return 'a pull request closed'
+    case 'DraftTold':
+      return 'what became of a draft'
   }
 }
 
@@ -581,6 +618,7 @@ const countedOf = (ends: ReadonlyArray<End>) => {
     ...of('PersonSaid', 'the person’s words', 'times the person’s words'),
     ...of('TurnStarted', 'a turn’s start', 'turns’ starts'),
     ...of('ChangeClosed', 'a pull request closed', 'pull requests closed'),
+    ...of('DraftTold', 'what became of a draft', 'drafts whose lead is told'),
   ]
   return said.length < 2 ? said.join('') : `${said.slice(0, -1).join(', ')} and ${said.at(-1)}`
 }

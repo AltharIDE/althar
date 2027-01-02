@@ -118,8 +118,8 @@ export const subAgentOf = (title: string, rawInput: unknown, meta?: unknown): Su
     const asked = words(input?.['prompt'])
     return {
       label: line(asked ?? 'Sub-agent'),
-      ...(model === undefined ? {} : { model }),
       ...(asked === undefined ? { guessed: true } : {}),
+      ...(model === undefined ? {} : { model }),
     }
   }
   // As for a web call: an update without its input says nothing new of what it was asked.

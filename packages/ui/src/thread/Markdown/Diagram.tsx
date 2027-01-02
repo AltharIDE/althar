@@ -17,10 +17,21 @@ export type DiagramText = Words['kit']['thread']['diagram'] & { lightbox?: Parti
 export const diagramText: DiagramText = words.kit.thread.diagram
 
 /** A fenced block's text, as code, with its copy in the corner. */
-export function CodeBlock({ text, copy, after }: { text: string; copy: Partial<CopyButtonText> | undefined; after?: ReactNode }) {
+export function CodeBlock({
+  text,
+  copy,
+  after,
+  drawing,
+}: {
+  text: string
+  copy: Partial<CopyButtonText> | undefined
+  after?: ReactNode
+  /** A diagram is on its way to take its place: said on the block, for what waits to see it drawn. */
+  drawing?: boolean
+}) {
   /* the copy sits in the block's corner, over a band the code keeps clear of; beside a single line instead */
   return (
-    <div className={cx(s.block, !text.includes('\n') && s.oneLine)}>
+    <div className={cx(s.block, !text.includes('\n') && s.oneLine)} data-drawing={drawing || undefined}>
       <pre>
         <code>{text}</code>
       </pre>
@@ -84,7 +95,7 @@ export function Diagram({
   }, [source, theme, done])
 
   const now = shown?.source === source ? shown : undefined
-  if (now === undefined) return <CodeBlock text={source} copy={copy} />
+  if (now === undefined) return <CodeBlock text={source} copy={copy} drawing={done && source.trim() !== ''} />
   if (now.error !== undefined)
     return (
       <CodeBlock

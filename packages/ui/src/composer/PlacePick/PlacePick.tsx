@@ -67,7 +67,9 @@ export function PlacePick({ value, projects, computer, onChange, className, text
           ) : (
             none && <Icon name="computer" size={14} className={s.glyph} />
           )}
-          <span className={s.name}>{name}</span>
+          <span dir="auto" className={s.name}>
+            {name}
+          </span>
           <Icon name="chevronD" size={10} className={s.chevron} />
         </button>
       }

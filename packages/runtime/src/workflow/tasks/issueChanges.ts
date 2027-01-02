@@ -18,10 +18,10 @@ import { type ActorId, Ids, type IssueChangeState, issueChangeLifecycle, newId, 
 import type { Ledger } from '@althar/persistence-sqlite'
 import { Clock, Context, Duration, Effect, Layer, Schema } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
-import { SqlClient } from 'effect/sql'
+import { SqlClient, type SqlError } from 'effect/sql'
 
 import { Connections } from '../../connections/connections'
-import { envelope } from '../../store/records/envelope'
+import { changeForTracker, forHost } from '../../connections/codeHosts/credit'
 import { taskShown } from '../../store/artifacts/evidence'
 import { NotFound, OutwardUncertain } from '../../kit/errors/errors'
 import { Instance } from '../../store/instance/instance'
@@ -31,12 +31,16 @@ import { Issues, keyRange } from '../../connections/issues/issues'
 import { outward } from '../../store/records/outward'
 import { movesIssues, Policies } from '../../policy/policies'
 import { keepSnapshot } from '../../store/records/linkSnapshots'
+import { FollowUps } from '../../store/records/followUps'
 import { fact, type Move, move, timestamp } from '../../store/records/records'
 import { Sessions } from '../../sessions/sessions'
+import { receiptOf, sentOf, stillThere } from '../../store/threads/issueChangesSent'
 import { addItem, updateItem } from '../../store/threads/threads'
 import { defineTool, POOL } from '../../store/tools/toolDefinition'
+import { Agents } from '../../store/instance/config'
 import { type ToolAccess, ToolServer } from '../../agents/tools/toolServer'
 import { ToolRefused } from '../../kit/errors/toolErrors'
+import { oweLead, owing, tellLeads } from './draftsTold'
 
 /*
  * Changes to issues on the person's trackers (docs/architecture/06,
@@ -67,8 +71,9 @@ import { ToolRefused } from '../../kit/errors/toolErrors'
  * Applying calls each tracker outside any transaction, each issue's change
  * as an outward action with its receipt; a change made twice changes
  * nothing more, so one whose answer was lost, or that Althar closed in the
- * middle of, can be applied again. A comment can't: one whose answer was
- * lost says to look first.
+ * middle of, can be applied again. A comment made twice is there twice: one
+ * whose answer was lost says to look first, and goes again only as the
+ * person presses Apply again.
  */
 
 /** Who proposes a card: told apart for what each hears of it after. */
@@ -185,13 +190,13 @@ export const cardOf = (row: Row): IssueChangesCard => ({
 })
 
 /** Whether a failure leaves it unknown if the tracker made the change: its answer, not the request, was lost. */
-const lost = (error: unknown) =>
+const isLost = (error: unknown) =>
   error instanceof OutwardUncertain ||
   (error instanceof ConnectorFailed && (error.reason === 'unreachable' || error.reason === 'invalid_response'))
 
 /** Why applying an issue's change failed, in words its card shows. */
 const failureWords = (error: unknown, tracker: string, comment: boolean): string => {
-  if (lost(error))
+  if (isLost(error))
     return comment
       ? `Its answer was lost, so Althar can’t tell whether ${tracker} took the comment. Look on ${tracker} before you try again.`
       : `Its answer was lost, so it may have changed on ${tracker}. Applying again is safe.`
@@ -211,7 +216,33 @@ const failureWords = (error: unknown, tracker: string, comment: boolean): string
   return `The connection to ${tracker} is gone. Connect it again, then try again.`
 }
 
-type Store = SqlClient.SqlClient | Instance | Ledger | SecureRandom.SecureRandom | Connections | Sessions | Issues | Policies | ToolServer
+/** Why a card applied only in part, by the keys of the issues that didn't: which didn't change, and which Althar can't tell of. */
+const partly = (failed: ReadonlyArray<string>, unsure: ReadonlySet<string>) => {
+  const plain = failed.filter((key) => !unsure.has(key))
+  const doubted = failed.filter((key) => unsure.has(key))
+  return [
+    ...(plain.length === 0 ? [] : [`${plain.join(', ')} didn’t change.`]),
+    ...(doubted.length === 0 ? [] : [`Althar can’t tell whether ${doubted.join(', ')} changed.`]),
+  ].join(' ')
+}
+
+/** Why a card Althar closed while applying didn't all apply: with where to look first, for the comments that may be there. */
+const cutWords = (comments: ReadonlyArray<Entry>) =>
+  comments.length === 0
+    ? 'Althar closed while applying these. Applying them again is safe.'
+    : `Althar closed while applying these, so it can’t tell whether the comment on ${comments.map((entry) => entry.key).join(', ')} went through. Look on ${[...new Set(comments.map((entry) => entry.tracker))].join(', ')} before you apply them again.`
+
+type Store =
+  | SqlClient.SqlClient
+  | Instance
+  | Ledger
+  | SecureRandom.SecureRandom
+  | Connections
+  | Sessions
+  | Issues
+  | Policies
+  | ToolServer
+  | FollowUps
 
 /** An issue's change as a tool takes it: by the tracker's names, labels and people added and taken off in lists of their own. */
 const AskedChange = Schema.Struct({
@@ -401,15 +432,17 @@ export class IssueChanges extends Context.Service<
     ): Effect.Effect<void>
   }
 >()('@althar/runtime/IssueChanges') {
-  static readonly layer: Layer.Layer<IssueChanges, never, Store> = Layer.effect(
+  static readonly layer: Layer.Layer<IssueChanges, never, Agents | Store> = Layer.effect(
     IssueChanges,
     Effect.gen(function* () {
       const context = yield* Effect.context<Store>()
       const instance = yield* Instance
+      const agentNames = (yield* Agents).list.map((entry) => entry.definition.name)
       const connections = yield* Connections
       const sessions = yield* Sessions
       const issues = yield* Issues
       const policies = yield* Policies
+      const followUps = yield* FollowUps
       const provide = <A, E>(effect: Effect.Effect<A, E, Store>) => Effect.provideContext(effect, context)
       const refused = (message: string) => new IssueChangeRefused({ message })
 
@@ -434,7 +467,7 @@ export class IssueChanges extends Context.Service<
 
       /**
        * Moves a card from one of `from` to `to` (`move`), in one transaction with its card, so two presses can't both apply
-       * it; its fact names the move.
+       * it; its fact names the move. What a lead is told of it (`told`) is owed there too, for the caller to give (`owed`).
        */
       const transition = (
         changesId: string,
@@ -444,34 +477,41 @@ export class IssueChanges extends Context.Service<
         type: string,
         actorId: ActorId,
         payload?: (row: Row) => unknown,
+        told?: (row: Row) => Effect.Effect<string, SqlError.SqlError, SqlClient.SqlClient>,
       ) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
-          return yield* sql.withTransaction(
-            Effect.gen(function* () {
-              const row = yield* load(changesId)
-              const at = yield* timestamp
-              const revision = yield* move(issueChangeLifecycle, 'issue_changes', changesId, {
-                from,
-                to,
-                set: { ...set(row, at), updatedAt: at },
-                by: `IssueChanges.${type}`,
-              })
-              if (revision === undefined) return { changed: false as const, row }
-              const after = yield* load(changesId)
-              yield* fact({
-                projectId: row.projectId,
-                aggregateType: 'issue_change',
-                aggregateId: changesId,
-                revision,
-                type,
-                ...(payload === undefined ? {} : { payload: payload(after) }),
-                actorId,
-              })
-              yield* showCard(changesId)
-              return { changed: true as const, row: after }
-            }),
+          const { made, owed } = yield* owing(followUps, (owes) =>
+            sql.withTransaction(
+              Effect.gen(function* () {
+                const row = yield* load(changesId)
+                const at = yield* timestamp
+                const revision = yield* move(issueChangeLifecycle, 'issue_changes', changesId, {
+                  from,
+                  to,
+                  set: { ...set(row, at), updatedAt: at },
+                  by: `IssueChanges.${type}`,
+                })
+                if (revision === undefined) return { changed: false as const, row }
+                const after = yield* load(changesId)
+                yield* fact({
+                  projectId: row.projectId,
+                  aggregateType: 'issue_change',
+                  aggregateId: changesId,
+                  revision,
+                  type,
+                  ...(payload === undefined ? {} : { payload: payload(after) }),
+                  actorId,
+                })
+                yield* showCard(changesId)
+                // Nothing for the coordinator's, which it hears as news, or Althar's own.
+                if (told !== undefined && after.proposedBy === 'lead')
+                  owes(yield* oweLead(followUps, after, 'issueChanges', yield* told(after)))
+                return { changed: true as const, row: after }
+              }),
+            ),
           )
+          return { ...made, owed }
         })
 
       /** An issue as its tracker has it now, with where it is: by its key or link, or where a task keeps it. */
@@ -570,8 +610,14 @@ export class IssueChanges extends Context.Service<
           return changesId
         })
 
-      /** What applying does to one issue: its change, its comment or its link, as an outward action with its receipt. */
-      const applyEntry = (row: Row, entry: Entry, index: number) =>
+      /**
+       * What applying does to one issue: its change, its comment or its link,
+       * as an outward action with its receipt. Its words are cleaned here, as
+       * they go out, whoever proposed them and however long the card waited.
+       * `pressed` is the person's word to apply the card, once it said what
+       * didn't go through: a comment whose answer was lost goes again by it.
+       */
+      const applyEntry = (row: Row, entry: Entry, index: number, pressed: boolean) =>
         Effect.gen(function* () {
           const adapters = yield* connections.adapters(entry.connectionId)
           const tracker = adapters.tracker
@@ -587,17 +633,18 @@ export class IssueChanges extends Context.Service<
               subject,
               target,
               operation: 'comment_issue',
-              key: `issue_change:${row.id}:${index}`,
+              key: receiptOf(row.id, entry, index),
               request: { length: entry.comment.length },
-              // Twice would post it twice.
+              // Twice would post it twice: only the person, told to look first, sends one again that may be there.
               retryable: false,
+              ...(pressed ? { again: { after: Number.NEGATIVE_INFINITY, done: () => true } } : {}),
               perform: Effect.as(
-                Effect.flatMap(tracker.issue(entry.ref), (issue) => tracker.comment(issue, entry.comment ?? '')),
+                Effect.flatMap(tracker.issue(entry.ref), (issue) => tracker.comment(issue, forHost(entry.comment ?? '', agentNames))),
                 true,
               ),
               encode: () => true,
               // Done once, it is done: asked again, its receipt answers.
-              decode: () => true,
+              decode: (kept) => (kept === true ? true : undefined),
             })
           if (entry.link !== undefined)
             return yield* outward({
@@ -605,11 +652,13 @@ export class IssueChanges extends Context.Service<
               subject,
               target,
               operation: 'link_issue',
-              key: entry.receipt ?? `issue_change:${row.id}:${index}`,
+              key: receiptOf(row.id, entry, index),
               request: { url: entry.link.url },
               retryable: true,
               perform: Effect.as(
-                Effect.flatMap(tracker.issue(entry.ref), (issue) => tracker.link(issue, entry.link ?? { url: '', title: '' })),
+                Effect.flatMap(tracker.issue(entry.ref), (issue) =>
+                  tracker.link(issue, { url: entry.link?.url ?? '', title: forHost(entry.link?.title ?? '', agentNames) }),
+                ),
                 true,
               ),
               encode: () => true,
@@ -621,12 +670,12 @@ export class IssueChanges extends Context.Service<
             subject,
             target,
             operation: 'change_issue',
-            key: `issue_change:${row.id}:${index}`,
+            key: receiptOf(row.id, entry, index),
             request: { fields: fieldsOf(entry.change) },
             // Made twice, a change changes nothing more.
             retryable: true,
             perform: Effect.flatMap(tracker.issue(entry.ref), (issue) =>
-              Effect.map(tracker.update(issue, entry.change), (after) => ({ status: after.status })),
+              Effect.map(tracker.update(issue, changeForTracker(issue, entry.change, agentNames)), (after) => ({ status: after.status })),
             ),
             encode: (answer: { readonly status: Issue['status'] }) => answer,
             decode: (kept) => kept as { readonly status: Issue['status'] },
@@ -638,12 +687,12 @@ export class IssueChanges extends Context.Service<
        * limits ask for, where the batch is big; and once more after the wait
        * a tracker asks for, where it says how long and that isn't long.
        */
-      const pacedEntry = (row: Row, entry: Entry, index: number, paced: boolean) =>
+      const pacedEntry = (row: Row, entry: Entry, index: number, paced: boolean, pressed: boolean) =>
         Effect.gen(function* () {
           // In a batch that big, as long as its tracker asks between writes (its product's `paced`); others' limits hold one at once.
           const pause = productInfo(entry.product)?.paced ?? 0
           if (paced && index > 0 && pause > 0) yield* Effect.sleep(Duration.millis(pause))
-          return yield* applyEntry(row, entry, index).pipe(
+          return yield* applyEntry(row, entry, index, pressed).pipe(
             Effect.catchIf(
               (error) => error instanceof ConnectorFailed && error.reason === 'rate_limited' && error.retryAt !== undefined,
               (error) =>
@@ -651,33 +700,11 @@ export class IssueChanges extends Context.Service<
                   const wait = Date.parse((error as ConnectorFailed).retryAt ?? '') - (yield* Clock.currentTimeMillis)
                   if (Number.isNaN(wait) || wait > WAITED) return yield* Effect.fail(error)
                   yield* Effect.sleep(Duration.millis(Math.max(0, wait)))
-                  return yield* applyEntry(row, entry, index)
+                  return yield* applyEntry(row, entry, index, pressed)
                 }),
             ),
           )
         })
-
-      /**
-       * Tells a task's lead what the person decided about a card of its,
-       * quietly: in its thread, as input Althar writes. Nothing for the
-       * coordinator's, which it hears as news, or Althar's own; nor for a
-       * task that is over.
-       */
-      const tellLead = (row: Row, words: string) =>
-        Effect.gen(function* () {
-          if (row.proposedBy !== 'lead') return
-          const sql = yield* SqlClient.SqlClient
-          const [thread] = yield* sql<{ id: string }>`
-            SELECT t.id FROM threads t JOIN tasks k ON k.id = t.task_id
-            WHERE t.id = ${row.threadId} AND t.kind = 'task' AND k.state = 'open'`
-          if (thread === undefined) return
-          yield* sessions.send({
-            envelope: yield* envelope('thread.send', { threadId: thread.id, issueChanges: row.id }, undefined, instance.systemId),
-            threadId: thread.id,
-            body: words,
-            quiet: true,
-          })
-        }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not tell a lead what became of its issue changes', cause)))
 
       /** The issue a task came from, as its card shows it, read again where a card changed its status. */
       const refreshOwn = (row: Row, entry: Entry, status: Issue['status']) =>
@@ -698,7 +725,8 @@ export class IssueChanges extends Context.Service<
       const open: ReadonlyArray<IssueChangeState> = ['pending', 'failed']
       const closed = (row: Row) => new ChangesClosed({ changesId: row.id, state: row.state })
 
-      const apply: IssueChanges['Service']['apply'] = (changesId, actorId) =>
+      /** Applies a card: as the person pressed Apply on it (`pressed`), or as its agent proposed it at once. */
+      const applying = (changesId: string, actorId: ActorId, pressed: boolean) =>
         provide(
           Effect.gen(function* () {
             const marked = yield* transition(changesId, open, 'applying', () => ({ error: null }), 'issue_change.applying', actorId)
@@ -707,19 +735,23 @@ export class IssueChanges extends Context.Service<
             const before = decodeEntries(row.changes)
             // Each issue on its own: what applied stays applied, and what didn't says why. A big batch is paced to its trackers.
             const paced = before.length >= PACED_FROM
+            const unsure = new Set<string>()
             const after = yield* Effect.forEach(before, (entry, index) =>
               entry.applied === true
                 ? Effect.succeed(entry)
-                : Effect.map(Effect.result(pacedEntry(row, entry, index, paced)), (made): Entry => {
+                : Effect.map(Effect.result(pacedEntry(row, entry, index, paced, pressed)), (made): Entry => {
                     if (made._tag === 'Success')
                       return {
                         ...entry,
+                        // As it went out, whoever wrote it.
+                        ...(entry.comment === undefined ? {} : { comment: forHost(entry.comment, agentNames) }),
                         applied: true,
                         error: null,
                         ...(typeof made.success === 'object' && made.success !== null && 'status' in made.success
                           ? { became: made.success.status.name }
                           : {}),
                       }
+                    if (isLost(made.failure)) unsure.add(entry.key)
                     return { ...entry, applied: false, error: failureWords(made.failure, entry.tracker, entry.comment !== undefined) }
                   }),
             )
@@ -740,12 +772,24 @@ export class IssueChanges extends Context.Service<
                     ? null
                     : failed.length === after.length
                       ? (failed[0]?.error ?? 'It didn’t apply.')
-                      : `${failed.map((entry) => entry.key).join(', ')} didn’t change.`,
+                      : partly(
+                          failed.map((entry) => entry.key),
+                          unsure,
+                        ),
                 ...(failed.length === 0 ? { decidedAt: at } : {}),
               }),
               failed.length === 0 ? 'issue_change.applied' : 'issue_change.failed',
               actorId,
               (now) => ({ changes: changeWords(decodeEntries(now.changes)), error: now.error }),
+              // What it applied at once, its lead heard from its tool already.
+              row.direct === 1
+                ? undefined
+                : (now) =>
+                    Effect.succeed(
+                      now.state === 'applied'
+                        ? `The person applied your change to the issue: ${changeWords(after)}.`
+                        : `Your change to the issue didn’t all apply: ${now.error ?? ''} The person can apply it again from its card.`,
+                    ),
             )
             // A task's own issue shows as it now stands.
             for (const entry of after)
@@ -759,17 +803,12 @@ export class IssueChanges extends Context.Service<
                 )
                 if (now._tag === 'Success' && now.success !== undefined) yield* refreshOwn(row, entry, now.success)
               }
-            // What it applied at once, its lead heard from its tool already.
-            if (ended.changed && row.direct === 0)
-              yield* tellLead(
-                ended.row,
-                ended.row.state === 'applied'
-                  ? `The person applied your change to the issue: ${changeWords(after)}.`
-                  : `Your change to the issue didn’t all apply: ${ended.row.error ?? ''} The person can apply it again from its card.`,
-              )
+            if (ended.owed !== undefined) yield* followUps.release(ended.owed)
             return cardOf(ended.row)
           }),
         )
+
+      const apply: IssueChanges['Service']['apply'] = (changesId, actorId) => applying(changesId, actorId, true)
 
       const discard: IssueChanges['Service']['discard'] = (changesId, actorId) =>
         provide(
@@ -781,12 +820,18 @@ export class IssueChanges extends Context.Service<
               (_, at) => ({ error: null, decidedAt: at }),
               'issue_change.discarded',
               actorId,
+              undefined,
+              (row) => {
+                const entries = decodeEntries(row.changes)
+                return Effect.map(
+                  stillThere({ ...row, entries }),
+                  (there) =>
+                    `The person discarded your change to the issue (${changeWords(entries)})${there === '' ? ': nothing changed on the tracker.' : `.${there}`} Don't propose it again unless they ask.`,
+                )
+              },
             )
             if (!result.changed) return yield* closed(result.row)
-            yield* tellLead(
-              result.row,
-              `The person discarded your change to the issue (${changeWords(decodeEntries(result.row.changes))}): nothing changed on the tracker. Don't propose it again unless they ask.`,
-            )
+            if (result.owed !== undefined) yield* followUps.release(result.owed)
           }),
         )
 
@@ -803,7 +848,7 @@ export class IssueChanges extends Context.Service<
         Effect.gen(function* () {
           const changesId = yield* make(input)
           if (!input.direct) return cardOf(yield* load(changesId))
-          return yield* apply(changesId, input.actorId)
+          return yield* applying(changesId, input.actorId, false)
         })
 
       const entryOf = (at: Found, more: Partial<Entry>): Entry => ({
@@ -1028,20 +1073,30 @@ export class IssueChanges extends Context.Service<
           yield* Effect.logDebug('Moved a task’s issue with its pull request', proposed.card?.changesId ?? proposed.left.join(' '))
         })
 
-      // A card Althar closed while applying may have applied in part: said so, and applying it again is safe.
+      yield* tellLeads(followUps, sessions, provide)
+
+      // A card Althar closed while applying may have applied in part: said so. Applying it again is safe, but for a comment that
+      // may be there already.
       yield* provide(
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
-          const stuck = yield* sql<{ id: string }>`SELECT id FROM issue_changes WHERE state = 'applying'`
+          const stuck = yield* sql<{ id: string; projectId: ProjectId; changes: string }>`
+            SELECT id, project_id, changes FROM issue_changes WHERE state = 'applying'`
           for (const card of stuck)
-            yield* transition(
-              card.id,
-              ['applying'],
-              'failed',
-              () => ({ error: 'Althar closed while applying these. Applying them again is safe.' }),
-              'issue_change.failed',
-              instance.systemId,
-              (row) => ({ error: row.error }),
+            yield* Effect.gen(function* () {
+              const { unsure } = yield* sentOf({ ...card, entries: decodeEntries(card.changes) })
+              yield* transition(
+                card.id,
+                ['applying'],
+                'failed',
+                () => ({ error: cutWords(unsure.filter((entry) => entry.comment !== undefined)) }),
+                'issue_change.failed',
+                instance.systemId,
+                (row) => ({ error: row.error }),
+              )
+            }).pipe(
+              // One that can't be is left, and keeps none of the others back.
+              Effect.catchCause((cause) => Effect.logWarning('Could not settle issue changes left being applied', cause)),
             )
         }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not settle the issue changes left being applied', cause))),
       )

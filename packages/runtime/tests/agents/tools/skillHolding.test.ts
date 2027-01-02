@@ -215,7 +215,7 @@ describe('the roles and projects a skill is given in', () => {
         const resting = installs.installs.find((one) => one.id === 'resting')!
         yield* writeInstalls(store, withInstall(installs, { ...resting, review: 'not-reviewed' }))
         const refused = yield* setSkillRoles({ root: store }, 'resting', ['lead'], null, null).pipe(Effect.flip)
-        assert.strictEqual(refused._tag, 'SkillRefused')
+        assert.propertyVal(refused, '_tag', 'SkillRefused')
         assert.include(refused.message, "hasn't been reviewed")
         assert.isFalse((yield* readInstalls(store)).installs.find((one) => one.id === 'resting')?.active)
       }),

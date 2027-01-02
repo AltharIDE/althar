@@ -264,10 +264,13 @@ export class OutwardUncertain extends Schema.TaggedError<OutwardUncertain>()('Ou
  */
 export class NoChangeToOpen extends Schema.TaggedError<NoChangeToOpen>()('NoChangeToOpen', {
   taskId: Schema.String,
-  why: Schema.Literals(['working', 'settled', 'opened', 'nothing', 'uncommitted', 'conflicts']),
+  why: Schema.Literals(['working', 'settled', 'opened', 'nothing', 'uncommitted', 'conflicts', 'elsewhere']),
   detail: Schema.optional(Schema.String),
   /** The files `detail` names, by their paths. */
   files: Schema.optional(Schema.Array(Schema.String)),
+  /** For a folder that is `elsewhere`: the change's own branch, and the one its folder is on, left out where it is on none. */
+  branch: Schema.optional(Schema.String),
+  on: Schema.optional(Schema.String),
 }) {}
 
 /**
@@ -335,12 +338,15 @@ export class CantMerge extends Schema.TaggedError<CantMerge>()('CantMerge', {
     'moved',
     'missing',
     'nothing',
+    'astray',
   ]),
   detail: Schema.String,
   /** The branch it would merge into, named by its repository in a task of several: main, web’s main. */
   into: Schema.optional(Schema.String),
   /** The files in the way, by their path in the repository: those that conflict, have changes not committed, or git doesn't track; or the submodule. */
   files: Schema.optional(Schema.Array(Schema.String)),
+  /** The pull request that goes into another branch on its host (`detail`) than its work does (`into`): PR #12. */
+  change: Schema.optional(Schema.String),
 }) {}
 
 /**
@@ -522,6 +528,8 @@ export class TaskRefused extends Schema.TaggedError<TaskRefused>()('TaskRefused'
 /** A finished task's folder that couldn't be removed: its last commit couldn't be kept, or something of it is left (ADR-056). */
 export class FolderStayed extends Schema.TaggedError<FolderStayed>()('FolderStayed', {
   path: Schema.String,
+  /** What the system or git said of it, for the log. */
+  reason: Schema.optionalKey(Schema.String),
 }) {}
 
 /**

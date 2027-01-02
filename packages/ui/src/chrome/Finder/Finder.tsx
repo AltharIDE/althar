@@ -205,7 +205,9 @@ export function Finder({ results, searching = false, query, defaultQuery = '', o
                       onClick={() => onOpen(row.id)}
                     >
                       <span className={s.head}>
-                        <span className={s.title}>{row.title}</span>
+                        <span dir="auto" className={s.title}>
+                          {row.title}
+                        </span>
                         <span className={cx(s.state, tone)}>{t.state[row.state]}</span>
                       </span>
                       {meta && (

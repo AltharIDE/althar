@@ -63,7 +63,7 @@ export const watchCards = (
     primed,
     instance,
   }: QueriesKit,
-  { cardOnBoard, homeTasks, turnsAt }: Cards,
+  { cardOnBoard, homeTasks }: Cards,
   objects: Pick<Objects, 'keep'>,
 ) =>
   Effect.gen(function* () {
@@ -94,6 +94,7 @@ export const watchCards = (
           card: shown.json,
           projectId: row.projectId,
           read: shown.read[0],
+          turnsAt: shown.turnsAt,
           calls: its,
         }
       })
@@ -223,7 +224,7 @@ export const watchCards = (
                       at: to,
                       task: shown.read,
                       calls: shown.calls,
-                      turnsAt: turnsAt(taskId),
+                      turnsAt: shown.turnsAt,
                       deviceId: instance.deviceId,
                     }),
                 said,

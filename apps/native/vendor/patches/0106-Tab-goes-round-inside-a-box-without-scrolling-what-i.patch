@@ -1,0 +1,81 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 05:26:43 +0000
+Subject: [PATCH] Tab goes round inside a box without scrolling what is outside
+ it
+
+A dialog or a popover kept Tab in it by going round the window's stops until one was inside: each it passed was scrolled
+into view, so the page behind moved. Window::focus_next_in finds the next one inside before it moves the focus.
+---
+ gpui/src/window.rs | 51 ++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 51 insertions(+)
+
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index d4f8b29..54b1600 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -3519,6 +3519,43 @@ impl Window {
+         }
+     }
+ 
++    /// Moves focus to the next tab stop inside `container`, or, `backward`, the one before, going round from its last to its
++    /// first. What is passed over on the way takes no focus, and isn't scrolled into view. Returns whether there was one.
++    pub fn focus_next_in(
++        &mut self,
++        container: &FocusHandle,
++        backward: bool,
++        cx: &mut App,
++    ) -> bool {
++        if !self.focus_enabled {
++            return false;
++        }
++        let from = match backward {
++            true => self.tabs_from(|place| &place.after),
++            false => self.tabs_from(|place| &place.before),
++        };
++        let (mut at, mut first) = (from, None);
++        loop {
++            let stops = &mut self.rendered_frame.tab_stops;
++            let Some(handle) = (match backward {
++                true => stops.prev(at.as_ref()),
++                false => stops.next(at.as_ref()),
++            }) else {
++                return false;
++            };
++            if first == Some(handle.id) {
++                return false;
++            }
++            first = first.or(Some(handle.id));
++            if handle.id != container.id && container.contains(&handle, self) {
++                self.focus(&handle, cx);
++                self.reveal(handle.id, cx);
++                return true;
++            }
++            at = Some(handle.id);
++        }
++    }
++
+     /// Accessor for the text system.
+     pub fn text_system(&self) -> &Rc<WindowTextSystem> {
+         &self.text_system
+@@ -11932,6 +11969,20 @@ mod tests {
+         assert_eq!(tab(window, false, cx), Some(handles[6].id));
+     }
+ 
++    #[gpui::test]
++    fn tab_inside_a_box_scrolls_nothing_it_passes(cx: &mut TestAppContext) {
++        let (window, handles, scroll) = rows(cx);
++        cx.update_window(window.into(), |_, window, cx| {
++            window.focus(&handles[0], cx);
++            // A box of one: round the window's others, and back to none but its own.
++            assert!(!window.focus_next_in(&handles[0], false, cx));
++            assert!(!window.focus_next_in(&handles[0], true, cx));
++            assert!(handles[0].is_focused(window));
++        })
++        .unwrap();
++        assert_eq!(scroll.offset().y, px(0.));
++    }
++
+     #[gpui::test]
+     fn tab_scrolls_what_it_reaches_into_view(cx: &mut TestAppContext) {
+         cx.update(|cx| {

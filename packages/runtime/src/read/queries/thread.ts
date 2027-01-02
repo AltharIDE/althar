@@ -296,7 +296,7 @@ export const threadReads = (
         reviewed === undefined || draft !== undefined
           ? []
           : yield* sql<{ state: string }>`
-        SELECT state FROM runs WHERE task_id = ${reviewed.taskId} ORDER BY created_at DESC LIMIT 1`
+        SELECT state FROM runs WHERE task_id = ${reviewed.taskId} ORDER BY created_at DESC, rowid DESC LIMIT 1`
       const externalReviewBefore =
         reviewed === undefined
           ? undefined
@@ -493,8 +493,13 @@ export const threadReads = (
       // A small change's card opens its thread, where the person meets it first: read from the task, so it is current.
       const card = page.before === undefined ? yield* smallChangeOfThread(threadId) : undefined
       const all = [...(card === undefined ? [] : [card]), ...shown.flatMap((item) => (item === undefined ? [] : [item]))]
-      return { items: all, earlier, turns: yield* turnsOf(all) }
+      return { items: all, earlier, turns: yield* page.limit === 0 ? newestTurnsOf(threadId) : turnsOf(all) }
     })
+
+  const turnTimeOf = (row: { readonly id: string; readonly timings: string | null }): Array<TurnTime> => {
+    const timings = timingsFrom(row.timings)
+    return timings === null ? [] : [{ id: row.id, ...timings }]
+  }
 
   /** Where the time went of each turn the items came in, that kept it (sessions/turns/times.ts). */
   const turnsOf = (items: ReadonlyArray<ThreadItem>) =>
@@ -504,10 +509,17 @@ export const threadReads = (
       const sql = yield* SqlClient.SqlClient
       const rows = yield* sql<{ id: string; timings: string | null }>`
         SELECT id, timings FROM turn_deliveries WHERE id IN ${sql.in(ids)} AND timings IS NOT NULL`
-      return rows.flatMap((row): Array<TurnTime> => {
-        const timings = timingsFrom(row.timings)
-        return timings === null ? [] : [{ id: row.id, ...timings }]
-      })
+      return rows.flatMap(turnTimeOf)
+    })
+
+  /** Of the thread's newest turns, for a read of its head alone (`limit: 0`): its items are what the client keeps of it. */
+  const newestTurnsOf = (threadId: string) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const rows = yield* sql<{ id: string; timings: string | null }>`
+        SELECT id, timings FROM turn_deliveries WHERE thread_id = ${threadId} AND timings IS NOT NULL
+        ORDER BY requested_at DESC, id DESC LIMIT ${PAGE}`
+      return rows.flatMap(turnTimeOf)
     })
 
   /**
@@ -729,8 +741,9 @@ export const threadReads = (
         allowEverything: number
         projectAllows: number | null
         madeChangeAt: string | null
+        conversationVersion: number
       }>`
-        SELECT t.id AS thread_id, p.id AS project_id, p.name AS project_name, k.id AS task_id, k.title, k.description, k.request, k.slug, k.state,
+        SELECT t.id AS thread_id, t.conversation_version, p.id AS project_id, p.name AS project_name, k.id AS task_id, k.title, k.description, k.request, k.slug, k.state,
           k.settled_at, ${sql.unsafe(SHOWN_BRANCH)}, w.path AS worktree, w.base_ref, w.base_commit, k.resolve_conflicts,
           (SELECT e.occurred_at FROM record_events e WHERE e.aggregate_type = 'task' AND e.aggregate_id = k.id AND e.type = 'task.made_change'
             ORDER BY e.sequence DESC LIMIT 1) AS made_change_at,
@@ -773,7 +786,7 @@ export const threadReads = (
       const [onStep] = yield* sql<{ admittedAt: string }>`
         SELECT a.admitted_at FROM node_attempts a JOIN nodes n ON n.id = a.node_id JOIN workflow_executions e ON e.id = n.execution_id
         JOIN runs r ON r.id = e.run_id
-        WHERE r.id = (SELECT id FROM runs WHERE task_id = ${head.taskId} ORDER BY created_at DESC LIMIT 1)
+        WHERE r.id = (SELECT id FROM runs WHERE task_id = ${head.taskId} ORDER BY created_at DESC, rowid DESC LIMIT 1)
           AND a.state IN ('admitted', 'running', 'held') ORDER BY a.admitted_at DESC LIMIT 1`
       // Where it stands, from its card, which shows its links too: the header reads those with git, below.
       // Its links are read first and given to it: its kind, and where it opens, depend on its pull requests.
@@ -1044,8 +1057,9 @@ export const threadReads = (
         },
         session: session === null ? null : { ...session, accepting },
         retryable: yield* (yield* Sessions).retryable(threadId),
-        conversationVersion:
-          (yield* sql<{ version: number }>`SELECT conversation_version AS version FROM threads WHERE id = ${threadId}`)[0]?.version ?? 1,
+        // Read before the items: of one rewritten meanwhile this says the version before, so who holds it reads it whole again.
+        // Read after them, it would say that items undone since are of the conversation as it is now, and they'd be kept.
+        conversationVersion: head.conversationVersion,
         undoable: (yield* sql<{ id: string }>`
           SELECT i.id FROM thread_items i
           WHERE i.thread_id = ${threadId} AND i.kind = 'user_message' AND i.undone_at IS NULL
@@ -1112,7 +1126,7 @@ export const threadReads = (
           : yield* pageOf(threadId, { until: mark.from, limit: CARRIED, open: true }).pipe(Effect.map((one) => one.items))
       const { earlier } = read
       const items = [...carried, ...read.items]
-      const turns = yield* turnsOf(items)
+      const turns = yield* page.limit === 0 ? newestTurnsOf(threadId) : turnsOf(items)
       // What it used today, since this computer's midnight, of each account it ran on (ADR-084).
       const midnight = new Date(yield* Clock.currentTimeMillis)
       midnight.setHours(0, 0, 0, 0)

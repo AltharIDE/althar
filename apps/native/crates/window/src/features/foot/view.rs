@@ -1,0 +1,751 @@
+//! The project's status line along the foot of its screen and its tasks' (`features/foot/Foot.tsx`; decisions:
+//! folders-and-runs, Terminals): there while it is shown, with a way to start a terminal where nothing runs yet. A press
+//! raises the drawer on a run's output, with its ways (open, stop, run again, help me fix it, a terminal where it ran),
+//! or on a terminal. Ctrl+` opens a terminal, in the task's worktree on a task's screen, else the project's repository,
+//! or raises the last one, or lowers it; Ctrl+Shift+` always opens a new one, as in an editor.
+//!
+//! A project's store and its terminals are one for every screen of it ([`Foot`]); each screen draws them in a [`FootView`]
+//! of its own. A run's address opens in the browser: the page beside a conversation comes with its screens.
+
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
+
+use althar_client::Workspace;
+use althar_client::live::Hearing;
+use althar_contract::{HeardEvent, HeardLiveLaneEvent, Launch, RunProjectPayload, calls};
+use althar_kit::css::{El, Module, el};
+use althar_kit::foundations::{Icon, IconName};
+use althar_kit::primitives::{
+    Align, Button, ButtonSize, ButtonVariant, IconButton, IconButtonSize, Path, Placement, Problem,
+    ProblemSize,
+};
+use althar_kit_chrome::status_line::{
+    RunMark, RunPhase, RunWords, StatusDrawer, StatusItem, StatusLine, address_of,
+};
+use althar_kit_chrome::terminal_view::{TerminalBackend as _, TerminalView};
+use althar_kit_thread::run_card::{RunConsole, RunOutput as KitOutput};
+use althar_terminal::Terminal;
+use althar_words::words;
+use gpui_kit::{
+    AnyElement, App, AppContext as _, Context, ElementId, Entity, Global, IntoElement, Keystroke,
+    ParentElement as _, Render, Styled as _, Subscription, Task, Window, div,
+};
+use jiff::Timestamp;
+
+use super::shown::FootShown;
+use super::store::{
+    Choice, ChoiceKind, FootState, FootStore, FootTerminal, TerminalKey, terminal_names,
+};
+use super::terminals::Terminals;
+use crate::features::browser::host::open_run;
+use crate::features::browser::opener::run_opened_of;
+use crate::features::project::worker_placement::worker_name_of;
+use crate::model::Scope;
+use crate::shared::cards::run_of::{RunOutput, RunOutputModel, printed_by};
+use crate::shared::composer::help_me_fix::{Ended, Fix};
+use crate::shared::ticks::{Pace, Ticks};
+use crate::state::Saved;
+
+static STYLES: Module = Module::new("renderer/features/foot/Foot.module.css");
+
+/// How long a run that answers nowhere (an app's window) is taken as starting, then as running, in milliseconds.
+const STARTING_FOR: i64 = 10_000;
+/// What of the window the drawer leaves over it: the tabs, the screen's header and the line.
+const KEPT_OVER: f32 = 44. + 110.;
+const LEAST_ROOM: f32 = 160.;
+
+/// A project's line and its terminals, one for every screen of the project.
+pub struct Foot {
+    store: FootStore,
+    workspace: Rc<Workspace>,
+    scope: Scope,
+    terminals: Terminals,
+    /// Whose conversation the screen on show is, by its id.
+    owner: Rc<RefCell<String>>,
+    shown: FootShown,
+    _live: Hearing,
+    _telling: Task<()>,
+}
+
+/// The feet of the projects open, by their workspace; and whether the line shows, this window's own.
+#[derive(Default)]
+struct Feet {
+    each: Vec<(Weak<Workspace>, String, Entity<Foot>)>,
+    shown: Option<FootShown>,
+}
+
+impl Global for Feet {}
+
+/// Whether the line along the window's foot shows, on every screen alike.
+pub fn foot_shown(saved: &Saved, cx: &mut App) -> FootShown {
+    cx.default_global::<Feet>()
+        .shown
+        .get_or_insert_with(|| FootShown::new(saved))
+        .clone()
+}
+
+impl Foot {
+    /// A project's, made as it is first asked for.
+    fn of(
+        workspace: &Rc<Workspace>,
+        project_id: &str,
+        saved: &Saved,
+        cx: &mut App,
+    ) -> Entity<Foot> {
+        let shown = foot_shown(saved, cx);
+        let feet = cx.default_global::<Feet>();
+        feet.each.retain(|(of, _, _)| of.strong_count() > 0);
+        let here = Rc::downgrade(workspace);
+        let there = feet
+            .each
+            .iter()
+            .find(|(of, project, _)| Weak::ptr_eq(of, &here) && project == project_id)
+            .map(|(_, _, foot)| foot.clone());
+        if let Some(foot) = there {
+            return foot;
+        }
+        let foot = cx.new(|cx| Foot::new(workspace.clone(), project_id, saved, shown, cx));
+        cx.default_global::<Feet>()
+            .each
+            .push((here, project_id.to_owned(), foot.clone()));
+        foot
+    }
+
+    fn new(
+        workspace: Rc<Workspace>,
+        project_id: &str,
+        saved: &Saved,
+        shown: FootShown,
+        cx: &mut Context<Foot>,
+    ) -> Foot {
+        let (changed, heard) = async_channel::unbounded::<()>();
+        let scope = Scope::new(workspace.runtime().clone(), move || {
+            let _ = changed.try_send(());
+        });
+        let _telling = cx.spawn(async move |this, cx| {
+            while heard.recv().await.is_ok() {
+                while heard.try_recv().is_ok() {}
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
+            }
+        });
+        let store = FootStore::through(&scope, workspace.calls().clone(), saved, project_id);
+        // A link pressed in a terminal opens where the screen on show opens a run's.
+        let owner = Rc::new(RefCell::new(project_id.to_owned()));
+        let opens = owner.clone();
+        let terminals = Terminals::new(
+            store.clone(),
+            Rc::new(move |url, _, cx| open_run(Some(&opens.borrow()), url, None, None, cx)),
+        );
+        let hears = store.clone();
+        let _live = workspace.live().listen(move |event| match event {
+            HeardLiveLaneEvent::Launches(said) => hears.heard(&HeardEvent::Launches(said.clone())),
+            HeardLiveLaneEvent::Terminals(said) => {
+                hears.heard(&HeardEvent::Terminals(said.clone()));
+            }
+            _ => {}
+        });
+        // Said on every screen, wherever it was changed.
+        let told = scope.clone();
+        shown.listen(move || told.changed());
+        Foot {
+            store,
+            // The hold on the workspace is only its store's: it goes as the workspace does.
+            workspace,
+            scope,
+            terminals,
+            owner,
+            shown,
+            _live,
+            _telling,
+        }
+    }
+
+    /// A terminal, made as it is first shown, and anew where its shell was attached afresh: with the keys, where the one
+    /// before it had them.
+    fn terminal(&self, id: &str, window: &mut Window, cx: &mut App) -> Terminal {
+        let before = self.terminals.kept(id);
+        let had = before.is_some_and(|before| before.focused(window, cx));
+        let now = self.terminals.terminal(id, cx);
+        if had && !now.focused(window, cx) {
+            now.focus(window, cx);
+        }
+        now
+    }
+}
+
+/// Where a new terminal opens: the task's worktree, or the project's repository; and in words.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FootAt {
+    pub task_id: Option<String>,
+    pub place: String,
+}
+
+/// Puts a prompt about a failed run in the screen's composer, unsent.
+pub type OnHelp = Rc<dyn Fn(Fix, Option<String>, &mut App)>;
+/// Runs it again where the screen keeps its card: whether it did.
+pub type OnRunAgain = Rc<dyn Fn(&Launch, &mut App) -> bool>;
+
+/// The line and its drawer, on one screen.
+pub struct FootView {
+    foot: Entity<Foot>,
+    at: FootAt,
+    project_id: String,
+    on_help: Option<OnHelp>,
+    on_run_again: OnRunAgain,
+    /// What the run on show printed.
+    output: Option<(String, RunOutputModel)>,
+    /// A run that answers nowhere is taken as running after a while: the time is read again each second meanwhile.
+    ticks: Ticks,
+    _hearing: Subscription,
+}
+
+fn phase_of(launch: &Launch, now: i64) -> RunPhase {
+    match &launch.ended {
+        Some(ended) if ended.code.is_some_and(|code| code.get() == 0.) => RunPhase::Finished,
+        Some(_) => RunPhase::Failed,
+        None => {
+            let started = launch
+                .started_at
+                .parse::<Timestamp>()
+                .map_or(now, |at| at.as_millisecond());
+            if launch.url.is_some() || now - started > STARTING_FOR {
+                RunPhase::Up
+            } else {
+                RunPhase::Starting
+            }
+        }
+    }
+}
+
+fn name_of(launch: &Launch) -> String {
+    launch
+        .label
+        .clone()
+        .unwrap_or_else(|| launch.command.clone())
+}
+
+fn code_of(launch: &Launch) -> Option<i32> {
+    Some(launch.ended.as_ref()?.code?.get() as i32)
+}
+
+fn run_item(launch: &Launch, now: i64) -> StatusItem {
+    let phase = phase_of(launch, now);
+    StatusItem::Run {
+        id: launch.id.clone(),
+        name: name_of(launch),
+        phase,
+        url: launch.url.clone(),
+        on: launch
+            .worker_id
+            .as_deref()
+            .map(|id| worker_name_of(id, None)),
+        code: code_of(launch).filter(|_| phase == RunPhase::Failed),
+    }
+}
+
+/// The line's items: every run, then every terminal, numbered where two are in the same place.
+fn items_of(state: &FootState, now: i64) -> Vec<StatusItem> {
+    let names = names_of(state);
+    let terminal = |one: &FootTerminal| StatusItem::Terminal {
+        id: one.id.clone(),
+        name: names.get(&one.id).cloned().unwrap_or_default(),
+        busy: one.busy.then(|| one.title.clone()),
+        code: one.exited.as_ref().map(|exited| exited.code.get() as i32),
+    };
+    state
+        .launches
+        .iter()
+        .map(|launch| run_item(launch, now))
+        .chain(state.terminals.iter().map(terminal))
+        .collect()
+}
+
+fn names_of(state: &FootState) -> indexmap::IndexMap<String, String> {
+    terminal_names(
+        state
+            .terminals
+            .iter()
+            .map(|one| (one.id.as_str(), one.r#where.as_str())),
+    )
+}
+
+fn choice_of(state: &FootState, id: &str) -> Choice {
+    if state.launches.iter().any(|one| one.id == id) {
+        Choice::run(id)
+    } else {
+        Choice::terminal(id)
+    }
+}
+
+impl FootView {
+    pub fn new(
+        workspace: &Rc<Workspace>,
+        project_id: &str,
+        at: FootAt,
+        saved: &Saved,
+        on_help: Option<OnHelp>,
+        on_run_again: OnRunAgain,
+        cx: &mut Context<FootView>,
+    ) -> FootView {
+        let foot = Foot::of(workspace, project_id, saved, cx);
+        let ticks = Ticks::new(&foot.read(cx).scope);
+        FootView {
+            _hearing: cx.observe(&foot, |_, _, cx| cx.notify()),
+            foot,
+            at,
+            project_id: project_id.to_owned(),
+            on_help,
+            on_run_again,
+            output: None,
+            ticks,
+        }
+    }
+
+    /// Whose conversation the screen is: a run's address opens on the page beside it.
+    fn owner(&self) -> String {
+        (self.at.task_id.clone()).unwrap_or_else(|| self.project_id.clone())
+    }
+
+    /// Where a failed run's help goes, once its screen has a composer.
+    pub fn set_on_help(&mut self, help: OnHelp) {
+        self.on_help = Some(help);
+    }
+
+    /// Where a new terminal opens, as the screen learns it.
+    pub fn set_at(&mut self, at: FootAt) {
+        self.at = at;
+    }
+
+    /// Whether the line shows now.
+    pub fn shown(&self, cx: &App) -> bool {
+        self.foot.read(cx).shown.shown()
+    }
+
+    /// Shows the line along the foot, or hides it completely.
+    pub fn toggle_shown(&self, cx: &App) {
+        let shown = &self.foot.read(cx).shown;
+        shown.set(!shown.shown());
+    }
+
+    /// Whether a key is the terminal's: Ctrl+`, with Shift or without.
+    pub fn is_key(keystroke: &Keystroke) -> bool {
+        let modifiers = keystroke.modifiers;
+        matches!(keystroke.key.as_str(), "`" | "~")
+            && modifiers.control
+            && !modifiers.platform
+            && !modifiers.alt
+    }
+
+    /// Ctrl+`: a new terminal where there is none here; else the last one, raised, or, raised already, lowered. With Shift,
+    /// a new one always. Hidden, the line is as good as closed: the key brings it back with a terminal raised, never
+    /// lowering one.
+    pub fn pressed(&self, keystroke: &Keystroke, window: &mut Window, cx: &mut App) {
+        let foot = self.foot.read(cx);
+        let (store, shown) = (foot.store.clone(), foot.shown.clone());
+        let was = shown.shown();
+        shown.set(true);
+        match TerminalKey::of(&store.get(), keystroke.modifiers.shift, was) {
+            TerminalKey::Open => self.new_terminal(window, cx),
+            TerminalKey::Raise(last) => self.show_terminal(&last, window, cx),
+            TerminalKey::Lower => store.lower(),
+        }
+    }
+
+    /// A new terminal where the screen is: in the task's folder on a task, the project's on the project.
+    pub fn new_terminal(&self, window: &mut Window, cx: &mut App) {
+        self.open_terminal(self.at.task_id.as_deref(), None, &self.at.place, window, cx);
+    }
+
+    /// Opens a terminal, raised, with the keys.
+    fn open_terminal(
+        &self,
+        task_id: Option<&str>,
+        launch_id: Option<&str>,
+        place: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let store = self.foot.read(cx).store.clone();
+        let id = store.open_terminal(task_id, launch_id, place);
+        self.take_keys(&id, window, cx);
+    }
+
+    fn show_terminal(&self, id: &str, window: &mut Window, cx: &mut App) {
+        self.foot.read(cx).store.show(Choice::terminal(id));
+        self.take_keys(id, window, cx);
+    }
+
+    /// A terminal raised has the keys, however many times it was before.
+    fn take_keys(&self, id: &str, window: &mut Window, cx: &mut App) {
+        let foot = self.foot.clone();
+        foot.update(cx, |foot, cx| {
+            foot.terminal(id, window, cx).focus(window, cx)
+        });
+    }
+
+    /// The run on show, its output read as it prints while it shows.
+    fn output_of(&mut self, launch: Option<&Launch>, cx: &App) -> Option<RunOutput> {
+        let Some(launch) = launch else {
+            self.output = None;
+            return None;
+        };
+        if self.output.as_ref().is_none_or(|(id, _)| *id != launch.id) {
+            let foot = self.foot.read(cx);
+            let model = RunOutputModel::new(foot.workspace.clone(), &foot.scope, &launch.id);
+            self.output = Some((launch.id.clone(), model));
+        }
+        let (_, model) = self.output.as_ref()?;
+        model.show(true, launch.ended.is_none());
+        Some(model.output())
+    }
+
+    fn run_title(&self, launch: &Launch, now: i64) -> El {
+        let item = run_item(launch, now);
+        let phase = phase_of(launch, now);
+        title()
+            .element(RunMark::new("foot-run-mark", phase))
+            .child(el(&STYLES, "name").tag("span").text(name_of(launch)))
+            .child(
+                el(&STYLES, "state")
+                    .tag("span")
+                    .element(RunWords::new(item)),
+            )
+            .child(
+                el(&STYLES, "where")
+                    .tag("span")
+                    .attr("title", launch.r#where.clone())
+                    .text(
+                        launch
+                            .branch
+                            .clone()
+                            .unwrap_or_else(|| launch.r#where.clone()),
+                    ),
+            )
+    }
+
+    fn terminal_title(&self, terminal: &FootTerminal, name: String) -> El {
+        let mut title = title()
+            .child(
+                el(&STYLES, "faint")
+                    .tag("span")
+                    .glyph(Icon::new(IconName::Terminal).size(13.)),
+            )
+            .child(el(&STYLES, "name").tag("span").text(name));
+        if terminal.busy {
+            title = title.child(
+                el(&STYLES, "state")
+                    .tag("span")
+                    .text(terminal.title.clone()),
+            );
+        }
+        if !terminal.folder.is_empty() {
+            title = title.child(
+                el(&STYLES, "path")
+                    .tag("span")
+                    .attr("title", terminal.folder.clone())
+                    .element(Path::new("foot-folder", terminal.folder.clone())),
+            );
+        }
+        title
+    }
+
+    /// A run's ways, at the end of the drawer's head.
+    fn run_actions(&self, launch: &Launch, phase: RunPhase, cx: &mut Context<FootView>) -> El {
+        let t = &words().app.projects.foot;
+        let mut actions = ways();
+        if let Some(url) = launch.url.clone().filter(|_| phase == RunPhase::Up) {
+            let label = if launch.worker_id.is_none() || launch.shown.is_some() {
+                t.open(&address_of(launch.shown.as_deref().unwrap_or(&url)))
+            } else {
+                t.open_preview.to_owned()
+            };
+            let (owner, opened) = (self.owner(), run_opened_of(launch));
+            actions = actions.element(small("foot-open", IconName::External, label).on_click(
+                move |_, _, cx| open_run(Some(&owner), &url, Some(opened.clone()), None, cx),
+            ));
+        }
+        if launch.worker_id.is_none() {
+            let there = launch.clone();
+            actions = actions.element(
+                small("foot-terminal", IconName::Terminal, t.terminal_here).on_click(cx.listener(
+                    move |this, _, window, cx| {
+                        let place = there.branch.as_ref().unwrap_or(&there.r#where);
+                        let task = there.task_id.as_deref();
+                        this.open_terminal(task, Some(&there.id), place, window, cx);
+                    },
+                )),
+            );
+        }
+        if phase == RunPhase::Failed
+            && let Some(help) = self.on_help.clone()
+        {
+            let failed = launch.clone();
+            actions = actions.element(
+                Button::new("foot-help", t.help)
+                    .size(ButtonSize::Small)
+                    .variant(ButtonVariant::Quiet)
+                    .icon(IconName::Agents)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        // The drawer covers the composer: down first, then the prompt there.
+                        this.foot.read(cx).store.lower();
+                        let printed = printed_by(&this.foot.read(cx).workspace, &failed.id);
+                        let (help, fix) = (help.clone(), fix_of(&failed));
+                        cx.spawn(async move |_, cx| {
+                            let printed = printed.await;
+                            cx.update(|cx| help(fix, printed, cx));
+                        })
+                        .detach();
+                    })),
+            );
+        }
+        let store = self.foot.read(cx).store.clone();
+        if launch.ended.is_none() {
+            let id = launch.id.clone();
+            return actions.element(
+                Button::new("foot-stop", t.stop)
+                    .size(ButtonSize::Small)
+                    .variant(ButtonVariant::Quiet)
+                    .on_click(move |_, _, _| store.dismiss(Choice::run(&id))),
+            );
+        }
+        // A branch's run fetches it afresh to run again, which its card in the thread does.
+        if launch.branch.is_none() {
+            let again = launch.clone();
+            actions = actions.element(
+                Button::new("foot-again", t.again)
+                    .size(ButtonSize::Small)
+                    .on_click(cx.listener(move |this, _, _, cx| this.run_again(&again, cx))),
+            );
+        }
+        actions
+    }
+
+    /// Runs it again where the screen keeps its card, else from here, its card nowhere.
+    fn run_again(&self, launch: &Launch, cx: &mut App) {
+        if (self.on_run_again)(launch, cx) {
+            return;
+        }
+        let foot = self.foot.read(cx);
+        let sent = foot
+            .workspace
+            .calls()
+            .call::<calls::RunProject>(RunProjectPayload {
+                command_id: althar_client::command_id(),
+                project_id: self.project_id.clone(),
+                task_id: launch.task_id.clone(),
+                runnable_id: launch.runnable_id.clone(),
+                ..RunProjectPayload::default()
+            });
+        // What it starts, or why it didn't, the line says as the runtime does.
+        foot.scope.detach(async move {
+            let _ = sent.await;
+        });
+    }
+}
+
+/// What the drawer's head says, each part apart as the head's own are (the kit's `.title`).
+fn title() -> El {
+    El::new()
+        .style("display", "flex")
+        .style("align-items", "center")
+        .style("gap", "8px")
+        .style("flex", "1")
+        .style("min-width", "0")
+}
+
+/// The ways at its end, as the kit's `.actions` sets them.
+fn ways() -> El {
+    El::new()
+        .style("display", "flex")
+        .style("align-items", "center")
+        .style("gap", "4px")
+}
+
+fn small(id: &'static str, icon: IconName, label: impl Into<gpui_kit::SharedString>) -> IconButton {
+    IconButton::new(id, icon, label)
+        .size(IconButtonSize::Small)
+        .tooltip(Some(Placement::Above))
+}
+
+/// A run as its card says it, for Help me fix it.
+fn fix_of(launch: &Launch) -> Fix {
+    Fix {
+        name: launch.label.clone(),
+        command: launch.command.clone(),
+        ended: launch.ended.as_ref().map(|ended| Ended {
+            code: ended.code.map(|code| code.get()),
+            ..Ended::default()
+        }),
+    }
+}
+
+impl Render for FootView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<FootView>) -> impl IntoElement {
+        if !self.shown(cx) {
+            self.output = None;
+            self.ticks.at(Pace::Never);
+            return div().into_any_element();
+        }
+        let t = &words().app.projects.foot;
+        self.foot.read(cx).owner.replace(self.owner());
+        let store = self.foot.read(cx).store.clone();
+        let state = store.get();
+        let now = althar_words::clock::now().as_millisecond();
+        let waits = state
+            .launches
+            .iter()
+            .any(|one| one.ended.is_none() && one.url.is_none());
+        self.ticks
+            .at(if waits { Pace::Seconds } else { Pace::Never });
+        let chosen = state.chosen.as_ref().filter(|_| state.raised);
+        let run = chosen
+            .filter(|one| one.kind == ChoiceKind::Run)
+            .and_then(|one| state.launches.iter().find(|launch| launch.id == one.id));
+        let terminal = chosen
+            .filter(|one| one.kind == ChoiceKind::Terminal)
+            .and_then(|one| state.terminals.iter().find(|there| there.id == one.id));
+        let output = self.output_of(run, cx);
+        let drawn: Option<(El, El, AnyElement)> = match (run, terminal) {
+            (Some(launch), _) => {
+                let running = launch.ended.is_none();
+                let mut console = RunConsole::new(
+                    (ElementId::from("foot-console"), stable(&launch.id)),
+                    launch.command.clone(),
+                    match output.unwrap_or(RunOutput::Pending) {
+                        RunOutput::Pending => KitOutput::default(),
+                        RunOutput::Text(text) => KitOutput {
+                            text: Some(text.into()),
+                            error: None,
+                        },
+                        RunOutput::Error(why) => KitOutput {
+                            text: None,
+                            error: Some(why.into()),
+                        },
+                    },
+                    running,
+                )
+                .fill(true);
+                if let Some(code) = code_of(launch).filter(|code| *code != 0) {
+                    console = console.exit(f64::from(code));
+                }
+                let phase = phase_of(launch, now);
+                Some((
+                    self.run_title(launch, now),
+                    self.run_actions(launch, phase, cx),
+                    console.into_any_element(),
+                ))
+            }
+            (None, Some(there)) => {
+                let name = names_of(&state).get(&there.id).cloned().unwrap_or_default();
+                let foot = self.foot.clone();
+                let session = foot.update(cx, |foot, cx| {
+                    foot.terminal(&there.id, window, cx).session()
+                });
+                let beside = there.clone();
+                let opens = ways().element(
+                    small("foot-new-here", IconName::Plus, t.new_terminal_here).on_click(
+                        cx.listener(move |this, _, window, cx| {
+                            this.open_terminal(
+                                beside.task_id.as_deref(),
+                                beside.launch_id.as_deref(),
+                                &beside.r#where,
+                                window,
+                                cx,
+                            );
+                        }),
+                    ),
+                );
+                Some((
+                    self.terminal_title(there, name),
+                    opens,
+                    el(&STYLES, "terminal")
+                        // The web puts the class on the view itself; around it, it stretches it.
+                        .style("display", "grid")
+                        .element(
+                            TerminalView::new(
+                                (ElementId::from("foot-terminal"), stable(&there.id)),
+                                session,
+                            )
+                            .auto_focus(true),
+                        )
+                        .into_any_element(),
+                ))
+            }
+            _ => None,
+        };
+        let room = (f32::from(window.viewport_size().height) - KEPT_OVER).max(LEAST_ROOM);
+        let mut foot = el(&STYLES, "foot");
+        if let Some((title, actions, body)) = drawn {
+            let (lowers, heightens) = (store.clone(), store.clone());
+            let lowered = store.clone();
+            let actions = actions.element(
+                small("foot-lower", IconName::ChevronD, t.lower)
+                    .kbd(t.lower_key)
+                    .tooltip_align(Align::End)
+                    .on_click(move |_, _, _| lowers.lower()),
+            );
+            foot = foot.element(
+                StatusDrawer::new("foot-drawer", t.drawer, title, state.height as f32, room)
+                    .actions(actions)
+                    .on_height(move |height, _, _| heightens.set_height(f64::from(height)))
+                    .on_lower(move |_, _| lowered.lower())
+                    // The whole of the drawer's body: what fills it takes its height, which a share of an unsaid one
+                    // doesn't give.
+                    .child(div().absolute().top_0().left_0().size_full().child(body)),
+            );
+        }
+        if let Some(why) = state.problem.clone() {
+            let puts_away = store.clone();
+            foot = foot.child(
+                el(&STYLES, "problem").element(
+                    Problem::new("foot-problem", why)
+                        .size(ProblemSize::Small)
+                        .flex_1()
+                        .items_center()
+                        .action(
+                            IconButton::new(
+                                "foot-problem-away",
+                                IconName::Close,
+                                t.dismiss_problem,
+                            )
+                            .size(IconButtonSize::Small)
+                            .on_click(move |_, _, _| puts_away.dismiss_problem()),
+                        ),
+                ),
+            );
+        }
+        let me = cx.entity();
+        let (presses, opens, dismisses) = (me.clone(), me, store.clone());
+        foot.element(
+            StatusLine::new("foot-line", items_of(&state, now))
+                .chosen(chosen.map(|one| one.id.clone()))
+                .on_press(move |id, window, cx| {
+                    presses.clone().update(cx, |this, cx| {
+                        let store = this.foot.read(cx).store.clone();
+                        let choice = choice_of(&store.get(), id);
+                        store.press(choice.clone());
+                        if choice.kind == ChoiceKind::Terminal && store.get().raised {
+                            this.take_keys(id, window, cx);
+                        }
+                    });
+                })
+                .on_dismiss(move |id, _, _| {
+                    dismisses.dismiss(choice_of(&dismisses.get(), id));
+                })
+                .on_new_terminal(move |window, cx| {
+                    opens
+                        .clone()
+                        .update(cx, |this, cx| this.new_terminal(window, cx));
+                })
+                .new_terminal_kbd(t.terminal_key),
+        )
+        .into_any_element()
+    }
+}
+
+/// An id a drawn part is known by, as one is drawn for each run or terminal.
+fn stable(id: &str) -> gpui_kit::SharedString {
+    id.to_owned().into()
+}

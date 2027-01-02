@@ -2,10 +2,11 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, type Locator, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, openFirstProject } from './support'
+import { expect, launch, type Loc } from './driver/driver'
+import { openFirstProject } from './driver/flows'
 
 /*
  * Trello, as a person connects it where Althar's app is set up: in
@@ -16,20 +17,16 @@ import { launch, openFirstProject } from './support'
  * test-results/trello-*.png.
  */
 
-const shoot = (part: Locator, name: string) =>
-  part.screenshot({ path: `test-results/trello-${name}.png`, scale: 'css', animations: 'disabled' })
+const shoot = (part: Loc, name: string) => part.screenshot({ path: `test-results/trello-${name}.png`, animations: 'disabled' })
 
 test('connects Trello through Althar’s app in the browser, with no key, and says it renews itself', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
-  const { electronApp, page } = await launch(home, { ALTHAR_FAKE_CONNECTORS: 'demo', ALTHAR_TRELLO_CLIENT_ID: 'demo-trello' })
+  const app = await launch(home, { ALTHAR_FAKE_CONNECTORS: 'demo', ALTHAR_TRELLO_CLIENT_ID: 'demo-trello' })
+  const page = app.window
   try {
     // What the walk opens in the browser, kept rather than opened.
-    await electronApp.evaluate(({ shell }) => {
-      const opened: Array<string> = []
-      Object.assign(globalThis, { __outside: opened })
-      shell.openExternal = async (url) => void opened.push(url)
-    })
-    await openFirstProject(electronApp, page, repository(home))
+    await app.catchOutside()
+    await openFirstProject(app, repository(home))
     await page.keyboard.press('ControlOrMeta+Shift+Comma')
     await page
       .getByRole('navigation', { name: 'Settings' })
@@ -51,10 +48,13 @@ test('connects Trello through Althar’s app in the browser, with no key, and sa
     await shoot(main, 'approve')
 
     // Atlassian's page, as the browser was sent to it; approved there, it comes back to this computer with a code.
+    const outside: Array<string> = []
     await expect
-      .poll(() => electronApp.evaluate(() => (globalThis as { __outside?: Array<string> }).__outside ?? []))
+      .poll(async () => {
+        outside.push(...(await app.outside()))
+        return outside
+      })
       .toContainEqual(expect.stringMatching(/^https:\/\/auth\.atlassian\.com\/authorize\?/))
-    const outside = await electronApp.evaluate(() => (globalThis as { __outside?: Array<string> }).__outside ?? [])
     const authorize = new URL(outside.find((url) => url.startsWith('https://auth.atlassian.com/authorize')) ?? '')
     expect(authorize.searchParams.get('client_id')).toBe('demo-trello')
     expect(authorize.searchParams.get('scope')).toBe('read:board:trello write:board:trello read:member:trello offline_access')
@@ -69,6 +69,6 @@ test('connects Trello through Althar’s app in the browser, with no key, and sa
     await expect(main.getByText('Through Althar’s Trello app; renews itself.')).toBeVisible()
     await shoot(main, 'connected')
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

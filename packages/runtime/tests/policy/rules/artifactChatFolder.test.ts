@@ -5,11 +5,10 @@ import { join } from 'node:path'
 import type { PermissionRequest } from '@althar/provider-adapters'
 import { assert, describe, it } from '@effect/vitest'
 
-import { irreversibleOf } from '../../../src/policy/rules/irreversible'
 import { MVP_RULES, type RuleContext } from '../../../src/policy/rules/ruleContext'
 import { places } from '../../../src/policy/rules/rulePaths'
-import { decide } from '../../../src/policy/rules/rules'
 import { ownPlacesOf, type TaskRepository } from '../../../src/sessions/state'
+import { decide, irreversibleOf } from '../../support/heldRules'
 
 /*
  * An artifact's chat in a project of several repositories starts in the folder that holds their copies side by side,

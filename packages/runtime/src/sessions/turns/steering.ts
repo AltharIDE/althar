@@ -179,7 +179,12 @@ export const makeSteering = (dependencies: SteeringDependencies) => {
         Effect.catchCause((cause) => Effect.as(Effect.logWarning('Could not steer a turn', cause), false)),
       )
       if (!took) {
-        yield* giveBack(running, turn, inputs)
+        yield* giveBack(running, turn, inputs).pipe(
+          Effect.catchCause((cause) => {
+            for (const one of turn.inputs) if (inputs.some((input) => input.id === one.id)) one.untaken = true
+            return Effect.logWarning('Could not put back what an agent didn’t take', cause)
+          }),
+        )
         return false
       }
       // What the person said in the thread makes it their turn: where its worktrees stand is kept for Ship, as one begun so.

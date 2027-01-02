@@ -5,9 +5,12 @@ import { createServer } from 'node:net'
 import { tmpdir, userInfo } from 'node:os'
 import { join, resolve } from 'node:path'
 
+import { pdf } from '@althar/documents/testing'
 import { artifactPath } from '@althar/runtime/artifacts'
-import { expect, test, type Page } from '@playwright/test'
-import { launch, openFirstProject, say, still, toConversation } from './support'
+import { test } from '@playwright/test'
+import { expect, type Win } from './driver/driver'
+import { launchWithFiles } from './driver/files'
+import { openFirstProject, say, startTask, toConversation } from './driver/flows'
 import { repository } from '../tests/repository'
 
 /*
@@ -51,17 +54,17 @@ const refusingHost = async () => {
   return { url: `http://127.0.0.1:${port}/kestrel/api.git`, close: () => new Promise((done) => server.close(done)) }
 }
 
-const shoot = async (page: Page, name: string) => {
-  await page.mouse.move(1400, 880)
-  await still(page)
-  await page.screenshot({ path: `test-results/${name}.png`, scale: 'css' })
+/** One pixel, as a PNG. */
+const PICTURE = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+
+const shoot = async (window: Win, name: string) => {
+  await window.mouse.move(1400, 880)
+  await window.still()
+  await window.screenshot({ path: `test-results/${name}.png` })
 }
 
-test('a workspace’s window shows its lead’s pictures, and says why its host refused a push and what to do', async () => {
-  test.skip(
-    process.platform === 'win32' || !existsSync('/usr/sbin/sshd') || !existsSync('/usr/bin/ssh-keygen'),
-    'Needs an OpenSSH daemon to stand in for the workspace.',
-  )
+/** Althar on a project, `kestrel`, with a workspace over SSH, runner-1, open on it too: its window is in the place of this computer's. */
+const onTheWorkspace = async () => {
   const root = mkdtempSync(join(tmpdir(), 'althar-desktop-home-work-'))
   chmodSync(root, 0o700)
   const fixture = resolve('test-results/home-host.mjs')
@@ -91,12 +94,24 @@ test('a workspace’s window shows its lead’s pictures, and says why its host 
   const host = await refusingHost()
   const repo = repository(root)
   execFileSync('git', ['remote', 'add', 'origin', 'https://github.test/kestrel/api.git'], { cwd: repo })
-  const { electronApp, page } = await launch(root, { ALTHAR_FAKE_REMOTE: host.url }).catch(async (error: unknown) => {
+  // A picture of the repository's, and a form, for a lead there to publish.
+  writeFileSync(join(repo, 'receipt.png'), Buffer.from(PICTURE, 'base64'))
+  writeFileSync(join(repo, 'form.pdf'), pdf([{ lines: ['The form'] }]))
+  execFileSync('git', ['add', 'receipt.png', 'form.pdf'], { cwd: repo })
+  execFileSync('git', ['-c', 'user.name=E2E', '-c', 'user.email=e2e@example.test', 'commit', '-q', '-m', 'A receipt'], { cwd: repo })
+  const { app, files } = await launchWithFiles(root, { ALTHAR_FAKE_REMOTE: host.url }).catch(async (error: unknown) => {
     daemon.kill('SIGTERM')
     await ended
     await host.close()
     throw error
   })
+  const close = async () => {
+    await files.close()
+    await app.close()
+    daemon.kill('SIGTERM')
+    await ended
+    await host.close()
+  }
   try {
     await expect
       .poll(() => {
@@ -104,7 +119,7 @@ test('a workspace’s window shows its lead’s pictures, and says why its host 
         return log
       })
       .toContain('Server listening')
-    await openFirstProject(electronApp, page, repo)
+    await openFirstProject(app, repo)
     const profile = join(root, 'profile')
     await expect.poll(() => existsSync(join(profile, 'api/endpoint.json'))).toBe(true)
     const endpoint: { homeId: string } = JSON.parse(readFileSync(join(profile, 'api/endpoint.json'), 'utf8'))
@@ -120,31 +135,42 @@ test('a workspace’s window shows its lead’s pictures, and says why its host 
     writeFileSync(launcher, `#!/bin/sh\nexec ${quote(process.execPath)} ${quote(fixture)} "$@"\n`, { mode: 0o700 })
 
     // The workspace, over SSH, in a window of its own.
-    await page.getByRole('button', { name: 'Computers', exact: true }).click()
-    await page.getByRole('menuitem', { name: 'Connect a workspace…', exact: true }).click()
-    await page.getByRole('dialog', { name: 'Your first workspace' }).getByRole('button', { name: 'Set one up' }).click()
-    await page.getByRole('radio', { name: /^With a pairing code/ }).click()
-    await page.getByRole('button', { name: 'Paste its code', exact: true }).click()
-    await page.getByRole('radio', { name: 'SSH', exact: true }).click()
-    await page.getByLabel('SSH host', { exact: true }).fill('fixture')
-    await page.getByRole('button', { name: 'Connection options' }).click()
-    await page.getByLabel('Workspace’s profile on the host', { exact: true }).fill(profile)
-    await page.getByLabel('althar-host on the host', { exact: true }).fill(launcher)
-    await page.getByLabel('SSH config file', { exact: true }).fill(sshConfig)
-    await page.getByRole('button', { name: 'Check host', exact: true }).click()
-    await expect(page.getByLabel(endpoint.homeId, { exact: true })).toBeVisible()
-    await page.getByLabel('Name', { exact: true }).fill('runner-1')
-    const opened = electronApp.waitForEvent('window', { predicate: (candidate) => candidate !== page })
-    await page.getByRole('button', { name: 'Connect', exact: true }).click()
-    const remote = await opened
-    await remote.setViewportSize({ width: 1440, height: 900 })
+    await app.window.getByRole('button', { name: 'Computers', exact: true }).click()
+    await app.window.getByRole('menuitem', { name: 'Connect a workspace…', exact: true }).click()
+    await app.window.getByRole('dialog', { name: 'Your first workspace' }).getByRole('button', { name: 'Set one up' }).click()
+    await app.window.getByRole('radio', { name: /^With a pairing code/ }).click()
+    await app.window.getByRole('button', { name: 'Paste its code', exact: true }).click()
+    await app.window.getByRole('radio', { name: 'SSH', exact: true }).click()
+    await app.window.getByLabel('SSH host', { exact: true }).fill('fixture')
+    await app.window.getByRole('button', { name: 'Connection options' }).click()
+    await app.window.getByLabel('Workspace’s profile on the host', { exact: true }).fill(profile)
+    await app.window.getByLabel('althar-host on the host', { exact: true }).fill(launcher)
+    await app.window.getByLabel('SSH config file', { exact: true }).fill(sshConfig)
+    await app.window.getByRole('button', { name: 'Check host', exact: true }).click()
+    await expect(app.window.getByLabel(endpoint.homeId, { exact: true })).toBeVisible()
+    await app.window.getByLabel('Name', { exact: true }).fill('runner-1')
+    const remote = await app.opening(() => app.window.getByRole('button', { name: 'Connect', exact: true }).click())
+    await remote.setSize(1440, 900)
     await expect(remote.getByRole('button', { name: 'runner-1, over SSH. Computers', exact: true })).toBeVisible()
     await remote
       .getByRole('complementary', { name: 'Projects' })
       .getByRole('button', { name: /^kestrel/ })
       .click()
     await expect(remote.getByRole('heading', { name: 'kestrel', exact: true })).toBeVisible()
+    return { app, files, remote, profile, endpoint, close }
+  } catch (error) {
+    await close()
+    throw error
+  }
+}
 
+test('a workspace’s window shows its lead’s pictures, and says why its host refused a push and what to do', async () => {
+  test.skip(
+    process.platform === 'win32' || !existsSync('/usr/sbin/sshd') || !existsSync('/usr/bin/ssh-keygen'),
+    'Needs an OpenSSH daemon to stand in for the workspace.',
+  )
+  const { remote, profile, endpoint, close } = await onTheWorkspace()
+  try {
     // The workspace connects its code host: the check says at once that the token can't push to the project's repository.
     const card = remote.getByRole('region', { name: 'Before the first pull request' })
     await card.getByRole('button', { name: 'Connect', exact: true }).first().click()
@@ -157,11 +183,11 @@ test('a workspace’s window shows its lead’s pictures, and says why its host 
     await card.getByRole('button', { name: 'Check' }).click()
     await expect(card.getByRole('heading', { name: 'This token can’t push' })).toBeVisible()
     await expect(card.getByText('It can read kestrel/api but not push there.')).toBeVisible()
-    await card.screenshot({ path: 'test-results/home-work-connect-cant-push.png', scale: 'css' })
+    await card.screenshot({ path: 'test-results/home-work-connect-cant-push.png' })
     await card.getByRole('button', { name: 'Connect as it is' }).click()
     // And the project's card says so, as the project stands, with Connect again in place.
     await expect(card.getByText('Can’t push to kestrel/api')).toBeVisible()
-    await card.screenshot({ path: 'test-results/home-work-project-cant-push.png', scale: 'css' })
+    await card.screenshot({ path: 'test-results/home-work-project-cant-push.png' })
 
     // A task on the home whose lead shows a screenshot, and ends in a pull request the host won't take.
     await say(remote, 'Add a retry to checkout. [coordinator:plan-no-review] [coordinator:plan] [lead:finish] [lead:edit] [lead:evidence]')
@@ -184,11 +210,11 @@ test('a workspace’s window shows its lead’s pictures, and says why its host 
       .last()
       .getByRole('img')
     await shot.scrollIntoViewIfNeeded()
-    await expect.poll(() => shot.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(480)
+    await expect.poll(async () => (await shot.picture())?.width).toBe(480)
     await expect(remote.getByText('Couldn’t show this image')).toHaveCount(0)
     // Drawn from the window's own store of the workspace's pictures, fetched there through the workspace's connection: not this
     // computer's artifact store, which a window on a workspace never reads.
-    const digest = /^althar-picture:\/\/shot\/([0-9a-f]{64})/.exec((await shot.getAttribute('src')) ?? '')?.[1] ?? ''
+    const digest = /^althar-picture:\/\/shot\/([0-9a-f]{64})/.exec((await shot.picture())?.address ?? '')?.[1] ?? ''
     expect(existsSync(artifactPath(join(profile, 'home-pictures', endpoint.homeId), digest))).toBe(true)
     await shoot(remote, 'workspace-work-thread')
     await remote
@@ -196,15 +222,90 @@ test('a workspace’s window shows its lead’s pictures, and says why its host 
       .last()
       .click()
     const lightbox = remote.getByRole('dialog')
-    await expect.poll(() => lightbox.getByRole('img').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(480)
+    await expect.poll(async () => (await lightbox.getByRole('img').picture())?.width).toBe(480)
     await shoot(remote, 'workspace-work-lightbox')
     await remote.keyboard.press('Escape')
     await stuck.scrollIntoViewIfNeeded()
     await shoot(remote, 'workspace-work-stuck')
   } finally {
-    await electronApp.close()
-    daemon.kill('SIGTERM')
-    await ended
-    await host.close()
+    await close()
+  }
+})
+
+// The workspace here is this computer under another name, with the same store: this holds that the picture shows, not that
+// it came through the workspace's connection.
+test('a workspace’s window shows a picture its lead publishes', async () => {
+  test.skip(
+    process.platform === 'win32' || !existsSync('/usr/sbin/sshd') || !existsSync('/usr/bin/ssh-keygen'),
+    'Needs an OpenSSH daemon to stand in for the workspace.',
+  )
+  const { remote, close } = await onTheWorkspace()
+  try {
+    await startTask(remote, 'Keep the receipt')
+    await remote
+      .getByRole('button', { name: /Keep the receipt/ })
+      .first()
+      .click()
+    await toConversation(remote)
+    await say(remote, 'Publish the receipt. [lead:canvas-file receipt.png]')
+    const panel = remote.getByRole('complementary', { name: 'receipt' })
+    await expect(panel).toBeVisible()
+    await expect(panel.getByRole('img', { name: 'receipt' })).toBeVisible()
+    await expect(panel.getByText('Althar couldn’t read this canvas.')).toHaveCount(0)
+    await shoot(remote, 'workspace-work-picture')
+  } finally {
+    await close()
+  }
+})
+
+test('a workspace’s window shows a form its lead publishes, in the viewer that reads it', async () => {
+  test.skip(
+    process.platform === 'win32' || !existsSync('/usr/sbin/sshd') || !existsSync('/usr/bin/ssh-keygen'),
+    'Needs an OpenSSH daemon to stand in for the workspace.',
+  )
+  const { files, remote, close } = await onTheWorkspace()
+  try {
+    await startTask(remote, 'Keep the form')
+    await remote
+      .getByRole('button', { name: /Keep the form/ })
+      .first()
+      .click()
+    await toConversation(remote)
+    await say(remote, 'Publish the form. [lead:canvas-file form.pdf]')
+    const panel = remote.getByRole('complementary', { name: 'form' })
+    const published = await files.shownIn(panel, 'form.pdf')
+    await expect.poll(() => published.locator('canvas').count()).toBeGreaterThan(0)
+    await expect.poll(() => published.getByText('The form').count()).toBeGreaterThan(0)
+    await expect(panel.getByText('Althar couldn’t read this canvas.')).toHaveCount(0)
+    await shoot(remote, 'workspace-work-form')
+  } finally {
+    await close()
+  }
+})
+
+test('a workspace’s notification says whose it is, and clicked, opens its task in that workspace’s window', async () => {
+  test.skip(
+    process.platform === 'win32' || !existsSync('/usr/sbin/sshd') || !existsSync('/usr/bin/ssh-keygen'),
+    'Needs an OpenSSH daemon to stand in for the workspace.',
+  )
+  const { app, remote, close } = await onTheWorkspace()
+  try {
+    const title = 'Add a retry to checkout'
+    await app.attention.catch()
+    await say(remote, `${title}. [coordinator:plan-no-review] [coordinator:plan] [lead:finish]`)
+    await expect(remote.getByRole('button', { name: 'Start now' })).toBeVisible()
+    await remote.getByRole('button', { name: 'Start now' }).click()
+    // This computer's window takes the workspace's place, and the person goes to another app.
+    await remote.openWorkspaces('local')
+    await expect.poll(async () => (await app.showing()).includes(await remote.name())).toBe(false)
+    await app.attention.away(true)
+
+    const said = `runner-1: ${title}`
+    await expect.poll(async () => (await app.attention.notifications()).map((one) => one.title)).toContain(said)
+    await app.attention.click(said)
+    await expect.poll(async () => (await app.showing()).includes(await remote.name())).toBe(true)
+    await expect(remote.getByRole('heading', { name: title, level: 1 })).toBeVisible()
+  } finally {
+    await close()
   }
 })

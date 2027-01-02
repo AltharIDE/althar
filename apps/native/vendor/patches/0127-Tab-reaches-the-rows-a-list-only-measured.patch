@@ -1,0 +1,296 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 14:12:14 +0000
+Subject: [PATCH] Tab reaches the rows a list only measured
+
+A list only measures the rows of its overdraw, which so left no tab stop: Tab went from before a thread to its first row
+in view, where a browser has those near the view on the page and scrolls to what it reaches. While the person moves by
+Tab they are drawn, as where the page is read whole, and the first such move waits for the frame that draws them. A press
+or another key ends it.
+---
+ gpui/src/elements/list.rs | 118 ++++++++++++++++++++++++++++++++++++++
+ gpui/src/window.rs        |  58 +++++++++++++++++--
+ 2 files changed, 172 insertions(+), 4 deletions(-)
+
+diff --git a/gpui/src/elements/list.rs b/gpui/src/elements/list.rs
+index 76f1ae1..087c7d2 100644
+--- a/gpui/src/elements/list.rs
++++ b/gpui/src/elements/list.rs
+@@ -1232,6 +1232,7 @@ impl StateInner {
+                 && visible_height >= available_height
+                 && let Some(size) = item.size()
+             {
++                window.measured_rows = true;
+                 self.keep_states(item_index, &mut used_states, window);
+                 (size, self.is_item_ready(item_index, cx))
+             } else {
+@@ -1261,6 +1262,8 @@ impl StateInner {
+                     if item.contains_focused(window, cx) {
+                         rendered_focused_item = true;
+                     }
++                } else {
++                    window.measured_rows = true;
+                 }
+                 (element_size, ready)
+             };
+@@ -1348,6 +1351,7 @@ impl StateInner {
+             while leading_overdraw < self.overdraw {
+                 cursor.prev();
+                 if let Some(item) = cursor.item() {
++                    window.measured_rows |= !whole;
+                     let size = match item {
+                         ListItem::Measured { size, .. } if !whole => {
+                             self.keep_states(cursor.start().0, &mut used_states, window);
+@@ -2128,6 +2132,120 @@ mod test {
+         assert_eq!(draw(0, 1), Some(1));
+     }
+ 
++    /// Tab reaches the rows of the overdraw, which are only measured until the person moves by it, and brings them into view:
++    /// from before the list the first of them, and back from the first in view the one before it. Another key ends it.
++    #[gpui::test]
++    fn test_tab_reaches_the_rows_of_the_overdraw(cx: &mut TestAppContext) {
++        use crate::{FocusHandle, StatefulInteractiveElement as _};
++        struct Rows {
++            state: ListState,
++            before: FocusHandle,
++            rows: Vec<FocusHandle>,
++            drawn: Rc<RefCell<Vec<usize>>>,
++        }
++        impl Render for Rows {
++            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++                let (rows, drawn) = (self.rows.clone(), self.drawn.clone());
++                let list = list(self.state.clone(), move |ix, _, _| {
++                    let drawn = drawn.clone();
++                    let mark = canvas(|_, _, _| {}, move |_, _, _, _| drawn.borrow_mut().push(ix));
++                    let row = div().id(ix).track_focus(&rows[ix]).child(mark);
++                    row.h(px(50.)).w_full().into_any_element()
++                });
++                div()
++                    .size(px(100.))
++                    .child(div().id("before").track_focus(&self.before))
++                    .child(list.size_full())
++            }
++        }
++        let state = ListState::new(20, crate::ListAlignment::Top, px(100.));
++        // What Tab reaches is scrolled to by what scrolls it, which an app's scrollbars are.
++        cx.update(|cx| {
++            cx.set_scrollbars(Some(crate::Scrollbars {
++                look: Some(crate::ScrollbarLook::Overlay),
++                size: crate::ScrollbarSize::Thin,
++                color: crate::ScrollbarColor {
++                    thumb: crate::hsla(0., 0., 0., 1.),
++                    track: crate::hsla(0., 0., 0., 0.),
++                },
++            }));
++        });
++        let drawn = Rc::new(RefCell::new(Vec::new()));
++        let (view, cx) = cx.add_window_view(|_, cx| Rows {
++            state: state.clone(),
++            before: cx.focus_handle().tab_stop(true),
++            rows: (0..20).map(|_| cx.focus_handle().tab_stop(true)).collect(),
++            drawn: drawn.clone(),
++        });
++        let at = |top: usize, cx: &mut VisualTestContext| {
++            state.scroll_to(gpui::ListOffset {
++                item_ix: top,
++                offset_in_item: px(0.),
++            });
++            view.update(cx, |_, cx| cx.notify());
++            cx.run_until_parked();
++        };
++        let focused = |cx: &mut VisualTestContext| {
++            view.update_in(cx, |view, window, _| {
++                view.rows.iter().position(|row| row.is_focused(window))
++            })
++        };
++        let tab = |backward: bool, cx: &mut VisualTestContext| {
++            cx.simulate_keystrokes(if backward { "shift-tab" } else { "tab" });
++            cx.update(|window, cx| match backward {
++                true => window.focus_prev(cx),
++                false => window.focus_next(cx),
++            });
++            cx.run_until_parked();
++        };
++
++        // Only what is in view is drawn, and Tab goes to the first row before it all the same, which then shows.
++        at(10, cx);
++        view.update_in(cx, |view, window, cx| window.focus(&view.before, cx));
++        cx.run_until_parked();
++        drawn.borrow_mut().clear();
++        view.update(cx, |_, cx| cx.notify());
++        cx.run_until_parked();
++        assert_eq!(*drawn.borrow(), [10, 11]);
++        tab(false, cx);
++        assert_eq!(focused(cx), Some(8));
++        assert!(state.logical_scroll_top().item_ix <= 8);
++        tab(false, cx);
++        assert_eq!(focused(cx), Some(9));
++
++        // Back over the edge of the view.
++        cx.simulate_keystrokes("a");
++        at(10, cx);
++        view.update_in(cx, |view, window, cx| window.focus(&view.rows[10], cx));
++        cx.run_until_parked();
++        tab(true, cx);
++        assert_eq!(focused(cx), Some(9));
++        assert!(state.logical_scroll_top().item_ix <= 9);
++
++        // Pressed one after another before a frame has drawn them, they are made in turn.
++        cx.simulate_keystrokes("a");
++        at(10, cx);
++        view.update_in(cx, |view, window, cx| {
++            window.focus(&view.rows[10], cx);
++        });
++        cx.run_until_parked();
++        cx.update(|window, cx| {
++            window.focus_prev(cx);
++            window.focus_prev(cx);
++        });
++        cx.run_until_parked();
++        assert_eq!(focused(cx), Some(8));
++
++        // Another key, and they are only measured again.
++        cx.simulate_keystrokes("a");
++        view.update_in(cx, |view, window, cx| window.focus(&view.before, cx));
++        at(10, cx);
++        drawn.borrow_mut().clear();
++        view.update(cx, |_, cx| cx.notify());
++        cx.run_until_parked();
++        assert_eq!(*drawn.borrow(), [10, 11]);
++    }
++
+     #[gpui::test]
+     fn test_autoscroll_above_item_top_renders_items_above(cx: &mut TestAppContext) {
+         let cx = cx.add_empty_window();
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index e86e4f1..bdaa523 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -1788,6 +1788,12 @@ pub struct Window {
+     pub(crate) last_input_modality: InputModality,
+     /// Whether a key was pressed since the last press of a pointer.
+     pub(crate) keyed_since_press: bool,
++    /// Whether the person moves by Tab: lists draw the rows of their overdraw for it to reach ([`Window::focus_next`]).
++    tabbing: bool,
++    /// Whether a list only measured rows of its overdraw, since the window was last drawn whole.
++    pub(crate) measured_rows: bool,
++    /// The moves by Tab, backward or not, that wait for a frame with those rows.
++    tabs_waiting: SmallVec<[bool; 2]>,
+     touch_gestures: TouchGestureRecognizer,
+     touch_prediction_enabled: bool,
+     long_press_timer: Option<Task<()>>,
+@@ -3204,6 +3210,9 @@ impl Window {
+             window_profiler: profiler::WindowProfiler::new(handle.window_id())?,
+             last_input_modality: InputModality::Mouse,
+             keyed_since_press: false,
++            tabbing: false,
++            measured_rows: false,
++            tabs_waiting: SmallVec::new(),
+             touch_gestures: TouchGestureRecognizer::new(
+                 cx.platform
+                     .gestures()
+@@ -3566,8 +3575,11 @@ impl Window {
+     }
+ 
+     /// Move focus to next tab stop.
++    ///
++    /// A list only measures the rows near its view, which so have no tab stop. While the person moves by Tab they are drawn,
++    /// as a browser has them on the page; the first such move waits for the frame that does.
+     pub fn focus_next(&mut self, cx: &mut App) {
+-        if !self.focus_enabled {
++        if !self.focus_enabled || self.tab_waits(false) {
+             return;
+         }
+ 
+@@ -3578,6 +3590,30 @@ impl Window {
+         }
+     }
+ 
++    /// Whether a move by Tab waits for the rows of lists that were only measured to be drawn, or for one that does.
++    fn tab_waits(&mut self, backward: bool) -> bool {
++        let waits = !self.tabs_waiting.is_empty() || self.measured_rows && !self.is_read_whole();
++        if waits {
++            self.tabs_waiting.push(backward);
++            self.tabbing = true;
++            // The frame is drawn whole, as the last one was read less far.
++            self.invalidator.set_dirty(true);
++        }
++        waits
++    }
++
++    /// Makes the moves by Tab that waited for the frame just drawn.
++    fn move_waiting_tabs(&mut self, cx: &mut App) {
++        // What a list still only measures, as one drawn since, waits no longer.
++        self.measured_rows = false;
++        for backward in mem::take(&mut self.tabs_waiting) {
++            match backward {
++                true => self.focus_prev(cx),
++                false => self.focus_next(cx),
++            }
++        }
++    }
++
+     /// What Tab goes on from: what is focused, or was until it was blurred; or, where that has gone, the nearest of what
+     /// was on that side of it, as a browser goes on from where it was.
+     fn tabs_from(&self, side: impl Fn(&TabPlace) -> &Vec<FocusId>) -> Option<FocusId> {
+@@ -3612,7 +3648,7 @@ impl Window {
+ 
+     /// Move focus to previous tab stop.
+     pub fn focus_prev(&mut self, cx: &mut App) {
+-        if !self.focus_enabled {
++        if !self.focus_enabled || self.tab_waits(true) {
+             return;
+         }
+ 
+@@ -4930,6 +4966,9 @@ impl Window {
+     /// any more, or painted through something else, is drawn anew in a frame drawn at once in its place (`kept.rs`).
+     pub fn draw(&mut self, cx: &mut App) -> ArenaClearNeeded {
+         let mut drawn = self.draw_frame(cx);
++        if !self.tabs_waiting.is_empty() {
++            self.defer(cx, |window, cx| window.move_waiting_tabs(cx));
++        }
+         // What is in a part drawn anew can be painted through something else in turn: seldom more than once.
+         for _ in 0..4 {
+             let again = self.take_drawn_again();
+@@ -5265,6 +5304,9 @@ impl Window {
+         }
+         self.next_frame.fonts = fonts;
+         self.next_frame.read_whole = read_whole;
++        if self.refreshing {
++            self.measured_rows = false;
++        }
+ 
+         let _inspector_width: Pixels = rems(30.0).to_pixels(self.rem_size());
+         let root_size = {
+@@ -8292,6 +8334,14 @@ impl Window {
+             PlatformInput::MouseDown(_) | PlatformInput::Touch(_) => self.keyed_since_press = false,
+             _ => {}
+         }
++        // Moving by Tab ends at a press, or at a key that isn't it.
++        match &event {
++            PlatformInput::KeyDown(key) if key.keystroke.key == "tab" => {}
++            PlatformInput::KeyDown(_) | PlatformInput::MouseDown(_) | PlatformInput::Touch(_) => {
++                self.tabbing = false
++            }
++            _ => {}
++        }
+         if self.last_input_modality != old_modality || self.keyed_since_press != was_keyed {
+             self.draw_what_changed();
+         }
+@@ -9784,14 +9834,14 @@ impl Window {
+     }
+ 
+     /// Whether something reads the whole page, what is scrolled out of sight with it: assistive
+-    /// technology, or a test that keeps the text painted. What is drawn only as it nears the view
++    /// technology, Tab as the person moves by it, or a test that keeps the text painted. What is drawn only as it nears the view
+     /// (a list's rows) is then drawn that much further, as a browser has it on the page.
+     pub fn is_read_whole(&self) -> bool {
+         #[cfg(any(test, feature = "test-support"))]
+         if self.painted_text.is_some() {
+             return true;
+         }
+-        self.is_a11y_active()
++        self.tabbing || self.is_a11y_active()
+     }
+ 
+     /// Words drawn at `bounds`, for assistive technology: called as what draws them is prepainted. GPUI's own text calls

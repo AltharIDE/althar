@@ -7,6 +7,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./attestations": "./src/phones/attestations.ts",
     "./budget": "./src/budget/budget.ts",
     "./vitest": "./src/setup/vitest.ts",
     "./setup": "./src/setup/setup.ts",
@@ -15,7 +16,8 @@
     "./reporter": "./src/reporters/reporter.ts",
     "./playwright": "./src/reporters/playwright.ts",
     "./shards": "./src/shards/shards.ts",
-    "./sequencer": "./src/shards/sequencer.ts"
+    "./sequencer": "./src/shards/sequencer.ts",
+    "./vectors": "./src/vectors/vectors.ts"
   },
   "scripts": {
     "check": "vp check",

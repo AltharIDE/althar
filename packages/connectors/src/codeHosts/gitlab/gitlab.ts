@@ -5,7 +5,7 @@ import { Clock, Duration, Effect, Schedule, Schema } from 'effect'
 import { type Access, type AccessLine, type AccessReason, line } from '../../checks/access'
 import { type AdapterOptions, authorizationOf } from '../../credentials/credential'
 import { updateInCopy } from '../branchUpdate'
-import { ConnectorFailed } from '../../http/errors'
+import { ConnectorFailed, nothingDone, onceDone } from '../../http/errors'
 import { ApprovalsAnswer, ApprovalStateAnswer, gitlabRulesOf, ProjectRules, RequestRules, ReviewersAnswer } from './gitlabRules'
 import { makeHttp, paged, withoutTrailingSlashes } from '../../http/http'
 import { makeGitLabReleases } from './gitlabReleases'
@@ -180,12 +180,15 @@ const MergeAnswer = Schema.Struct({
   merge_when_pipeline_succeeds: Schema.optional(Schema.NullOr(Schema.Boolean)),
   head_pipeline: Schema.optional(Schema.NullOr(Pipeline)),
   updated_at: Schema.String,
+  merged_at: Schema.optional(Schema.NullOr(Schema.String)),
+  closed_at: Schema.optional(Schema.NullOr(Schema.String)),
   diff_refs: Schema.optional(Schema.NullOr(Schema.Struct({ base_sha: Schema.String, head_sha: Schema.String, start_sha: Schema.String }))),
 })
 type MergeAnswer = typeof MergeAnswer.Type
 
 const VersionAnswer = Schema.Struct({ version: Schema.String })
 const BranchAnswer = Schema.Struct({ commit: Schema.Struct({ id: Schema.String }) })
+const ProtectionAnswer = Schema.Struct({ protected: Schema.optional(Schema.Boolean) })
 /** A commit as GitLab reads one: its author as git names them, which GitLab links to no account here. */
 const CommitAnswer = Schema.Struct({ author_name: Schema.String, author_email: Schema.String })
 /**
@@ -364,13 +367,16 @@ const LISTED_STATES = { open: 'opened', closed: 'closed', merged: 'merged', all:
  */
 const listedOf = (request: MergeAnswer): ListedChange => {
   const status = request.detailed_merge_status
+  const change = changeOf(request)
+  const ended = change.state === 'merged' ? request.merged_at : change.state === 'closed' ? request.closed_at : undefined
   return {
-    ...changeOf(request),
+    ...change,
     // Never read from a list: what it says is read with the merge request.
     body: '',
     forkOwner: null,
     reviewDecision: status === 'requested_changes' ? 'changes_requested' : status === 'not_approved' ? 'review_required' : null,
     checks: status === 'ci_still_running' ? 'running' : null,
+    ...(ended == null ? {} : { endedAt: ended }),
   }
 }
 
@@ -843,7 +849,7 @@ export const makeGitLab = (options: AdapterOptions): CodeHost & Tracker => {
       effect,
       (error) => error.status === 401,
       (error) =>
-        Effect.flatMap(account, () =>
+        Effect.flatMap(nothingDone(account), () =>
           Effect.fail(new ConnectorFailed({ product, reason: 'forbidden', status: 401, message: error.message })),
         ),
     )
@@ -1290,11 +1296,11 @@ export const makeGitLab = (options: AdapterOptions): CodeHost & Tracker => {
               Effect.gen(function* () {
                 // 401 is GitLab's word for an account that may not merge here, while its token still works.
                 if (error.status === 401) {
-                  yield* account
+                  yield* nothingDone(account)
                   return yield* new ConnectorFailed({ product, reason: 'forbidden', status: 401, message: error.message })
                 }
                 // 405 says only that it can't merge; the merge request says why.
-                const why = (yield* read(repository, change.number)).detailed_merge_status ?? ''
+                const why = (yield* nothingDone(read(repository, change.number))).detailed_merge_status ?? ''
                 return yield* new ConnectorFailed({
                   product,
                   reason: 'rejected',
@@ -1347,7 +1353,7 @@ export const makeGitLab = (options: AdapterOptions): CodeHost & Tracker => {
             when_pipeline_succeeds: true,
           }),
         )
-        return { ...changeOf(yield* read(repository, change.number)), queued: true }
+        return { ...changeOf(yield* onceDone(read(repository, change.number))), queued: true }
       }),
     // Cancelling auto-merge takes it off its merge train too.
     leaveQueue: (repository, change) =>
@@ -1364,6 +1370,11 @@ export const makeGitLab = (options: AdapterOptions): CodeHost & Tracker => {
       Effect.map(
         http.json(BranchAnswer, 'GET', `${project(repository)}/repository/branches/${encodeURIComponent(branch)}`),
         (answer) => answer.commit.id,
+      ),
+    isProtected: (repository, branch) =>
+      Effect.map(
+        http.json(ProtectionAnswer, 'GET', `${project(repository)}/repository/branches/${encodeURIComponent(branch)}`),
+        (answer) => answer.protected === true,
       ),
     // Its author as git names them: a bot where its address is one GitLab gives its bots.
     madeBy: (repository, sha) =>

@@ -9476,6 +9476,16 @@
               "enum": ["CantMerge"],
               "type": "string"
             },
+            "change": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "detail": {
               "type": "string"
             },
@@ -9510,7 +9520,8 @@
                     "untracked",
                     "moved",
                     "missing",
-                    "nothing"
+                    "nothing",
+                    "astray"
                   ],
                   "type": "string"
                 },
@@ -9530,7 +9541,8 @@
                           "untracked",
                           "moved",
                           "missing",
-                          "nothing"
+                          "nothing",
+                          "astray"
                         ]
                       }
                     }
@@ -9592,7 +9604,27 @@
               "enum": ["NoChangeToOpen"],
               "type": "string"
             },
+            "branch": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "files": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "on": {
               "anyOf": [
                 {
                   "type": "string"
@@ -9618,14 +9650,14 @@
             "why": {
               "anyOf": [
                 {
-                  "enum": ["working", "settled", "opened", "nothing", "uncommitted", "conflicts"],
+                  "enum": ["working", "settled", "opened", "nothing", "uncommitted", "conflicts", "elsewhere"],
                   "type": "string"
                 },
                 {
                   "allOf": [
                     {
                       "not": {
-                        "enum": ["working", "settled", "opened", "nothing", "uncommitted", "conflicts"]
+                        "enum": ["working", "settled", "opened", "nothing", "uncommitted", "conflicts", "elsewhere"]
                       }
                     }
                   ],
@@ -14283,6 +14315,16 @@
     "HeardAutomationCard": {
       "additionalProperties": true,
       "properties": {
+        "approved": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HeardAutomationDefinition"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "ask": {
           "anyOf": [
             {
@@ -14306,6 +14348,16 @@
         },
         "automationId": {
           "type": "string"
+        },
+        "changed": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "definition": {
           "$ref": "#/$defs/HeardAutomationDefinition"
@@ -25882,6 +25934,16 @@
         },
         "label": {
           "type": "string"
+        },
+        "widens": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": ["key", "label", "before", "after"],
@@ -29642,6 +29704,16 @@
         },
         "repository": {
           "type": "string"
+        },
+        "tip": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": ["repository", "name", "branch", "remote", "ahead"],
@@ -33342,6 +33414,7 @@
   "rpcs": {
     "AbandonTask": {
       "admin": false,
+      "area": "tasks",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33368,6 +33441,7 @@
     },
     "AddAccount": {
       "admin": false,
+      "area": "accounts",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33407,6 +33481,7 @@
     },
     "AddParentRemote": {
       "admin": false,
+      "area": "projects",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33436,6 +33511,7 @@
     },
     "AddRepositories": {
       "admin": false,
+      "area": "projects",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33465,6 +33541,7 @@
     },
     "AddServer": {
       "admin": false,
+      "area": "tools",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33497,6 +33574,7 @@
     },
     "AddWorker": {
       "admin": true,
+      "area": "workers",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33539,6 +33617,7 @@
     },
     "Answer": {
       "admin": false,
+      "area": "sessions",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33589,6 +33668,7 @@
     },
     "AnswerCheckout": {
       "admin": false,
+      "area": "sessions",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33618,6 +33698,7 @@
     },
     "AnswerQuestion": {
       "admin": false,
+      "area": "sessions",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33650,6 +33731,7 @@
     },
     "AnswerSettingChange": {
       "admin": false,
+      "area": "settings",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33679,6 +33761,7 @@
     },
     "AnswerStuck": {
       "admin": false,
+      "area": "sessions",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33789,6 +33872,7 @@
     },
     "AnswerTaskAsk": {
       "admin": false,
+      "area": "coordinator",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33818,6 +33902,7 @@
     },
     "ApplyIssueChanges": {
       "admin": false,
+      "area": "plans",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33844,6 +33929,7 @@
     },
     "ApplyPreset": {
       "admin": false,
+      "area": "settings",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33873,6 +33959,7 @@
     },
     "ApproveSkill": {
       "admin": false,
+      "area": "skills",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33924,6 +34011,7 @@
     },
     "AttachPullRequest": {
       "admin": false,
+      "area": "changes",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33963,6 +34051,7 @@
     },
     "AttachTerminal": {
       "admin": false,
+      "area": "launches",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33986,6 +34075,7 @@
     },
     "BeginApproval": {
       "admin": false,
+      "area": "approvals",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34012,6 +34102,7 @@
     },
     "BringIn": {
       "admin": false,
+      "area": "projects",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34062,6 +34153,7 @@
     },
     "CancelAccountSignIn": {
       "admin": false,
+      "area": "accounts",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34088,6 +34180,7 @@
     },
     "CancelCloudDeletion": {
       "admin": false,
+      "area": "cloud",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34111,6 +34204,7 @@
     },
     "CancelCloudSignIn": {
       "admin": false,
+      "area": "cloud",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34137,6 +34231,7 @@
     },
     "CancelSignIn": {
       "admin": false,
+      "area": "connections",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34163,6 +34258,7 @@
     },
     "CancelWorkerUpdate": {
       "admin": false,
+      "area": "workers",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34190,6 +34286,7 @@
     },
     "ChangeAutomation": {
       "admin": false,
+      "area": "automations",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34219,6 +34316,7 @@
     },
     "ChangeCloudProfile": {
       "admin": false,
+      "area": "cloud",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34262,6 +34360,7 @@
     },
     "ChangeIssueDraft": {
       "admin": false,
+      "area": "plans",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34313,6 +34412,7 @@
     },
     "ChangePlan": {
       "admin": false,
+      "area": "plans",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34381,6 +34481,7 @@
     },
     "ChangeReviewDraft": {
       "admin": false,
+      "area": "reviews",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34467,6 +34568,7 @@
     },
     "ChangeTeam": {
       "admin": false,
+      "area": "coordinator",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34499,6 +34601,7 @@
     },
     "CheckAcpConnection": {
       "admin": false,
+      "area": "models",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34533,6 +34636,7 @@
     },
     "CheckConnection": {
       "admin": false,
+      "area": "connections",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34566,6 +34670,7 @@
     },
     "CheckServers": {
       "admin": false,
+      "area": "tools",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34589,6 +34694,7 @@
     },
     "CheckSetup": {
       "admin": false,
+      "area": "tools",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34612,6 +34718,7 @@
     },
     "CheckSkillUpdates": {
       "admin": false,
+      "area": "skills",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34633,6 +34740,7 @@
     },
     "CleanUpFolders": {
       "admin": false,
+      "area": "folders",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34656,6 +34764,7 @@
     },
     "ClearBackground": {
       "admin": false,
+      "area": "launches",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34685,6 +34794,7 @@
     },
     "ClearLaunch": {
       "admin": false,
+      "area": "launches",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34711,6 +34821,7 @@
     },
     "ClearView": {
       "admin": false,
+      "area": "threads",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34737,6 +34848,7 @@
     },
     "CloneRepository": {
       "admin": false,
+      "area": "projects",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34803,6 +34915,7 @@
     },
     "CloseLaunchPreviewSocket": {
       "admin": false,
+      "area": "workers",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34826,6 +34939,7 @@
     },
     "ClosePullRequest": {
       "admin": false,
+      "area": "changes",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34872,6 +34986,7 @@
     },
     "CloseTerminal": {
       "admin": false,
+      "area": "launches",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34898,6 +35013,7 @@
     },
     "CompactContext": {
       "admin": false,
+      "area": "sessions",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34924,6 +35040,7 @@
     },
     "ConfirmApprover": {
       "admin": true,
+      "area": "approvals",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34950,6 +35067,7 @@
     },
     "ConfirmCloudIdentity": {
       "admin": false,
+      "area": "cloud",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34980,6 +35098,7 @@
     },
     "ConnectCli": {
       "admin": false,
+      "area": "connections",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35019,6 +35138,7 @@
     },
     "ConnectToken": {
       "admin": false,
+      "area": "connections",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35088,6 +35208,7 @@
     },
     "CountTableRows": {
       "admin": false,
+      "area": "threads",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35129,6 +35250,7 @@
     },
     "CreateApproverEnrollment": {
       "admin": true,
+      "area": "approvals",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35152,6 +35274,7 @@
     },
     "CreateBranch": {
       "admin": false,
+      "area": "projects",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35184,6 +35307,7 @@
     },
     "CreatePairingCode": {
       "admin": true,
+      "area": "devices",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35202,6 +35326,7 @@
     },
     "CreateTask": {
       "admin": false,
+      "area": "tasks",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35277,6 +35402,7 @@
     },
     "CreateWorkerCode": {
       "admin": true,
+      "area": "workers",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35322,6 +35448,7 @@
     },
     "DeclinePresetOffer": {
       "admin": false,
+      "area": "settings",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35348,6 +35475,7 @@
     },
     "DeclineReview": {
       "admin": false,
+      "area": "reviews",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35374,6 +35502,7 @@
     },
     "DeleteAutomation": {
       "admin": false,
+      "area": "automations",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35400,6 +35529,7 @@
     },
     "DeleteCanvas": {
       "admin": false,
+      "area": "canvases",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35426,6 +35556,7 @@
     },
     "DiscardIssueChanges": {
       "admin": false,
+      "area": "plans",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35452,6 +35583,7 @@
     },
     "DiscardIssueDraft": {
       "admin": false,
+      "area": "plans",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35478,6 +35610,7 @@
     },
     "DiscardReviewDraft": {
       "admin": false,
+      "area": "reviews",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35504,6 +35637,7 @@
     },
     "Disconnect": {
       "admin": false,
+      "area": "connections",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35530,6 +35664,7 @@
     },
     "DismissSignInEnding": {
       "admin": false,
+      "area": "accounts",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35563,6 +35698,7 @@
     },
     "DropChange": {
       "admin": false,
+      "area": "changes",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35592,6 +35728,7 @@
     },
     "DropMove": {
       "admin": false,
+      "area": "tasks",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35618,6 +35755,7 @@
     },
     "DropProjectNote": {
       "admin": false,
+      "area": "projects",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35647,6 +35785,7 @@
     },
     "DropRunnable": {
       "admin": false,
+      "area": "launches",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35676,6 +35815,7 @@
     },
     "EditPreset": {
       "admin": false,
+      "area": "settings",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35718,6 +35858,7 @@
     },
     "EditProjectNote": {
       "admin": false,
+      "area": "projects",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35750,6 +35891,7 @@
     },
     "EndCloudPlace": {
       "admin": false,
+      "area": "cloud",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35776,6 +35918,7 @@
     },
     "EnrollApprover": {
       "admin": false,
+      "area": "approvals",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35825,6 +35968,7 @@
     },
     "FileIssueDraft": {
       "admin": false,
+      "area": "plans",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35863,6 +36007,7 @@
     },
     "FindAccounts": {
       "admin": false,
+      "area": "accounts",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35896,6 +36041,7 @@
     },
     "FindCode": {
       "admin": false,
+      "area": "search",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35971,6 +36117,7 @@
     },
     "FindProjects": {
       "admin": false,
+      "area": "projects",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35998,6 +36145,7 @@
     },
     "FindServer": {
       "admin": false,
+      "area": "connections",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -36024,6 +36172,7 @@
     },
     "FindSkills": {
       "admin": false,
+      "area": "skills",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -36057,6 +36206,7 @@
     },
     "FindWorkspaceFolders": {
       "admin": false,
+      "area": "projects",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -36075,6 +36225,7 @@
     },
     "FixAfterMerge": {
       "admin": false,
+      "area": "reviews",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -36111,6 +36262,7 @@
     },
     "FixWithCoordinator": {
       "admin": false,
+      "area": "sessions",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -36137,6 +36289,7 @@
     },
     "ForgetConversation": {
       "admin": false,
+      "area": "coordinator",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -36163,6 +36316,7 @@
     },
     "GetAccountSignIn": {
       "admin": false,
+      "area": "accounts",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -36186,6 +36340,7 @@
     },
     "GetAgentCatalog": {
       "admin": false,
+      "area": "models",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -36215,6 +36370,7 @@
     },
     "GetAgentTools": {
       "admin": false,
+      "area": "tools",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -36245,6 +36401,7 @@
     },
     "GetArtifactsPlace": {
       "admin": false,
+      "area": "canvases",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -36268,6 +36425,7 @@
     },
     "GetAutomation": {
       "admin": false,
+      "area": "automations",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -36291,6 +36449,7 @@
     },
     "GetAutomations": {
       "admin": false,
+      "area": "automations",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -36314,6 +36473,7 @@
     },
     "GetBoard": {
       "admin": false,
+      "area": "tasks",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -36347,6 +36507,7 @@
     },
     "GetCanvas": {
       "admin": false,
+      "area": "canvases",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -36370,6 +36531,7 @@
     },
     "GetCloudAccount": {
       "admin": false,
+      "area": "cloud",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -36388,6 +36550,7 @@
     },
     "GetCloudPlaces": {
       "admin": false,
+      "area": "cloud",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -36409,6 +36572,7 @@
     },
     "GetCloudSignIn": {
       "admin": false,
+      "area": "cloud",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -36432,6 +36596,7 @@
     },
     "GetCloudSignInWays": {
       "admin": false,
+      "area": "cloud",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -36450,6 +36615,7 @@
     },
     "GetCollections": {
       "admin": false,
+      "area": "collections",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -36478,6 +36644,7 @@
     },
     "GetConnectGuide": {
       "admin": false,
+      "area": "connections",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -36501,6 +36668,7 @@
     },
     "GetConnectionInfo": {
       "admin": false,
+      "area": "devices",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -36519,6 +36687,7 @@
     },
     "GetCoordinator": {
       "admin": false,
+      "area": "coordinator",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -36566,6 +36735,7 @@
     },
     "GetFileDiff": {
       "admin": false,
+      "area": "search",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -36602,6 +36772,7 @@
     },
     "GetHome": {
       "admin": false,
+      "area": "workspace",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -36641,6 +36812,7 @@
     },
     "GetInstructions": {
       "admin": false,
+      "area": "settings",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -36673,6 +36845,7 @@
     },
     "GetLineComments": {
       "admin": false,
+      "area": "search",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -36696,6 +36869,7 @@
     },
     "GetLoad": {
       "admin": false,
+      "area": "workspace",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -36714,6 +36888,7 @@
     },
     "GetMachine": {
       "admin": false,
+      "area": "workspace",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -36732,6 +36907,7 @@
     },
     "GetMissedReports": {
       "admin": false,
+      "area": "workspace",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -36753,6 +36929,7 @@
     },
     "GetModelRooms": {
       "admin": false,
+      "area": "models",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -36785,6 +36962,7 @@
     },
     "GetModels": {
       "admin": false,
+      "area": "models",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -36806,6 +36984,7 @@
     },
     "GetOlderSettled": {
       "admin": false,
+      "area": "tasks",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -36845,6 +37024,7 @@
     },
     "GetOwnApprover": {
       "admin": false,
+      "area": "approvals",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -36877,6 +37057,7 @@
     },
     "GetOwnApproverEnrollment": {
       "admin": false,
+      "area": "approvals",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -36909,6 +37090,7 @@
     },
     "GetPairingStatus": {
       "admin": true,
+      "area": "devices",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -36932,6 +37114,7 @@
     },
     "GetPhoneAccess": {
       "admin": true,
+      "area": "devices",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -36950,6 +37133,7 @@
     },
     "GetPins": {
       "admin": false,
+      "area": "tasks",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -36976,6 +37160,7 @@
     },
     "GetPlaces": {
       "admin": false,
+      "area": "workspace",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -36994,6 +37179,7 @@
     },
     "GetPlanUsage": {
       "admin": false,
+      "area": "accounts",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -37023,6 +37209,7 @@
     },
     "GetProjectNotes": {
       "admin": false,
+      "area": "projects",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -37049,6 +37236,7 @@
     },
     "GetProjectPulse": {
       "admin": false,
+      "area": "projects",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -37072,6 +37260,7 @@
     },
     "GetProjectRules": {
       "admin": false,
+      "area": "projects",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -37095,6 +37284,7 @@
     },
     "GetProjectTracker": {
       "admin": false,
+      "area": "projects",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -37125,6 +37315,7 @@
     },
     "GetRelayReach": {
       "admin": true,
+      "area": "devices",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -37143,6 +37334,7 @@
     },
     "GetRepositories": {
       "admin": false,
+      "area": "projects",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -37169,6 +37361,7 @@
     },
     "GetRepositoryScripts": {
       "admin": false,
+      "area": "launches",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -37195,6 +37388,7 @@
     },
     "GetRunnableRefs": {
       "admin": false,
+      "area": "launches",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -37231,6 +37425,7 @@
     },
     "GetSearchDocuments": {
       "admin": false,
+      "area": "search",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -37270,6 +37465,7 @@
     },
     "GetSearchFiles": {
       "admin": false,
+      "area": "search",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -37303,6 +37499,7 @@
     },
     "GetServerDetail": {
       "admin": false,
+      "area": "tools",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -37336,6 +37533,7 @@
     },
     "GetSettingChanges": {
       "admin": false,
+      "area": "settings",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -37369,6 +37567,7 @@
     },
     "GetSettings": {
       "admin": false,
+      "area": "settings",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -37387,6 +37586,7 @@
     },
     "GetSignIn": {
       "admin": false,
+      "area": "connections",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -37410,6 +37610,7 @@
     },
     "GetStorageSize": {
       "admin": false,
+      "area": "folders",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -37436,6 +37637,7 @@
     },
     "GetTaskFindings": {
       "admin": false,
+      "area": "search",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -37469,6 +37671,7 @@
     },
     "GetTaskFolders": {
       "admin": false,
+      "area": "folders",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -37487,6 +37690,7 @@
     },
     "GetThread": {
       "admin": false,
+      "area": "threads",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -37544,6 +37748,7 @@
     },
     "GetThreadItem": {
       "admin": false,
+      "area": "threads",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -37689,6 +37894,7 @@
     },
     "GetThreadItems": {
       "admin": false,
+      "area": "threads",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -37838,6 +38044,7 @@
     },
     "GetVocabulary": {
       "admin": false,
+      "area": "projects",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -37864,6 +38071,7 @@
     },
     "GetWorkers": {
       "admin": false,
+      "area": "workers",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -37882,6 +38090,7 @@
     },
     "GrantWorkspaceFolder": {
       "admin": true,
+      "area": "projects",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -37906,6 +38115,7 @@
     },
     "HandOverHeld": {
       "admin": false,
+      "area": "sessions",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -37955,6 +38165,7 @@
     },
     "HoldDraft": {
       "admin": false,
+      "area": "plans",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -37994,6 +38205,7 @@
     },
     "HoldPlan": {
       "admin": false,
+      "area": "plans",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -38020,6 +38232,7 @@
     },
     "InstallAgent": {
       "admin": false,
+      "area": "models",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -38046,6 +38259,7 @@
     },
     "Interrupt": {
       "admin": false,
+      "area": "sessions",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -38072,6 +38286,7 @@
     },
     "IssueDevicePairing": {
       "admin": true,
+      "area": "devices",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -38110,6 +38325,7 @@
     },
     "JoinChanges": {
       "admin": false,
+      "area": "changes",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -38149,6 +38365,7 @@
     },
     "KeepRunnable": {
       "admin": false,
+      "area": "launches",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -38222,6 +38439,7 @@
     },
     "KeepTaskForLater": {
       "admin": false,
+      "area": "tasks",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -38248,6 +38466,7 @@
     },
     "KeepTheModel": {
       "admin": false,
+      "area": "models",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -38274,6 +38493,7 @@
     },
     "LeaveAfterMerge": {
       "admin": false,
+      "area": "reviews",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -38310,6 +38530,7 @@
     },
     "LeaveMergeLine": {
       "admin": false,
+      "area": "changes",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -38352,6 +38573,7 @@
     },
     "LeaveOutCommits": {
       "admin": false,
+      "area": "changes",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -38378,6 +38600,7 @@
     },
     "LeaveOutRepository": {
       "admin": false,
+      "area": "projects",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -38407,6 +38630,7 @@
     },
     "LeftHome": {
       "admin": false,
+      "area": "workspace",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -38430,6 +38654,7 @@
     },
     "LineOldestFirst": {
       "admin": false,
+      "area": "tasks",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -38456,6 +38681,7 @@
     },
     "ListAgentCommands": {
       "admin": false,
+      "area": "sessions",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -38482,6 +38708,7 @@
     },
     "ListApprovers": {
       "admin": true,
+      "area": "approvals",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -38510,6 +38737,7 @@
     },
     "ListArtifactsDrawing": {
       "admin": false,
+      "area": "canvases",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -38536,6 +38764,7 @@
     },
     "ListCanvases": {
       "admin": false,
+      "area": "canvases",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -38572,6 +38801,7 @@
     },
     "ListClientDevices": {
       "admin": true,
+      "area": "devices",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -38613,6 +38843,7 @@
     },
     "ListConnections": {
       "admin": false,
+      "area": "connections",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -38629,6 +38860,7 @@
     },
     "ListContainers": {
       "admin": false,
+      "area": "projects",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -38655,6 +38887,7 @@
     },
     "ListEditors": {
       "admin": false,
+      "area": "launches",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -38686,6 +38919,7 @@
     },
     "ListHostRepositories": {
       "admin": false,
+      "area": "projects",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -38712,6 +38946,7 @@
     },
     "ListIssues": {
       "admin": false,
+      "area": "plans",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -38735,6 +38970,7 @@
     },
     "ListLaunches": {
       "admin": false,
+      "area": "launches",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -38761,6 +38997,7 @@
     },
     "ListPresets": {
       "admin": false,
+      "area": "settings",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -38793,6 +39030,7 @@
     },
     "ListProjectWorkers": {
       "admin": false,
+      "area": "workers",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -38819,6 +39057,7 @@
     },
     "ListProjects": {
       "admin": false,
+      "area": "projects",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -38835,6 +39074,7 @@
     },
     "ListRepositoryFolders": {
       "admin": false,
+      "area": "canvases",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -38861,6 +39101,7 @@
     },
     "ListRepositoryOwners": {
       "admin": false,
+      "area": "projects",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -38887,6 +39128,7 @@
     },
     "ListSkills": {
       "admin": false,
+      "area": "skills",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -38905,6 +39147,7 @@
     },
     "ListTasks": {
       "admin": false,
+      "area": "tasks",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -38928,6 +39171,7 @@
     },
     "ListTerminals": {
       "admin": false,
+      "area": "launches",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -38954,6 +39198,7 @@
     },
     "LookElsewhere": {
       "admin": false,
+      "area": "projects",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -38993,6 +39238,7 @@
     },
     "LookForConflicts": {
       "admin": false,
+      "area": "changes",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -39019,6 +39265,7 @@
     },
     "MakeAutomation": {
       "admin": false,
+      "area": "automations",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -39065,6 +39312,7 @@
     },
     "MakeItAFullTask": {
       "admin": false,
+      "area": "tasks",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -39091,6 +39339,7 @@
     },
     "MakeRepository": {
       "admin": false,
+      "area": "projects",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -39117,6 +39366,7 @@
     },
     "MarkReady": {
       "admin": false,
+      "area": "changes",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -39153,6 +39403,7 @@
     },
     "MarkTaskDone": {
       "admin": false,
+      "area": "tasks",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -39179,6 +39430,7 @@
     },
     "Merge": {
       "admin": false,
+      "area": "changes",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -39239,6 +39491,7 @@
     },
     "MergeHere": {
       "admin": false,
+      "area": "changes",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -39281,6 +39534,7 @@
     },
     "MergeNote": {
       "admin": false,
+      "area": "changes",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -39324,6 +39578,7 @@
     },
     "MergeWhenGreen": {
       "admin": false,
+      "area": "changes",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -39359,6 +39614,7 @@
     },
     "MoveInLine": {
       "admin": false,
+      "area": "tasks",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -39390,6 +39646,7 @@
     },
     "MoveTask": {
       "admin": false,
+      "area": "tasks",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -39459,6 +39716,7 @@
     },
     "MoveTaskTo": {
       "admin": false,
+      "area": "tasks",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -39531,6 +39789,7 @@
     },
     "NewRelayKey": {
       "admin": true,
+      "area": "devices",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -39554,6 +39813,7 @@
     },
     "OpenChange": {
       "admin": false,
+      "area": "changes",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -39580,6 +39840,7 @@
     },
     "OpenCode": {
       "admin": false,
+      "area": "launches",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -39624,6 +39885,7 @@
     },
     "OpenInEditor": {
       "admin": false,
+      "area": "launches",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -39677,6 +39939,7 @@
     },
     "OpenLaunchPreviewSocket": {
       "admin": false,
+      "area": "workers",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -39703,6 +39966,7 @@
     },
     "OpenProject": {
       "admin": false,
+      "area": "projects",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -39792,6 +40056,7 @@
     },
     "OpenTerminal": {
       "admin": false,
+      "area": "launches",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -39851,6 +40116,7 @@
     },
     "OrderAccounts": {
       "admin": false,
+      "area": "accounts",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -39883,6 +40149,7 @@
     },
     "OrderRunnables": {
       "admin": false,
+      "area": "launches",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -39915,6 +40182,7 @@
     },
     "PasteAccountSignInCode": {
       "admin": false,
+      "area": "accounts",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -39944,6 +40212,7 @@
     },
     "PauseAutomation": {
       "admin": false,
+      "area": "automations",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -39970,6 +40239,7 @@
     },
     "PickToolWay": {
       "admin": false,
+      "area": "tools",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -40004,6 +40274,7 @@
     },
     "PinTask": {
       "admin": false,
+      "area": "tasks",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -40033,6 +40304,7 @@
     },
     "PlaceInTask": {
       "admin": false,
+      "area": "launches",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -40073,6 +40345,7 @@
     },
     "PlaceOfCode": {
       "admin": false,
+      "area": "launches",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -40106,6 +40379,7 @@
     },
     "PlacePlan": {
       "admin": false,
+      "area": "plans",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -40156,6 +40430,7 @@
     },
     "PlaceRepository": {
       "admin": false,
+      "area": "projects",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -40182,6 +40457,7 @@
     },
     "PostReviewDraft": {
       "admin": false,
+      "area": "reviews",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -40220,6 +40496,7 @@
     },
     "PostScreenshots": {
       "admin": false,
+      "area": "changes",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -40255,6 +40532,7 @@
     },
     "PreferIssueCards": {
       "admin": false,
+      "area": "plans",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -40284,6 +40562,7 @@
     },
     "PrepareFolder": {
       "admin": false,
+      "area": "projects",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -40320,6 +40599,7 @@
     },
     "PrepareWorkerSnapshot": {
       "admin": false,
+      "area": "workers",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -40352,6 +40632,7 @@
     },
     "PublishRepository": {
       "admin": false,
+      "area": "projects",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -40424,6 +40705,7 @@
     },
     "Push": {
       "admin": false,
+      "area": "changes",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -40463,6 +40745,7 @@
     },
     "PushBranch": {
       "admin": false,
+      "area": "changes",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -40505,6 +40788,7 @@
     },
     "PushFromWorker": {
       "admin": false,
+      "area": "changes",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -40531,6 +40815,7 @@
     },
     "PushHere": {
       "admin": false,
+      "area": "changes",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -40542,6 +40827,29 @@
         "properties": {
           "commandId": {
             "$ref": "#/$defs/CommandId"
+          },
+          "heads": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "properties": {
+                    "head": {
+                      "type": "string"
+                    },
+                    "repository": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["repository", "head"],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "taskId": {
             "type": "string"
@@ -40557,6 +40865,7 @@
     },
     "PutCloudEndingAside": {
       "admin": false,
+      "area": "cloud",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -40580,6 +40889,7 @@
     },
     "ReadBackgroundOutput": {
       "admin": false,
+      "area": "launches",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -40606,6 +40916,7 @@
     },
     "ReadCanvasPiece": {
       "admin": false,
+      "area": "threads",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -40654,6 +40965,7 @@
     },
     "ReadCanvasText": {
       "admin": false,
+      "area": "canvases",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -40688,6 +41000,7 @@
     },
     "ReadCode": {
       "admin": false,
+      "area": "search",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -40746,6 +41059,7 @@
     },
     "ReadDocument": {
       "admin": false,
+      "area": "threads",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -40772,6 +41086,7 @@
     },
     "ReadFilePiece": {
       "admin": false,
+      "area": "threads",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -40828,6 +41143,7 @@
     },
     "ReadFolder": {
       "admin": false,
+      "area": "projects",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -40851,6 +41167,7 @@
     },
     "ReadHostReach": {
       "admin": false,
+      "area": "projects",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -40874,6 +41191,7 @@
     },
     "ReadLaunchOutput": {
       "admin": false,
+      "area": "launches",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -40897,6 +41215,7 @@
     },
     "ReadLaunchPreview": {
       "admin": false,
+      "area": "workers",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -40931,6 +41250,7 @@
     },
     "ReadLaunchPreviewSocket": {
       "admin": false,
+      "area": "workers",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -40954,6 +41274,7 @@
     },
     "ReadOutput": {
       "admin": false,
+      "area": "threads",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -40980,6 +41301,7 @@
     },
     "ReadPicture": {
       "admin": false,
+      "area": "threads",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -41003,6 +41325,7 @@
     },
     "ReadTable": {
       "admin": false,
+      "area": "threads",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -41039,6 +41362,7 @@
     },
     "ReadWorkerFile": {
       "admin": false,
+      "area": "workers",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -41082,6 +41406,7 @@
     },
     "ReadWorkerSnapshotChunk": {
       "admin": false,
+      "area": "workers",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -41113,6 +41438,7 @@
     },
     "RefreshTask": {
       "admin": false,
+      "area": "changes",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -41139,6 +41465,7 @@
     },
     "RegisterClientDevice": {
       "admin": false,
+      "area": "devices",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -41172,6 +41499,7 @@
     },
     "ReleaseWorkerSnapshot": {
       "admin": false,
+      "area": "workers",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -41195,6 +41523,7 @@
     },
     "RemoveAccount": {
       "admin": false,
+      "area": "accounts",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -41231,6 +41560,7 @@
     },
     "RemoveAcpConnection": {
       "admin": false,
+      "area": "models",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -41265,6 +41595,7 @@
     },
     "RemoveCloudPasskey": {
       "admin": false,
+      "area": "cloud",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -41301,6 +41632,7 @@
     },
     "RemoveCloudPicture": {
       "admin": false,
+      "area": "cloud",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -41324,6 +41656,7 @@
     },
     "RemovePreset": {
       "admin": false,
+      "area": "settings",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -41350,6 +41683,7 @@
     },
     "RemoveProject": {
       "admin": false,
+      "area": "projects",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -41376,6 +41710,7 @@
     },
     "RemoveServer": {
       "admin": false,
+      "area": "tools",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -41402,6 +41737,7 @@
     },
     "RemoveTaskFolder": {
       "admin": false,
+      "area": "folders",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -41438,6 +41774,7 @@
     },
     "RemoveWorker": {
       "admin": true,
+      "area": "workers",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -41465,6 +41802,7 @@
     },
     "RenameAccount": {
       "admin": false,
+      "area": "accounts",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -41494,6 +41832,7 @@
     },
     "RenameProject": {
       "admin": false,
+      "area": "projects",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -41523,6 +41862,7 @@
     },
     "RenameTask": {
       "admin": false,
+      "area": "tasks",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -41552,6 +41892,7 @@
     },
     "ReopenTask": {
       "admin": false,
+      "area": "tasks",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -41578,6 +41919,7 @@
     },
     "ReplacePullRequest": {
       "admin": false,
+      "area": "changes",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -41620,6 +41962,7 @@
     },
     "ReportUnreached": {
       "admin": false,
+      "area": "devices",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -41648,6 +41991,7 @@
     },
     "ResetPreset": {
       "admin": false,
+      "area": "settings",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -41674,6 +42018,7 @@
     },
     "ResizeTerminal": {
       "admin": false,
+      "area": "launches",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -41707,6 +42052,7 @@
     },
     "ResolveConflictsNow": {
       "admin": false,
+      "area": "changes",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -41733,6 +42079,7 @@
     },
     "ResumeTask": {
       "admin": false,
+      "area": "tasks",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -41795,6 +42142,7 @@
     },
     "RevokeApprover": {
       "admin": true,
+      "area": "approvals",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -41821,6 +42169,7 @@
     },
     "RevokeClientDevice": {
       "admin": false,
+      "area": "devices",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -41847,6 +42196,7 @@
     },
     "RevokeConnectionDevice": {
       "admin": true,
+      "area": "devices",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -41873,6 +42223,7 @@
     },
     "RevokeOwnApprover": {
       "admin": false,
+      "area": "approvals",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -41896,6 +42247,7 @@
     },
     "RollBackSkill": {
       "admin": false,
+      "area": "skills",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -41922,6 +42274,7 @@
     },
     "RouteShip": {
       "admin": false,
+      "area": "changes",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -41951,6 +42304,7 @@
     },
     "RunAutomationNow": {
       "admin": false,
+      "area": "automations",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -41999,6 +42353,7 @@
     },
     "RunIt": {
       "admin": false,
+      "area": "reviews",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -42066,6 +42421,7 @@
     },
     "RunProject": {
       "admin": false,
+      "area": "launches",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -42152,6 +42508,7 @@
     },
     "SaveAcpConnection": {
       "admin": false,
+      "area": "models",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -42186,6 +42543,7 @@
     },
     "SaveCanvas": {
       "admin": false,
+      "area": "canvases",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -42234,6 +42592,7 @@
     },
     "SavePreset": {
       "admin": false,
+      "area": "settings",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -42307,6 +42666,7 @@
     },
     "SayPresence": {
       "admin": false,
+      "area": "workspace",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -42346,6 +42706,7 @@
     },
     "ScheduleCloudDeletion": {
       "admin": false,
+      "area": "cloud",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -42386,6 +42747,7 @@
     },
     "SearchTasks": {
       "admin": false,
+      "area": "search",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -42432,6 +42794,7 @@
     },
     "SeeCanvas": {
       "admin": false,
+      "area": "canvases",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -42469,6 +42832,7 @@
     },
     "SeeTask": {
       "admin": false,
+      "area": "tasks",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -42495,6 +42859,7 @@
     },
     "Send": {
       "admin": false,
+      "area": "threads",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -42581,6 +42946,7 @@
     },
     "SetAgent": {
       "admin": false,
+      "area": "models",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -42610,6 +42976,7 @@
     },
     "SetAgentOff": {
       "admin": false,
+      "area": "models",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -42639,6 +43006,7 @@
     },
     "SetAgentsAtOnce": {
       "admin": false,
+      "area": "settings",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -42672,6 +43040,7 @@
     },
     "SetArtifactsHome": {
       "admin": false,
+      "area": "canvases",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -42724,6 +43093,7 @@
     },
     "SetAutomationPostsReviews": {
       "admin": false,
+      "area": "automations",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -42753,6 +43123,7 @@
     },
     "SetAutomationsPaused": {
       "admin": false,
+      "area": "automations",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -42779,6 +43150,7 @@
     },
     "SetCloudPicture": {
       "admin": false,
+      "area": "cloud",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -42810,6 +43182,7 @@
     },
     "SetCoAuthor": {
       "admin": false,
+      "area": "settings",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -42836,6 +43209,7 @@
     },
     "SetDefaultEffort": {
       "admin": false,
+      "area": "models",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -42868,6 +43242,7 @@
     },
     "SetEffort": {
       "admin": false,
+      "area": "models",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -42907,6 +43282,7 @@
     },
     "SetFolderWait": {
       "admin": false,
+      "area": "folders",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -42933,6 +43309,7 @@
     },
     "SetInstructions": {
       "admin": false,
+      "area": "settings",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -42969,6 +43346,7 @@
     },
     "SetModel": {
       "admin": false,
+      "area": "models",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -43008,6 +43386,7 @@
     },
     "SetModelBlocked": {
       "admin": false,
+      "area": "models",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -43040,6 +43419,7 @@
     },
     "SetNewProjectDefaults": {
       "admin": false,
+      "area": "settings",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -43155,6 +43535,7 @@
     },
     "SetPhoneAccess": {
       "admin": true,
+      "area": "devices",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -43181,6 +43562,7 @@
     },
     "SetPlansAndReviews": {
       "admin": false,
+      "area": "settings",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -43237,6 +43619,7 @@
     },
     "SetPostTeamReviews": {
       "admin": false,
+      "area": "settings",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -43263,6 +43646,7 @@
     },
     "SetProjectAccounts": {
       "admin": false,
+      "area": "accounts",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -43308,6 +43692,7 @@
     },
     "SetProjectInk": {
       "admin": false,
+      "area": "projects",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -43337,6 +43722,7 @@
     },
     "SetProjectRules": {
       "admin": false,
+      "area": "projects",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -43675,6 +44061,7 @@
     },
     "SetProjectTracker": {
       "admin": false,
+      "area": "projects",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -43711,6 +44098,7 @@
     },
     "SetRelayReach": {
       "admin": true,
+      "area": "devices",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -43737,6 +44125,7 @@
     },
     "SetRepository": {
       "admin": false,
+      "area": "projects",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -43822,6 +44211,7 @@
     },
     "SetReviewAfterMerge": {
       "admin": false,
+      "area": "reviews",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -43859,6 +44249,7 @@
     },
     "SetReviewSeal": {
       "admin": false,
+      "area": "settings",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -43885,6 +44276,7 @@
     },
     "SetReviewSealStyle": {
       "admin": false,
+      "area": "settings",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -43911,6 +44303,7 @@
     },
     "SetRunOutside": {
       "admin": false,
+      "area": "settings",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -43938,6 +44331,7 @@
     },
     "SetSendMidTurn": {
       "admin": false,
+      "area": "settings",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -43965,6 +44359,7 @@
     },
     "SetShipRoute": {
       "admin": false,
+      "area": "settings",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -43998,6 +44393,7 @@
     },
     "SetTaskAllowEverything": {
       "admin": false,
+      "area": "tasks",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -44027,6 +44423,7 @@
     },
     "SetTaskIssuePart": {
       "admin": false,
+      "area": "plans",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -44066,6 +44463,7 @@
     },
     "SetTaskResolveConflicts": {
       "admin": false,
+      "area": "changes",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -44102,6 +44500,7 @@
     },
     "SetThreadGoal": {
       "admin": false,
+      "area": "threads",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -44175,6 +44574,7 @@
     },
     "SetToolInProject": {
       "admin": false,
+      "area": "tools",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -44211,6 +44611,7 @@
     },
     "SetToolKeptOut": {
       "admin": false,
+      "area": "tools",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -44247,6 +44648,7 @@
     },
     "SetToolRoles": {
       "admin": false,
+      "area": "tools",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -44306,6 +44708,7 @@
     },
     "SetToolSync": {
       "admin": false,
+      "area": "tools",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -44339,6 +44742,7 @@
     },
     "SetUsageLimit": {
       "admin": false,
+      "area": "accounts",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -44368,6 +44772,7 @@
     },
     "SetWorkerAgentsAtOnce": {
       "admin": true,
+      "area": "workers",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -44405,6 +44810,7 @@
     },
     "SetWorkerProjects": {
       "admin": true,
+      "area": "workers",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -44439,6 +44845,7 @@
     },
     "SettledWithOnePress": {
       "admin": false,
+      "area": "tasks",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -44485,6 +44892,7 @@
     },
     "ShapeTask": {
       "admin": false,
+      "area": "tasks",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -44514,6 +44922,7 @@
     },
     "ShelveTask": {
       "admin": false,
+      "area": "tasks",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -44551,6 +44960,7 @@
     },
     "Ship": {
       "admin": false,
+      "area": "changes",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -44597,6 +45007,7 @@
     },
     "ShowEarlier": {
       "admin": false,
+      "area": "threads",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -44626,6 +45037,7 @@
     },
     "SignInAccount": {
       "admin": false,
+      "area": "accounts",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -44672,6 +45084,7 @@
     },
     "SignInToolServer": {
       "admin": false,
+      "area": "tools",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -44701,6 +45114,7 @@
     },
     "SignOutAccount": {
       "admin": false,
+      "area": "accounts",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -44727,6 +45141,7 @@
     },
     "SignOutOfCloud": {
       "admin": false,
+      "area": "cloud",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -44750,6 +45165,7 @@
     },
     "SkipReview": {
       "admin": false,
+      "area": "reviews",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -44776,6 +45192,7 @@
     },
     "StageSkill": {
       "admin": false,
+      "area": "skills",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -44805,6 +45222,7 @@
     },
     "StartAccountSignIn": {
       "admin": false,
+      "area": "accounts",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -44855,6 +45273,7 @@
     },
     "StartAnyway": {
       "admin": false,
+      "area": "tasks",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -44881,6 +45300,7 @@
     },
     "StartCloudSignIn": {
       "admin": false,
+      "area": "cloud",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -44914,6 +45334,7 @@
     },
     "StartPlan": {
       "admin": false,
+      "area": "plans",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -44953,6 +45374,7 @@
     },
     "StartSession": {
       "admin": false,
+      "area": "sessions",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -45002,6 +45424,7 @@
     },
     "StartSignIn": {
       "admin": false,
+      "area": "connections",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -45048,6 +45471,7 @@
     },
     "StartTask": {
       "admin": false,
+      "area": "plans",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -45196,6 +45620,7 @@
     },
     "Status": {
       "admin": false,
+      "area": "workspace",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -45225,6 +45650,7 @@
     },
     "StopBackground": {
       "admin": false,
+      "area": "launches",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -45254,6 +45680,7 @@
     },
     "StopHelper": {
       "admin": false,
+      "area": "coordinator",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -45283,6 +45710,7 @@
     },
     "StopLaunch": {
       "admin": false,
+      "area": "launches",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -45309,6 +45737,7 @@
     },
     "StopListening": {
       "admin": false,
+      "area": "changes",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -45338,6 +45767,7 @@
     },
     "StopRunning": {
       "admin": false,
+      "area": "reviews",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -45364,6 +45794,7 @@
     },
     "StopSavingCanvas": {
       "admin": false,
+      "area": "canvases",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -45390,6 +45821,7 @@
     },
     "StopSession": {
       "admin": false,
+      "area": "sessions",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -45416,6 +45848,7 @@
     },
     "StopTask": {
       "admin": false,
+      "area": "tasks",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -45442,6 +45875,7 @@
     },
     "StopWaiting": {
       "admin": false,
+      "area": "coordinator",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -45471,6 +45905,7 @@
     },
     "SwitchAgent": {
       "admin": false,
+      "area": "models",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -45570,6 +46005,7 @@
     },
     "TakeBack": {
       "admin": false,
+      "area": "threads",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -45596,6 +46032,7 @@
     },
     "TrustBot": {
       "admin": false,
+      "area": "reviews",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -45625,6 +46062,7 @@
     },
     "TryAgain": {
       "admin": false,
+      "area": "sessions",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -45651,6 +46089,7 @@
     },
     "TunePreset": {
       "admin": false,
+      "area": "settings",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -45680,6 +46119,7 @@
     },
     "TurnOnAutomation": {
       "admin": false,
+      "area": "automations",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -45728,6 +46168,7 @@
     },
     "UndoAutomationChange": {
       "admin": false,
+      "area": "automations",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -45754,6 +46195,7 @@
     },
     "UndoClearView": {
       "admin": false,
+      "area": "threads",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -45780,6 +46222,7 @@
     },
     "UndoSettingChange": {
       "admin": false,
+      "area": "settings",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -45806,6 +46249,7 @@
     },
     "UndoTheModelMove": {
       "admin": false,
+      "area": "models",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -45832,6 +46276,7 @@
     },
     "UndoToolSync": {
       "admin": false,
+      "area": "tools",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -45858,6 +46303,7 @@
     },
     "UndoTurn": {
       "admin": false,
+      "area": "sessions",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -45884,6 +46330,7 @@
     },
     "UninstallSkill": {
       "admin": false,
+      "area": "skills",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -45910,6 +46357,7 @@
     },
     "UnlinkCloudProvider": {
       "admin": false,
+      "area": "cloud",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -45946,6 +46394,7 @@
     },
     "UpdateWorker": {
       "admin": false,
+      "area": "workers",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -45976,6 +46425,7 @@
     },
     "Watch": {
       "admin": false,
+      "area": "workspace",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -46025,6 +46475,7 @@
     },
     "WatchAttention": {
       "admin": false,
+      "area": "attention",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -46043,6 +46494,7 @@
     },
     "WatchFrom": {
       "admin": false,
+      "area": "workspace",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -46096,6 +46548,7 @@
     },
     "WatchLive": {
       "admin": false,
+      "area": "workspace",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -46125,6 +46578,7 @@
     },
     "WorkToward": {
       "admin": false,
+      "area": "coordinator",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -46164,6 +46618,7 @@
     },
     "WriteLaunchPreviewSocket": {
       "admin": false,
+      "area": "workers",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -46190,6 +46645,7 @@
     },
     "WriteTerminal": {
       "admin": false,
+      "area": "launches",
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },

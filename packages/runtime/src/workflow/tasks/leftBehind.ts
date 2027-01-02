@@ -9,8 +9,9 @@ import { RuntimeConfig } from '../../store/instance/config'
 import { contained } from '../../store/instance/failures'
 import { Launches } from '../../workspace/launches/launches'
 import { ALTHAR, type Listed, listProcesses, marksOf, ownersOf, RUN, sameProcess, WORKER, workIn } from '../../kit/machine/machine'
+import { stopSetups } from '../../workspace/launches/settingUp'
 import { Sessions } from '../../sessions/sessions'
-import { stopProcesses } from '../../kit/machine/stopping'
+import { seenIn, stopProcesses } from '../../kit/machine/stopping'
 import { addItem } from '../../store/threads/threads'
 import { MERGE_REVIEW } from '../../workspace/worktrees/reviewCopy'
 
@@ -83,6 +84,13 @@ export const forebearsOf = (listing: ReadonlyMap<number, Listed>, pid: number): 
   return forebears
 }
 
+/** What is never stopped by its mark: Althar and what it runs under, and, beside another under a `harness`, all of that. */
+export const sparedOf = (listing: ReadonlyMap<number, Listed>, pid: number, harness?: number): ReadonlySet<number> => {
+  const forebears = forebearsOf(listing, pid)
+  if (harness === undefined) return forebears
+  return new Set([...forebears, ...[...listing.keys()].filter((one) => forebearsOf(listing, one).has(harness))])
+}
+
 type Store = SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom | Sessions | Launches | RuntimeConfig
 
 export class LeftBehind extends Context.Service<
@@ -146,7 +154,7 @@ export class LeftBehind extends Context.Service<
         Effect.gen(function* () {
           const listing = yield* listProcesses()
           if (listing === null) return []
-          const spared = forebearsOf(listing, process.pid)
+          const spared = sparedOf(listing, process.pid, config.harness)
           const inTree = ownersOf(listing, [{ pid: process.pid, key: KEPT }], null)
           // Only those no tree of Althar's reaches carry a mark worth reading.
           const candidates = [...listing.keys()].filter((pid) => !inTree.has(pid) && !spared.has(pid))
@@ -162,7 +170,7 @@ export class LeftBehind extends Context.Service<
           const current = yield* listProcesses()
           const stillThere = [...pids].filter((pid) => sameProcess(listing.get(pid), current?.get(pid)))
           if (stillThere.length > 0) yield* Effect.logInfo('Stopping unowned processes', { pids: stillThere })
-          return yield* stopProcesses(stillThere)
+          return yield* stopProcesses(seenIn(listing, stillThere))
         })
 
       /** Waits for the agent on the thread to end its turn, up to `TURN_ENDS`. */
@@ -227,7 +235,11 @@ export class LeftBehind extends Context.Service<
             ORDER BY created_at, rowid`
           const stuck = (yield* Effect.forEach(threads, (thread) => stopAgent(taskId, thread.id), { concurrency: 'unbounded' })).flat()
           // Its runs from before it settled, not if it opened again while its agents' turns ended.
-          if ((yield* settledNow(taskId)) !== undefined) yield* launches.stopAll(task.projectId, taskId, at)
+          if ((yield* settledNow(taskId)) !== undefined) {
+            // Its folders' setups first, which a run that starts waits for: what they started is torn down as each folder goes.
+            yield* stopSetups({ taskId })
+            yield* launches.stopAll(task.projectId, taskId, at)
+          }
           // Whatever still carries the task, as a server that left its agent's group: not if it opened again meanwhile.
           const work = `task:${taskId}`
           const outlived =

@@ -1,0 +1,285 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 09:17:34 +0000
+Subject: [PATCH] Hover stays through typing
+
+A key pressed ended every hover until the mouse next moved, so what the pointer rested on went plain as the person
+typed. A browser's :hover goes by the pointer and what is under it alone. A tooltip still goes at a key.
+---
+ gpui/src/elements/div.rs | 91 ++++------------------------------------
+ gpui/src/window.rs       | 50 ++++++----------------
+ 2 files changed, 22 insertions(+), 119 deletions(-)
+
+diff --git a/gpui/src/elements/div.rs b/gpui/src/elements/div.rs
+index fcf77a7..a0a92e4 100644
+--- a/gpui/src/elements/div.rs
++++ b/gpui/src/elements/div.rs
+@@ -348,7 +348,7 @@ impl Interactivity {
+             .push(Box::new(move |event, phase, hitbox, window, cx| {
+                 if phase == DispatchPhase::Bubble
+                     && matches!(event, FileDropEvent::Exited)
+-                    && hitbox.id.is_hovered_ignoring_last_input(window)
++                    && hitbox.is_hovered(window)
+                 {
+                     (listener)(event, window, cx);
+                 }
+@@ -695,9 +695,7 @@ impl Interactivity {
+     /// passed to the callback is true when the hover starts and false when it ends.
+     /// Transitions caused by layout changes under a stationary mouse also invoke the callback.
+     ///
+-    /// By default, keyboard input suppresses hover until the next mouse move, mouse down, or touch. Set
+-    /// [`HoverListenerMode::InputModalityIndependent`] with [`Self::hover_listener_mode`] to
+-    /// continue hit-testing hover after keyboard input.
++    /// A key pressed leaves it as it is: only the mouse moving, or what is under it changing, ends it.
+     /// One bound after another is called after it.
+     /// The imperative API equivalent to [`StatefulInteractiveElement::on_hover`].
+     ///
+@@ -715,16 +713,6 @@ impl Interactivity {
+         });
+     }
+ 
+-    /// Sets how [`Self::on_hover`] responds to key presses while the mouse is stationary.
+-    /// This affects only the hover listener, not hover styles or tooltips. The imperative API
+-    /// equivalent to [`StatefulInteractiveElement::hover_listener_mode`].
+-    pub fn hover_listener_mode(&mut self, mode: HoverListenerMode)
+-    where
+-        Self: Sized,
+-    {
+-        self.hover_listener_mode = mode;
+-    }
+-
+     /// Constructs a tooltip when the element is hovered or long-pressed.
+     /// The imperative API equivalent to [`StatefulInteractiveElement::tooltip`].
+     pub fn tooltip(&mut self, build_tooltip: impl Fn(&mut Window, &mut App) -> AnyView + 'static)
+@@ -1747,9 +1735,7 @@ pub trait StatefulInteractiveElement: InteractiveElement {
+     /// passed to the callback is true when the hover starts and false when it ends.
+     /// Transitions caused by layout changes under a stationary mouse also invoke the callback.
+     ///
+-    /// By default, keyboard input suppresses hover until the next mouse move, mouse down, or touch. Set
+-    /// [`HoverListenerMode::InputModalityIndependent`] with [`Self::hover_listener_mode`] to
+-    /// continue hit-testing hover after keyboard input.
++    /// A key pressed leaves it as it is: only the mouse moving, or what is under it changing, ends it.
+     /// One bound after another is called after it.
+     /// The fluent API equivalent to [`Interactivity::on_hover`].
+     ///
+@@ -1762,17 +1748,6 @@ pub trait StatefulInteractiveElement: InteractiveElement {
+         self
+     }
+ 
+-    /// Sets how [`Self::on_hover`] responds to key presses while the mouse is stationary.
+-    /// This affects only the hover listener, not hover styles or tooltips. The fluent API
+-    /// equivalent to [`Interactivity::hover_listener_mode`].
+-    fn hover_listener_mode(mut self, mode: HoverListenerMode) -> Self
+-    where
+-        Self: Sized,
+-    {
+-        self.interactivity().hover_listener_mode(mode);
+-        self
+-    }
+-
+     /// Constructs a tooltip when the element is hovered or long-pressed.
+     /// The fluent API equivalent to [`Interactivity::tooltip`].
+     fn tooltip(mut self, build_tooltip: impl Fn(&mut Window, &mut App) -> AnyView + 'static) -> Self
+@@ -1835,29 +1810,6 @@ pub(crate) type BackGestureListener =
+ 
+ pub(crate) type ClickListener = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+ 
+-/// Controls how [`StatefulInteractiveElement::on_hover`] responds to key presses while the mouse
+-/// is stationary.
+-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+-pub enum HoverListenerMode {
+-    /// Use input-modality-aware hit testing. Keyboard input suppresses hover until the mouse moves
+-    /// again, unless pointer capture or an active mouse-down interaction keeps the listener hovered.
+-    #[default]
+-    InputModalityAware,
+-    /// Use hit testing even when the last input was from the keyboard. This changes only
+-    /// keyboard-modality filtering; all other [`StatefulInteractiveElement::on_hover`] behavior
+-    /// remains unchanged.
+-    InputModalityIndependent,
+-}
+-
+-impl HoverListenerMode {
+-    fn is_hovered(self, hitbox: &Hitbox, window: &Window) -> bool {
+-        match self {
+-            Self::InputModalityAware => hitbox.is_hovered(window),
+-            Self::InputModalityIndependent => hitbox.id.is_hovered_ignoring_last_input(window),
+-        }
+-    }
+-}
+-
+ pub(crate) struct DragListener {
+     value: Arc<dyn Any>,
+     render: Box<dyn Fn(&dyn Any, Point<Pixels>, &mut Window, &mut App) -> AnyView + 'static>,
+@@ -2347,7 +2299,6 @@ pub struct Interactivity {
+     pub(crate) aux_click_listeners: Vec<ClickListener>,
+     pub(crate) drag_listener: Option<DragListener>,
+     pub(crate) hover_listener: Option<Box<dyn Fn(&bool, &mut Window, &mut App)>>,
+-    pub(crate) hover_listener_mode: HoverListenerMode,
+     pub(crate) tooltip_builder: Option<TooltipBuilder>,
+     pub(crate) tooltip_show_delay: Option<Duration>,
+     pub(crate) window_control: Option<WindowControlArea>,
+@@ -3494,11 +3445,10 @@ impl Interactivity {
+                         hover_listener(&is_hovered, window, cx);
+                     }
+                 };
+-                let hover_listener_mode = self.hover_listener_mode;
+ 
+                 if has_mouse_down.borrow().is_none() {
+                     let is_hovered =
+-                        !cx.has_active_drag() && hover_listener_mode.is_hovered(hitbox, window);
++                        !cx.has_active_drag() && hitbox.is_hovered(window);
+                     if is_hovered != *was_hovered.borrow() {
+                         let update_hover = update_hover.clone();
+                         window.defer(cx, move |window, cx| {
+@@ -3514,7 +3464,7 @@ impl Interactivity {
+                         if phase == DispatchPhase::Bubble {
+                             let is_hovered = has_mouse_down.borrow().is_none()
+                                 && !cx.has_active_drag()
+-                                && hover_listener_mode.is_hovered(&hitbox, window);
++                                && hitbox.is_hovered(window);
+                             update_hover(is_hovered, window, cx);
+                         }
+                     }
+@@ -5065,7 +5015,7 @@ mod tests {
+     }
+ 
+     #[gpui::test]
+-    fn default_hover_listener_ends_after_key_press(cx: &mut TestAppContext) {
++    fn hover_listener_stays_through_a_key(cx: &mut TestAppContext) {
+         let hover_transitions = Rc::new(RefCell::new(Vec::new()));
+         let window = cx.add_window({
+             let hover_transitions = hover_transitions.clone();
+@@ -5086,38 +5036,15 @@ mod tests {
+         key_down(cx, any_window, "a");
+         cx.update_window(any_window, |_, window, cx| window.draw(cx).clear(cx))
+             .unwrap();
+-        assert_eq!(*hover_transitions.borrow(), [true, false]);
+-    }
+-
+-    struct HoverListenerModeLayoutTestView {
+-        target_left: Pixels,
+-        hover_transitions: Rc<RefCell<Vec<bool>>>,
+-    }
+-
+-    impl Render for HoverListenerModeLayoutTestView {
+-        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+-            let hover_transitions = self.hover_transitions.clone();
+-            div().relative().size_full().child(
+-                div()
+-                    .id("hover-target")
+-                    .absolute()
+-                    .left(self.target_left)
+-                    .top_0()
+-                    .size(px(20.))
+-                    .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
+-                    .on_hover(move |is_hovered, _, _| {
+-                        hover_transitions.borrow_mut().push(*is_hovered);
+-                    }),
+-            )
+-        }
++        assert_eq!(*hover_transitions.borrow(), [true]);
+     }
+ 
+     #[gpui::test]
+-    fn input_modality_independent_hover_listener_updates_after_key_press(cx: &mut TestAppContext) {
++    fn hover_listener_goes_by_what_is_under_the_mouse_after_a_key(cx: &mut TestAppContext) {
+         let hover_transitions = Rc::new(RefCell::new(Vec::new()));
+         let window = cx.add_window({
+             let hover_transitions = hover_transitions.clone();
+-            move |_, _| HoverListenerModeLayoutTestView {
++            move |_, _| HoverListenerLayoutTestView {
+                 target_left: px(40.),
+                 hover_transitions,
+             }
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index 45bab92..7ef3d0d 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -810,10 +810,10 @@ impl HitboxId {
+ }
+ 
+ impl HitboxId {
+-    /// Checks if the hitbox with this ID is currently hovered. Returns `false` during keyboard
+-    /// input modality so that keyboard navigation suppresses hover highlights. Except when handling
+-    /// `ScrollEvent`, this is typically what you want when determining whether to handle mouse
+-    /// events or paint hover styles.
++    /// Checks if the hitbox with this ID is currently hovered: whether the pointer is over it, a key
++    /// pressed since or not, as a browser's `:hover` has it. Except when handling `ScrollEvent`, this
++    /// is typically what you want when determining whether to handle mouse events or paint hover
++    /// styles.
+     ///
+     /// See [`Hitbox::is_hovered`] for details.
+     pub fn is_hovered(self, window: &Window) -> bool {
+@@ -825,25 +825,7 @@ impl HitboxId {
+     /// [`Self::is_hovered`], with nothing drawn by the answer.
+     pub(crate) fn is_hovered_now(self, window: &Window) -> bool {
+         // If this hitbox has captured the pointer, it's always considered hovered
+-        if window.captured_hitbox == Some(self) {
+-            return true;
+-        }
+-        if window.last_input_modality == InputModality::Keyboard {
+-            return false;
+-        }
+-        self.hit_test(window)
+-    }
+-
+-    /// Checks if the hitbox with this ID is currently hovered, regardless of the last
+-    /// input modality used.
+-    ///
+-    /// See [`HitboxId::is_hovered`] for more details.
+-    pub(crate) fn is_hovered_ignoring_last_input(self, window: &Window) -> bool {
+-        // If this hitbox has captured the pointer, it's always considered hovered
+-        if window.captured_hitbox == Some(self) {
+-            return true;
+-        }
+-        self.hit_test(window)
++        window.captured_hitbox == Some(self) || self.hit_test(window)
+     }
+ 
+     fn hit_test(self, window: &Window) -> bool {
+@@ -898,15 +880,13 @@ pub(crate) struct HitboxPlace {
+ }
+ 
+ impl Hitbox {
+-    /// Checks if the hitbox is currently hovered. Returns `false` during keyboard input modality
+-    /// so that keyboard navigation suppresses hover highlights. Except when handling
+-    /// `ScrollEvent`, this is typically what you want when determining whether to handle mouse
+-    /// events or paint hover styles.
++    /// Checks if the hitbox is currently hovered: whether the pointer is over it, a key pressed since
++    /// or not, as a browser's `:hover` has it. Except when handling `ScrollEvent`, this is typically
++    /// what you want when determining whether to handle mouse events or paint hover styles.
+     ///
+     /// This can return `false` even when the hitbox contains the mouse, if a hitbox in front of
+     /// this sets `HitboxBehavior::BlockMouse` (`InteractiveElement::occlude`) or
+-    /// `HitboxBehavior::BlockMouseExceptScroll` (`InteractiveElement::block_mouse_except_scroll`),
+-    /// or if the current input modality is keyboard (see [`Window::last_input_was_keyboard`]).
++    /// `HitboxBehavior::BlockMouseExceptScroll` (`InteractiveElement::block_mouse_except_scroll`).
+     ///
+     /// Handling of `ScrollEvent` should typically use `should_handle_scroll` instead.
+     /// Concretely, this is due to use-cases like overlays that cause the elements under to be
+@@ -1299,11 +1279,9 @@ impl Frame {
+             .rev()
+             .fold_while(None, |style, request| match request.hitbox_id {
+                 None => Done(Some(request.style)),
+-                Some(hitbox_id) => Continue(style.or_else(|| {
+-                    hitbox_id
+-                        .is_hovered_ignoring_last_input(window)
+-                        .then_some(request.style)
+-                })),
++                Some(hitbox_id) => Continue(
++                    style.or_else(|| hitbox_id.is_hovered_now(window).then_some(request.style)),
++                ),
+             })
+             .into_inner()
+     }
+@@ -8259,9 +8237,7 @@ impl Window {
+         self.window_profiler.begin_input(event.kind_name());
+         self.press_came(&event, cx);
+         let update_count_before = self.invalidator.update_count();
+-        // Track input modality for focus-visible styling and hover suppression.
+-        // Hover is suppressed during keyboard modality so that keyboard navigation
+-        // doesn't show hover highlights on the item under the mouse cursor.
++        // Track input modality for focus-visible styling. Hover doesn't go by it: it stays through typing.
+         let old_modality = self.last_input_modality;
+         self.last_input_modality = match &event {
+             PlatformInput::KeyDown(_) => InputModality::Keyboard,

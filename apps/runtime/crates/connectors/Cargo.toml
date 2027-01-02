@@ -1,0 +1,45 @@
+# Code hosts and trackers (packages/connectors; docs/plans/native/runtime.md, the crate table): GitHub, GitLab, Bitbucket
+# Cloud and Data Center; Linear, Jira, Trello and ClickUp. Two models, `CodeHost` and `Tracker`, an adapter for each
+# product, and the network they go over.
+[package]
+name = "althar-connectors"
+version = "0.0.0"
+publish = false
+description = "How Althar talks to code hosts and trackers, in Rust: one model of each, and an adapter for each product, held to the TypeScript's"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# A code host and tracker that lives in memory (src/testing), for the tests of what stands on this crate and the harness that
+# compares the two runtimes. No build for people has it.
+testing = ["dep:ring"]
+
+[dependencies]
+althar-kit = { path = "../kit" }
+althar-web = { path = "../web" }
+base64.workspace = true
+bytes.workspace = true
+futures-util = { workspace = true, features = ["std"] }
+getrandom.workspace = true
+jiff = { workspace = true }
+regex.workspace = true
+reqwest = { workspace = true, features = ["stream"] }
+ring = { workspace = true, optional = true }
+ryu-js.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true, features = ["preserve_order"] }
+sha2.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+tracing.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+# Itself, with its fake: its own tests hold the fake to the TypeScript's.
+althar-connectors = { path = ".", features = ["testing"] }
+tokio = { workspace = true, features = ["io-util", "net", "rt-multi-thread", "test-util", "time"] }

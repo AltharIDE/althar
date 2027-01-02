@@ -1,0 +1,81 @@
+# The runtime, put together (docs/plans/native/runtime.md, 1.2 and 1.4): the program the app starts in the TypeScript's
+# place, with what it takes in its environment, its app at the other end of the pipe, how it starts, fails to and stops,
+# and the layers below made into one service.
+[package]
+name = "althar-runtime"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "althar-runtime"
+path = "src/main.rs"
+
+[features]
+# The conformance harness's hold on the runtime (src/testing): a clock and ids it moves, and what it asks. No build for
+# people has it, and one with it is held only where ALTHAR_TEST_CONTROL is set.
+testing = [
+  "althar-connectors/testing",
+  "althar-protocol/testing",
+  "althar-record/heard",
+  "althar-rt-place/testing",
+  "althar-rt-sessions/testing",
+  "dep:jiff",
+  "dep:ring",
+]
+
+[dependencies]
+althar-agents = { path = "../agents" }
+althar-connectors = { path = "../connectors" }
+althar-domain = { path = "../domain" }
+althar-git = { path = "../git" }
+althar-kit = { path = "../kit" }
+althar-protocol = { path = "../protocol" }
+althar-record = { path = "../record" }
+althar-rt-api = { path = "../api" }
+althar-rt-coordinator = { path = "../coordinator" }
+althar-rt-host = { path = "../host" }
+althar-rt-place = { path = "../place" }
+althar-rt-reach = { path = "../reach" }
+althar-rt-read = { path = "../read" }
+althar-rt-sessions = { path = "../sessions" }
+althar-rt-store = { path = "../store" }
+althar-rt-workers = { path = "../workers" }
+althar-rt-workflow = { path = "../workflow" }
+althar-rules = { path = "../rules" }
+althar-skills = { path = "../skills" }
+althar-tools = { path = "../tools" }
+althar-web = { path = "../web" }
+althar-wire = { path = "../../../../packages/contracts/rust" }
+base64.workspace = true
+futures-util.workspace = true
+jiff = { workspace = true, optional = true }
+ring = { workspace = true, optional = true }
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+tokio-util.workspace = true
+tracing.workspace = true
+tracing-subscriber = { workspace = true, features = ["registry", "std"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["fs", "process", "std"] }
+tokio = { workspace = true, features = ["io-std", "io-util", "process", "signal"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Threading"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+tempfile.workspace = true
+
+[dev-dependencies]
+rusqlite.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["io-util", "process", "test-util"] }

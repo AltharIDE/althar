@@ -156,8 +156,10 @@ export const TaskRepositoryMerged = Schema.Struct({
   branch: Schema.String,
   /** The branch it follows there: origin/main. */
   remote: Schema.NullOr(Schema.String),
-  /** Commits on the branch here the remote doesn't have. */
+  /** Commits on the branch here the remote doesn't have: all of them, the person's own too. */
   ahead: Schema.Number,
+  /** The commit the branch is at, which `ahead` counts to and a push sends. */
+  tip: Schema.optional(Schema.String),
 })
 export type TaskRepositoryMerged = typeof TaskRepositoryMerged.Type
 
@@ -445,7 +447,10 @@ export const ThreadSnapshot = Schema.Struct({
   earlier: Schema.Boolean,
   /** Its steps' reports, on this page or not, newest two hundred: its finished view is read from the lead's, its graph from all. */
   reports: ThreadItems,
-  /** Where the time went of each turn its page's items came in, that kept it; absent from a runtime before it. */
+  /**
+   * Where the time went of each turn its page's items came in, that kept it, or, read with no items (`limit: 0`), of its
+   * newest turns; absent from a runtime before it.
+   */
   turns: Schema.optional(Schema.Array(TurnTime)),
   /** Every task its lead started, oldest first, whatever page of its thread says so and however long ago they settled. */
   started: Schema.optional(

@@ -1,0 +1,345 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 20:24:51 +0000
+Subject: [PATCH] Rich text is laid out as plain text is
+
+gpui-base's flow of text, code and pictures kept its own copy of a line's height and of where the letters stand in it, and
+counted the space at a line's end. It asks the text system for the height, stands its letters on whole device pixels, and lets
+that space hang past the width, so a line of it is as tall as a plain one and breaks where one does.
+---
+ gpui-base/src/text/inline_flow.rs | 153 ++++++++++++++++++++----------
+ gpui-base/src/text/text_view.rs   |  17 +++-
+ 2 files changed, 115 insertions(+), 55 deletions(-)
+
+diff --git a/gpui-base/src/text/inline_flow.rs b/gpui-base/src/text/inline_flow.rs
+index bfe0e3b..627d7ce 100644
+--- a/gpui-base/src/text/inline_flow.rs
++++ b/gpui-base/src/text/inline_flow.rs
+@@ -1187,12 +1187,16 @@ fn layout_measured_flow(
+     // those two conventions through `TextSystem::baseline_offset`.
+     let body_runs = text_runs(1, text_style, &[]);
+     let body_line = shape_line(" ".into(), font_size, &body_runs, window);
+-    let body_baseline = centered_baseline(&body_line, line_height);
++    let body_baseline = centered_baseline(&body_line, line_height, window);
++    // A font's metrics are whole device pixels as they are painted.
++    let scale = window.scale_factor();
++    let whole = |metric: Pixels| (metric * scale).round() / scale;
+     // Like a plain text line, the body line box is the line height even
+     // when the font's glyphs are taller; runs may overflow it as far as
+     // body glyphs do.
+-    let body_overflow_above = (body_line.ascent - body_baseline).max(Pixels::ZERO);
+-    let body_overflow_below = (body_line.descent - (line_height - body_baseline)).max(Pixels::ZERO);
++    let body_overflow_above = (whole(body_line.ascent) - body_baseline).max(Pixels::ZERO);
++    let body_overflow_below =
++        (whole(body_line.descent) - (line_height - body_baseline)).max(Pixels::ZERO);
+ 
+     for line_range in line_ranges {
+         let mut line_fragments = Vec::new();
+@@ -1245,9 +1249,12 @@ fn layout_measured_flow(
+                         // painted independently.
+                         let glyph_size = size(
+                             width,
+-                            shaped_line.ascent + shaped_line.descent + insets.top + insets.bottom,
++                            whole(shaped_line.ascent)
++                                + whole(shaped_line.descent)
++                                + insets.top
++                                + insets.bottom,
+                         );
+-                        let baseline = shaped_line.ascent + insets.top;
++                        let baseline = whole(shaped_line.ascent) + insets.top;
+                         let code_background = is_code
+                             .then(|| {
+                                 code_background(
+@@ -1368,18 +1375,27 @@ fn layout_measured_flow(
+         lines.push((line_fragments.len(), line_width));
+         let mut x = Pixels::ZERO;
+         for mut fragment in line_fragments {
+-            // Give a text run's glyph box equal leading on both sides, as
+-            // much as the line allows: its glyphs are painted centered in the
+-            // box, so this keeps them on the line's baseline, and a body run
+-            // gets exactly the line box. The leading is negative where the
+-            // glyphs overflow the line, as a plain text line's do.
+-            let leading = match fragment.kind {
+-                LineFragmentKind::Text { .. } => (line_ascent - fragment.baseline)
+-                    .min(line_descent - (fragment.size.height - fragment.baseline))
+-                    .max(-fragment.size.height / 2.),
+-                _ => Pixels::ZERO,
++            // Give a text run's glyph box equal leading on both sides, in
++            // whole pixels, as much as the line allows, and what is left of a
++            // line, less than two, under it: its glyphs are painted centered
++            // in the box, the half over them floored (`baseline_in_line`), so
++            // this keeps them on the line's baseline, and a body run gets
++            // exactly the line box. The leading is negative where the glyphs
++            // overflow the line, as a plain text line's do.
++            let (leading, left) = match fragment.kind {
++                LineFragmentKind::Text { .. } => {
++                    let below = line_descent - (fragment.size.height - fragment.baseline);
++                    let leading =
++                        ((line_ascent - fragment.baseline).min(below) * scale).floor() / scale;
++                    let leading = leading.max(-fragment.size.height / 2.);
++                    (
++                        leading,
++                        (below - leading).clamp(Pixels::ZERO, px(1.99) / scale),
++                    )
++                }
++                _ => (Pixels::ZERO, Pixels::ZERO),
+             };
+-            fragment.size.height += leading * 2.;
++            fragment.size.height += leading * 2. + left;
+             fragment.baseline += leading;
+             let baseline_shift = match &fragment.kind {
+                 LineFragmentKind::Text {
+@@ -1750,7 +1766,7 @@ fn line_ranges(
+             fragments.start_line(start - hard_line.start);
+             let mut budget = wrap_width;
+             let mut end = fragments.next_wrap(&mut wrapper, budget, start, hard_line.end);
+-            let mut overflow = spans.width(start..end) - wrap_width;
++            let mut overflow = spans.width(start..without_hanging(flow, start, end)) - wrap_width;
+             // Shrink the wrapper's budget by the overflow until it breaks earlier,
+             // doubling the step while the break stays put. A single glyph wider
+             // than the line keeps its line and overflows as before.
+@@ -1763,7 +1779,7 @@ fn line_ranges(
+                 let tighter = fragments.next_wrap(&mut wrapper, budget, start, hard_line.end);
+                 if tighter < end {
+                     end = tighter;
+-                    overflow = spans.width(start..end) - wrap_width;
++                    overflow = spans.width(start..without_hanging(flow, start, end)) - wrap_width;
+                     step = overflow;
+                 } else {
+                     step = step * 2.;
+@@ -1772,7 +1788,8 @@ fn line_ranges(
+             // The wrapper can also break a rest that fits: kerning makes a
+             // shaped run narrower than its summed characters. A table column
+             // sized to its measured text would drop its last character.
+-            if end < hard_line.end && spans.fit(start..hard_line.end, wrap_width) {
++            let shown = without_hanging(flow, start, hard_line.end);
++            if end < hard_line.end && spans.fit(start..shown, wrap_width) {
+                 end = hard_line.end;
+             }
+             // For the same reason the wrapper can break before a word that
+@@ -1784,7 +1801,8 @@ fn line_ranges(
+                     opportunities.get_or_insert_with(|| fragments.break_opportunities());
+                 let after = opportunities.partition_point(|&ix| hard_line.start + ix <= end);
+                 for &ix in &opportunities[after..] {
+-                    if !spans.fit(start..hard_line.start + ix, wrap_width) {
++                    let shown = without_hanging(flow, start, hard_line.start + ix);
++                    if !spans.fit(start..shown, wrap_width) {
+                         break;
+                     }
+                     end = hard_line.start + ix;
+@@ -1805,6 +1823,21 @@ fn line_ranges(
+     ranges
+ }
+ 
++/// Where the line `start..end` ends less the spaces at its end, which hang past the
++/// width it wraps at, as in plain text.
++fn without_hanging(flow: &FlowItems, start: usize, end: usize) -> usize {
++    let last = flow.starts.partition_point(|item_start| *item_start < end);
++    let Some(ix) = last.checked_sub(1).filter(|ix| *ix < flow.items.len()) else {
++        return end;
++    };
++    let MeasureItem::Text { text, .. } = &flow.items[ix] else {
++        return end;
++    };
++    let words = text.get(..end - flow.starts[ix]).unwrap_or(text);
++    let shown = flow.starts[ix] + words.trim_end_matches(' ').len();
++    shown.max(start)
++}
++
+ fn hanging_len(
+     flow: &FlowItems,
+     fragments: &WrapFragments<'_>,
+@@ -2566,22 +2599,30 @@ fn shape_line(
+ }
+ 
+ /// The line height GPUI's text layout gives a plain line in `text_style`.
+-/// Unlike `Window::line_height`, it is not first rounded to a whole logical
+-/// pixel, which would make a flow line taller than a plain one.
+ fn plain_line_height(text_style: &TextStyle, rem_size: Pixels, window: &Window) -> Pixels {
+-    window.pixel_snap(
+-        text_style
+-            .line_height
+-            .to_pixels(text_style.font_size, rem_size),
+-    )
++    window
++        .text_system()
++        .layout_line_height(text_style, rem_size, window.scale_factor())
+ }
+ 
+ /// Returns where GPUI text painting puts the baseline of `shaped_line` in a
+ /// box `line_height` tall: centered, even when the glyphs overflow the box.
+ /// `ShapedLine::descent` is positive; do not substitute the signed
+ /// `FontMetrics::descent` exposed by `TextSystem::baseline_offset` here.
+-fn centered_baseline(shaped_line: &ShapedLine, line_height: Pixels) -> Pixels {
+-    gpui::baseline_in_line(line_height, shaped_line.ascent, shaped_line.descent)
++fn centered_baseline(shaped_line: &ShapedLine, line_height: Pixels, window: &Window) -> Pixels {
++    painted_baseline(line_height, shaped_line.ascent, shaped_line.descent, window)
++}
++
++/// Where a line's glyphs are painted from the top of its box: in whole device pixels
++/// (`gpui::baseline_in_line`).
++fn painted_baseline(
++    line_height: Pixels,
++    ascent: Pixels,
++    descent: Pixels,
++    window: &Window,
++) -> Pixels {
++    let scale = window.scale_factor();
++    gpui::baseline_in_line(line_height * scale, ascent * scale, descent * scale) / scale
+ }
+ 
+ pub(super) fn slice_ranges<T, U>(
+@@ -3393,28 +3434,31 @@ mod tests {
+             row_texts(&layout)
+         };
+ 
+-        // 5px a character alone, 1px of kerning between neighbours: "aa bb "
+-        // adds up to 30px and is shaped at 24px.
+-        assert_eq!(rows("aa bb cc", 100., 27.), ["aa bb ", "cc"]);
++        // 5px a character alone, 1px of kerning between neighbours: "aa bb"
++        // adds up to 25px and is shaped at 20px. The space after it hangs past
++        // the width, as in GPUI's plain text.
++        assert_eq!(rows("aa bb cc", 100., 23.), ["aa bb ", "cc"]);
+         assert_eq!(
+-            rows("aa bb cc", 100., 24.),
++            rows("aa bb cc", 100., 20.),
+             ["aa bb ", "cc"],
+             "exactly as wide"
+         );
+         assert_eq!(
+-            rows("aa bb cc", 100., 23.5),
+-            ["aa ", "bb cc"],
++            rows("aa bb cc", 100., 19.5),
++            ["aa ", "bb ", "cc"],
+             "just too narrow"
+         );
+         // GPUI caches shaped lines by their text, so this one is new text.
+-        assert_eq!(rows("dd ee ff", 0., 27.), ["dd ", "ee ff"], "no kerning");
+-        assert_eq!(rows("aa bb cc", 100., 20.), ["aa ", "bb ", "cc"]);
++        assert_eq!(
++            rows("dd ee ff", 0., 23.),
++            ["dd ", "ee ", "ff"],
++            "no kerning"
++        );
+         // A word moved up keeps its closing mark: no break comes before it.
+-        // "aa bb. " is shaped at 28px; at 26px its space does not fit, which
+-        // GPUI's plain text wraps before "bb." too.
+-        assert_eq!(rows("aa bb. cc", 100., 28.), ["aa bb. ", "cc"]);
+-        assert_eq!(rows("aa bb. cc", 100., 26.), ["aa ", "bb. cc"]);
+-        assert_eq!(rows("aa (bb) cc", 100., 32.), ["aa (bb) ", "cc"]);
++        // "aa bb." is shaped at 24px.
++        assert_eq!(rows("aa bb. cc", 100., 24.), ["aa bb. ", "cc"]);
++        assert_eq!(rows("aa bb. cc", 100., 23.5), ["aa ", "bb. ", "cc"]);
++        assert_eq!(rows("aa (bb) cc", 100., 28.), ["aa (bb) ", "cc"]);
+     }
+ 
+     /// A paragraph with an inline object wraps its text where GPUI's plain
+@@ -4000,8 +4044,12 @@ mod tests {
+                 let body_runs = text_runs(1, &style, &[]);
+                 let body_line = shape_line("a".into(), px(body_size), &body_runs, window);
+                 let body_line_height = plain_line_height(&style, window.rem_size(), window);
+-                let plain_body_baseline =
+-                    gpui::baseline_in_line(body_line_height, body_line.ascent, body_line.descent);
++                let plain_body_baseline = painted_baseline(
++                    body_line_height,
++                    body_line.ascent,
++                    body_line.descent,
++                    window,
++                );
+                 // The smaller code run fits inside the body line, so the
+                 // line must be exactly as tall as a plain one.
+                 assert_eq!(
+@@ -4027,8 +4075,12 @@ mod tests {
+                         };
+                         let shaped = shape_line(fragment.0.into(), fragment.1, &runs, window);
+                         fragment.2
+-                            + (fragment.3.height - shaped.ascent - shaped.descent) / 2.
+-                            + shaped.ascent
++                            + painted_baseline(
++                                fragment.3.height,
++                                shaped.ascent,
++                                shaped.descent,
++                                window,
++                            )
+                     };
+ 
+                 // `origin` is passed unchanged to Inline::paint_origin, so this
+@@ -4076,7 +4128,7 @@ mod tests {
+             };
+             let shaped = shape_line(text.into(), font_size, &runs, window);
+             let baseline =
+-                origin_y + (box_size.height - shaped.ascent - shaped.descent) / 2. + shaped.ascent;
++                origin_y + painted_baseline(box_size.height, shaped.ascent, shaped.descent, window);
+             let top = baseline - shaped.ascent;
+             let bottom = baseline + shaped.descent;
+             (baseline, top, bottom)
+@@ -4108,10 +4160,11 @@ mod tests {
+                     assert_eq!(layout.size.height, body_line_height);
+                     let body_runs = text_runs(1, &style, &[]);
+                     let body_line = shape_line("m".into(), px(body_size), &body_runs, window);
+-                    let plain_body_baseline = gpui::baseline_in_line(
++                    let plain_body_baseline = painted_baseline(
+                         body_line_height,
+                         body_line.ascent,
+                         body_line.descent,
++                        window,
+                     );
+                     let script_highlight = Some(&highlight);
+                     let fragments: Vec<_> = layout
+@@ -4252,7 +4305,7 @@ mod tests {
+                 text_runs(text.len(), style, &[])
+             };
+             let shaped = shape_line(text.into(), font_size, &runs, window);
+-            origin_y + (box_size.height - shaped.ascent - shaped.descent) / 2. + shaped.ascent
++            origin_y + painted_baseline(box_size.height, shaped.ascent, shaped.descent, window)
+         }
+ 
+         let mut app = TestApp::with_text_system(Arc::new(WideMonoTextSystem));
+@@ -4274,7 +4327,7 @@ mod tests {
+                 window,
+             );
+             let plain_body_baseline =
+-                gpui::baseline_in_line(body_line_height, body_line.ascent, body_line.descent);
++                painted_baseline(body_line_height, body_line.ascent, body_line.descent, window);
+             let mut check = |text: &str,
+                              script: Range<usize>,
+                              wrap_of: &str,
+diff --git a/gpui-base/src/text/text_view.rs b/gpui-base/src/text/text_view.rs
+index 8305d76..bc0689d 100644
+--- a/gpui-base/src/text/text_view.rs
++++ b/gpui-base/src/text/text_view.rs
+@@ -2710,11 +2710,17 @@ mod tests {
+         let inline_bounds = content.read_with(cx, |content, cx| {
+             content.text_view.read(cx).selection_adapter.text_bounds()
+         });
+-        assert_eq!(inline_bounds.len(), 2);
++        // "Before ", the space after the image, which hangs past the end of the
++        // image's own line as in plain text, and "after".
++        let [before, hanging, after] = inline_bounds[..] else {
++            panic!("three runs of text; {inline_bounds:?}");
++        };
++        assert!(hanging.top() > before.top(), "the image has its own line");
+         assert!(
+-            inline_bounds[1].top() > inline_bounds[0].top(),
++            after.top() > hanging.top(),
+             "text after an image wider than the view wraps to the next line"
+         );
++        assert_eq!(after.left(), before.left(), "no space leads its line");
+     }
+ 
+     #[gpui::test]
+@@ -3947,10 +3953,11 @@ mod tests {
+             !painted.is_empty(),
+             "the inherited text background must make actual text paint observable"
+         );
++        // The row is as tall as the line height, and what is painted in it is
++        // rounded to whole pixels.
++        let row_bottom = view_bounds.bottom().round();
+         assert!(
+-            painted
+-                .iter()
+-                .all(|bounds| bounds.bottom() <= view_bounds.bottom()),
++            painted.iter().all(|bounds| bounds.bottom() <= row_bottom),
+             "an inline-code fragment wrapped a second time after InlineFlow reserved one row; \
+              text background quads={painted:?}, reserved TextView bounds={view_bounds:?}"
+         );

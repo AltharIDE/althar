@@ -47,6 +47,7 @@ const MergeRefusal = OpenLiterals(
     'moved',
     'missing',
     'nothing',
+    'astray',
   ],
   'unknown',
 )
@@ -59,7 +60,7 @@ const MergeRefusal = OpenLiterals(
 const NotInWorkspaceWhy = OpenLiterals(['unsent', 'kept', 'old', 'sign_in', 'push'], 'unknown')
 
 /** Why a task has no pull request to open: at work, settled, one open, nothing new, changes not committed, or conflicts. */
-const OpenRefusal = OpenLiterals(['working', 'settled', 'opened', 'nothing', 'uncommitted', 'conflicts'], 'unknown')
+const OpenRefusal = OpenLiterals(['working', 'settled', 'opened', 'nothing', 'uncommitted', 'conflicts', 'elsewhere'], 'unknown')
 
 /**
  * What isn't there any more, by the word the interface names it with (docs/glossary.md): a `call` is a request for
@@ -219,7 +220,8 @@ export const ErrorCode = OpenUnion(
     /**
      * A task's branch that can't merge here: why; the branch it would merge into, left out for the default branch; the
      * files in the way, by their path in the repository; and where none are named, what the runtime said it was about
-     * (a file, a submodule, a branch).
+     * (a file, a submodule, a branch). One of its pull requests that goes into another branch on its host (`astray`, that
+     * branch its `detail`) is named (`change`: PR #12).
      */
     Schema.Struct({
       _tag: Schema.Literal('CantMerge'),
@@ -227,6 +229,7 @@ export const ErrorCode = OpenUnion(
       into: Schema.optional(Schema.String),
       files: Schema.Array(Schema.String),
       detail: Schema.String,
+      change: Schema.optional(Schema.String),
     }),
     /**
      * A task's work on its worker that didn't reach its code host, so nothing of it ships, merges or is pushed, nor its
@@ -242,13 +245,16 @@ export const ErrorCode = OpenUnion(
     /**
      * A pull request with nothing to open: why, and the files it concerns, by their paths (`paths`), which this
      * release's words list; and as a workspace of the release before listed them in words (`files`: a.ts, b.ts and 3 more),
-     * which a client of that release says, kept for it.
+     * which a client of that release says, kept for it. For one whose folder is on another branch than its own
+     * (`elsewhere`), its branch, and the one the folder is on, left out where it is on none.
      */
     Schema.Struct({
       _tag: Schema.Literal('NoChangeToOpen'),
       why: OpenRefusal,
       files: Schema.optional(Schema.String),
       paths: Schema.optional(Schema.Array(Schema.String)),
+      branch: Schema.optional(Schema.String),
+      on: Schema.optional(Schema.String),
     }),
     /** What the person saw moved on before their press: the task's branch, its folder, or, left out, its pull request. */
     Schema.Struct({ _tag: Schema.Literal('ChangedSinceSeen'), what: Schema.optional(OpenLiterals(['branch', 'folder'], 'unknown')) }),

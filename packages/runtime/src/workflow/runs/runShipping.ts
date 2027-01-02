@@ -10,9 +10,9 @@ import type { Artifacts } from '../../store/artifacts/artifacts'
 import type { Order } from '../busy/busy'
 import { touchCard } from '../../store/threads/cards'
 import type { Changes } from '../changes/changes'
-import type { ChangeSummary, Published } from '../changes/changeRecords'
+import { type ChangeSummary, type Published, nothingWentUp } from '../changes/changeRecords'
 import { NotConnected } from '../../connections/connections'
-import { ChangedSinceSeen, NoChangeToOpen, NotFound, PushRefused, ShipRefused } from '../../kit/errors/errors'
+import { ChangedSinceSeen, NoChangeToOpen, NotFound, OutwardUncertain, PushRefused, ShipRefused } from '../../kit/errors/errors'
 import { evidencePaths } from '../../store/artifacts/evidence'
 import { unbranched } from '../../workspace/worktrees/firstWrite'
 import { commitOf, commitsAhead, git, gitOutcome, uncommittedFiles } from '../../kit/git/git'
@@ -47,9 +47,11 @@ import {
   unlessStopped,
 } from './runRecords'
 import { PlanParameters, type PlanStep, type TaskEnd, farOf } from '../../store/plans/parameters'
+import { taskWorker } from '../../store/plans/workerExecution'
 import { backFirst } from '../../workspace/workers/workerPush'
 import { newRun } from '../../store/records/runStates'
 import type { Sessions } from '../../sessions/sessions'
+import { askWhereNone } from './askWhereNone'
 import { type MergeStanding, mergeStandingOf, reviewsBeforeShip, taskShipRoute } from './shipRoute'
 import { reopenedToShip, retireRun } from './strandedShips'
 import { moveTask } from '../../store/records/taskStates'
@@ -161,6 +163,17 @@ interface RunShippingDependencies {
     run: RunRow,
   ) => Effect.Effect<void, SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict, SqlClient.SqlClient | Ledger>
 }
+
+/** What stopped a Ship, as the person reads it: a refusal in its own words, anything else as its log has it. */
+const saidOf = (cause: Cause.Cause<unknown>) => {
+  const error = Option.getOrUndefined(Cause.findErrorOption(cause))
+  if (error instanceof ToolRefused) return error.message
+  if (error instanceof NoChangeToOpen || error instanceof ChangedSinceSeen) return words(error, (agentId) => agentId).message
+  return summarize(cause)
+}
+
+/** Whether a code host didn't answer, or won't for a while, rather than say no. */
+const isAway = (error: unknown) => error instanceof ConnectorFailed && (error.reason === 'unreachable' || error.reason === 'rate_limited')
 
 export const makeRunShipping = (dependencies: RunShippingDependencies) => {
   const {
@@ -417,6 +430,33 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
       return heads
     })
 
+  /**
+   * What each of the task's worktrees is at as the person presses, read before the press waits for its turn, behind a round or
+   * a host slow to answer: what is committed meanwhile is for their next. One that can't be read says so once it is the press's
+   * turn. None for a task whose lead works on a worker: its work comes back here only once the press asks for it.
+   */
+  const headsAtPress = (taskId: string) =>
+    Effect.gen(function* () {
+      const heads: Record<string, string> = {}
+      if ((yield* taskWorker(taskId)) !== null) return heads
+      for (const folder of yield* worktreesOf(taskId)) {
+        const head = yield* Effect.option(commitOf(folder.path, 'HEAD'))
+        if (Option.isSome(head)) heads[folder.id] = head.value
+      }
+      return heads
+    })
+
+  /** `heads`, none past what the person `pressed` on. One written again since isn't what they pressed on: they look again. */
+  const upToPress = (taskId: string, pressed: Readonly<Record<string, string>>, heads: Readonly<Record<string, string>>) =>
+    Effect.gen(function* () {
+      const upTo: Record<string, string> = { ...heads }
+      for (const folder of yield* worktreesOf(taskId)) {
+        const [at, now] = [pressed[folder.id], heads[folder.id]]
+        if (at !== undefined && now !== undefined && at !== now) upTo[folder.id] = yield* changes.acceptedHead(taskId, folder.path, at)
+      }
+      return upTo
+    })
+
   /** Read the stored parameters: parts and accepted endpoints may have changed since this run was admitted. */
   const parametersNow = (run: RunRow) =>
     Effect.gen(function* () {
@@ -424,6 +464,67 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
       const [stored] = yield* sql<{ parameters: string }>`SELECT parameters FROM runs WHERE id = ${run.runId}`
       return yield* Schema.decodeUnknownEffect(Schema.fromJsonString(PlanParameters))(stored?.parameters ?? run.parameters)
     })
+
+  /**
+   * Whether a Ship couldn't go up and waits for the person at its publishing, with none of its stops after it begun: what it
+   * was to send may be anew what waits now. A pull request whose opening's answer was lost is still opened once, as its key is
+   * its branch's, not the Ship's.
+   */
+  const shipWaits = (runId: string) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const [waits] = yield* sql<{ parameters: string }>`
+            SELECT r.parameters FROM runs r JOIN workflow_executions e ON e.run_id = r.id JOIN nodes n ON n.execution_id = e.id
+            JOIN node_attempts a ON a.node_id = n.id
+            WHERE r.id = ${runId} AND r.state = 'running' AND n.node_key = 'publish' AND a.state = 'waiting_attention' LIMIT 1`
+      if (waits === undefined) return false
+      const { ships } = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(PlanParameters))(waits.parameters)
+      return ships !== undefined && ships.reviewOnly !== true && ships.at === undefined && Object.keys(ships.rebranching ?? {}).length === 0
+    })
+
+  /**
+   * The person tries a Ship again that couldn't go up. What it was to send goes, and no commit after it, unless that can't any
+   * more, as where its lead mended the branch since: then what waits as they press, as for a fresh press. That is read first
+   * where the Ship has a review, in a Ship that takes its place: whether one does.
+   */
+  const shipAgain = (run: RunRow, actorId: ActorId) =>
+    provide(
+      Effect.gen(function* () {
+        const ships = (yield* parametersNow(run)).ships
+        if (ships?.heads === undefined || !(yield* shipWaits(run.runId))) return false
+        const over = yield* changes.overtaken(run.taskId, ships.heads)
+        if (over.length === 0) return false
+        if ((yield* sessions.busy(run.threadId)) || (yield* atWork(run.taskId)))
+          return yield* new ShipRefused({ taskId: run.taskId, why: 'working' })
+        if ((yield* stepsOf(run)).review !== undefined) {
+          const route = ships.route ?? (ships.merges === true ? ({ review: true, far: 'merge' } as const) : undefined)
+          const fresh = yield* ship(run.taskId, actorId, {
+            acceptStopped: true,
+            ...(route === undefined ? {} : { route }),
+            ...(ships.openDraft === true ? { openDraft: true } : {}),
+            ...(ships.only === undefined ? {} : { queued: [ships.only.join(','), ...(ships.next ?? [])], queuedHeads: ships.nextHeads }),
+          }).pipe(
+            Effect.as(true),
+            // All of it is there already, as where the lead pushed it: this one ends, saying so.
+            Effect.catchIf(
+              (error) => error instanceof ShipRefused && error.why === 'nothing',
+              () => Effect.succeed(false),
+            ),
+          )
+          if (fresh) return true
+        }
+        const heads = { ...ships.heads, ...(yield* shipHeads(run.taskId, over)) }
+        const seen = Object.fromEntries(
+          (yield* changes.ofTask(run.taskId)).flatMap((one) =>
+            one.state === 'open' && one.headSha != null ? [[one.url, one.headSha]] : [],
+          ),
+        )
+        const sql = yield* SqlClient.SqlClient
+        yield* sql`UPDATE runs SET parameters = json_remove(json_set(parameters, '$.ships.heads', json(${JSON.stringify(heads)}),
+              '$.ships.seen', json(${JSON.stringify(seen)})), '$.ships.snapshots'), revision = revision + 1 WHERE id = ${run.runId}`
+        return false
+      }),
+    )
 
   /** Accept deliberate lead fixes without another check. Keep the decision before publication, including across restart. */
   const acceptShipWork = (run: RunRow) =>
@@ -751,8 +852,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
     const reviewOnly = options.reviewOnly === true
     const openDraft = options.openDraft === true
     const acceptStopped = options.acceptStopped === true
-    return oneRound(
-      taskId,
+    const inTurn = (at: Readonly<Record<string, string>>) =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
         const [task] = yield* sql<{ state: string; projectId: ProjectId; archived: string | null; threadId: string }>`
@@ -768,7 +868,8 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
         // A fresh explicit press may accept the committed work of a stopped workflow, without resuming Implement.
         // Deferred requests and automatic follow-ons keep Stop intact. A new person message, a claimed turn or a host
         // publication is work still on its way, even before the session's turnRunning flag is set. Once publishing was
-        // admitted, cancellation cannot prove its host call ended: the original run must be reconciled or retried.
+        // admitted, cancellation cannot prove its host call ended: the original run must be reconciled or retried. One that
+        // couldn't go up and waits for the person did end: a fresh press takes its place, on what waits now.
         const stoppedPredecessor = Effect.gen(function* () {
           if (!acceptStopped) return false
           const [still] = yield* sql<{ state: string; turnState: string | null; errorClass: string | null; endedAt: string | null }>`
@@ -777,7 +878,8 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
                   ORDER BY requested_at DESC, rowid DESC LIMIT 1)
                 WHERE r.id = ${last.id} AND r.id = (SELECT id FROM runs WHERE task_id = ${taskId} ORDER BY created_at DESC, rowid DESC LIMIT 1)`
           if (still?.state !== last.state) return false
-          if (still.state !== 'suspended' && (still.turnState !== 'interrupted' || still.errorClass !== null)) return false
+          const waits = yield* shipWaits(last.id)
+          if (!waits && still.state !== 'suspended' && (still.turnState !== 'interrupted' || still.errorClass !== null)) return false
           if (still.turnState !== null && still.endedAt === null) return false
           const [waiting] = yield* sql<{ one: number }>`
                 SELECT 1 AS one FROM threads h WHERE h.task_id = ${taskId} AND (
@@ -787,7 +889,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
                     AND d.state IN ('pending', 'delivered') AND d.ended_at IS NULL))
                 UNION ALL SELECT 1 AS one FROM node_attempts a JOIN nodes n ON n.id = a.node_id
                   JOIN workflow_executions e ON e.id = n.execution_id WHERE e.run_id = ${last.id}
-                    AND n.node_key = 'publish' LIMIT 1`
+                    AND n.node_key = 'publish' AND ${waits ? 1 : 0} = 0 LIMIT 1`
           return waiting === undefined
         })
         const replacing = (last.state === 'running' || last.state === 'suspended') && (yield* stoppedPredecessor)
@@ -811,23 +913,23 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
         const route = reviewOnly ? undefined : (options.route ?? (yield* taskShipRoute(changes, taskId)).route)
         // What waits only brings the base branch in, as a merge of main that settled no conflict: none of it is the task's
         // work, so it goes up as it is, with no review and no round, and the task stays where it was. A review the person
-        // added still runs. As far as its route goes: an open draft marked ready, then merged.
+        // added still runs. As far as its route goes: an open draft marked ready.
         // Not while it is kept on its branch with its pull request left as it is (stepped back into prototyping): its Ship
         // sends nothing there, nor marks it ready or merges it.
-        if (
+        const baseOnly =
           !reviewOnly &&
           after.length === 0 &&
           onlyChange === undefined &&
           queued === undefined &&
           !(yield* changes.keptOpen(taskId)) &&
           (yield* changes.onlyBaseWaits(taskId))
-        ) {
+        // To merge, it is a Ship of its own, with no review: its push has its checks run again, which its merge stop waits on.
+        // One that takes the place of a Ship that couldn't go up is a Ship too, so the one before ends with it.
+        if (baseOnly && route?.far !== 'merge' && !(replacing && last.state === 'running')) {
           yield* changes.sendBaseOnly(taskId, options.wanted)
           if (route !== undefined && route.far !== 'push')
             for (const one of yield* changes.ofTask(taskId)) {
-              if (one.state !== 'open') continue
-              if (route.far === 'merge') yield* changes.mergeAsItStands(taskId, one.url)
-              else if (one.draft) yield* changes.markReady(taskId, one.url)
+              if (one.state === 'open' && one.draft) yield* changes.markReady(taskId, one.url)
             }
           return undefined
         }
@@ -851,13 +953,21 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
                     .values(),
                 ]
               : []
-        if (apart && groups.length === 0) return yield* new ShipRefused({ taskId, why: 'nothing' })
+        // Those only the person pushes to are left to them, and the rest go.
+        const left = apart && queued === undefined ? yield* changes.waitingTheirs(taskId, onlyChange) : []
+        if (apart && groups.length === 0) {
+          const theirs = left.length === 0 ? [] : yield* changes.theirsOf(taskId, left)
+          if (theirs.length > 0) return yield* nothingWentUp(theirs.map((one) => one.said))
+          return yield* new ShipRefused({ taskId, why: 'nothing' })
+        }
         const [first, ...rest] = groups
         // Its steps and ending are the plan's: Checked by is the plan's reviewer, unless it reads only once the work merged.
         const [planned] = yield* sql<{ parameters: string }>`
               SELECT p.parameters FROM task_plans p JOIN runs r ON r.plan_id = p.id
               WHERE r.task_id = ${taskId} ORDER BY r.created_at, r.rowid LIMIT 1`
         const plan = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(PlanParameters))(planned?.parameters ?? last.parameters)
+        // Taken off again before it could begin, a review added after the work went up has no one to read it: none starts.
+        if (reviewOnly && !reviewsBeforeShip(plan)) return yield* new ShipRefused({ taskId, why: 'nothing' })
         const marks = yield* reviewMarksOf(taskId)
         // Its own review reads only the change it ships, from where that change's last review left off.
         const shipping =
@@ -867,7 +977,17 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
         const from = shipping === undefined ? marks : Object.fromEntries(Object.entries(marks).filter(([path]) => shipping.includes(path)))
         // Its review runs where its route says and its plan has one before the work ships: off, its review steps are
         // skipped from the start, as a reviewer after the merge skips them, and it goes up at once, with nothing owed after.
-        const kept = route === undefined ? undefined : { review: route.review && reviewsBeforeShip(plan), far: route.far }
+        const kept = route === undefined ? undefined : { review: route.review && !baseOnly && reviewsBeforeShip(plan), far: route.far }
+        // What each change was at as the person pressed: one that ships after another goes no further than that.
+        const now = yield* shipHeads(taskId, groups.length === 0 ? undefined : groups.flat())
+        const pressed = { ...(yield* upToPress(taskId, at, now)), ...options.queuedHeads }
+        const headsOf = (folders: ReadonlyArray<string>) =>
+          Object.fromEntries(Object.entries(pressed).filter(([folder]) => folders.includes(folder)))
+        const seen =
+          options.seen ??
+          Object.fromEntries(
+            (yield* changes.ofTask(taskId)).flatMap((one) => (one.state === 'open' && one.headSha != null ? [[one.url, one.headSha]] : [])),
+          )
         const parameters: PlanParameters = {
           ...plan,
           ...(openDraft ? { end: 'draft' as const } : {}),
@@ -879,10 +999,13 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
           ships: {
             from,
             ...(openDraft ? { openDraft: true } : {}),
-            heads: yield* shipHeads(taskId, first),
+            heads: first === undefined ? pressed : headsOf(first),
             ...(reviewOnly ? { reviewOnly: true } : {}),
             ...(kept === undefined ? {} : { route: kept }),
             ...(first === undefined ? {} : { only: [...first], next: rest.map((group) => group.join(',')) }),
+            ...(rest.length === 0 ? {} : { nextHeads: headsOf(rest.flat()) }),
+            ...(left.length === 0 ? {} : { left }),
+            seen,
           },
         }
         const encoded = JSON.stringify(parameters)
@@ -966,15 +1089,50 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
         // Nothing to read, or no one to read it before it ships: it goes up at once.
         if (reviewer === undefined || (yield* changes.nothingBuilt(taskId).pipe(Effect.orElseSucceed(() => false))))
           yield* conclude(current)
-        else yield* review(current, 0)
+        else
+          yield* review(current, 0).pipe(
+            Effect.catchCause((cause) => askWhereNone({ stepsOf, stuck }, current, { round: 0, open: 0 }, cause)),
+          )
         return current
-      }),
-    )
+      })
+    const pressedAt = reviewOnly ? Effect.succeed({}) : options.at === undefined ? headsAtPress(taskId) : Effect.succeed(options.at)
+    return Effect.flatMap(pressedAt, (at) => oneRound(taskId, inTurn(at)))
   }
 
-  // Once the Ship before it is over and nothing of the task is at work (its reviewer's turn closing, its lead told what went up).
-  const shipNext = (taskId: string, route: ShipRoute | undefined, queued: ReadonlyArray<string>, openDraft?: boolean) =>
-    Effect.asVoid(
+  /** The changes still to ship aren't: their task's thread says which still wait, once, and no restart takes them up again. */
+  const nextGivenUp = (run: { readonly id: string; readonly taskId: string }, queued: ReadonlyArray<string>, why: string) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const theirs = queued.flatMap((group) => group.split(','))
+      const waiting = (yield* changes.waitingChanges(run.taskId)).flatMap((one) => (theirs.includes(one.id) ? [one.id] : []))
+      yield* sql.withTransaction(
+        Effect.gen(function* () {
+          const [thread] = yield* sql<{ id: string; projectId: ProjectId }>`
+                SELECT id, project_id FROM threads WHERE task_id = ${run.taskId} AND kind = 'task'`
+          yield* sql`UPDATE runs SET parameters = json_remove(parameters, '$.ships.nextHeads'), revision = revision + 1 WHERE id = ${run.id}`
+          if (thread === undefined || waiting.length === 0) return
+          const named = yield* sql<{ name: string }>`
+                SELECT coalesce(name, branch) AS name FROM folders WHERE id IN ${sql.in(waiting)} ORDER BY created_at, rowid`
+          yield* addItem({ projectId: thread.projectId, threadId: thread.id }, 'notice', {
+            source: 'runtime',
+            severity: 'warning',
+            title: `Not shipped: ${[...new Set(named.map((one) => one.name))].join(', ')}. ${why}`,
+            description: null,
+          })
+        }),
+      )
+      yield* touchCard(run.taskId)
+    })
+
+  /**
+   * The changes that ship after a Ship that is over, each in its own, once nothing of the task is at work (its reviewer's
+   * turn closing, its lead told what went up). One that can't is said, and what is left of them with it.
+   */
+  const shipNext = (run: { readonly id: string; readonly taskId: string }, ships: NonNullable<PlanParameters['ships']>) => {
+    const taskId = run.taskId
+    const queued = ships.next ?? []
+    const route = ships.route ?? (ships.merges === true ? ({ review: true, far: 'merge' } as const) : undefined)
+    return Effect.asVoid(
       Effect.forkIn(
         provide(
           Effect.catchCause(
@@ -984,22 +1142,46 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
                   ship(taskId, instance.systemId, {
                     ...(route === undefined ? {} : { route }),
                     queued,
-                    ...(openDraft === true ? { openDraft } : {}),
+                    queuedHeads: ships.nextHeads,
+                    seen: ships.seen,
+                    ...(ships.openDraft === true ? { openDraft: true } : {}),
                   }),
                 )
                 if (sent._tag === 'Success') return
                 const error = Cause.findErrorOption(sent.cause)
                 const working = Option.isSome(error) && error.value instanceof ShipRefused && error.value.why === 'working'
-                if (!working || tries >= NEXT_SHIP_TRIES) return yield* Effect.failCause(sent.cause)
+                if (!working || tries >= NEXT_SHIP_TRIES) {
+                  if (Cause.hasInterruptsOnly(sent.cause)) return yield* Effect.interrupt
+                  const why = working ? 'The task was still at work. Ship it once that is done.' : `${saidOf(sent.cause)} Ship it again.`
+                  yield* nextGivenUp(run, queued, why)
+                  return yield* Effect.failCause(sent.cause)
+                }
                 yield* Effect.sleep(NEXT_SHIP_EVERY)
               }
             }),
-            (cause) => Effect.logWarning('Could not ship the next change', cause),
+            (cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logWarning('Could not ship the next change', cause)),
           ),
         ),
         scope,
       ),
     )
+  }
+
+  /** At launch: the changes that were to ship after one whose Ship was over as Althar stopped, with none begun since. */
+  const shipLeft = Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const left = yield* sql<{ id: string; taskId: string; parameters: string }>`
+          SELECT r.id, r.task_id, r.parameters FROM tasks k JOIN runs r ON r.id = (
+            SELECT id FROM runs WHERE task_id = k.id ORDER BY created_at DESC, rowid DESC LIMIT 1)
+          WHERE k.state = 'open' AND k.project_id IN (SELECT id FROM projects WHERE archived_at IS NULL)
+            AND r.state = 'succeeded' AND instr(r.parameters, '"nextHeads"') > 0`
+    for (const run of left) {
+      // One whose plan can't be read keeps none of the others back.
+      const kept = yield* Effect.exit(Schema.decodeUnknownEffect(Schema.fromJsonString(PlanParameters))(run.parameters))
+      if (Exit.isFailure(kept)) yield* Effect.logWarning('Could not read what was still to ship', kept.cause)
+      else if (kept.value.ships?.nextHeads !== undefined && (kept.value.ships.next ?? []).length > 0) yield* shipNext(run, kept.value.ships)
+    }
+  })
 
   /**
    * A Ship's ending, once its review is settled, or at once with none:
@@ -1046,27 +1228,40 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
       const only = shipping?.only
       // A review added after the work went up has nothing to send: it is over once settled.
       const reviewOnly = shipping?.reviewOnly === true
+      // Taken off as it waited, or stopped, it was never read: it doesn't say it was.
+      const [read] = reviewOnly
+        ? yield* sql<{ one: number }>`
+            SELECT 1 AS one FROM node_attempts a JOIN nodes n ON n.id = a.node_id
+            WHERE n.execution_id = ${run.executionId} AND n.node_key = 'review' AND a.state = 'succeeded' LIMIT 1`
+        : []
       // Nor one whose task came to stay here as it shipped: what waited waits for the next Ship. Nor one that ends with its branch
       // while its pull request stands open (a change stepped back to prototyping): pushing the branch would send its work there,
       // so it waits on the branch until the task ends in a pull request again, and that one carries on.
-      const kept =
-        end === 'none' && (yield* changes.keptOpen(run.taskId))
-          ? (yield* changes.ofTask(run.taskId).pipe(Effect.orElseSucceed(() => []))).filter((one) => one.state === 'open')
-          : []
-      const stays = shipping?.stays === true || kept.length > 0
+      const keepsOpen = end === 'none' && (yield* changes.keptOpen(run.taskId))
+      const kept = keepsOpen ? (yield* changes.readableOf(run.taskId)).filter((one) => one.state === 'open') : []
+      // One that stands open and can't be read, as a newer Althar kept it, can't be named, but is no reason to push to it.
+      const [standing] = keepsOpen
+        ? yield* sql<{ one: number }>`
+            SELECT 1 AS one FROM external_links WHERE task_id = ${run.taskId} AND kind = 'change' AND state = 'open' LIMIT 1`
+        : []
+      const stays = shipping?.stays === true || kept.length > 0 || standing !== undefined
       // A new pull request opens as far as its route goes: a draft for a push, ready for review beyond. One admitted before
       // routes opens as the plan ends.
       const far = farOf(shipping)
       const opens: TaskEnd | null = (end === 'draft' || end === 'ready') && far !== undefined ? (far === 'push' ? 'draft' : 'ready') : end
       const shipped = yield* Effect.exit(
         Effect.gen(function* () {
-          if (reviewOnly || stays) return { went: [] as Effect.Success<ReturnType<typeof changes.shipToOpen>>, published: undefined }
+          if (reviewOnly || stays)
+            return { went: [] as Effect.Success<ReturnType<typeof changes.shipToOpen>>, published: undefined, left: [] }
           // What its lead did on its worker since, fixing what the review found, comes back before anything goes up.
           yield* provide(backFirst(run.taskId))
           const accepted = yield* acceptedShip(run)
           if (accepted === undefined) return yield* new ToolRefused({ message: 'Ship has no accepted code boundary.' })
-          const went = yield* changes.shipToOpen(run.taskId, only, accepted.heads)
-          const after = (yield* changes.unshipped(run.taskId)).filter((one) => only === undefined || only.includes(one.folderId))
+          const { goes, left, known, next } = yield* leavesTheirs(run, accepted.heads)
+          const went = yield* changes.shipToOpen(run.taskId, only, goes)
+          const after = (yield* changes.unshipped(run.taskId)).filter(
+            (one) => (only === undefined || only.includes(one.folderId)) && left.every((theirs) => theirs.folderId !== one.folderId),
+          )
           // A change of several with no pull request yet opens its first; one whose last merged or closed, its next.
           const fresh =
             only === undefined
@@ -1079,8 +1274,14 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
           // An interrupted rebranch may temporarily hide its old head from unshipped(). The saved intent still needs
           // publication so Changes can reconcile that branch before measuring it again.
           const rebranching = (yield* parametersNow(run)).ships?.rebranching
-          if ((after.length === 0 && fresh.length === 0 && Object.keys(rebranching ?? {}).length === 0) || opens === null)
-            return { went, published: undefined }
+          if ((after.length === 0 && fresh.length === 0 && Object.keys(rebranching ?? {}).length === 0) || opens === null) {
+            // Refused whole only where nothing else is left to go, nor went by an earlier try.
+            if (went.length === 0 && next.length === 0 && left.some((one) => !known.includes(one.folderId))) {
+              yield* keepsLeft(run, known)
+              return yield* nothingWentUp(left.map((one) => one.said))
+            }
+            return { went, published: undefined, left }
+          }
           const opened = yield* changes.ofTask(run.taskId)
           // Its new work going out, a merged task is open again, until that merges too: were it settled since its Ship began.
           yield* reopenedToShip({ id: run.taskId, projectId: run.projectId }, instance.systemId, 'runShipping.shipEnding')
@@ -1093,10 +1294,10 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
             end: opens,
             ...(opened.length > 0 && fresh.length === 0 && opens !== 'none' ? { again: true } : {}),
             ships: true,
-            heads: accepted.heads,
+            heads: goes,
             ...(only === undefined ? {} : { only }),
           })
-          return { went, published }
+          return { went, published, left }
         }),
       )
       if (shipped._tag === 'Failure') {
@@ -1108,7 +1309,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
         const into =
           refused === undefined
             ? []
-            : (yield* changes.ofTask(run.taskId).pipe(Effect.orElseSucceed(() => [])))
+            : (yield* changes.readableOf(run.taskId))
                 .filter((one) => one.state === 'open')
                 .map((one) => `${one.words.short} ${one.words.prefix}${one.number}`)
         return yield* stuck(
@@ -1117,10 +1318,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
           {
             step: 'publish',
             why: notConnected ? 'not_connected' : 'failed_to_start',
-            detail:
-              Option.isSome(error) && error.value instanceof NoChangeToOpen
-                ? words(error.value, (agentId) => agentId).message
-                : summarize(shipped.cause) || null,
+            detail: saidOf(shipped.cause) || null,
             agentId: null,
             round: 0,
             open: 0,
@@ -1130,12 +1328,17 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
         )
       }
       const { went, published } = shipped.value
-      if (!reviewOnly && !stays) yield* changes.releaseHolds(run.taskId, 'shipped', only, (yield* parametersNow(run)).ships?.heads)
+      const kepts = (yield* parametersNow(run)).ships
+      const isLeft = (folderId: string) => kepts?.left?.includes(folderId) === true
+      const sentHeads = Object.fromEntries(Object.entries(kepts?.heads ?? {}).filter(([folder]) => !isLeft(folder)))
+      if (!reviewOnly && !stays)
+        yield* changes.releaseHolds(run.taskId, 'shipped', only, kepts?.heads === undefined ? undefined : sentHeads)
       // Each change of several that shipped, a stamped row of the thread's: its name, and the pull request it went to.
       // With one change, the thread's line on its pull request says it.
       const [thread] = yield* sql<{ id: string }>`SELECT id FROM threads WHERE task_id = ${run.taskId} AND kind = 'task'`
       if (thread !== undefined && only !== undefined)
         for (const id of only) {
+          if (isLeft(id)) continue
           const [one] = yield* sql<{
             name: string | null
             branch: string
@@ -1148,7 +1351,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
                 FROM folders w
                 LEFT JOIN repository_changes c ON c.rowid = (
                   SELECT max(x.rowid) FROM repository_changes x WHERE x.folder_id = w.id AND x.pull_request_url IS NOT NULL)
-                LEFT JOIN external_links l ON l.url = c.pull_request_url AND l.kind = 'change'
+                LEFT JOIN external_links l ON l.url = c.pull_request_url AND l.kind = 'change' AND l.task_id = w.task_id
                 WHERE w.id = ${id}`
           if (one === undefined || one.number === null) continue
           const name = one.name ?? one.branch
@@ -1164,7 +1367,9 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
         }
       const sent = went.map((one) => `${one.count === 1 ? '1 commit' : `${one.count} commits`} to ${one.where}`)
       const opened = published === undefined ? undefined : publishedSummary(published, opens === 'none' || opens === null ? 'draft' : opens)
-      const summary = [sent.length === 0 ? undefined : `Shipped ${sent.join(', ')}.`, opened].filter((line) => line !== undefined).join(' ')
+      const summary = [sent.length === 0 ? undefined : `Shipped ${sent.join(', ')}.`, opened, ...shipped.value.left.map((one) => one.said)]
+        .filter((line) => line !== undefined)
+        .join(' ')
       const said = {
         step: 'publish',
         round: 0,
@@ -1175,7 +1380,9 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
               : stays
                 ? 'Kept here: nothing went up.'
                 : reviewOnly
-                  ? 'Reviewed.'
+                  ? read
+                    ? 'Reviewed.'
+                    : 'Not reviewed.'
                   : 'Shipped.'
             : summary,
         ...(published === undefined ? {} : openedOf(published)),
@@ -1185,7 +1392,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
       const over: ShipOver = { said, went, published, sayResult: !resumed }
       // As far as its route goes, as it stands now (RouteShip may have changed it meanwhile): ready for review, then merged.
       if (!reviewOnly && !stays) {
-        const urls = yield* shipScope(run.taskId, only)
+        const urls = yield* shipScope(run.taskId, only, kepts?.left ?? [])
         const goes = farOf((yield* parametersNow(run)).ships)
         if (goes === 'ready' || goes === 'merge') yield* readyStop(run, urls)
         if (farOf((yield* parametersNow(run)).ships) === 'merge') {
@@ -1200,12 +1407,43 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
       yield* shipOver(run, attempt, over)
     })
 
-  /** The task's open pull requests a Ship sends to, by address: those of the change it ships, or all of them. */
-  const shipScope = (taskId: string, only: ReadonlyArray<string> | undefined) =>
+  /**
+   * What of a Ship is the person's to push, as its hosts say now, and what goes without it: `goes`, the commit each folder is
+   * sent up to. Kept on its run before anything goes up, so what it leaves is none of its later stops', nor of the Ships after
+   * it: `known`, what an earlier try kept.
+   */
+  const leavesTheirs = (run: RunRow, heads: Readonly<Record<string, string>>) =>
     Effect.gen(function* () {
-      const open = (yield* changes.ofTask(taskId)).filter((one) => one.state === 'open')
-      if (only === undefined) return open.map((one) => one.url)
+      const { only, next, left: known = [] } = (yield* parametersNow(run)).ships ?? {}
+      const after = (next ?? []).map((group) => group.split(','))
+      const its = Object.keys(heads).filter((folder) => only === undefined || only.includes(folder))
+      // Of what ships after it only what its host answers for: the rest is asked about as it ships.
+      const left = [
+        ...(yield* changes.theirsOf(run.taskId, [...its, ...known])),
+        ...(yield* changes.theirsOf(run.taskId, after.flat()).pipe(Effect.orElseSucceed(() => []))),
+      ]
+      const goes = (folder: string) => left.every((one) => one.folderId !== folder)
+      const rest = after.map((group) => group.filter(goes).join(',')).filter((group) => group !== '')
+      if (left.length > 0) yield* keepsLeft(run, [...new Set([...known, ...left.map((one) => one.folderId)])], next && rest)
+      return { left, known, next: rest, goes: Object.fromEntries(Object.entries(heads).filter(([folder]) => goes(folder))) }
+    })
+
+  const keepsLeft = (run: RunRow, left: ReadonlyArray<string>, next?: ReadonlyArray<string>) =>
+    Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
+      const kept = JSON.stringify({ ships: { left, ...(next === undefined ? {} : { next }) } })
+      yield* sql`UPDATE runs SET parameters = json_patch(parameters, ${kept}), revision = revision + 1 WHERE id = ${run.runId}`
+    })
+
+  /** The task's open pull requests a Ship sends to, by address: those of the change it ships, or all of them, but those it `left`. */
+  const shipScope = (taskId: string, only: ReadonlyArray<string> | undefined, left: ReadonlyArray<string>) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const theirs = yield* sql<{ url: string }>`
+            SELECT DISTINCT pull_request_url AS url FROM repository_changes
+            WHERE folder_id IN (SELECT value FROM json_each(${JSON.stringify(left)})) AND pull_request_url IS NOT NULL`
+      const open = (yield* changes.ofTask(taskId)).filter((one) => one.state === 'open' && theirs.every((their) => their.url !== one.url))
+      if (only === undefined) return open.map((one) => one.url)
       const ours = yield* sql<{ url: string }>`
             SELECT DISTINCT pull_request_url AS url FROM repository_changes
             WHERE folder_id IN ${sql.in([...only])} AND pull_request_url IS NOT NULL`
@@ -1272,9 +1510,11 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
         })
         return [] as ReadonlyArray<string>
       }
+      const goes = yield* onTheirs(run, urls, told)
+      const heads = yield* mergeHeadsOf(run, goes)
       const waiting: Array<string> = []
-      for (const url of urls) {
-        const one = yield* mergeOne(run, url, told)
+      for (const url of goes) {
+        const one = yield* mergeOne(run, url, heads, told)
         if (one === 'rerouted') return yield* notMergedNow(run)
         // Said as each is found to wait, so its card offers Don't merge while the rest are still read.
         if (one === 'waiting') {
@@ -1284,6 +1524,52 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
       }
       if (waiting.length === 0) yield* waitsOn(run, waiting)
       return waiting as ReadonlyArray<string>
+    })
+
+  /** Of those at `urls`, the ones stacked on nothing that waits for the person's own Push: they would merge it without that. */
+  const onTheirs = (run: RunRow, urls: ReadonlyArray<string>, told: boolean) =>
+    Effect.gen(function* () {
+      const theirs = yield* changes.waitingTheirs(run.taskId)
+      if (theirs.length === 0) return urls
+      const all = yield* changes.ofTask(run.taskId)
+      const named = (url: string) => all.flatMap((one) => (one.url === url ? [nameOf(one)] : []))[0] ?? url
+      const goes: Array<string> = []
+      for (const url of urls) {
+        const beneath = (yield* changes.stackAt(run.taskId, url)).slice(1)
+        const on = beneath.find((one) => one.folderId !== null && theirs.includes(one.folderId))
+        if (on === undefined) goes.push(url)
+        else if (!told)
+          yield* addItem({ projectId: run.projectId, threadId: run.threadId }, 'notice', {
+            source: 'runtime',
+            severity: 'warning',
+            title: `Not merged: ${named(url)} is stacked on ${named(on.url)}, whose commits are yours to push.`,
+            description: null,
+          })
+      }
+      return goes as ReadonlyArray<string>
+    })
+
+  /**
+   * The commit each merges at, by address, those beneath them in their stacks too: what it has as the Ship comes to its
+   * merge stop, up to what was shipped; kept, so what is pushed there while its checks run isn't merged for it. Where that is
+   * neither what the person saw as they pressed nor what Althar sent since, someone else's push is on it: it stays at what
+   * they saw, and isn't merged.
+   */
+  const mergeHeadsOf = (run: RunRow, urls: ReadonlyArray<string>) =>
+    Effect.gen(function* () {
+      const { mergeHeads, seen } = (yield* parametersNow(run)).ships ?? {}
+      if (mergeHeads !== undefined) return mergeHeads
+      const heads: Record<string, string> = {}
+      for (const url of urls)
+        for (const one of yield* changes.stackAt(run.taskId, url)) {
+          const known = seen === undefined || one.headSha === one.sentSha || one.headSha === seen[one.url]
+          const head = known ? one.headSha : (seen[one.url] ?? one.sentSha ?? one.headSha)
+          if (head !== null) heads[one.url] = head
+        }
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`UPDATE runs SET parameters = json_set(parameters, '$.ships.mergeHeads', json(${JSON.stringify(heads)})), revision = revision + 1 WHERE id = ${run.runId}`
+      yield* touchCard(run.taskId)
+      return heads
     })
 
   /**
@@ -1317,10 +1603,91 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
   const refusedWhileChecking = new Map<string, number>()
 
   /**
-   * One pull request at a Ship's merge stop: merged, or not with why, or still waiting on its required checks; or not sent,
-   * its route changed while it read the host (`rerouted`).
+   * Where a pull request stands for a Ship's merge, with those beneath it in its stack, which merge first: the first of them
+   * from the bottom that can't merge yet, by its own checks at its own commit, else its own.
    */
-  const mergeOne = (run: RunRow, url: string, told: boolean) => {
+  const stackStandingOf = (taskId: string, url: string, heads: Readonly<Record<string, string>>, refused: boolean) =>
+    Effect.gen(function* () {
+      let green = true
+      for (const one of (yield* changes.stackAt(taskId, url)).slice(1).toReversed()) {
+        const standing = yield* mergeStandingOf(changes, taskId, one.url, heads[one.url] ?? null, refused)
+        if (standing.kind === 'gone') continue
+        if (standing.kind !== 'merge') return standing
+        green = green && standing.green === true
+      }
+      const standing = yield* mergeStandingOf(changes, taskId, url, heads[url] ?? null, refused)
+      return standing.kind === 'merge' && !green ? ({ kind: 'merge', name: standing.name } satisfies MergeStanding) : standing
+    })
+
+  /** The pull requests, by the same, whose host didn't answer as they were to merge: since when. */
+  const unansweredMerge = new Map<string, number>()
+
+  /** The pull requests, by the same, that couldn't be looked at: since when, and the checks seen red on them. */
+  const unseenFailing = new Map<string, { readonly since: number; readonly red: ReadonlyArray<string> }>()
+
+  /**
+   * Where one stands whose host didn't say: it is waited for where that was down, or where a check was seen red on its head, or
+   * on one's beneath it, and looked at again; after as long as checks may take to start, one seen red has failed. Null where
+   * nothing holds it, so its merge goes as it stands and what comes of it is said.
+   */
+  const unreadOf = (key: string, taskId: string, url: string, heads: Readonly<Record<string, string>>, cause: Cause.Cause<unknown>) =>
+    Effect.gen(function* () {
+      const failed = Option.getOrUndefined(Cause.findErrorOption(cause))
+      const away = isAway(failed)
+      let known: { readonly name: string; readonly target: string; readonly red: ReadonlyArray<string> } | null = null
+      for (const one of (yield* changes.stackAt(taskId, url)).toReversed()) {
+        const head = heads[one.url]
+        known = (head === undefined ? null : yield* changes.seenRed(taskId, one.url, head)) ?? known
+        if (known !== null && known.red.length > 0) break
+      }
+      if (known === null) return null
+      // What was seen failed by the Ship itself, whose host didn't say whether Althar runs it again, too.
+      const kept = unseenFailing.get(key)
+      const red = known.red.length > 0 ? known.red : (kept?.red ?? [])
+      if (red.length === 0 && !away) return null
+      const at = yield* Clock.currentTimeMillis
+      const since = kept?.since ?? at
+      unseenFailing.set(key, { since, red })
+      yield* Effect.logWarning('Could not look at where a Ship’s pull request stands', cause)
+      const { name, target } = known
+      if (at - since >= CHECKS_START_WITHIN)
+        return red.length === 0 ? null : ({ kind: 'failed', name, failed: red } satisfies MergeStanding)
+      return red.length === 0
+        ? ({ kind: 'unread', name } satisfies MergeStanding)
+        : ({ kind: 'waiting', name, target, on: red } satisfies MergeStanding)
+    })
+
+  /**
+   * Where one stands, with those beneath it (`stackStandingOf`). One with a required check that failed, that couldn't be looked
+   * at for whether Althar runs it again, waits and is looked at again, for as long as checks may take to start; then the failure
+   * stands.
+   */
+  const stoodOf = (key: string, taskId: string, url: string, heads: Readonly<Record<string, string>>, refused: boolean) =>
+    Effect.gen(function* () {
+      const looked = yield* Effect.exit(stackStandingOf(taskId, url, heads, refused))
+      if (Exit.isFailure(looked)) {
+        if (Cause.hasInterruptsOnly(looked.cause)) return yield* Effect.interrupt
+        return (yield* unreadOf(key, taskId, url, heads, looked.cause)) ?? (yield* Effect.failCause(looked.cause))
+      }
+      const standing = looked.value
+      if (standing.kind !== 'unseen') {
+        unseenFailing.delete(key)
+        return standing
+      }
+      const at = yield* Clock.currentTimeMillis
+      const { name, target, on } = standing
+      const since = unseenFailing.get(key)?.since ?? at
+      unseenFailing.set(key, { since, red: on })
+      return at - since < CHECKS_START_WITHIN
+        ? ({ kind: 'waiting', name, target, on } satisfies MergeStanding)
+        : ({ kind: 'failed', name, failed: on } satisfies MergeStanding)
+    })
+
+  /**
+   * One pull request at a Ship's merge stop: merged at its commit in `heads`, or not with why, or still waiting on its
+   * required checks; or not sent, its route changed while it read the host (`rerouted`).
+   */
+  const mergeOne = (run: RunRow, url: string, heads: Readonly<Record<string, string>>, told: boolean) => {
     // Refused already while its checks ran, its checks are read past its queue until they pass, and only then is it sent again.
     const key = `${run.runId} ${url}`
     return Effect.gen(function* () {
@@ -1332,8 +1699,12 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
           description: null,
         })
       // Said once, as it starts to wait: what it waits on.
-      const waits = (now: Extract<MergeStanding, { readonly kind: 'waiting' }>) =>
+      const waits = (now: Extract<MergeStanding, { readonly kind: 'waiting' | 'unread' }>) =>
         Effect.gen(function* () {
+          if (now.kind === 'unread') {
+            if (!told) yield* say(`${now.name} merges once its host answers: Althar couldn’t look at it.`, 'info')
+            return 'waiting' as const
+          }
           const on = now.on.length === 0 ? 'the checks' : now.on.join(', ')
           if (!told)
             yield* say(`${now.name} merges once ${on} ${now.on.length === 1 ? 'passes' : 'pass'}, as ${now.target} requires.`, 'info')
@@ -1341,35 +1712,59 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
         })
       // Its checks not started a while after its host first refused it, none will: it is sent again, and a refusal said.
       const at = yield* Clock.currentTimeMillis
-      const holds = (standing: MergeStanding) =>
-        standing.kind === 'waiting' && (standing.unstarted !== true || at - (refusedWhileChecking.get(key) ?? at) < CHECKS_START_WITHIN)
-      const standing = yield* Effect.exit(mergeStandingOf(changes, run.taskId, url, refusedWhileChecking.has(key)))
+      const holds = (standing: MergeStanding): standing is Extract<MergeStanding, { readonly kind: 'waiting' | 'unread' }> =>
+        standing.kind === 'unread' ||
+        (standing.kind === 'waiting' && (standing.unstarted !== true || at - (refusedWhileChecking.get(key) ?? at) < CHECKS_START_WITHIN))
+      if (heads[url] === undefined) {
+        yield* say('Shipped, but not merged: Althar doesn’t know which commit it is at. Merge it yourself.')
+        return 'done' as const
+      }
+      const notMerged = (cause: Cause.Cause<unknown>) =>
+        Effect.gen(function* () {
+          // What the host said, whole, for the log: its notice has its last line.
+          yield* Effect.logWarning('A Ship’s merge was refused', cause)
+          yield* say(`Shipped, but not merged: ${saidOf(cause) || 'its host refused the merge.'}`)
+          return 'done' as const
+        })
+      const standing = yield* Effect.exit(stoodOf(key, run.taskId, url, heads, refusedWhileChecking.has(key)))
       // Seen green as it was sent, a refusal isn't of its checks: it is said, never sent again for them.
       const greenWhenSent = Exit.isSuccess(standing) && standing.value.kind === 'merge' && standing.value.green === true
       if (Exit.isSuccess(standing)) {
         const now = standing.value
         if (now.kind === 'gone') return 'done' as const
+        if (now.kind === 'moved') return yield* notMerged(Cause.fail(new ChangedSinceSeen({ taskId: run.taskId })))
         if (now.kind === 'failed') {
           const which = now.failed.length === 0 ? 'A check it requires' : now.failed.join(', ')
           yield* say(`Not merged: ${which} failed on ${now.name}, so it stays ready for review.`)
           return 'done' as const
         }
-        if (now.kind === 'waiting' && holds(now)) return yield* waits(now)
+        if (holds(now)) return yield* waits(now)
       }
       // To merge, or its host couldn't say: merged as it stands, as Review and merge always did, where its route still
       // goes that far as the merge is sent. Refused outright while checks it is held to run or haven't started, it waits on
       // them after all; refused as they turned green, before it read them again, it is sent once more.
       for (let sent = 1; ; sent++) {
-        const merged = yield* Effect.exit(changes.mergeAsItStands(run.taskId, url, stillMerges(run)))
+        const merged = yield* Effect.exit(changes.mergeAsItStands(run.taskId, url, heads, stillMerges(run)))
         if (Exit.isSuccess(merged)) return 'done' as const
         if (Cause.hasInterruptsOnly(merged.cause)) return yield* Effect.interrupt
         const error = Option.getOrUndefined(Cause.findErrorOption(merged.cause))
         if (error instanceof NotMergingNow) return 'rerouted' as const
-        // Only a host's plain no, or a head that moved as it merged: a denial, a lost answer or an uncertain write is said as it is.
+        // Its host didn't answer, so it may have merged or not: the next look says which.
+        if (error instanceof OutwardUncertain || isAway(error)) {
+          const since = unansweredMerge.get(key)
+          unansweredMerge.set(key, since ?? at)
+          if (at - (since ?? at) < CHECKS_START_WITHIN) {
+            yield* Effect.logWarning('A Ship’s merge had no answer: it is looked at again', merged.cause)
+            const name = (yield* changes.seenRed(run.taskId, url, heads[url]))?.name ?? 'Its pull request'
+            if (since === undefined) yield* say(`${name}’s host didn’t answer as it was to merge, so Althar looks again.`, 'info')
+            return 'waiting' as const
+          }
+        }
+        // Only a host's plain no, or a head that moved as it merged: a denial is said as it is.
         const definite = (error instanceof ConnectorFailed && error.reason === 'rejected') || error instanceof ChangedSinceSeen
-        const again = definite ? yield* Effect.exit(mergeStandingOf(changes, run.taskId, url, true)) : undefined
+        const again = definite ? yield* Effect.exit(stoodOf(key, run.taskId, url, heads, true)) : undefined
         if (again !== undefined && Exit.isSuccess(again)) {
-          if (holds(again.value) && again.value.kind === 'waiting') {
+          if (holds(again.value)) {
             if (!refusedWhileChecking.has(key)) refusedWhileChecking.set(key, at)
             yield* Effect.logInfo('A Ship’s merge was refused while its checks ran: it waits on them', merged.cause)
             return yield* waits(again.value)
@@ -1379,12 +1774,18 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
             continue
           }
         }
-        // What the host said, whole, for the log: its notice has its last line.
-        yield* Effect.logWarning('A Ship’s merge was refused', merged.cause)
-        yield* say(`Shipped, but not merged: ${summarize(merged.cause) || 'its host refused the merge.'}`)
-        return 'done' as const
+        return yield* notMerged(merged.cause)
       }
-    }).pipe(Effect.tap((one) => Effect.sync(() => one !== 'waiting' && refusedWhileChecking.delete(key))))
+    }).pipe(
+      Effect.tap((one) =>
+        Effect.sync(() => {
+          if (one === 'waiting') return
+          refusedWhileChecking.delete(key)
+          unseenFailing.delete(key)
+          unansweredMerge.delete(key)
+        }),
+      ),
+    )
   }
 
   /**
@@ -1414,9 +1815,10 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
             left = yield* notMergedNow(run)
             break
           }
+          const heads = yield* mergeHeadsOf(run, left)
           const next: Array<string> = []
           for (const url of left) {
-            const one = yield* mergeOne(run, url, true)
+            const one = yield* mergeOne(run, url, heads, true)
             if (one === 'rerouted') {
               next.length = 0
               yield* notMergedNow(run)
@@ -1441,7 +1843,11 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
             Effect.ensuring(
               Effect.sync(() => {
                 if (mergeWakes.get(run.runId) === wake) mergeWakes.delete(run.runId)
-                for (const url of waiting) refusedWhileChecking.delete(`${run.runId} ${url}`)
+                for (const url of waiting) {
+                  refusedWhileChecking.delete(`${run.runId} ${url}`)
+                  unseenFailing.delete(`${run.runId} ${url}`)
+                  unansweredMerge.delete(`${run.runId} ${url}`)
+                }
               }),
             ),
           ),
@@ -1475,40 +1881,67 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
       yield* Effect.ignore(changes.settleIfMerged(run.taskId))
       yield* touchCard(run.taskId)
       const after = (yield* parametersNow(run)).ships
-      const next = after?.next ?? []
-      const route = after?.route ?? (after?.merges === true ? ({ review: true, far: 'merge' } as const) : undefined)
-      if (next.length > 0) yield* shipNext(run.taskId, route, next, after?.openDraft)
+      if (after !== undefined && (after.next ?? []).length > 0) yield* shipNext({ id: run.runId, taskId: run.taskId }, after)
+    })
+
+  /** The name of the change a folder of the task's is, where the task has several: what a Ship of it alone is asked by. */
+  const changeAt = (taskId: string, folderId: string | null) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const [its] = yield* sql<{ name: string | null; several: number }>`
+            SELECT w.name, (SELECT count(DISTINCT coalesce(o.name, '')) FROM folders o WHERE o.task_id = w.task_id
+              AND o.access = 'write' AND o.reviewing IS NULL AND o.state = 'ready') > 1 AS several
+            FROM folders w WHERE w.id = ${folderId} AND w.task_id = ${taskId}`
+      return its?.several === 1 ? (its.name ?? undefined) : undefined
     })
 
   /**
    * Merge, with commits not shipped. Review and merge is a Ship that merges once what waited is up (`mergeStop`). Merge
    * now owes a review after the merge of what no review read, where the task has a reviewer, then sends the commits up,
-   * past the hold, and merges each open pull request at what it has then.
+   * past the hold, and merges each open pull request at what it has then: the one named, where one is. Neither where the one
+   * pressed on has moved on.
    */
   const mergeWaiting = (input: {
     readonly envelope: CommandEnvelope
     readonly taskId: string
     readonly how: 'review' | 'now'
+    readonly head: string
     readonly url?: string
   }) =>
     Effect.gen(function* () {
+      const at = yield* headsAtPress(input.taskId)
       // What its lead did on its worker comes back first: what waits is read from the workspace's copy, and goes up and merges.
       yield* provide(backFirst(input.taskId))
-      const waits = (yield* changes.aheadOfOpen(input.taskId)).length > 0 || (yield* changes.holds(input.taskId)).length > 0
-      // Review and merge is a Ship all the way: its review where it has one, then merged once its required checks pass.
-      if (input.how === 'review' && waits)
-        return yield* Effect.asVoid(ship(input.taskId, input.envelope.actorId, { route: { review: true, far: 'merge' } }))
-      const marks = yield* reviewMarksOf(input.taskId)
       const open = (yield* changes.ofTask(input.taskId)).filter(
         (one) => one.state === 'open' && (input.url === undefined || one.url === input.url),
       )
+      // The work of what merges, with what is beneath it in its stack, which merges first: anything else waits on.
+      const stacks = (yield* Effect.forEach(open, (one) => changes.stackAt(input.taskId, one.url))).flat()
+      const folders = [...new Set(stacks.flatMap((one) => (one.folderId === null ? [] : [one.folderId])))]
+      const theirs = input.how === 'review' && input.url === undefined
+      const waits =
+        (yield* changes.aheadOfOpen(input.taskId)).some((went) => theirs || stacks.some((one) => one.url === went.url)) ||
+        (yield* changes.holds(input.taskId)).some((held) => theirs || folders.includes(held.folderId))
+      // Review and merge is a Ship all the way: its review where it has one, then merged once its required checks pass.
+      if (input.how === 'review' && waits)
+        return yield* Effect.asVoid(
+          ship(input.taskId, input.envelope.actorId, {
+            at,
+            route: { review: true, far: 'merge' },
+            onlyChange: input.url === undefined ? undefined : yield* changeAt(input.taskId, stacks[0]?.folderId ?? null),
+          }),
+        )
+      const marks = yield* reviewMarksOf(input.taskId)
+      // The one pressed on moved on since the person saw it: they look again.
+      if (open.length === 1 && open[0]?.headSha !== input.head) return yield* new ChangedSinceSeen({ taskId: input.taskId })
       if (waits) for (const one of open) yield* mergeReviews.owe(input.taskId, one.url, marks)
       if (waits) {
-        const heads = yield* shipHeads(input.taskId)
-        yield* changes.shipToOpen(input.taskId, undefined, heads)
-        yield* changes.releaseHolds(input.taskId, 'shipped', undefined, heads)
+        const heads = yield* upToPress(input.taskId, at, yield* shipHeads(input.taskId, folders))
+        yield* changes.shipToOpen(input.taskId, folders, heads)
+        yield* changes.releaseHolds(input.taskId, 'shipped', folders, heads)
       }
-      for (const one of open) yield* changes.mergeAsItStands(input.taskId, one.url)
+      const sent = Object.fromEntries((yield* changes.ofTask(input.taskId)).map((one) => [one.url, one.headSha ?? '']))
+      for (const one of open) yield* changes.mergeAsItStands(input.taskId, one.url, sent)
     })
 
   /**
@@ -1619,6 +2052,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
 
   return {
     acceptShipWork,
+    shipAgain,
     asideAnswered,
     backWhereItWas,
     digestAll,
@@ -1632,6 +2066,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
     ship,
     shipEnding,
     shipHeads,
+    shipLeft,
     shipToReview,
     startOf,
     tinyFixOf,

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 
 import type { ReviewBrief, ReviewDraftState as State, ReviewVerdict as Verdict, Unfurl } from '@althar/contracts'
 import { type ReachPhrase } from '@althar/ui/chrome'
@@ -69,6 +69,13 @@ export function ReviewCard({ draft, actions }: { draft: ReviewDraftContent; acti
   const [saving, setSaving] = useState(false)
   // Where it didn't take it, the form stays on what the person wrote.
   const [refused, setRefused] = useState(false)
+  // The last press on each thing it chooses: an earlier one's answer leaves what was chosen since.
+  const presses = useRef(new Map<string, number>())
+  const pressed = (what: string) => {
+    const mine = (presses.current.get(what) ?? 0) + 1
+    presses.current.set(what, mine)
+    return () => presses.current.get(what) === mine
+  }
   const shown = verdict ?? draft.verdict
   // An automation's first review waits for the person, who can let its next ones post themselves from here.
   const automation = draft.automation ?? null
@@ -106,14 +113,18 @@ export function ReviewCard({ draft, actions }: { draft: ReviewDraftContent; acti
         {...(draft.review === null ? {} : { review: { href: draft.review.url } })}
         onVerdict={(chosen) => {
           const next = FROM_KIT[chosen]
+          const last = pressed('verdict')
           setVerdict(next)
-          void actions.onChange(draft.draftId, { verdict: next }).finally(() => setVerdict(null))
+          void actions.onChange(draft.draftId, { verdict: next }).finally(() => {
+            if (last()) setVerdict(null)
+          })
         }}
         onKeep={(id, on) => {
+          const last = pressed(`comment:${id}`)
           setKept((was) => ({ ...was, [id]: on }))
-          void actions
-            .onChange(draft.draftId, { comments: [{ id, kept: on }] })
-            .finally(() => setKept((was) => Object.fromEntries(Object.entries(was).filter(([key]) => key !== id))))
+          void actions.onChange(draft.draftId, { comments: [{ id, kept: on }] }).finally(() => {
+            if (last()) setKept((was) => Object.fromEntries(Object.entries(was).filter(([key]) => key !== id)))
+          })
         }}
         onChange={(edit) => {
           setSaving(true)

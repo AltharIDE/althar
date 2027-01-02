@@ -76,10 +76,11 @@ export const cardReads = (kit: QueriesKit) => {
    */
   const atOnce = (row: BoardRow) =>
     Effect.gen(function* () {
-      if (workedOutOnce.has(row.id)) return yield* onBoard(row)
+      if (workedOutOnce.has(row.id)) return yield* cardSeen(row)
       yield* readAt
       const moved = (movedAt.get(row.id)?.cursor ?? 0) > feed.shownTo
-      return yield* getProjected(moved ? { ...row, view: null } : row)
+      const read = yield* getProjected(moved ? { ...row, view: null } : row)
+      return { read, turnsAt: null }
     })
 
   /** A task as the board shows it: its card, and, ready, what it changed and what of it merges here. None where it has no card. */
@@ -227,6 +228,9 @@ export const cardReads = (kit: QueriesKit) => {
       return yield* holds(kept.on.looks, (yield* ReadAt)?.looked)
     })
 
+  /** When the clock alone moves a card that stands on this: null for one that isn't kept, or that nothing it read turns. */
+  const turnsOn = (on: StandsOn) => (keptForMs <= 0 || on.unsure !== null || !Number.isFinite(on.until) ? null : on.until)
+
   const keepCard = (taskId: string, kept: Kept) => {
     workedOutOnce.add(taskId)
     keptCards.delete(taskId)
@@ -319,21 +323,25 @@ export const cardReads = (kit: QueriesKit) => {
     )
   }
 
+  /** A task's row, as `standingFor` says the one its card read. */
+  const rowOf = (row: BoardRow) => `${row.state} ${row.createdAt} ${row.settledAt} ${row.keptAt ?? null}`
+
   /** A task as its board shows it, as kept where it still holds, else worked out and kept. */
   const keptBoard = (row: BoardRow) => {
     const served = Effect.gen(function* () {
       const kept = yield* keptOf(row.id)
       // Its row moved with nothing recorded: worked out afresh, as the store says it now.
-      if (kept === undefined || kept.row !== `${row.state} ${row.createdAt} ${row.settledAt} ${row.keptAt ?? null}`) return undefined
+      if (kept === undefined || kept.row !== rowOf(row)) return undefined
       if (kept.board !== undefined) return kept.board
       // Its card kept as the coordinator's thread read it, what its board adds is worked out on it.
       const [read, on] = yield* cardWorkedOut(row.id, boardOf(row, kept.card))
-      const board = { read: [read], json: JSON.stringify([read]) }
-      keepCard(row.id, {
-        ...kept,
-        on: { looks: [...kept.on.looks, ...on.looks], unsure: kept.on.unsure ?? on.unsure, until: Math.min(kept.on.until, on.until) },
-        board,
-      })
+      const both: StandsOn = {
+        looks: [...kept.on.looks, ...on.looks],
+        unsure: kept.on.unsure ?? on.unsure,
+        until: Math.min(kept.on.until, on.until),
+      }
+      const board = { read: [read], json: JSON.stringify([read]), turnsAt: turnsOn(both) }
+      keepCard(row.id, { ...kept, on: both, board })
       const shown: Shown | undefined = board
       return shown
     })
@@ -353,10 +361,10 @@ export const cardReads = (kit: QueriesKit) => {
         )
         if (found === undefined) {
           keptCards.delete(row.id)
-          const none: Shown = { read: [], json: '[]' }
+          const none: Shown = { read: [], json: '[]', turnsAt: null }
           return none
         }
-        const board = { read: [found.read], json: JSON.stringify([found.read]) }
+        const board = { read: [found.read], json: JSON.stringify([found.read]), turnsAt: turnsOn(on) }
         keepCard(row.id, {
           projectId: found.projectId,
           cursor,
@@ -366,7 +374,8 @@ export const cardReads = (kit: QueriesKit) => {
           card: found.card,
           row: found.row,
           links: found.links,
-          board,
+          // Not where the task moved between its board's read of its row and its card's: the board has the older row's.
+          ...(found.row === rowOf(row) ? { board } : {}),
         })
         const shown: Shown = board
         return shown
@@ -416,7 +425,7 @@ export const cardReads = (kit: QueriesKit) => {
         SELECT k.id, k.state, k.created_at, k.settled_at, k.kept_at, v.view FROM tasks k
         LEFT JOIN board_card_views v ON v.task_id = k.id
         WHERE k.id = ${text(parse(row.content), 'taskId')}`
-      const [shown] = task === undefined ? [] : yield* atOnce(task)
+      const [shown] = task === undefined ? [] : (yield* atOnce(task)).read
       if (shown === undefined) return undefined
       // What its board shows beside its card is no part of the item.
       const { state: _, createdAt: _c, settledAt: _s, changed: _ch, here: _h, nothingBuilt: _n, ...card } = shown
@@ -428,8 +437,8 @@ export const cardReads = (kit: QueriesKit) => {
    * none is kept, as one that can't be told so isn't, or nothing it read turns on the time.
    */
   const turnsAt = (taskId: string) => {
-    const until = keptCards.get(taskId)?.on.until
-    return until === undefined || !Number.isFinite(until) ? null : until
+    const kept = keptCards.get(taskId)
+    return kept === undefined ? null : turnsOn(kept.on)
   }
 
   return {

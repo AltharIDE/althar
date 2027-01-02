@@ -1,0 +1,67 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 00:44:50 +0000
+Subject: [PATCH] An observed element says it is transparent
+
+A test's element with an opacity of 0 read as hidden, as one with `visibility: hidden` does. A browser's driver
+(Playwright) counts it as visible: it is there and takes a press, as a close button that appears once pointed at.
+`ElementSnapshot::transparent` says one that would be visible but for its own opacity (`test-support` only).
+---
+ gpui-base/src/test_support.rs | 14 ++++++++++++--
+ 1 file changed, 12 insertions(+), 2 deletions(-)
+
+diff --git a/gpui-base/src/test_support.rs b/gpui-base/src/test_support.rs
+index 130f00f..ed9ad8d 100644
+--- a/gpui-base/src/test_support.rs
++++ b/gpui-base/src/test_support.rs
+@@ -33,6 +33,7 @@ pub struct ElementSnapshot {
+     numeric_value: Option<f64>,
+     bounds: Bounds<Pixels>,
+     visible: bool,
++    transparent: bool,
+     focused: Option<bool>,
+     focus_action: bool,
+     disabled: Option<bool>,
+@@ -110,6 +111,11 @@ impl ElementSnapshot {
+     pub fn visible(&self) -> bool {
+         self.visible
+     }
++    /// Whether it would be visible but for its own opacity of 0, as a button
++    /// that appears once pointed at: it is there, and takes a press.
++    pub fn transparent(&self) -> bool {
++        self.transparent
++    }
+     /// Whether the tracked focus scope contains the current keyboard focus.
+     /// For a component with an explicit semantic owner, this is the owner's
+     /// focus scope, not the frame's independently focusable addon controls.
+@@ -235,6 +241,7 @@ impl Registration {
+             path: facts.path.clone(),
+             bounds: facts.bounds,
+             visible: facts.visible,
++            transparent: facts.transparent,
+             role: semantics.role,
+             checked: semantics.checked,
+             indeterminate: semantics.indeterminate,
+@@ -530,6 +537,7 @@ impl<E: Element<PrepaintState = Option<Hitbox>> + InteractiveElement> Element fo
+             numeric_value: node.numeric_value(),
+             bounds,
+             visible: false,
++            transparent: false,
+             // Read focus here as well as in `paint`: a hidden ancestor (for
+             // example a close button revealed on hover) skips painting its
+             // children, yet the element keeps its focus binding.
+@@ -601,10 +609,12 @@ impl<E: Element<PrepaintState = Option<Hitbox>> + InteractiveElement> Element fo
+             .intersect(&Bounds::new(Default::default(), window.viewport_size()));
+         {
+             let mut facts = paint.1.facts.borrow_mut();
+-            facts.visible = style.visibility != Visibility::Hidden
+-                && style.opacity.unwrap_or(1.) > 0.
++            let stands = style.visibility != Visibility::Hidden
+                 && clipped.size.width > px(0.)
+                 && clipped.size.height > px(0.);
++            let clear = style.opacity.unwrap_or(1.) <= 0.;
++            facts.visible = stands && !clear;
++            facts.transparent = stands && clear;
+             facts.focused = self
+                 .focus
+                 .as_ref()

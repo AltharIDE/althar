@@ -1,0 +1,615 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 06:22:10 +0000
+Subject: [PATCH] Assistive technology is given the words, what can be pressed,
+ and a dialog alone
+
+Text without an id had no node, so a screen reader heard buttons and
+headings and none of what is written between them. Window::accessible_text
+gives the words GPUI's text draws, and what a kit lays out itself, but in
+a control whose name says them. A control that opens something by the
+pointer going down, or by its keys, says it can be pressed, and is pressed
+by its keys wherever it is scrolled to. accessibility_modal takes what a
+dialog covers out of the tree, but its live regions; accessibility_focus
+gives a field the focus of the input in it; accessibility_option is the
+option a field is on; accessibility_hidden hides what it draws.
+---
+ gpui/src/element.rs       |   4 +-
+ gpui/src/elements/div.rs  |  15 ++-
+ gpui/src/elements/text.rs |   9 +-
+ gpui/src/window.rs        | 195 ++++++++++++++++++++++++++++++++--
+ gpui/src/window/a11y.rs   | 218 +++++++++++++++++++++++++++++++++++++-
+ 5 files changed, 429 insertions(+), 12 deletions(-)
+
+diff --git a/gpui/src/element.rs b/gpui/src/element.rs
+index 11fc129..1eb624f 100644
+--- a/gpui/src/element.rs
++++ b/gpui/src/element.rs
+@@ -442,7 +442,9 @@ impl<E: Element> Drawable<E> {
+                 let mut pushed_a11y_node = false;
+                 if window.a11y.is_active() {
+                     if let Some(global_id) = global_id.as_ref() {
+-                        if let Some(role) = self.element.a11y_role() {
++                        if let Some(role) =
++                            (self.element.a11y_role()).filter(|_| !window.a11y.nodes.is_hidden())
++                        {
+                             let node_id = global_id.accesskit_node_id();
+                             let mut node = accesskit::Node::new(role);
+                             let scale = window.scale_factor();
+diff --git a/gpui/src/elements/div.rs b/gpui/src/elements/div.rs
+index fcf77a7..6daedb2 100644
+--- a/gpui/src/elements/div.rs
++++ b/gpui/src/elements/div.rs
+@@ -3945,7 +3945,20 @@ impl Interactivity {
+         if let Some(count) = self.aria.column_count {
+             node.set_column_count(count);
+         }
+-        if !self.click_listeners.is_empty() {
++        // What opens something by the pointer going down on it, or by its own keys, is pressed too.
++        let pressed = (self.tracked_focus_handle.is_some() || self.focusable)
++            && matches!(
++                node.role(),
++                accesskit::Role::Button
++                    | accesskit::Role::DefaultButton
++                    | accesskit::Role::Link
++                    | accesskit::Role::ComboBox
++                    | accesskit::Role::MenuItem
++                    | accesskit::Role::MenuItemCheckBox
++                    | accesskit::Role::MenuItemRadio
++                    | accesskit::Role::Tab
++            );
++        if !self.click_listeners.is_empty() || pressed {
+             node.add_action(accesskit::Action::Click);
+         }
+         if self.tracked_focus_handle.is_some() || self.focusable {
+diff --git a/gpui/src/elements/text.rs b/gpui/src/elements/text.rs
+index c265348..c91eb03 100644
+--- a/gpui/src/elements/text.rs
++++ b/gpui/src/elements/text.rs
+@@ -273,9 +273,10 @@ impl Element for &'static str {
+         _inspector_id: Option<&InspectorElementId>,
+         bounds: Bounds<Pixels>,
+         text_layout: &mut Self::RequestLayoutState,
+-        _window: &mut Window,
++        window: &mut Window,
+         _cx: &mut App,
+     ) {
++        window.accessible_text(self, bounds);
+         text_layout.prepaint(bounds, self)
+     }
+ 
+@@ -339,9 +340,10 @@ impl Element for SharedString {
+         _inspector_id: Option<&InspectorElementId>,
+         bounds: Bounds<Pixels>,
+         text_layout: &mut Self::RequestLayoutState,
+-        _window: &mut Window,
++        window: &mut Window,
+         _cx: &mut App,
+     ) {
++        window.accessible_text(self.as_ref(), bounds);
+         text_layout.prepaint(bounds, self.as_ref())
+     }
+ 
+@@ -557,9 +559,10 @@ impl Element for StyledText {
+         _inspector_id: Option<&InspectorElementId>,
+         bounds: Bounds<Pixels>,
+         _: &mut Self::RequestLayoutState,
+-        _window: &mut Window,
++        window: &mut Window,
+         _cx: &mut App,
+     ) {
++        window.accessible_text(&self.text, bounds);
+         self.layout.prepaint(bounds, &self.text)
+     }
+ 
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index 4edc308..280df60 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -3645,12 +3645,7 @@ impl Window {
+ 
+     /// Moves focus to the next tab stop inside `container`, or, `backward`, the one before, going round from its last to its
+     /// first. What is passed over on the way takes no focus, and isn't scrolled into view. Returns whether there was one.
+-    pub fn focus_next_in(
+-        &mut self,
+-        container: &FocusHandle,
+-        backward: bool,
+-        cx: &mut App,
+-    ) -> bool {
++    pub fn focus_next_in(&mut self, container: &FocusHandle, backward: bool, cx: &mut App) -> bool {
+         if !self.focus_enabled {
+             return false;
+         }
+@@ -9781,6 +9776,72 @@ impl Window {
+         self.is_a11y_active()
+     }
+ 
++    /// Words drawn at `bounds`, for assistive technology: called as what draws them is prepainted. GPUI's own text calls
++    /// it; what lays out text of its own does too.
++    pub fn accessible_text(&mut self, text: &str, bounds: Bounds<Pixels>) {
++        if !self.a11y.is_active() {
++            return;
++        }
++        let bounds = self.accessible_bounds(bounds);
++        self.a11y.nodes.push_text(text, bounds);
++    }
++
++    /// A line drawn at `bounds` between two groups, for assistive technology, as `role="separator"` is.
++    pub fn accessible_separator(&mut self, bounds: Bounds<Pixels>) {
++        if self.a11y.is_active() {
++            let mut node = accesskit::Node::new(accesskit::Role::Splitter);
++            node.set_bounds(self.accessible_bounds(bounds));
++            self.a11y.nodes.push_part(node);
++        }
++    }
++
++    fn accessible_bounds(&self, bounds: Bounds<Pixels>) -> accesskit::Rect {
++        let scale = self.scale_factor();
++        accesskit::Rect {
++            x0: f64::from(bounds.left().0 * scale),
++            y0: f64::from(bounds.top().0 * scale),
++            x1: f64::from(bounds.right().0 * scale),
++            y1: f64::from(bounds.bottom().0 * scale),
++        }
++    }
++
++    /// What `prepaint` prepaints is hidden from assistive technology, as `aria-hidden` hides it.
++    pub fn accessibility_hidden<R>(&mut self, prepaint: impl FnOnce(&mut Self) -> R) -> R {
++        self.a11y.nodes.hide(true);
++        let drawn = prepaint(self);
++        self.a11y.nodes.hide(false);
++        drawn
++    }
++
++    /// The element being prepainted has the focus where `focus` does, for assistive technology: a field round the input
++    /// that takes the keys, which has no node of its own.
++    pub fn accessibility_focus(&mut self, focus: &FocusHandle) {
++        if !self.a11y.is_active() {
++            return;
++        }
++        if let Some(node) = self.a11y.nodes.current() {
++            self.a11y.set_focusable(node, focus.id);
++            if focus.is_focused(self) {
++                self.a11y.set_focus(node);
++            }
++        }
++    }
++
++    /// The element being prepainted is the option that a field elsewhere is on: read as the focus while a field has it.
++    pub fn accessibility_option(&mut self) {
++        if self.a11y.is_active() {
++            self.a11y.nodes.set_option();
++        }
++    }
++
++    /// The element being prepainted is a modal dialog: assistive technology is given nothing drawn before it but what is
++    /// live.
++    pub fn accessibility_modal(&mut self) {
++        if self.a11y.is_active() {
++            self.a11y.nodes.set_modal();
++        }
++    }
++
+     /// Debug representation of the last frame's accessibility information.
+     pub fn debug_a11y_tree_json(&self) -> Option<String> {
+         self.a11y.debug_tree_json()
+@@ -9824,6 +9885,25 @@ impl Window {
+ 
+         // Fall back to built-in action handling.
+         match request.action {
++            // By its own keys where it takes the focus, wherever it is scrolled to: where it stands, something else may.
++            accesskit::Action::Click
++                if let Some(handle) = (self.a11y.focus_ids.get(&request.target_node))
++                    .and_then(|focus| FocusHandle::for_id(*focus, &cx.focus_handles)) =>
++            {
++                self.focus(&handle, cx);
++                // The keys go to what has the focus as it is drawn.
++                self.draw(cx).clear(cx);
++                let keystroke = Keystroke::parse("enter").expect("a key");
++                self.dispatch_event(
++                    PlatformInput::KeyDown(KeyDownEvent {
++                        keystroke: keystroke.clone(),
++                        is_held: false,
++                        prefer_character_input: false,
++                    }),
++                    cx,
++                );
++                self.dispatch_event(PlatformInput::KeyUp(crate::KeyUpEvent { keystroke }), cx);
++            }
+             accesskit::Action::Click => {
+                 if let Some(bounds) = self.a11y.node_bounds.get(&request.target_node).copied() {
+                     let center = bounds.center();
+@@ -12550,6 +12630,109 @@ mod tests {
+         );
+     }
+ 
++    /// Words, a button named by its own, one that opens by its keys alone, and a dialog over them where there is one.
++    struct Read {
++        dialog: bool,
++        opened: Rc<Cell<usize>>,
++        focus: crate::FocusHandle,
++    }
++
++    impl Render for Read {
++        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++            let opened = self.opened.clone();
++            let button = |id: &'static str, name: &'static str| {
++                let button = div().id(id).role(accesskit::Role::Button);
++                button.aria_label(name).child(name)
++            };
++            div()
++                .child("Words on the page")
++                .child(button("save", "Save").on_click(|_, _, _| {}))
++                .child(button("open", "Open").track_focus(&self.focus).on_key_down(
++                    move |event, _, _| {
++                        if event.keystroke.key == "enter" {
++                            opened.set(opened.get() + 1);
++                        }
++                    },
++                ))
++                .children(self.dialog.then(|| {
++                    div()
++                        .id("dialog")
++                        .role(accesskit::Role::Dialog)
++                        .child(crate::canvas(
++                            |_, window, _| window.accessibility_modal(),
++                            |_, _, _, _| {},
++                        ))
++                        .child("Words in it")
++                }))
++        }
++    }
++
++    #[gpui::test]
++    fn assistive_technology_is_given_the_words_what_can_be_pressed_and_a_modal_dialog_alone(
++        cx: &mut TestAppContext,
++    ) {
++        let opened = Rc::new(Cell::new(0));
++        let (read, cx) = cx.add_window_view(|_, cx| Read {
++            dialog: false,
++            opened: opened.clone(),
++            focus: cx.focus_handle(),
++        });
++        cx.simulate_accessibility_activation();
++        let said = |cx: &mut crate::VisualTestContext| {
++            cx.update(|window, cx| {
++                window.refresh();
++                window.draw(cx).clear(cx);
++                let tree = window.debug_a11y_tree_json().expect("a tree");
++                let tree: serde_json::Value = serde_json::from_str(&tree).unwrap();
++                let nodes = tree["nodes"].as_object().unwrap().values();
++                let mut said: Vec<(String, String, bool)> = nodes
++                    .map(|node| {
++                        let aria = &node["aria"];
++                        let words = aria["label"].as_str().or(aria["value"].as_str());
++                        let presses = (aria["on_action"].as_array().into_iter().flatten())
++                            .any(|action| action == "Click");
++                        let role = aria["role"].as_str().unwrap().to_owned();
++                        (role, words.unwrap_or_default().to_owned(), presses)
++                    })
++                    .filter(|(role, ..)| role != "Window")
++                    .collect();
++                said.sort();
++                said
++            })
++        };
++        let one = |role: &str, words: &str, presses| (role.to_owned(), words.to_owned(), presses);
++        assert_eq!(
++            said(cx),
++            [
++                one("Button", "Open", true),
++                one("Button", "Save", true),
++                one("Label", "Words on the page", false)
++            ]
++        );
++        cx.update(|window, cx| {
++            let ids = &window.a11y.focus_ids;
++            let target = *ids.keys().next().expect("the button that takes the focus");
++            window.handle_a11y_action(
++                accesskit::ActionRequest {
++                    action: accesskit::Action::Click,
++                    target_tree: accesskit::TreeId::ROOT,
++                    target_node: target,
++                    data: None,
++                },
++                cx,
++            );
++        });
++        assert_eq!(opened.get(), 1);
++        read.update(cx, |read, cx| {
++            read.dialog = true;
++            cx.notify();
++        });
++        assert_eq!(
++            said(cx),
++            [one("Dialog", "", false), one("Label", "Words in it", false)]
++        );
++    }
++
+     #[gpui::test]
+     fn callback_queued_during_a_frame_requests_a_follow_up(cx: &mut TestAppContext) {
+         let window = cx.add_window(|_, _| Empty);
+diff --git a/gpui/src/window/a11y.rs b/gpui/src/window/a11y.rs
+index 655906a..0ef0a45 100644
+--- a/gpui/src/window/a11y.rs
++++ b/gpui/src/window/a11y.rs
+@@ -496,6 +496,14 @@ pub(crate) struct A11yNodeBuilder {
+     /// pattern, which allows a focused container to act as if a descendant is
+     /// focused.
+     active_descendant: Option<NodeId>,
++    /// How many texts and other parts with no id each node on the stack holds, which their ids are made of.
++    texts: SmallVec<[usize; 16]>,
++    /// How many of what is being drawn say they are hidden from assistive technology.
++    hidden: usize,
++    /// The option the field that has the focus is on, of a list it stands apart from.
++    option: Option<NodeId>,
++    /// The modal dialogs drawn, in order: what came before the last is out of reach.
++    modals: SmallVec<[NodeId; 2]>,
+     #[cfg(debug_assertions)]
+     node_info: FxHashMap<NodeId, debug::NodeDebugInfo>,
+ }
+@@ -513,6 +521,10 @@ impl A11yNodeBuilder {
+             seen_ids: FxHashSet::default(),
+             focus: None,
+             active_descendant: None,
++            texts: SmallVec::new(),
++            hidden: 0,
++            option: None,
++            modals: SmallVec::new(),
+             #[cfg(debug_assertions)]
+             node_info: FxHashMap::default(),
+         }
+@@ -559,6 +571,7 @@ impl A11yNodeBuilder {
+         }
+         self.ids_stack.push(id);
+         self.nodes_stack.push(node);
++        self.texts.push(0);
+         true
+     }
+ 
+@@ -703,12 +716,123 @@ impl A11yNodeBuilder {
+     pub(crate) fn pop(&mut self) {
+         debug_assert!(self.ids_stack.len() > 1, "pop would remove the root node");
+ 
++        self.texts.pop();
+         if let (Some(id), Some(node)) = (self.ids_stack.pop(), self.nodes_stack.pop()) {
+             self.all_nodes.push((id, node));
+             self.log.push(Logged::Pop);
+         }
+     }
+ 
++    /// Words drawn in the current node, as a node of their own: nothing where they have no letter or digit, where what
++    /// is drawn is hidden from assistive technology, or in what is read by its name, or its value, alone.
++    pub(crate) fn push_text(&mut self, text: &str, bounds: accesskit::Rect) {
++        if self.hidden > 0 || !text.contains(char::is_alphanumeric) {
++            return;
++        }
++        // Words its name doesn't say are read in it, as a shortcut at a menu item's end is.
++        let plain = |words: &str| {
++            let mut plain: String = words.split_whitespace().collect::<Vec<_>>().join(" ");
++            plain.make_ascii_lowercase();
++            plain
++        };
++        let said = |node: &accesskit::Node| match node.role() {
++            role if named_by_what_it_holds(role) => {
++                (node.label()).is_some_and(|name| plain(name).contains(&plain(text)))
++            }
++            role => holds_no_words(role),
++        };
++        if self.nodes_stack.iter().any(said) {
++            return;
++        }
++        let mut node = accesskit::Node::new(accesskit::Role::Label);
++        node.set_value(text);
++        node.set_bounds(bounds);
++        self.push_part(node);
++    }
++
++    /// A node of what has no id, in the current one: known from frame to frame by how many such came before it there.
++    pub(crate) fn push_part(&mut self, node: accesskit::Node) {
++        let (Some(parent), Some(at)) = (self.ids_stack.last(), self.texts.last_mut()) else {
++            return;
++        };
++        if self.hidden > 0 {
++            return;
++        }
++        let mut hasher = std::hash::DefaultHasher::default();
++        (parent.0, "part", *at).hash(&mut hasher);
++        *at += 1;
++        self.push_leaf(NodeId(hasher.finish()), node);
++    }
++
++    /// Whether what is drawn from now on is hidden from assistive technology, until as many say it isn't.
++    pub(crate) fn hide(&mut self, hidden: bool) {
++        self.hidden = match hidden {
++            true => self.hidden + 1,
++            false => self.hidden.saturating_sub(1),
++        };
++    }
++
++    /// The node being drawn, where it isn't the window.
++    pub(crate) fn current(&self) -> Option<NodeId> {
++        self.ids_stack
++            .last()
++            .copied()
++            .filter(|id| *id != ROOT_NODE_ID)
++    }
++
++    /// The current node is the option a field elsewhere is on, which its keys move and Enter takes.
++    pub(crate) fn set_option(&mut self) {
++        self.option = self.current();
++    }
++
++    pub(crate) fn is_hidden(&self) -> bool {
++        self.hidden > 0
++    }
++
++    /// The current node is a modal dialog.
++    pub(crate) fn set_modal(&mut self) {
++        if let Some(id) = self.current() {
++            self.modals.push(id);
++        }
++    }
++
++    /// Takes from the tree what stands before the last modal dialog, as a page's is hidden while one is open: all but
++    /// the live regions, which still speak. What comes after it, as a menu opened in it, stays.
++    fn leave_the_modal(&self, nodes: &mut Vec<(NodeId, accesskit::Node)>) {
++        let Some(modal) = self.modals.last().copied() else {
++            return;
++        };
++        let mut all: FxHashMap<NodeId, accesskit::Node> = nodes.drain(..).collect();
++        let parents: FxHashMap<NodeId, NodeId> = (all.iter())
++            .flat_map(|(id, node)| node.children().iter().map(move |child| (*child, *id)))
++            .collect();
++        if let Some(node) = all.get_mut(&modal) {
++            node.set_modal();
++        }
++        let mut within = modal;
++        while let Some(around) = parents.get(&within).copied() {
++            let children =
++                (all.get(&around)).map_or_else(Vec::new, |node| node.children().to_vec());
++            let before = children.iter().position(|child| *child == within);
++            let mut at = 0..;
++            let left = (children.into_iter())
++                .filter(|child| at.next() >= before || keeps_what_is_live(*child, &mut all))
++                .collect::<Vec<_>>();
++            if let Some(node) = all.get_mut(&around) {
++                node.set_children(left);
++            }
++            within = around;
++        }
++        // Only what can still be reached goes to the platform, which refuses what nothing holds.
++        let mut reached = vec![ROOT_NODE_ID];
++        while let Some(id) = reached.pop() {
++            if let Some(node) = all.remove(&id) {
++                reached.extend(node.children());
++                nodes.push((id, node));
++            }
++        }
++    }
++
+     /// Push the root node to start a new frame.
+     fn begin_frame(&mut self, window_title: Option<&SharedString>) {
+         self.last_log.clear();
+@@ -728,6 +852,11 @@ impl A11yNodeBuilder {
+ 
+         self.ids_stack.push(ROOT_NODE_ID);
+         self.nodes_stack.push(root_node);
++        self.texts.clear();
++        self.texts.push(0);
++        self.hidden = 0;
++        self.option = None;
++        self.modals.clear();
+         self.focus = None;
+         self.active_descendant = None;
+     }
+@@ -806,6 +935,13 @@ impl A11yNodeBuilder {
+             }
+         }
+ 
++        // Read as the focus while a field has it, as `aria-activedescendant` has it.
++        if let (Some(option), Some(focus), None) = (self.option, self.focus, self.active_descendant)
++            && (self.all_nodes.iter()).any(|(id, node)| *id == focus && is_a_field(node.role()))
++        {
++            self.active_descendant = Some(option);
++        }
++
+         let focus = match self.active_descendant {
+             Some(id) if self.has_node(id) => id,
+             Some(id) => {
+@@ -820,7 +956,13 @@ impl A11yNodeBuilder {
+             _ => self.focus.unwrap_or(ROOT_NODE_ID),
+         };
+ 
+-        let nodes = std::mem::take(&mut self.all_nodes);
++        let mut nodes = std::mem::take(&mut self.all_nodes);
++        self.leave_the_modal(&mut nodes);
++        // Left behind what the dialog covers, focus is on the dialog.
++        let focus = match self.modals.last() {
++            Some(modal) if !nodes.iter().any(|(id, _)| *id == focus) => *modal,
++            _ => focus,
++        };
+         let update = TreeUpdate {
+             nodes,
+             tree: Some(accesskit::Tree::new(ROOT_NODE_ID)),
+@@ -878,6 +1020,80 @@ impl A11yNodeBuilder {
+     }
+ }
+ 
++/// Roles read by their name, which what they hold gives them: a button's words aren't read again in it.
++fn named_by_what_it_holds(role: accesskit::Role) -> bool {
++    use accesskit::Role::*;
++    matches!(
++        role,
++        Button
++            | DefaultButton
++            | CheckBox
++            | RadioButton
++            | Switch
++            | Link
++            | Heading
++            | MenuItem
++            | MenuItemCheckBox
++            | MenuItemRadio
++            | ListBoxOption
++            | Tab
++            | TreeItem
++            | Tooltip
++            | Image
++            | DisclosureTriangle
++    )
++}
++
++/// Roles read by their value, or that are words themselves: what is drawn in them says nothing more.
++fn holds_no_words(role: accesskit::Role) -> bool {
++    use accesskit::Role::*;
++    matches!(
++        role,
++        Label
++            | TextRun
++            | TextInput
++            | MultilineTextInput
++            | SearchInput
++            | PasswordInput
++            | EmailInput
++            | NumberInput
++            | UrlInput
++            | EditableComboBox
++            | Slider
++            | SpinButton
++            | ProgressIndicator
++            | Meter
++            | Splitter
++    )
++}
++
++/// Roles typed in.
++fn is_a_field(role: accesskit::Role) -> bool {
++    use accesskit::Role::*;
++    matches!(
++        role,
++        TextInput | MultilineTextInput | SearchInput | ComboBox | EditableComboBox
++    )
++}
++
++/// Leaves only what is live in `id`, and what holds it: whether anything is.
++fn keeps_what_is_live(id: NodeId, all: &mut FxHashMap<NodeId, accesskit::Node>) -> bool {
++    let Some(node) = all.get(&id) else {
++        return false;
++    };
++    if node.live().is_some_and(|live| live != accesskit::Live::Off) {
++        return true;
++    }
++    let left: Vec<NodeId> = (node.children().to_vec().into_iter())
++        .filter(|child| keeps_what_is_live(*child, all))
++        .collect();
++    let any = !left.is_empty();
++    if let Some(node) = all.get_mut(&id) {
++        node.set_children(left);
++    }
++    any
++}
++
+ #[cfg(test)]
+ mod tests {
+     // Import specific items rather than glob-importing `super`, which would pull

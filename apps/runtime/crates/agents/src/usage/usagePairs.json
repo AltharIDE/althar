@@ -1,0 +1,317 @@
+{
+  "pairs": [
+    {
+      "agent": "claude-code",
+      "provider": "anthropic",
+      "pays": "plan",
+      "classification": "status",
+      "sources": [
+        {
+          "kind": "acp_extension",
+          "via": "_meta[\"_claude/rateLimit\"]"
+        },
+        {
+          "kind": "endpoint",
+          "id": "claude-oauth",
+          "url": "https://api.anthropic.com/api/oauth/usage",
+          "method": "GET",
+          "token": {
+            "kind": "claude",
+            "path": [
+              "claudeAiOauth",
+              "accessToken"
+            ]
+          },
+          "headers": {
+            "anthropic-beta": "oauth-2025-04-20"
+          },
+          "every": 300000,
+          "seen": "Orca, rate-limits/claude-oauth-usage-request.ts; CodexBar docs/claude.md",
+          "userAgent": {
+            "known": "claude-code/<version>",
+            "unknown": "claude-code/2.1.0"
+          }
+        }
+      ]
+    },
+    {
+      "agent": "claude-code",
+      "provider": "anthropic",
+      "pays": "key",
+      "classification": "status",
+      "sources": []
+    },
+    {
+      "agent": "codex",
+      "provider": "openai",
+      "pays": "plan",
+      "classification": "status",
+      "sources": [
+        {
+          "kind": "agent",
+          "channel": "codex-app-server"
+        },
+        {
+          "kind": "endpoint",
+          "id": "codex-chatgpt",
+          "url": "https://chatgpt.com/backend-api/wham/usage",
+          "method": "GET",
+          "token": {
+            "kind": "file",
+            "location": {
+              "file": "auth.json",
+              "path": [
+                "tokens",
+                "access_token"
+              ]
+            }
+          },
+          "headers": {
+            "OpenAI-Beta": "codex-1",
+            "originator": "Codex Desktop"
+          },
+          "accountHeaders": [
+            {
+              "header": "ChatGPT-Account-Id",
+              "path": [
+                "tokens",
+                "account_id"
+              ]
+            }
+          ],
+          "seen": "Orca, rate-limits/codex-backend-usage-client.ts and codex-backend-auth.ts",
+          "userAgent": {
+            "known": "codex-cli",
+            "unknown": "codex-cli"
+          }
+        }
+      ]
+    },
+    {
+      "agent": "codex",
+      "provider": "openai",
+      "pays": "key",
+      "classification": "status",
+      "sources": []
+    },
+    {
+      "agent": "opencode",
+      "provider": "openai",
+      "pays": "plan",
+      "classification": "auth_list",
+      "sources": [
+        {
+          "kind": "none",
+          "why": "OpenCode keeps its ChatGPT sign-in in its own database, which Althar doesn’t open. Codex shows the same plan’s usage."
+        }
+      ]
+    },
+    {
+      "agent": "opencode",
+      "provider": "opencode-go",
+      "pays": "plan",
+      "classification": "auth_list",
+      "sources": [
+        {
+          "kind": "agent",
+          "channel": "opencode-usage-limits"
+        },
+        {
+          "kind": "none",
+          "why": "OpenCode reads Go’s usage only through an OpenCode Console sign-in, and this account has none."
+        }
+      ]
+    },
+    {
+      "agent": "opencode",
+      "provider": "github-copilot",
+      "pays": "plan",
+      "classification": "auth_list",
+      "sources": [
+        {
+          "kind": "none",
+          "why": "OpenCode keeps its GitHub Copilot sign-in in its own database, which Althar doesn’t open."
+        }
+      ]
+    },
+    {
+      "agent": "opencode",
+      "provider": "google",
+      "pays": "plan",
+      "classification": "auth_list",
+      "sources": [
+        {
+          "kind": "none",
+          "why": "Google doesn’t report a Gemini plan’s usage to other apps’ sign-ins."
+        }
+      ]
+    },
+    {
+      "agent": "opencode",
+      "provider": "api-key",
+      "pays": "key",
+      "classification": "auth_list",
+      "sources": []
+    },
+    {
+      "agent": "grok",
+      "provider": "xai",
+      "pays": "plan",
+      "classification": "status",
+      "sources": [
+        {
+          "kind": "endpoint",
+          "id": "grok-billing",
+          "url": "https://cli-chat-proxy.grok.com/v1/billing?format=credits",
+          "method": "GET",
+          "token": {
+            "kind": "file",
+            "location": {
+              "file": "auth.json",
+              "path": [
+                {
+                  "startsWith": "https://auth.x.ai"
+                },
+                "key"
+              ]
+            }
+          },
+          "headers": {
+            "X-XAI-Token-Auth": "xai-grok-cli"
+          },
+          "accountHeaders": [
+            {
+              "header": "x-userid",
+              "path": [
+                {
+                  "startsWith": "https://auth.x.ai"
+                },
+                "user_id"
+              ]
+            }
+          ],
+          "seen": "Orca, rate-limits/grok-fetcher.ts and grok-auth.ts"
+        }
+      ]
+    },
+    {
+      "agent": "kimi",
+      "provider": "moonshot",
+      "pays": "plan",
+      "classification": "token",
+      "sources": [
+        {
+          "kind": "endpoint",
+          "id": "kimi-usages",
+          "url": "https://api.kimi.com/coding/v1/usages",
+          "method": "GET",
+          "token": {
+            "kind": "file",
+            "location": {
+              "file": "credentials/kimi-code.json",
+              "path": [
+                "access_token"
+              ]
+            }
+          },
+          "seen": "Orca, rate-limits/kimi-fetcher.ts"
+        }
+      ]
+    },
+    {
+      "agent": "copilot-direct",
+      "provider": "github",
+      "pays": "plan",
+      "classification": "status",
+      "sources": [
+        {
+          "kind": "none",
+          "why": "Copilot does not report plan usage through this connection. Check your GitHub settings."
+        }
+      ]
+    },
+    {
+      "agent": "copilot",
+      "provider": "github",
+      "pays": "plan",
+      "classification": "none",
+      "sources": [
+        {
+          "kind": "agent",
+          "channel": "copilot-sdk-server"
+        },
+        {
+          "kind": "none",
+          "why": "Copilot shows its premium requests in its own window and in your GitHub settings, not to other apps."
+        }
+      ]
+    },
+    {
+      "agent": "junie",
+      "provider": "jetbrains",
+      "pays": "plan",
+      "classification": "none",
+      "sources": [
+        {
+          "kind": "none",
+          "why": "Junie shows its JetBrains AI credits only in its own /stats, not to other apps."
+        }
+      ]
+    },
+    {
+      "agent": "mistral-vibe",
+      "provider": "mistral",
+      "pays": "plan",
+      "classification": "none",
+      "sources": [
+        {
+          "kind": "none",
+          "why": "Mistral shows Vibe’s usage only in its own console, not to other apps."
+        }
+      ]
+    },
+    {
+      "agent": "qwen-code",
+      "provider": "qwen",
+      "pays": "plan",
+      "classification": "none",
+      "sources": [
+        {
+          "kind": "none",
+          "why": "Qwen Code says its quota only when it runs out, not before."
+        }
+      ]
+    },
+    {
+      "agent": "antigravity",
+      "provider": "google",
+      "pays": "plan",
+      "classification": "none",
+      "sources": [
+        {
+          "kind": "none",
+          "why": "Althar runs Antigravity’s ACP server, which doesn’t report usage. Antigravity’s own agy app shows it under /usage."
+        }
+      ]
+    }
+  ],
+  "allowed": [
+    {
+      "host": "api.anthropic.com",
+      "path": "/api/oauth/usage"
+    },
+    {
+      "host": "chatgpt.com",
+      "path": "/backend-api/wham/usage"
+    },
+    {
+      "host": "api.kimi.com",
+      "path": "/coding/v1/usages"
+    },
+    {
+      "host": "cli-chat-proxy.grok.com",
+      "path": "/v1/billing",
+      "search": "?format=credits"
+    }
+  ]
+}

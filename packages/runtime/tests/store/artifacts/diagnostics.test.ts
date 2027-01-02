@@ -1,6 +1,6 @@
 import { assert, describe, it } from '@effect/vitest'
 
-import { DIAGNOSTIC_KEPT, diagnosticIn, diagnosticOf } from '../../../src/store/artifacts/diagnostics'
+import { DIAGNOSTIC_KEPT, diagnosticIn, diagnosticOf, redactInProse } from '../../../src/store/artifacts/diagnostics'
 
 const failed = (over: Partial<Parameters<typeof diagnosticOf>[0]>) =>
   diagnosticOf({ command: 'bun test', printed: '', error: null, exit: null, rawOutput: undefined, ...over })
@@ -41,12 +41,15 @@ describe('what a failed command printed', () => {
         'API_KEY=sk-private-secret123',
         'Authorization: Bearer abcdefghij',
         'cloning https://alice:password@example.com/repo.git',
+        'cloning https://bo@corp.test:p@ss@w0rd@example.com/a@b.git',
         'token ghp_abcdefghijklmnop1234',
         '-----BEGIN RSA PRIVATE KEY-----\nMIIabc\n-----END RSA PRIVATE KEY-----',
       ].join('\n'),
     })
-    for (const secret of ['sk-private', 'abcdefghij', 'alice:password', 'ghp_', 'MIIabc']) assert.notInclude(result?.text, secret)
+    for (const secret of ['sk-private', 'abcdefghij', 'alice:password', 'bo@corp', 'p@ss', 'w0rd', 'ghp_', 'MIIabc'])
+      assert.notInclude(result?.text, secret)
     assert.include(result?.text, 'expected account B, received account A')
+    assert.include(result?.text, 'https://[REDACTED]@example.com/a@b.git')
     assert.isTrue(result?.redacted)
   })
 
@@ -105,5 +108,43 @@ describe('what a failed command printed', () => {
   it('is read back as an item keeps it', () => {
     assert.deepStrictEqual(diagnosticIn({ text: 'FAIL', truncated: true }), { text: 'FAIL', truncated: true, redacted: false })
     for (const kept of [undefined, null, 'FAIL', { text: '' }, { text: 3 }, ['FAIL']]) assert.isNull(diagnosticIn(kept))
+  })
+})
+
+describe('words people read as they were written', () => {
+  it('keep what only starts as a credential does, and lose what has one’s length and a digit', () => {
+    const plain = 'Adds basic validation for the bearer token, reads `?token=` and `?key=name`, and drops sk-loading-dots.'
+    assert.strictEqual(redactInProse(plain), plain)
+    const long = 'words-4-'.repeat(3)
+    assert.strictEqual(
+      redactInProse(`Sent \`Bearer ${long}\`, sk-${long} and /x?token=${long}&a=1 to https://me:${long}@host.test/x.`),
+      'Sent `Bearer [REDACTED]`, [REDACTED] and /x?token=[REDACTED]&a=1 to https://[REDACTED]@host.test/x.',
+    )
+  })
+
+  it('keep a file’s name after basic or bearer, and lose what a header holds or what is encoded', () => {
+    const plain =
+      'auth: adds basic tests/e2e/login.spec.ts checks, bearer src/auth/BearerToken2.test.tsx and `Authorization: Bearer token`.'
+    assert.strictEqual(redactInProse(plain), plain)
+    // A short word after a header's name too, whatever it begins with; and a file by its ending alone.
+    const words =
+      'Authorization: basic RBAC checks. next-auth: Basic Authentication provider. Adds basic form_fields_2.test.tsx. And bearer app-2/words-of-it.'
+    assert.strictEqual(redactInProse(words), words)
+    const long = 'words-4-'.repeat(3)
+    for (const [text, said] of [
+      [`Authorization: Bearer ${long}`, 'Authorization: Bearer [REDACTED]'],
+      ['proxy-authorization=basic MADEup', 'proxy-authorization=basic [REDACTED]'],
+      ['Authorization: Basic bWFkZTp1cA==', 'Authorization: Basic [REDACTED]'],
+      ['next-auth: Basic madeUp', 'next-auth: Basic [REDACTED]'],
+      // Joined by dashes, underscores or dots alone, as what is made at random is too.
+      ['a bearer made_upwordsupforatest4', 'a bearer [REDACTED]'],
+      ['by basic made-up-for-a-test-2', 'by basic [REDACTED]'],
+      ['a bearer made.upforatest.words2', 'a bearer [REDACTED]'],
+      [`{"authorization": "Basic ${long}"}`, '{"authorization": "Basic [REDACTED]"}'],
+      [`-H 'bearer ${long}'`, "-H 'bearer [REDACTED]'"],
+      ['by basic V29yZHM6bWFkZS11cC1mb3ItYS10ZXN0', 'by basic [REDACTED]'],
+      ['a bearer Wm9yZHM2.bWFkZS11/cC1mb3I_dGVz4dA', 'a bearer [REDACTED]'],
+    ] as const)
+      assert.strictEqual(redactInProse(text), said)
   })
 })

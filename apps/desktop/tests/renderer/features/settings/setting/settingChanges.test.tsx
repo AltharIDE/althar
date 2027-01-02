@@ -62,7 +62,7 @@ describe('an agent’s change to a setting', () => {
     expect(document.body.textContent).toContain('Allow everything: off → on')
     await userEvent.click(screen.getByRole('button', { name: 'Undo' }))
     expect(client.undoSettingChange).toHaveBeenCalledWith({ itemId: 'set1' })
-    expect(screen.getByText('Builds keep stopping to ask.')).toBeTruthy()
+    expect(screen.getByText('The agent says: “Builds keep stopping to ask.”')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Change' }))
     expect(client.answerSettingChange).toHaveBeenCalledWith({ itemId: 'set2', yes: true })
   })

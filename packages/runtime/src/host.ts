@@ -1,7 +1,7 @@
 import type { ApiError, NewServer, PortLike } from '@althar/contracts'
 import type { LocalApiEndpoint } from '@althar/transport-node'
 import { Database, Ledger } from '@althar/persistence-sqlite'
-import { Context, Effect, Layer, type Scope, Stream } from 'effect'
+import { Clock, Context, Effect, Layer, type Scope, Stream } from 'effect'
 import type { SqlError } from 'effect/sql'
 
 import { connection, services } from './api/api'
@@ -151,11 +151,16 @@ export interface Host {
  * where a migration is pending), what an earlier launch left reconciled, and
  * every service up. A store that can't be copied or migrated, or that another
  * runtime has open, fails it, so nothing runs on it. Closing the scope it is
- * started in stops every session and records the end of the launch.
+ * started in stops every session and records the end of the launch. `beside` runs in the runtime once it is up: what a
+ * harness holds it by (`@althar/runtime/testing`), in a build with the test hooks alone.
  */
-export const startHost = (options: HostOptions) =>
+export const startHost = (
+  options: HostOptions,
+  beside: Effect.Effect<void, never, Layer.Success<ReturnType<typeof services>>> = Effect.void,
+) =>
   Effect.gen(function* () {
     const context = yield* Layer.build(services(options))
+    const clock = yield* Clock.Clock
     const instance = Context.get(context, Instance)
     const host: Host = {
       workspaceId: instance.workspaceId,
@@ -181,7 +186,8 @@ export const startHost = (options: HostOptions) =>
       allowFolder: (path) => Context.get(context, Folders).allow(path),
       online: (online) => Context.get(context, Connectivity).set(online),
       meter: (on) => Context.get(context, MachineLoad).meter(on),
-      accounts: (on) => Context.get(context, CloudAccount).turn(on),
+      // What it sets going goes by the runtime's clock, a harness's where one holds it, not by that of whoever says it.
+      accounts: (on) => Effect.provideService(Context.get(context, CloudAccount).turn(on), Clock.Clock, clock),
       usage: Context.get(context, UsageData).events,
       failures: Context.get(context, Failures).events,
       settling: settling.pipe(Stream.provideContext(context)),
@@ -193,6 +199,7 @@ export const startHost = (options: HostOptions) =>
       ownServers: ownServers.pipe(Effect.provideContext(context)),
       ownSkills: ownSkills.pipe(Effect.provideContext(context)),
     }
+    yield* beside.pipe(Effect.provideContext(context))
     return host
   })
 

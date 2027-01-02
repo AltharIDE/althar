@@ -1,22 +1,11 @@
-import type { AutomationSummary, MessageSender, SentCanvasComment } from '@althar/contracts'
+import type { MessageSender, SentCanvasComment } from '@althar/contracts'
 import { createHash } from 'node:crypto'
 
 import type { ActorId, CommandEnvelope, ProjectId, WorksIn } from '@althar/domain'
 import { type Commands, Ledger } from '@althar/persistence-sqlite'
-import {
-  AUTOMATION_DEFAULTS,
-  type AutomationDefinition,
-  GOAL_LENGTH,
-  GOAL_ROUNDS,
-  isTimed,
-  NOTE_LENGTH,
-  Schedule,
-  scheduleInLine,
-  workerName,
-  workerNameOf,
-} from '@althar/contracts'
+import { GOAL_LENGTH, GOAL_ROUNDS, NOTE_LENGTH, workerName, workerNameOf } from '@althar/contracts'
 import { Priority, StatusCategory } from '@althar/connectors'
-import { Clock, Context, Duration, Effect, Layer, Option, Schema, Semaphore } from 'effect'
+import { Clock, Context, Duration, Effect, Layer, Option, Result, Schema, Semaphore } from 'effect'
 import { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
@@ -25,19 +14,19 @@ import { Background } from '../kit/background/background'
 import { Busy } from '../workflow/busy/busy'
 import type { Connections } from '../connections/connections'
 import { Errands } from '../connections/errands/errands'
-import { cardIn, postCard, touchCard } from '../store/threads/cards'
+import { cardIn, postCard, touchCard, touchTask } from '../store/threads/cards'
 import { Changes } from '../workflow/changes/changes'
 import { endWords, modelNamer, teamOf, withEffort } from '../sessions/briefs/coordinatorNews'
-import { words } from '../store/words/words'
+import { redactCredentials } from '../store/artifacts/diagnostics'
+import { sentence, words } from '../store/words/words'
 import { teamChanges, teamLine } from '../workflow/plans/teamWords'
 import { armDraftDeadlines, draftedIn, planMade, stillDraft, surfaceDraftAt } from '../workflow/plans/draftDeadlines'
 import { Live, type LiveEvent } from '../store/instance/live'
 import { suggestedCoordinator } from '../agents/models/coordinatorChoice'
 import type { Accounts } from '../agents/accounts/accounts'
-import { AutomationRefused, Automations } from '../workflow/tasks/automations'
-import { localZone } from '../kit/time/slots'
+import type { Automations } from '../workflow/tasks/automations'
 import { Agents, RuntimeConfig } from '../store/instance/config'
-import { AttachRefused, ChangeRefused, NotFound, TaskRefused } from '../kit/errors/errors'
+import { AttachRefused, ChangeRefused, NotFound, SessionFailed, TaskRefused } from '../kit/errors/errors'
 import { taskShown } from '../store/artifacts/evidence'
 import { branchOnFirstWrite } from '../workspace/worktrees/firstWrite'
 import { FollowUps, type TurnEnd } from '../store/records/followUps'
@@ -66,6 +55,7 @@ import { DRAFTING_MS } from '../workspace/tasks/needsYou'
 import type { Installs } from '../agents/installs/installs'
 import type { Models } from '../agents/models/models'
 import { Plans } from '../workflow/plans/plans'
+import { heldForThem, PlanIsTheirs } from '../workflow/plans/theirs'
 import type { PlanUsage } from '../agents/accounts/planUsage'
 import {
   BaseAsked,
@@ -91,7 +81,7 @@ import { localTakenFor, worksLocal } from '../workspace/worktrees/local'
 import { Projects } from '../workspace/projects/projects'
 import { Helpers } from './helpers'
 import { ReviewRefused, Reviews } from '../workflow/reviews/reviews'
-import { asideFact, shelve } from '../workspace/tasks/scratch'
+import { asideFact, shelve, wasPutAside } from '../workspace/tasks/scratch'
 import { asidesAmong, findTasks, foundWords } from '../workspace/tasks/search'
 import { changeOf, diffWords, touchedWords } from '../workspace/worktrees/otherTasks'
 import { taskFindingsOf } from '../workspace/worktrees/taskFindings'
@@ -110,15 +100,17 @@ import { Sessions } from '../sessions/sessions'
 import { type Disposition, passedOn } from '../sessions/state'
 import type { InputFile } from '../sessions/input/sentFiles'
 import type { InputImage } from '../sessions/input/sentImages'
+import { startsIn, stoppedIn } from '../sessions/input/waiting'
 import type { SignIns } from '../agents/accounts/signIns'
 import { alsoPlanned, siblingsOf } from '../sessions/siblings'
 import { TITLE_LENGTH } from '../store/threads/taskTitle'
 import { Tasks } from '../workflow/tasks/tasks'
 import { setToward } from '../workspace/projects/towards'
 import { addItem, transcript } from '../store/threads/threads'
-import { controlGoal, goalAskedIn } from '../sessions/threadGoals'
+import { controlGoal, goalAskedIn, planStillToCome } from '../sessions/threadGoals'
 import { passAnswer, Passed, PASSED_INPUT } from './passedAnswers'
-import { hearsOf, personsWords, quoted, threadsSaying } from './taskActions'
+import { hearsOf, personsWords, threadsSaying } from './taskActions'
+import { automationTools } from './tools/automationTools'
 import { upNextWords } from './upNextWords'
 import { defineTool, POOL } from '../store/tools/toolDefinition'
 import { ToolServer, type ToolAccess } from '../agents/tools/toolServer'
@@ -139,18 +131,7 @@ import {
   turnEnded,
   type WrittenPick,
 } from '../store/threads/drafts'
-import { stepOf, StepPick } from '../workflow/plans/stepPick'
-import {
-  ChangedAutomation,
-  DAY_NAMES,
-  type EndsIn,
-  NamedAutomation,
-  newPushes,
-  ProposedAutomation,
-  reviewRequested,
-  type When,
-  whenOn,
-} from './automationAsks'
+import { effort, stepOf, StepPick } from '../workflow/plans/stepPick'
 import { describeModels, usableModels } from '../agents/models/usableModels'
 import { agentsOff } from '../agents/models/preferences'
 import { waitFor } from '../workspace/tasks/waits'
@@ -463,6 +444,11 @@ export class Coordinator extends Context.Service<
       /** The question whose answer it tells, by its call (`Sessions.send`). */
       readonly answers?: string
     }): Effect.Effect<void, unknown>
+    /**
+     * Carries on what the person said to a coordinator no agent ever started on, as where the launch before this one stopped
+     * between their words and its start.
+     */
+    readonly carryOn: Effect.Effect<void>
     /** The person held a task while it was drafted, by its draft's key or its task: its plan comes held, or is held now. */
     holdDraft(threadId: string, key: string, actorId: ActorId, taskId?: string): Effect.Effect<void, unknown>
   }
@@ -496,7 +482,6 @@ export class Coordinator extends Context.Service<
       const issueDrafts = yield* IssueDrafts
       const reviews = yield* Reviews
       const helpers = yield* Helpers
-      const automations = yield* Automations
       /* How a task's pull requests stand: set by Queries, which can read them (it needs this service, so this can't need it). */
       let pullRequests: (taskId: string) => Effect.Effect<PullRequestFacts | undefined> = () =>
         Effect.succeed({ changes: [], merged: [], unmerged: 0 })
@@ -540,28 +525,59 @@ export class Coordinator extends Context.Service<
             projectId: string
           }>`SELECT project_id FROM threads WHERE id = ${input.threadId} AND kind = 'coordinator'`
           if (row === undefined) return yield* new NotFound({ kind: 'thread', id: input.threadId })
+          // Said as its agent stops, it starts one all the same (`sessions.send`), but for Althar's own news.
+          const said = { ...input, ...(input.origin === 'news' && input.envelope.actorId !== instance.personId ? {} : { wakes: true }) }
           const running = yield* sessions.running(input.threadId)
           if (Option.isNone(running)) {
             const pick = yield* suggested(row.projectId)
             // What Althar tells it quietly (an answer to its question) waits for it, whether or not it can start now.
-            if (input.quiet === true) yield* sessions.send(input)
+            if (input.quiet === true) yield* sessions.send(said)
             if (pick === null || !pick.available)
               return yield* new CoordinatorUnavailable({ agentId: pick?.agentId ?? '', agentName: pick?.agentName ?? 'The agent' })
             // Queued first, so the coordinator's first turn is its brief with what the person said.
-            if (input.quiet !== true) yield* sessions.send(input)
-            yield* sessions
-              .start({
-                threadId: input.threadId,
-                agentId: pick.agentId,
-                ...(pick.model === null ? {} : { model: pick.model }),
-                ...(pick.effort === null ? {} : { effort: pick.effort }),
-              })
-              // One started meanwhile, as a fresh session taking the conversation over does: what was said waits for it.
-              .pipe(Effect.catchTag('SessionRunning', () => Effect.void))
-            return
+            if (input.quiet !== true) yield* sessions.send(said)
+            return yield* starts(input.threadId, pick)
           }
-          yield* sessions.send(input)
+          yield* sessions.send(said)
         })
+
+      const starts = (
+        threadId: string,
+        pick: { readonly agentId: string; readonly model: string | null; readonly effort: string | null },
+      ) =>
+        sessions
+          .start({
+            threadId,
+            agentId: pick.agentId,
+            ...(pick.model === null ? {} : { model: pick.model }),
+            ...(pick.effort === null ? {} : { effort: pick.effort }),
+          })
+          // One started meanwhile, as a fresh session taking the conversation over does: what was said waits for it.
+          .pipe(
+            Effect.asVoid,
+            Effect.catchTag('SessionRunning', () => Effect.void),
+          )
+
+      /** The coordinators' threads the person's words wait on where no agent was ever started: one that had a session is the sessions'. */
+      const unstarted = Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        return yield* sql<{ threadId: string; projectId: string }>`
+          SELECT t.id AS thread_id, t.project_id FROM threads t JOIN projects p ON p.id = t.project_id AND p.archived_at IS NULL
+          WHERE t.kind = 'coordinator' AND t.waits_for_place IS NULL
+            AND NOT EXISTS (SELECT 1 FROM provider_sessions s WHERE s.thread_id = t.id)
+            AND EXISTS (SELECT 1 FROM user_inputs i WHERE i.thread_id = t.id AND i.state = 'queued' AND i.held_for_person = 0
+              AND ${sql.unsafe(startsIn('i'))} AND NOT ${sql.unsafe(stoppedIn('i'))})
+          ORDER BY t.rowid`
+      })
+
+      const carryOn = Effect.gen(function* () {
+        for (const { threadId, projectId } of yield* unstarted)
+          yield* Effect.gen(function* () {
+            const pick = yield* suggested(projectId)
+            // What waits is said to wait by its card, and goes once the person picks one that can run.
+            if (pick !== null && pick.available) yield* starts(threadId, pick)
+          }).pipe(Effect.catchCause((cause) => Effect.logWarning('What waited for a coordinator couldn’t start it', { threadId, cause })))
+      }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not read what waits for a coordinator', cause)))
 
       /* ---- The coordinator's tools ---- */
 
@@ -628,7 +644,13 @@ export class Coordinator extends Context.Service<
             task: { taskId: child.taskId, slug: child.slug, title: child.title, threadId: row.threadId },
           })
           yield* touchCard(child.taskId)
+          // The lead's own thread moved too: its snapshot names each task it started, which a window on it reads again.
+          yield* touchTask(parent)
         })
+
+      /** What a lead starts, counted and made its own in the transaction that makes it: asked for side by side, no more are made than it may start. */
+      const startedBy = (access: ToolAccess) => (child: { readonly taskId: string; readonly slug: string; readonly title: string }) =>
+        Effect.andThen(fanOut(access), adopt(access, child))
 
       /** The title of the task a lead works on, which what it passes on is signed with. */
       const ownTitle = (access: ToolAccess) =>
@@ -1033,11 +1055,18 @@ export class Coordinator extends Context.Service<
        * `plain`, for one started with no plan: its worktrees have no branch until its lead changes the repository. `aside`, for
        * one the coordinator starts at once: made on Scratch, so its copy is never set up (no install, no setup, no fetch).
        */
-      const drafting = (
+      const drafting = (access: ToolAccess, drafted: typeof Drafted.Type, plain = false, aside = false) =>
+        oneAtATime(draftCommand(access, drafted.title), draftedOnce(access, drafted, plain, aside))
+
+      /** The same title from the same session is the same command: an agent that calls again, unsure the first worked, gets the first task. */
+      const draftCommand = (access: ToolAccess, title: string) =>
+        `cmd_${createHash('sha256').update(`${access.sessionId}\u0000${title.trim().toLowerCase()}`).digest('hex').slice(0, 32)}`
+
+      const draftedOnce = (
         access: ToolAccess,
         { title, description, repositories, works_in: asked, toward, runs_on: _placed, ...fromIssues }: typeof Drafted.Type,
-        plain = false,
-        aside = false,
+        plain: boolean,
+        aside: boolean,
       ) =>
         Effect.gen(function* () {
           // A title is read at a glance, in a line on every screen: the rest of what was asked goes in the description.
@@ -1073,12 +1102,10 @@ export class Coordinator extends Context.Service<
               AND d.requested_at = (SELECT max(requested_at) FROM turn_deliveries WHERE provider_session_id = ${access.sessionId})
             ORDER BY di.position`
           const request = said.length === 0 ? undefined : said.map((input) => input.body).join('\n\n')
-          // The same title from the same session is the same command: an agent that calls again, unsure the first worked, gets the first task.
-          const commandId = `cmd_${createHash('sha256').update(`${access.sessionId}\u0000${title.trim().toLowerCase()}`).digest('hex').slice(0, 32)}`
+          const commandId = draftCommand(access, title)
           // Called again, it makes no task and tells nobody of one.
           const [again] = yield* sql<{ one: number }>`
             SELECT 1 AS one FROM command_receipts WHERE actor_id = ${instance.coordinatorId} AND command_id = ${commandId}`
-          if (again === undefined) yield* fanOut(access)
           // Drafted in the coordinator's own thread, its card takes its place there with the task, in the transaction that makes
           // it, where it was drafted, and keeps it: the live draft fills it in, then its plan, or its saying it has none. Posted
           // only with its plan, or at the turn's end, it came after whatever the person said meanwhile, and a restart between
@@ -1103,6 +1130,7 @@ export class Coordinator extends Context.Service<
               worksIn: yield* worksInFor(access.projectId, asked),
               // What it works toward: as the coordinator said, else the project's Work toward (ADR-093).
               ...(toward === undefined || toward.trim() === '' ? {} : { toward }),
+              also: (made) => startedBy(access)({ ...made, title: title.trim() }),
             })
             .pipe(
               Effect.catchTag('BranchNotFound', (missing) =>
@@ -1128,7 +1156,6 @@ export class Coordinator extends Context.Service<
             const attached = yield* issues.attach({ projectId: access.projectId as ProjectId, taskId: created.taskId, issue: one.issue })
             if (one.partOf) yield* issues.setPart(created.taskId, true, attached.ref)
           }
-          yield* adopt(access, { taskId: created.taskId, slug: created.slug, title: title.trim() })
           // The leads already at work on tasks from this message hear of this one: their opening briefs were written before it was made.
           // Althar's words, not the coordinator's, so not passed on as its: the thread would show them as something it relayed.
           if (again === undefined && request !== undefined) {
@@ -1398,9 +1425,9 @@ export class Coordinator extends Context.Service<
           heldTasks.add(taskId)
           const sql = yield* SqlClient.SqlClient
           const proposed = yield* sql<{ id: string }>`
-            SELECT id FROM task_plans WHERE task_id = ${taskId} AND state = 'proposed' AND starts_at IS NOT NULL`
-          for (const plan of proposed) yield* plans.hold(plan.id, actorId)
-          if (proposed.length > 0) heldTasks.delete(taskId)
+            SELECT id FROM task_plans WHERE task_id = ${taskId} AND state = 'proposed'`
+          const held = yield* Effect.forEach(proposed, (plan) => plans.hold(plan.id, actorId))
+          if (held.includes(true)) heldTasks.delete(taskId)
         })
 
       /**
@@ -1447,11 +1474,15 @@ export class Coordinator extends Context.Service<
           const from = fromWords(tied.map((one) => ({ key: one.found.key, partOf: one.partOf })))
           const runsLine = placing === undefined ? '' : ` Its plan runs on ${placing.name}.`
           if (pullRequest === undefined) return `Drafted ${created.slug}${from}.${runsLine} Now propose its plan with propose_plan.`
-          // A new task has nothing of its own to lose: it starts on the pull request's head.
+          // A new task has nothing of its own to lose: it starts on the pull request's head. One drafted before under the same
+          // title, and at work since, starts there only as the person says, which attach_pull_request asks.
+          const sql = yield* SqlClient.SqlClient
+          const [now] = yield* sql<{ state: string }>`SELECT state FROM tasks WHERE id = ${created.taskId}`
+          const start = now?.state === 'draft'
           const attached = yield* changes
-            .attach({ taskId: created.taskId, pullRequest: String(pullRequest), start: true, actorId: instance.coordinatorId })
+            .attach({ taskId: created.taskId, pullRequest: String(pullRequest), start, actorId: instance.coordinatorId })
             .pipe(
-              Effect.map((done) => (done.kind === 'attached' ? null : 'its branch could not start from its head')),
+              Effect.map((done) => (done.kind === 'attached' ? null : 'its branch could not start from its head.')),
               Effect.catch((error) => (error instanceof AttachRefused ? Effect.succeed(error.message) : Effect.fail(error))),
             )
           if (attached !== null)
@@ -1489,14 +1520,51 @@ export class Coordinator extends Context.Service<
         })
 
       /**
+       * A task is planned one call at a time, from looking for the plan this call already made to making one: a call repeated
+       * while its first is still being handled (the connection dropped, the agent asked again) waits, then finds that plan. So
+       * it is drafted, by the command that makes it.
+       */
+      const planning = new Map<string, Semaphore.Semaphore>()
+      const oneAtATime = <A, E, R>(key: string, work: Effect.Effect<A, E, R>) =>
+        Effect.suspend(() => {
+          const lock = planning.get(key) ?? Semaphore.makeUnsafe(1)
+          planning.set(key, lock)
+          return lock.withPermits(1)(work)
+        })
+
+      /** How the plan a call made of a task stands, where it made one that still waits or went through. */
+      const planOfCall = (taskId: string, proposal: string) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const [made] = yield* sql<{ id: string; state: string; held: number }>`
+            SELECT id, state, starts_at IS NULL AS held FROM task_plans
+            WHERE task_id = ${taskId} AND state IN ('proposed', 'accepted') AND json_extract(parameters, '$.proposal') = ${proposal}
+            LIMIT 1`
+          return made
+        })
+
+      /** One started before under the same title, which was discarded since: the same call would only find it again. */
+      const discardedBefore = (named: string) =>
+        `${named} was started before and discarded since, so nothing started. Where it should be done after all, give it another title.`
+
+      /** Why a plan the person holds, or changed, isn't replaced, nor started. */
+      const leftTheirs = (named: string, { held }: PlanIsTheirs) =>
+        new ToolRefused({
+          message: held
+            ? `${named} has a plan that is held, so nothing changed: it starts when the person starts it from its card. Tell them if it should start now.`
+            : `The person changed ${named}'s plan, so nothing changed: it starts as they have it when its countdown ends. Tell them if it should be otherwise.`,
+        })
+
+      /**
        * A mini task: drafted and started in one go, with no plan for the
        * person to look over. One lead, no review, and nothing outside the
        * project when it is done; the person sees it as a card, already
        * running. It is a plain task: its worktree has no branch until its
        * lead changes the repository (DEV-96).
        */
-      const startNow = (access: ToolAccess, { lead: pick, ...drafted }: typeof Started.Type) =>
+      const startNow = (access: ToolAccess, asked: typeof Started.Type) =>
         Effect.gen(function* () {
+          const { lead: pick, ...drafted } = asked
           // The lead is found first, so a model that can't be used drafts nothing.
           const lead = yield* stepOf(access.projectId, pick)
           yield* notAReview(access)
@@ -1505,26 +1573,72 @@ export class Coordinator extends Context.Service<
           // A lead's starts after the countdown, as any plan, so the person can hold it; the coordinator's at once, as an aside.
           const byLead = parentOf(access) !== null
           const { created } = yield* drafting(access, drafted, true, !byLead)
+          return yield* oneAtATime(created.taskId, startDrafted(access, asked, { created, lead, placing, byLead }))
+        })
+
+      const startDrafted = (
+        access: ToolAccess,
+        asked: typeof Started.Type,
+        {
+          created,
+          lead,
+          placing,
+          byLead,
+        }: {
+          readonly created: { readonly taskId: string; readonly slug: string }
+          readonly lead: Effect.Success<ReturnType<typeof stepOf>>
+          readonly placing: Placing | undefined
+          readonly byLead: boolean
+        },
+      ) =>
+        Effect.gen(function* () {
+          const { lead: pick, ...drafted } = asked
           // Called again, unsure the first worked, it doesn't start the same task twice.
-          if ((yield* taskOf(access, created.taskId)).state !== 'draft') return `${created.slug} has started already.`
+          const { state } = yield* taskOf(access, created.taskId)
+          if (state === 'abandoned') return discardedBefore(created.slug)
+          if (state !== 'draft') return `${created.slug} has started already.`
+          // Nor does the same call plan it twice: the plan it made stands, and what the person did with it since. The coordinator's
+          // own, which nobody held, is started now, as it was to be: Althar stopped before it was, or its run couldn't be made.
+          const proposal = createHash('sha256')
+            .update(JSON.stringify([created.taskId, 'start_task', asked]))
+            .digest('hex')
+          const made = yield* planOfCall(created.taskId, proposal)
+          const plannedAlready = (held: boolean) =>
+            held
+              ? `${created.slug} is planned already, so nothing changed: it is held, and starts when the person starts it from its card.`
+              : `${created.slug} is planned already, so nothing changed: its lead starts when its countdown ends, unless the person holds or changes it.`
+          if (made !== undefined && byLead) return plannedAlready(made.held === 1)
+          // Drafted before and held by the person as it was: what they hold is theirs to start.
+          if (made === undefined && heldTasks.has(created.taskId))
+            return yield* new ToolRefused({
+              message: `The person holds ${created.slug}, so it isn't started. Propose its plan with propose_plan: it comes held, for them to start.`,
+            })
           const worksIn = yield* worksInFor(access.projectId, drafted.works_in)
-          const planId = yield* plans.propose({
+          const proposing = plans.propose({
             projectId: access.projectId as ProjectId,
             taskId: created.taskId,
             steps: [{ key: 'implement', ...lead, skipped: false }],
             reason: pick.reason ?? null,
             actorId: instance.coordinatorId,
             end: null,
-            ...(byLead ? {} : { held: true }),
+            ...(byLead ? {} : { held: true, atOnce: true }),
             // It said nothing goes outside the project when it is done: nor does it once its lead writes and it has a branch.
             here: true,
             worksIn,
             ...(drafted.works_in_why === undefined ? {} : { worksInWhy: drafted.works_in_why }),
             // Placed on a worker, it runs there: nothing of it still goes up when it is done.
             ...(placing === undefined || placing.runsOn === null ? {} : { runsOn: placing.runsOn, workspaceOnly: false }),
+            proposal,
+            // A plan it was given before, which the person holds or changed since, is theirs: it isn't replaced, nor started.
+            sparesTheirs: true,
           })
+          const making = proposing.pipe(
+            Effect.catch((error) => Effect.fail(error instanceof PlanIsTheirs ? leftTheirs(created.slug, error) : error)),
+          )
+          const planId = made?.id ?? (yield* making)
           const runsLine = placing === undefined ? '' : ` It runs on ${placing.name}.`
           if (byLead) {
+            if (heldTasks.delete(created.taskId)) yield* plans.hold(planId, instance.personId)
             const problem = yield* placedProblem(planId, placing)
             if (problem !== undefined)
               return `Planned ${created.slug}, started from this task, on ${placing?.name ?? 'the workspace'}, which can't take it now, so it is held for the person rather than starting: ${problem}`
@@ -1532,13 +1646,29 @@ export class Coordinator extends Context.Service<
           }
           // A chat: it sits on Scratch, off the board's lanes, until it takes a worktree or an output (a task is a conversation plus
           // parts, "Asides"). Made there; one this session drafted before, under the same title, is put there now.
-          yield* shelve(created.taskId, 'scratch', instance.coordinatorId)
-          yield* asideFact(created.taskId, 'task.started_at_once')
+          // Once: where the person moved it since, a repeat of the call leaves it.
+          if (made === undefined || !(yield* wasPutAside(created.taskId))) {
+            yield* shelve(created.taskId, 'scratch', instance.coordinatorId)
+            yield* asideFact(created.taskId, 'task.started_at_once')
+          }
+          // Held as it was being planned: held it stays.
+          const heldNow = `Planned ${created.slug}, which the person holds: it starts when they start it from its card.`
+          if (heldTasks.delete(created.taskId)) {
+            yield* plans.hold(planId, instance.personId)
+            return made === undefined ? heldNow : plannedAlready(true)
+          }
           // Placed where it can't start now, it stays held for the person, its card saying why.
           const problem = yield* placedProblem(planId, placing)
           if (problem !== undefined)
             return `Made ${created.slug} on ${placing?.name ?? 'the workspace'}, but it can't start there now, so it is held for the person: ${problem}`
-          const started = yield* plans.start(planId, instance.coordinatorId)
+          // Held, or changed, by the person since it was proposed, it is theirs to start.
+          const started = yield* plans.startUnlessTheirs(planId, instance.coordinatorId).pipe(
+            Effect.catchIf(
+              (error) => error instanceof PlanIsTheirs,
+              () => Effect.succeed('theirs' as const),
+            ),
+          )
+          if (started === 'theirs') return made === undefined ? heldNow : plannedAlready(true)
           if (started === 'waiting' && worksIn === 'checkout') {
             const taken = yield* localTakenFor(created.taskId)
             if (taken !== null)
@@ -1565,6 +1695,10 @@ export class Coordinator extends Context.Service<
        * stand, and the lead takes it up from its first turn. Said in the task's thread, as Althar's line, as one set there is.
        */
       const setGoalTool = (access: ToolAccess, asked: typeof GoalAsked.Type) =>
+        // One at a time in a session, so two calls side by side don't set one message's goal on two tasks.
+        oneAtATime(`goal:${access.sessionId}`, setGoalOnce(access, asked))
+
+      const setGoalOnce = (access: ToolAccess, asked: typeof GoalAsked.Type) =>
         Effect.gen(function* () {
           const setter = yield* goalAskedIn(access, asked.message)
           if (setter === undefined || access.turnId == null)
@@ -1596,10 +1730,12 @@ export class Coordinator extends Context.Service<
             title: `${by} ${result.before === null ? 'set' : 'replaced'} the goal, ${as}: ${result.goal?.objective ?? asked.objective.trim()}`,
           })
           if (result.stopping !== undefined) yield* sessions.cancelGoalRound(task.threadId, result.stopping)
-          // One waiting for its plan is the plan's lead's to take up, from its first turn: nothing starts a lead for it here.
-          if (result.goal?.status === 'active' && !result.goal.waiting) yield* sessions.kickGoal(task.threadId, result.goal.revision)
-          return result.goal?.waiting === true
-            ? `Set the goal on ${task.slug}: it waits for its plan to start, and its lead works toward it from then, up to ${result.goal.roundLimit} turns. Say so in a sentence.`
+          // One waiting for its plan, or set on a draft before its plan is made, is the plan's lead's to take up, from its first
+          // turn: nothing starts a lead for it here.
+          const waits = result.goal?.waiting === true || (yield* planStillToCome(task.threadId))
+          if (result.goal?.status === 'active' && !waits) yield* sessions.kickGoal(task.threadId, result.goal.revision)
+          return waits
+            ? `Set the goal on ${task.slug}: it waits for its plan to start, and its lead works toward it from then, up to ${result.goal?.roundLimit ?? GOAL_ROUNDS} turns. Say so in a sentence.`
             : `Set the goal on ${task.slug}: its lead works toward it now, up to ${result.goal?.roundLimit ?? GOAL_ROUNDS} turns. Say so in a sentence.`
         })
 
@@ -1615,7 +1751,7 @@ export class Coordinator extends Context.Service<
           const title = asked.title.trim().slice(0, TITLE_LENGTH)
           if (title === '') return yield* new ToolRefused({ message: 'Give the artifact a title: what it is, in a few words.' })
           const commandId = `cmd_${createHash('sha256').update(`${access.sessionId}\u0000artifact\u0000${title.toLowerCase()}`).digest('hex').slice(0, 32)}`
-          const created = yield* projects.createTask({
+          const making = projects.createTask({
             envelope: yield* envelope('task.create', { title: title.toLowerCase(), artifact: true }, commandId, instance.coordinatorId),
             projectId: access.projectId,
             title,
@@ -1626,20 +1762,20 @@ export class Coordinator extends Context.Service<
             shelf: 'scratch',
             artifact: { canvasId: null },
           })
-          if ((yield* taskOf(access, created.taskId)).state !== 'draft') return `${title} is being drawn already, in its own chat.`
-          const planId = yield* plans.propose({
-            projectId: access.projectId as ProjectId,
-            taskId: created.taskId,
-            steps: [{ key: 'implement', ...lead, skipped: false }],
-            reason: asked.lead.reason ?? null,
-            actorId: instance.coordinatorId,
-            end: null,
-            here: true,
-            aside: true,
-          })
-          yield* plans.start(planId, instance.coordinatorId)
-          // The thread that started it shows it, as its chat draws it and once it is drawn (ADR-104).
-          // Of the turn that called it, so it stands under what that turn says rather than in one of its own.
+          const created = yield* oneAtATime(commandId, making)
+          return yield* oneAtATime(created.taskId, drawArtifact(access, asked, { created, lead, title }))
+        })
+
+      /**
+       * The thread that started an artifact shows it, as its chat draws it and once it is drawn (ADR-104), once: under what the
+       * turn that called it says, rather than in one of its own.
+       */
+      const showArtifact = (access: ToolAccess, created: { readonly taskId: string; readonly threadId: string }, title: string) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const [shown] = yield* sql<{ id: string }>`
+            SELECT id FROM thread_items WHERE thread_id = ${access.threadId} AND kind = 'artifact' AND subject_id = ${created.taskId} LIMIT 1`
+          if (shown !== undefined) return
           const place = {
             projectId: access.projectId as ProjectId,
             threadId: access.threadId,
@@ -1653,6 +1789,60 @@ export class Coordinator extends Context.Service<
             title,
             version: null,
           })
+        })
+
+      const drawArtifact = (
+        access: ToolAccess,
+        asked: typeof ArtifactAsked.Type,
+        {
+          created,
+          lead,
+          title,
+        }: {
+          readonly created: { readonly taskId: string; readonly threadId: string }
+          readonly lead: Effect.Success<ReturnType<typeof stepOf>>
+          readonly title: string
+        },
+      ) =>
+        Effect.gen(function* () {
+          const { state } = yield* taskOf(access, created.taskId)
+          if (state === 'abandoned') return discardedBefore(title)
+          if (state !== 'draft') {
+            // Cut off once it had started, before its item was kept: the thread shows it from now.
+            yield* showArtifact(access, created, title)
+            return `${title} is being drawn already, in its own chat.`
+          }
+          // Called again, unsure the first worked, the plan it made stands: started now where it wasn't, as where Althar stopped in
+          // between, unless the person held or changed it since. Nor is one of theirs replaced.
+          const proposal = createHash('sha256')
+            .update(JSON.stringify([created.taskId, 'start_artifact', asked]))
+            .digest('hex')
+          const made = yield* planOfCall(created.taskId, proposal)
+          const proposing = plans
+            .propose({
+              projectId: access.projectId as ProjectId,
+              taskId: created.taskId,
+              steps: [{ key: 'implement', ...lead, skipped: false }],
+              reason: asked.lead.reason ?? null,
+              actorId: instance.coordinatorId,
+              end: null,
+              here: true,
+              aside: true,
+              proposal,
+              sparesTheirs: true,
+              atOnce: true,
+            })
+            .pipe(Effect.catch((error) => Effect.fail(error instanceof PlanIsTheirs ? leftTheirs(title, error) : error)))
+          const planId = made?.id ?? (yield* proposing)
+          const theirs = yield* plans.startUnlessTheirs(planId, instance.coordinatorId).pipe(
+            Effect.as(undefined),
+            Effect.catch((error) => (error instanceof PlanIsTheirs ? Effect.succeed(error) : Effect.fail(error))),
+          )
+          if (theirs !== undefined)
+            return theirs.held
+              ? `${title} is planned already, so nothing changed: it is held, and starts when the person starts it from its card.`
+              : `${title} is planned already, so nothing changed: its chat starts when its countdown ends, unless the person holds or changes it.`
+          yield* showArtifact(access, created, title)
           return `Started the artifact ${title}: its own chat draws it now. It shows in this thread as a picture, under what you say, and in the project's Artifacts, where the person opens it and talks to it. It is not a task or an aside. Say so in a sentence, without repeating its title or what it will show at length; don't draw it yourself.`
         })
 
@@ -1679,7 +1869,6 @@ export class Coordinator extends Context.Service<
           // once that one is over, a new review starts.
           const [turn] = yield* sql<{ id: string }>`
             SELECT id FROM turn_deliveries WHERE provider_session_id = ${access.sessionId} ORDER BY requested_at DESC, rowid DESC LIMIT 1`
-          yield* fanOut(access)
           const commandId = `cmd_${createHash('sha256')
             .update(`${access.sessionId}\u0000${turn?.id ?? ''}\u0000review\u0000${pullRequest.toLowerCase()}`)
             .digest('hex')
@@ -1692,6 +1881,7 @@ export class Coordinator extends Context.Service<
               lead: { agentId: lead.agentId, model: lead.model, ...(lead.effort === undefined ? {} : { effort: lead.effort }) },
               ...(said.length === 0 ? {} : { request: said.map((input) => input.body).join('\n\n') }),
               planned: true,
+              also: startedBy(access),
             })
             .pipe(
               Effect.catch((error) => Effect.fail(error instanceof ReviewRefused ? new ToolRefused({ message: error.message }) : error)),
@@ -1708,7 +1898,6 @@ export class Coordinator extends Context.Service<
             : 'Nothing is posted until the person posts it from its card.'
           if (!started.leading)
             return `Made ${started.slug} to review ${started.author}'s ${started.name}, "${started.title}", but Althar couldn't make a copy of its code to read: its thread says so. Tell the person.`
-          yield* adopt(access, { taskId: started.taskId, slug: started.slug, title: started.title })
           yield* plans.propose({
             projectId: access.projectId as ProjectId,
             taskId: started.taskId,
@@ -1960,17 +2149,21 @@ export class Coordinator extends Context.Service<
       const listModels = (access: ToolAccess) =>
         Effect.zipWith(usableModels(access.projectId), Clock.currentTimeMillis, (usable, now) => describeModels(usable, now))
 
-      /**
-       * A task is planned one call at a time, from looking for the plan this call already made to making one: a call repeated
-       * while its first is still being handled (the connection dropped, the agent asked again) waits, then finds that plan.
-       */
-      const planning = new Map<string, Semaphore.Semaphore>()
       const propose = (access: ToolAccess, proposed: typeof Proposed.Type) =>
         Effect.gen(function* () {
           const task = yield* taskOf(access, proposed.task)
-          const lock = planning.get(task.id) ?? Semaphore.makeUnsafe(1)
-          planning.set(task.id, lock)
-          return yield* lock.withPermits(1)(proposeLocked(access, proposed))
+          return yield* oneAtATime(task.id, proposeLocked(access, proposed))
+        })
+
+      /** Why a plan isn't as a preset has it, where that is what refused it. */
+      const notFromPreset = (error: unknown) =>
+        error instanceof ChangeRefused || (error instanceof NotFound && error.kind === 'preset') ? error : undefined
+
+      const parametersOf = (planId: string) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const [plan] = yield* sql<{ parameters: string }>`SELECT parameters FROM task_plans WHERE id = ${planId}`
+          return plan === undefined ? undefined : yield* Schema.decodeUnknownEffect(Schema.fromJsonString(PlanParameters))(plan.parameters)
         })
 
       const proposeLocked = (access: ToolAccess, proposed: typeof Proposed.Type) =>
@@ -1981,17 +2174,15 @@ export class Coordinator extends Context.Service<
           const proposal = createHash('sha256')
             .update(JSON.stringify([task.id, proposed]))
             .digest('hex')
-          {
-            const sql = yield* SqlClient.SqlClient
-            const [made] = yield* sql<{ state: string }>`
-              SELECT state FROM task_plans
-              WHERE task_id = ${task.id} AND state IN ('proposed', 'accepted') AND json_extract(parameters, '$.proposal') = ${proposal}
-              LIMIT 1`
-            if (made !== undefined)
-              return made.state === 'proposed'
-                ? `Planned ${task.slug}: this plan is already proposed, so nothing changed. It starts when its countdown ends unless the person holds or changes it; they see it as a card.`
-                : `Planned ${task.slug}: this plan went through and ${task.slug} has started. Nothing changed.`
-          }
+          const made = yield* planOfCall(task.id, proposal)
+          if (made !== undefined)
+            return made.state === 'proposed'
+              ? `Planned ${task.slug}: this plan is already proposed, so nothing changed. ${made.held ? 'It is held, and starts when the person starts it from its card.' : 'It starts when its countdown ends unless the person holds or changes it; they see it as a card.'}`
+              : `Planned ${task.slug}: this plan went through and ${task.slug} has started. Nothing changed.`
+          if (task.state === 'abandoned' || task.state === 'done')
+            return yield* new ToolRefused({
+              message: `${task.slug} is ${task.state === 'done' ? 'done' : 'discarded'}, so there is no plan to make for it. Where there is more to do, draft a new task with draft_task.`,
+            })
           if (task.state !== 'draft')
             return yield* new ToolRefused({
               message: `${task.slug} has started already; message its lead instead${proposed.runs_on === undefined ? '' : ', or move it with change_part (folder, runs_on)'}.`,
@@ -2036,7 +2227,7 @@ export class Coordinator extends Context.Service<
           const worksIn = yield* worksInFor(access.projectId, proposed.works_in ?? drafted)
           const sql = yield* SqlClient.SqlClient
           const [held] = yield* sql<{ id: string }>`
-            SELECT id FROM task_plans WHERE task_id = ${task.id} AND state = 'proposed' AND starts_at IS NULL`
+            SELECT p.id FROM task_plans p WHERE p.task_id = ${task.id} AND p.state = 'proposed' AND ${yield* heldForThem(instance)}`
           // What it waits for, recorded before its plan, so no countdown can start it first.
           const blockers = yield* Effect.forEach(proposed.waits_for ?? [], (one) => taskOf(access, one))
           const waits =
@@ -2059,41 +2250,52 @@ export class Coordinator extends Context.Service<
               : ` It waits for ${waitsFor.map((outcome) => outcome.on).join(' and ')}, and starts once ${waitsFor.length === 1 ? 'it has' : 'they have'} merged.${waitsLine}`
           // The person held it while it was drafted: it comes held, a small change too, whatever the window is doing.
           const heldWhileDrafted = heldTasks.delete(task.id)
-          const planId = yield* plans.propose({
+          const end = yield* changes.endFor(access.projectId, task.id)
+          const plan = {
             projectId: access.projectId as ProjectId,
             taskId: task.id,
             steps: smallSteps ?? steps,
             reason: proposed.lead.reason ?? null,
             actorId: instance.coordinatorId,
-            end: yield* changes.endFor(access.projectId, task.id),
+            end,
             worksIn,
             proposal,
             ...(proposed.works_in_why === undefined ? {} : { worksInWhy: proposed.works_in_why }),
-            // A plan the person held stays held; otherwise a small change starts at once.
-            ...(small ? { smallChange: true, ...(held === undefined && !heldWhileDrafted ? { startsIn: Duration.zero } : {}) } : {}),
+            ...(small ? { smallChange: true } : {}),
             ...(heldWhileDrafted ? { held: true } : {}),
             ...(placing === undefined ? {} : { runsOn: placing.runsOn }),
-          })
+          }
+          // Planned from a preset: its parts replace the plan's, and its card names it, from the moment it is proposed.
+          const preset = proposed.preset === undefined || proposed.preset.trim() === '' ? undefined : proposed.preset
+          const tried = yield* Effect.result(
+            plans.propose({
+              ...plan,
+              ...(preset === undefined ? {} : { preset: { named: preset, projectEnd: end } }),
+              // A plan the person held stays held; otherwise a small change starts at once.
+              ...(small && held === undefined && !heldWhileDrafted ? { startsIn: Duration.zero } : {}),
+            }),
+          )
+          const notAs = Result.isFailure(tried) ? notFromPreset(tried.failure) : undefined
+          const planning = Result.isSuccess(tried)
+            ? Effect.succeed(tried.success)
+            : // With no such preset it is as it was given, after the countdown: what was asked of it is still to be put right.
+              notAs === undefined
+              ? Effect.fail(tried.failure)
+              : plans.propose(plan)
+          const planId = yield* planning.pipe(
+            // Its hold is still to be answered: the plan proposed after this one comes held.
+            Effect.tapError(() => Effect.sync(() => heldWhileDrafted && heldTasks.add(task.id))),
+          )
           // Held as it was being proposed: held now.
-          if (!heldWhileDrafted && heldTasks.delete(task.id)) yield* plans.hold(planId, instance.personId)
-          // Planned from a preset: its parts replace the plan's, and its card names it.
-          const preset =
-            proposed.preset === undefined || proposed.preset.trim() === ''
-              ? undefined
-              : yield* plans
-                  .applyPreset(planId, proposed.preset, instance.coordinatorId, yield* changes.endFor(access.projectId, task.id))
-                  .pipe(
-                    Effect.catch((error) =>
-                      Effect.fail(
-                        new ToolRefused({
-                          message:
-                            error instanceof ChangeRefused
-                              ? `The plan is proposed as you gave it, but not as ${proposed.preset}: ${error.message}`
-                              : `The plan is proposed as you gave it: there's no preset “${proposed.preset}”. list_presets names them.`,
-                        }),
-                      ),
-                    ),
-                  )
+          const heldSince = !heldWhileDrafted && heldTasks.delete(task.id)
+          if (heldSince) yield* plans.hold(planId, instance.personId)
+          if (notAs !== undefined)
+            return yield* new ToolRefused({
+              message:
+                notAs instanceof ChangeRefused
+                  ? `The plan is proposed as you gave it, but not as ${preset}: ${notAs.message}`
+                  : `The plan is proposed as you gave it: there's no preset “${preset}”. list_presets names them.`,
+            })
           // Where it runs: as asked, or where the plan it replaced was placed, which it keeps.
           const placed = placing ?? (yield* keptPlacing(access.projectId, planId))
           const problem = yield* placedProblem(planId, placed)
@@ -2103,19 +2305,17 @@ export class Coordinator extends Context.Service<
               : problem === undefined
                 ? ` It runs on ${placed.name}.`
                 : ` It is placed on ${placed.name}, which can't take it as it stands: ${problem}`
-          const where = `${preset === undefined ? '' : ` As ${preset}.`}${yield* localLine(access.projectId, task.id, worksIn)}${runsLine}${waitsSaid}`
+          const named = preset === undefined ? undefined : (yield* parametersOf(planId))?.preset
+          const where = `${named === undefined ? '' : ` As ${named}.`}${yield* localLine(access.projectId, task.id, worksIn)}${runsLine}${waitsSaid}`
           if (held !== undefined)
             return `Changed ${task.slug}'s plan.${where} It stays held until the person starts it; they see it as a card, so there's no need to describe the plan again.`
           if (problem !== undefined)
             return `Planned ${task.slug}.${where} So it is held for the person rather than starting; they see it as a card, with why, so there's no need to describe the plan again.`
+          if (heldWhileDrafted || heldSince)
+            return `Planned ${task.slug}.${where} The person held it meanwhile, so it starts when they start it from its card; there's no need to describe the plan again.`
           if (small) {
             // A preset may replace these parts, and a small plan can explicitly have no reviewer.
-            const sql = yield* SqlClient.SqlClient
-            const [effective] = yield* sql<{ parameters: string }>`SELECT parameters FROM task_plans WHERE id = ${planId}`
-            const actual =
-              effective === undefined
-                ? undefined
-                : yield* Schema.decodeUnknownEffect(Schema.fromJsonString(PlanParameters))(effective.parameters)
+            const actual = yield* parametersOf(planId)
             const reviewer = actual?.steps.find((step) => step.key === 'review' && (!step.skipped || actual.reviewAfterMerge === true))
             const after = (yield* afterMergeNow(task.id)).holds
             const reviewed =
@@ -2378,14 +2578,15 @@ export class Coordinator extends Context.Service<
           // otherwise, as by a socket's message or news, only a failed turn with none of theirs in it or waiting, as a
           // socket's own Try again.
           const theirs = access.role !== 'reviewer' && access.byPerson === true && access.turnId != null
-          const retryable = yield* sessions.retryable(task.threadId).pipe(Effect.orElseSucceed(() => false))
-          if (!retryable) return `Nothing changed: ${task.slug}'s lead's last turn didn't fail.`
+          // Never a lead the person stopped, or whose work is done: only what failed is tried again here.
+          const failed = yield* sessions.hasFailed(task.threadId).pipe(Effect.orElseSucceed(() => false))
+          if (!failed) return `Nothing changed: ${task.slug}'s lead's last turn didn't fail.`
           if (!theirs && !(yield* sessions.retriesNothingOfTheirs(task.threadId).pipe(Effect.orElseSucceed(() => false))))
             return yield* new ToolRefused({
               message: `Trying ${task.slug}'s lead's last turn again would send what the person said there as their word: only their own message, or their Try again, sends it. Tell them it waits for them.`,
             })
           const again = yield* sessions
-            .tryAgain(task.threadId, theirs)
+            .tryAgain(task.threadId, theirs, true)
             .pipe(Effect.mapError((error) => new ToolRefused({ message: `Althar couldn't try ${task.slug} again: ${error._tag}.` })))
           if (!again) return `Nothing changed: ${task.slug}'s lead's last turn didn't fail.`
           yield* saidOn(access, asked, task, `Tried “${task.title}” again`, 'tried its lead’s last turn again')
@@ -2472,6 +2673,12 @@ export class Coordinator extends Context.Service<
           return `${task.slug} comes from ${added.key} too${part}: ${added.title}. Its card and thread show it, its pull request names it, and as it merges Althar ${asked.part_of === true ? 'comments on it with what landed and leaves it open' : 'closes it, where the project moves issues'}.${begun === undefined ? '' : ' Althar moves it to In Progress now, where the project moves issues.'}`
         })
 
+      /** Why a lead couldn't start, in a sentence for an agent; nothing where nothing says so. */
+      const unstartedWords = (error: unknown) => {
+        const why = redactCredentials(error instanceof SessionFailed ? error.summary : words(error, (id) => id).message).trim()
+        return why === '' ? '' : sentence(why)
+      }
+
       const message = (access: ToolAccess, { task: reference, message: body, now, answers_question: answers }: typeof Passed.Type) =>
         Effect.gen(function* () {
           const task = yield* taskOf(access, reference)
@@ -2490,8 +2697,13 @@ export class Coordinator extends Context.Service<
             disposition: now === true ? 'interrupt_and_continue' : 'after_current',
             quiet: true,
           })
-          const started = Option.isNone(lead) && (yield* sessions.startLast(task.threadId))
-          return Option.isSome(lead) || started
+          // The message waits in its thread whether or not its lead starts: told it failed, whoever passes it on would say it again.
+          const started = yield* Option.isSome(lead)
+            ? Effect.succeed(true)
+            : sessions.startLast(task.threadId).pipe(Effect.catch((error) => Effect.succeed(unstartedWords(error))))
+          if (typeof started === 'string' && Option.isNone(yield* sessions.running(task.threadId)))
+            return `Your message waits for ${task.slug}'s lead, which reads it as it starts: don't pass it on again. It couldn't start now${started === '' ? '.' : `: ${started}`} Tell the person.${open}`
+          return started !== false
             ? `Passed on to ${task.slug}'s lead.${open}`
             : `No lead is running on ${task.slug}, so nobody reads this yet; its lead will when one starts. Tell the person.`
         })
@@ -2596,236 +2808,12 @@ export class Coordinator extends Context.Service<
           return `Drafted the issue “${card.title}” on ${card.tracker}, in ${card.container}.${leftWords} Nothing is filed until the person files it from its card, where they can change it or discard it; they see it there, so there's no need to repeat it. You'll hear what they decide.`
         })
 
-      /* ---- Automations (docs/plans/automations.md) ---- */
-
-      /** A refusal of the automations' own, said to the coordinator as any tool's is. */
-      const toldOf = <A, R>(effect: Effect.Effect<A, unknown, R>) =>
-        Effect.catch(effect, (error) =>
-          Effect.fail(error instanceof AutomationRefused ? new ToolRefused({ message: error.message }) : error),
-        )
-
-      /** When it runs, from what the coordinator says: days at a time, every hour at a minute past, or an event. */
-      const scheduleOf = (when: typeof When.Type) =>
-        Effect.gen(function* () {
-          const asked =
-            when.on !== undefined
-              ? {
-                  every: when.on,
-                  ...(when.on === 'issueLabeled' ? { label: when.label ?? '' } : {}),
-                  ...(when.on === 'issueLabeled' && when.label_match !== undefined ? { match: when.label_match } : {}),
-                  ...(when.only === undefined || when.only.length === 0 ? {} : { only: when.only }),
-                }
-              : when.every_hour_at !== undefined
-                ? { every: 'hour', minute: when.every_hour_at }
-                : {
-                    every: 'week',
-                    days: (when.days ?? DAY_NAMES).map((day) => DAY_NAMES.indexOf(day) + 1),
-                    at: /^\d:/.test(when.at ?? '') ? `0${when.at ?? ''}` : (when.at ?? ''),
-                  }
-          return yield* Schema.decodeUnknownEffect(Schedule)(asked).pipe(
-            Effect.mapError(
-              () =>
-                new ToolRefused({
-                  message:
-                    'Say when as days and a time, such as days ["monday", "friday"] and at "09:00" (leave days out for every day), as every_hour_at, the minutes past the hour, or as on, an event (on issueLabeled with its label), narrowed with only by what that event has.',
-                }),
-            ),
-          )
-        })
-
-      /** A step as an automation keeps it, from the model the coordinator names, as a plan's are named. */
-      const keptStep = (projectId: string, pick: typeof StepPick.Type, use: string) =>
-        Effect.map(stepOf(projectId, pick, use), (step) => ({
-          agentId: step.agentId,
-          model: step.model,
-          ...(step.effort === undefined ? {} : { effort: step.effort }),
-        }))
-
-      /** What each run does, from what it ends in and its reviewer. Any agent may lead a review. */
-      const workOf = (
-        projectId: string,
-        endsIn: typeof EndsIn.Type,
-        review: typeof StepPick.Type | null,
-        asked: { readonly requested: boolean | undefined; readonly pushes: boolean | undefined },
-      ) =>
-        Effect.gen(function* () {
-          if (endsIn === 'reviews')
-            return {
-              kind: 'review',
-              ...(asked.requested ? { reviewRequested: true as const } : {}),
-              ...(asked.pushes ? { newPushes: true as const } : {}),
-            } as const
-          if (asked.requested !== undefined || asked.pushes !== undefined)
-            return yield* new ToolRefused({
-              message: 'Only an automation that reviews pull requests can filter by requested reviewer or review new pushes.',
-            })
-          return {
-            kind: 'task',
-            review: review === null ? null : yield* keptStep(projectId, review, 'its reviewer'),
-            end: endsIn === 'nothing' ? null : endsIn,
-          } as const
-        })
-
-      const minutesOf = (minutes: number | undefined) => {
-        if (minutes === undefined) return Effect.succeed(AUTOMATION_DEFAULTS.minutes)
-        if (minutes < 5 || minutes > 240) return Effect.fail(new ToolRefused({ message: 'minutes is between 5 and 240.' }))
-        return Effect.succeed(minutes)
-      }
-
-      const nameChecked = (name: string) =>
-        name.trim().length === 0 || name.trim().length > 60
-          ? Effect.fail(new ToolRefused({ message: 'Give it a name of a few words, at most 60 characters: “Morning review”.' }))
-          : Effect.succeed(name.trim())
-
-      /** An automation in a line, for the coordinator to read. */
-      const automationLine = (one: AutomationSummary) => {
-        const stands =
-          one.state === 'on'
-            ? `on${one.nextAt !== null ? `, next at ${one.nextAt}` : isTimed(one.schedule) ? '' : ', looking every few minutes'}`
-            : one.state === 'paused'
-              ? one.pausedBy === 'itself'
-                ? `paused itself: ${one.pauseReason ?? ''}`
-                : 'paused by the person'
-              : 'waiting for the person to turn it on'
-        const last = one.latest[0]
-        const work =
-          one.work === 'review'
-            ? isTimed(one.schedule) || one.schedule.every === 'pullRequestOpened'
-              ? `${one.reviewRequested ? 'reviews only pull requests asking for your review' : 'a review of each new pull request'}${one.newPushes ? ', again once new commits are pushed' : ''}`
-              : 'a review of the pull request it happened to'
-            : 'a task from its prompt'
-        return `- “${one.name}” (${one.id}): ${scheduleInLine(one.schedule)}, ${work}; ${stands}${last === undefined ? '' : `; last run ${last.state}${last.reason === null ? '' : `: ${last.reason}`}`}`
-      }
-
-      const listAutomations = (access: ToolAccess) =>
-        Effect.gen(function* () {
-          const all = yield* automations.list(access.projectId)
-          if (all.length === 0) return 'The project has no automations.'
-          return ['The project’s automations, on this computer:', ...all.map(automationLine)].join('\n')
-        })
-
-      const proposeAutomation = (access: ToolAccess, asked: typeof ProposedAutomation.Type) =>
-        Effect.gen(function* () {
-          const name = yield* nameChecked(asked.name)
-          const schedule = yield* scheduleOf(asked.when)
-          const lead = yield* keptStep(access.projectId, asked.lead, 'its lead')
-          const work = yield* workOf(access.projectId, asked.ends_in, asked.review ?? null, {
-            requested: asked.review_requested,
-            pushes: asked.new_pushes,
-          })
-          const definition: AutomationDefinition = {
-            name,
-            prompt: asked.prompt.trim(),
-            schedule,
-            zone: localZone(),
-            lead,
-            work,
-            allowEverything: AUTOMATION_DEFAULTS.allowEverything,
-            minutes: yield* minutesOf(asked.minutes),
-            late: AUTOMATION_DEFAULTS.late,
-          }
-          yield* toldOf(
-            automations.propose({
-              projectId: access.projectId as ProjectId,
-              threadId: access.threadId,
-              definition,
-              actorId: instance.coordinatorId,
-            }),
-          )
-          return `Proposed the automation “${name}”, ${scheduleInLine(schedule)}. Nothing runs until the person turns it on from its card, where they can change it first or try it once; they see it there, so don't repeat it. Say in a sentence what each run will do.`
-        })
-
-      const changeAutomation = (access: ToolAccess, asked: typeof ChangedAutomation.Type) =>
-        Effect.gen(function* () {
-          const now = yield* toldOf(automations.find(access.projectId, asked.automation))
-          const lead = asked.lead === undefined ? now.definition.lead : yield* keptStep(access.projectId, asked.lead, 'its lead')
-          const endsIn =
-            asked.ends_in ??
-            (now.definition.work.kind === 'review' ? 'reviews' : now.definition.work.end === null ? 'nothing' : now.definition.work.end)
-          const reviewer =
-            asked.review !== undefined
-              ? asked.review
-              : now.definition.work.kind === 'task' && now.definition.work.review !== null
-                ? {
-                    agent: now.definition.work.review.agentId,
-                    ...(now.definition.work.review.model === null ? {} : { model: now.definition.work.review.model }),
-                  }
-                : null
-          const kept = now.definition.work.kind === 'review' ? now.definition.work : undefined
-          const definition: AutomationDefinition = {
-            ...now.definition,
-            name: asked.name === undefined ? now.definition.name : yield* nameChecked(asked.name),
-            prompt: asked.prompt?.trim() ?? now.definition.prompt,
-            schedule: asked.when === undefined ? now.definition.schedule : yield* scheduleOf(asked.when),
-            lead,
-            work:
-              asked.ends_in === undefined &&
-              asked.review === undefined &&
-              asked.review_requested === undefined &&
-              asked.new_pushes === undefined
-                ? now.definition.work
-                : yield* workOf(access.projectId, endsIn, reviewer, {
-                    requested: asked.review_requested ?? (endsIn === 'reviews' ? kept?.reviewRequested : undefined),
-                    pushes: asked.new_pushes ?? (endsIn === 'reviews' ? kept?.newPushes : undefined),
-                  }),
-            minutes: asked.minutes === undefined ? now.definition.minutes : yield* minutesOf(asked.minutes),
-          }
-          const { again } = yield* toldOf(
-            automations.changeFor({ automationId: now.id, threadId: access.threadId, definition, actorId: instance.coordinatorId }),
-          )
-          return again
-            ? `Changed “${definition.name}”. It reaches further than before, so it waits for the person to turn it on again from its card, which shows what changed, with Undo.`
-            : `Changed “${definition.name}”: it holds from its next run. Its card shows what changed, with Undo; there's no need to repeat it.`
-        })
-
-      const pauseAutomation = (access: ToolAccess, asked: typeof NamedAutomation.Type) =>
-        Effect.gen(function* () {
-          const now = yield* toldOf(automations.find(access.projectId, asked.automation))
-          if (now.state !== 'on') return `“${now.name}” isn't on, so there's nothing to pause.`
-          yield* automations.pause(now.id, instance.coordinatorId)
-          return `Paused “${now.name}”: nothing of it starts until the person turns it on again. A run under way finishes.`
-        })
-
-      /*
-       * Resuming an automation or running it now spends the person's plan: on their word in this turn it happens at once, with a
-       * line saying so (ADR-086); otherwise a card asks them.
-       */
-      const askOf = (what: 'resume' | 'run') => (asked: typeof NamedAutomation.Type, access: ToolAccess) =>
-        Effect.gen(function* () {
-          const now = yield* toldOf(automations.find(access.projectId, asked.automation))
-          if (what === 'resume' && now.state === 'on') return `“${now.name}” is on already.`
-          const words = yield* personsWords(access)
-          if (words !== undefined) {
-            yield* toldOf(
-              what === 'resume' ? automations.turnOn(now.id, instance.coordinatorId) : automations.runNow(now.id, instance.coordinatorId),
-            )
-            yield* addItem({ projectId: access.projectId as ProjectId, threadId: access.threadId }, 'notice', {
-              source: 'runtime',
-              severity: 'info',
-              title: `${what === 'resume' ? 'Resumed' : 'Started a run of'} “${now.name}”, as you asked: ${quoted(words)}`,
-            })
-            return what === 'resume'
-              ? `Resumed “${now.name}”: it runs on its schedule again. A line in your thread says so; say it in a sentence.`
-              : `Started a run of “${now.name}” now. A line in your thread says so; say it in a sentence.`
-          }
-          yield* automations.ask({ automationId: now.id, threadId: access.threadId, what })
-          return what === 'resume'
-            ? `Asked the person to resume “${now.name}” on a card: it runs again once they do. Say so in a sentence.`
-            : `Asked the person to run “${now.name}” now on a card: it starts once they do. Say so in a sentence.`
-        })
-
       const nothing = { type: 'object', properties: {} }
       const named = {
         type: 'object',
         properties: { task: { type: 'string', description: "The task's slug, as list_tasks shows it." } },
         required: ['task'],
       }
-      const effort = {
-        type: 'string',
-        description:
-          "How hard it thinks: one of the efforts list_models gives for its model. Left out, it starts at the person's default for the model, or else at the model's own.",
-      }
-
       // The person's issues and drafting one are the coordinator's, and a task's lead's: it drafts what it finds along the way, and the
       // person files it from a card in the task's thread. Finding only reads, so a reviewer and a review's lead find too.
       const findIssuesTool = defineTool({
@@ -3269,6 +3257,7 @@ export class Coordinator extends Context.Service<
                 access.projectId,
                 asked,
                 Option.isNone(running) ? null : nameOf(running.value.agentId),
+                agents.list.map((entry) => entry.definition.name),
                 wordOf(access),
               )
             }),
@@ -3568,123 +3557,7 @@ export class Coordinator extends Context.Service<
           decode: ToReview,
           call: (asked, access) => review(access, asked),
         }),
-        defineTool({
-          name: 'list_automations',
-          roles: POOL,
-          description:
-            "The project's automations on this computer: work Althar starts by itself on a schedule, or on an event. Each with its id, when it runs, what each run does, where it stands (on with its next time, paused, paused itself and why, or waiting for the person to turn it on), and how its last run went.",
-          input: nothing,
-          call: (_, access) => listAutomations(access),
-        }),
-        defineTool({
-          name: 'propose_automation',
-          roles: POOL,
-          description:
-            'Proposes an automation, when the person asks for work that should start by itself on a schedule ("every weekday at 9, review the new pull requests", "every Friday write release notes from what merged") or on an event ("review each pull request as it opens", "when checks fail on a pull request, fix them", "when an issue is labelled bug, look into it"). It runs on this computer while Althar is open, each run an ordinary task, starting after the person\'s own work. Give it a name of a few words; the prompt each run is asked, as the person said it, with what a lead needs; when (days and a time where the computer is, or every hour at a minute, never more often; or on an event, a run for each thing it happens to after it is turned on); the lead, as list_models writes it; and what each run ends in: nothing outside this computer (a report), a draft pull request, one ready for review, or reviews (on a schedule or pullRequestOpened, one review of each pull request opened by anyone but the person and not reviewed yet; on another pull request’s event, one of the pull request it happened to; its lead only reading, its review waiting for the person until they let it post). Nothing runs until the person turns it on from its card. Its task allows everything but pushing to the default branch.',
-          input: {
-            type: 'object',
-            properties: {
-              name: { type: 'string', maxLength: 60, description: 'A few words: “Morning review”.' },
-              prompt: { type: 'string', description: "What each run's lead is asked, as the person would say it." },
-              when: {
-                type: 'object',
-                description: 'Days and a time, every hour at a minute past, or an event.',
-                properties: {
-                  days: {
-                    type: 'array',
-                    items: { type: 'string', enum: [...DAY_NAMES] },
-                    description: 'The days it runs; every day when left out.',
-                  },
-                  at: { type: 'string', description: 'The time it runs on those days, on a 24-hour clock: "09:00".' },
-                  every_hour_at: {
-                    type: 'integer',
-                    minimum: 0,
-                    maximum: 59,
-                    description: 'Instead of days and a time: every hour, at these minutes past.',
-                  },
-                  ...whenOn,
-                },
-              },
-              lead: {
-                type: 'object',
-                properties: { model: { type: 'string', description: 'As list_models writes it.' }, effort },
-                required: ['model'],
-              },
-              review: {
-                type: ['object', 'null'],
-                description: "A run's reviewer, which only reads, for a run that ends in a pull request; null or left out for none.",
-                properties: { model: { type: 'string', description: 'As list_models writes it.' }, effort },
-                required: ['model'],
-              },
-              ends_in: { type: 'string', enum: ['nothing', 'draft', 'ready', 'reviews'] },
-              review_requested: reviewRequested,
-              new_pushes: newPushes,
-              minutes: { type: 'integer', minimum: 5, maximum: 240, description: 'How long a run may work at most; 45 when left out.' },
-            },
-            required: ['name', 'prompt', 'when', 'lead', 'ends_in'],
-          },
-          decode: ProposedAutomation,
-          call: (asked, access) => proposeAutomation(access, asked),
-        }),
-        defineTool({
-          name: 'change_automation',
-          roles: POOL,
-          description:
-            "Changes one of the project's automations, by its id or its name, as the person asks: only what you give changes. Its card shows what it was, with Undo. A change that reaches further than before (anything but a shorter time) needs the person to turn it on again.",
-          input: {
-            type: 'object',
-            properties: {
-              automation: { type: 'string', description: 'Its id, as list_automations gives it, or its name.' },
-              name: { type: 'string', maxLength: 60 },
-              prompt: { type: 'string' },
-              when: {
-                type: 'object',
-                properties: {
-                  days: { type: 'array', items: { type: 'string', enum: [...DAY_NAMES] } },
-                  at: { type: 'string' },
-                  every_hour_at: { type: 'integer', minimum: 0, maximum: 59 },
-                  ...whenOn,
-                },
-              },
-              lead: { type: 'object', properties: { model: { type: 'string' }, effort }, required: ['model'] },
-              review: { type: ['object', 'null'], properties: { model: { type: 'string' }, effort }, required: ['model'] },
-              ends_in: { type: 'string', enum: ['nothing', 'draft', 'ready', 'reviews'] },
-              review_requested: reviewRequested,
-              new_pushes: newPushes,
-              minutes: { type: 'integer', minimum: 5, maximum: 240 },
-            },
-            required: ['automation'],
-          },
-          decode: ChangedAutomation,
-          call: (asked, access) => changeAutomation(access, asked),
-        }),
-        defineTool({
-          name: 'pause_automation',
-          roles: POOL,
-          description:
-            'Pauses one of the project’s automations, by its id or its name, when the person asks: nothing of it starts until they turn it on again. A run under way finishes.',
-          input: { type: 'object', properties: { automation: { type: 'string' } }, required: ['automation'] },
-          decode: NamedAutomation,
-          call: (asked, access) => pauseAutomation(access, asked),
-        }),
-        defineTool({
-          name: 'resume_automation',
-          roles: POOL,
-          description:
-            'Turns a paused automation on again, by its id or its name, when the person asks: at once in a turn their message started, else a small card they press, since a run spends their plan.',
-          input: { type: 'object', properties: { automation: { type: 'string' } }, required: ['automation'] },
-          decode: NamedAutomation,
-          call: askOf('resume'),
-        }),
-        defineTool({
-          name: 'run_automation_now',
-          roles: POOL,
-          description:
-            'Runs one of the project’s automations once now, by its id or its name, when the person asks: at once in a turn their message started, else a small card they press, since a run spends their plan.',
-          input: { type: 'object', properties: { automation: { type: 'string' } }, required: ['automation'] },
-          decode: NamedAutomation,
-          call: askOf('run'),
-        }),
+        ...automationTools,
         defineTool({
           name: 'rename_task',
           roles: POOL,
@@ -3989,6 +3862,7 @@ export class Coordinator extends Context.Service<
         thread: (projectId) => provide(thread(projectId)),
         suggested: (projectId) => provide(suggested(projectId)),
         say: (input) => provide(say(input)),
+        carryOn: Effect.asVoid(background.fork('Coordinator.carryOn', provide(carryOn), lifetime)),
         holdDraft: (threadId, key, actorId, taskId) => provide(holdDraft(threadId, key, actorId, taskId)),
         reading: (read) =>
           Effect.sync(() => {

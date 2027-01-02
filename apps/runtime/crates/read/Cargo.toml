@@ -1,0 +1,43 @@
+# The runtime's read layer (docs/plans/native/runtime.md, 1.2): what each screen reads, ported query by query from
+# packages/runtime/src/read/queries, and the change feed clients follow. It reads the record and answers in the
+# contract's own types; it writes only what it keeps to read by, as search's index.
+[package]
+name = "althar-rt-read"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+althar-agents = { path = "../agents" }
+althar-connectors = { path = "../connectors" }
+althar-domain = { path = "../domain" }
+althar-git = { path = "../git" }
+althar-kit = { path = "../kit" }
+althar-rules = { path = "../rules" }
+althar-record = { path = "../record" }
+althar-rt-place = { path = "../place" }
+althar-rt-sessions = { path = "../sessions" }
+althar-rt-store = { path = "../store" }
+althar-rt-workers = { path = "../workers" }
+althar-tools = { path = "../tools" }
+althar-wire = { path = "../../../../packages/contracts/rust" }
+base64.workspace = true
+futures-util = { workspace = true, features = ["std"] }
+regex.workspace = true
+rusqlite.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt"] }
+tracing.workspace = true
+unicode-normalization.workspace = true
+
+[dev-dependencies]
+futures-util.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

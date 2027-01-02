@@ -7,13 +7,15 @@ import { Duration, Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { composeEnvOf } from '../../kit/machine/machine'
+import { redact } from '../../store/artifacts/diagnostics'
 import { RuntimeConfig } from '../../store/instance/config'
 import { Instance } from '../../store/instance/instance'
 import { taskWorker } from '../../store/plans/workerExecution'
+import { change, fact } from '../../store/records/records'
 import { addItem } from '../../store/threads/threads'
 import { workerCalled } from '../workers/workerRun'
 import { recordedOf } from './recordedSetup'
-import { lineOf, runLine } from './setups'
+import { lineOf, runLine, type SetUp, setUpOf } from './setups'
 
 /*
  * A task's folder torn down the way it was set up, just before it goes
@@ -61,7 +63,7 @@ export const tornWords = (
 
 /**
  * Runs the teardown recorded for a worktree's repository in it, before it goes; nothing where there is none, or it
- * isn't one to tear down. Never fails.
+ * isn't one to tear down. Whether it ran. Never fails.
  */
 export const tearDown = (folderId: string) =>
   Effect.gen(function* () {
@@ -77,27 +79,47 @@ export const tearDown = (folderId: string) =>
       within: string | null
       name: string
       recorded: string | null
+      setup: string
       threadId: string | null
     }>`
-      SELECT w.project_id, w.task_id, w.binding_id, w.path AS worktree, b.folder AS within, b.display_name AS name, b.recorded_setup AS recorded,
+      SELECT w.project_id, w.task_id, w.setup, w.binding_id, w.path AS worktree, b.folder AS within, b.display_name AS name, b.recorded_setup AS recorded,
         (SELECT t.id FROM threads t WHERE t.task_id = w.task_id AND t.kind = 'task' ORDER BY t.created_at, t.rowid LIMIT 1) AS thread_id
       FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
       WHERE w.id = ${folderId} AND w.device_id = ${instance.deviceId} AND w.kind IS NULL AND w.made_by IS NULL
         AND (w.access = 'write' OR w.trust = 'full') AND w.setup IS NOT NULL`
     const teardown = recordedOf(one?.recorded ?? null)?.teardown ?? []
-    if (one === undefined || teardown.length === 0) return
+    if (one === undefined || teardown.length === 0) return false
     // On a worker, its setup ran there, and nothing of it is in the workspace's copy to undo.
-    if ((yield* taskWorker(one.taskId)) !== null) return
+    if ((yield* taskWorker(one.taskId)) !== null) return false
     // The task's other changes in this repository, beside it in the task's folder, share its stack: it is undone only as
     // the last of them goes, which would tear it down itself.
     const sharing = yield* sql<{ path: string }>`
       SELECT path FROM folders
       WHERE task_id = ${one.taskId} AND binding_id = ${one.bindingId} AND device_id = ${instance.deviceId} AND id != ${folderId}
         AND state = 'ready' AND kind IS NULL AND made_by IS NULL AND (access = 'write' OR trust = 'full') AND setup IS NOT NULL`
-    if (sharing.some(({ path }) => dirname(path) === dirname(one.worktree))) return
+    if (sharing.some(({ path }) => dirname(path) === dirname(one.worktree))) return false
     const folder = one.within === null ? one.worktree : join(one.worktree, one.within)
     // Gone already, as one deleted by hand: there is nowhere to run it.
-    if (!existsSync(folder)) return
+    if (!existsSync(folder)) return false
+    // From here on it is set up no more, whether it goes, stays or Althar quits meanwhile: work in it again sets it up first.
+    const setUp = setUpOf(one.setup)
+    if (setUp !== null) {
+      const undoing: SetUp = { ...setUp, unfinished: true }
+      yield* sql.withTransaction(
+        Effect.gen(function* () {
+          const revision = yield* change('folders', folderId, { setup: JSON.stringify(undoing) })
+          yield* fact({
+            projectId: one.projectId,
+            aggregateType: 'folder',
+            aggregateId: folderId,
+            revision,
+            type: 'folder.tearing_down',
+            payload: {},
+            actorId: instance.systemId,
+          })
+        }),
+      )
+    }
     const shown = teardown.join('\n')
     const ran = yield* runLine({
       projectId: one.projectId,
@@ -107,7 +129,10 @@ export const tearDown = (folderId: string) =>
       shell: options.shell ?? process.env.SHELL,
       env: composeEnvOf(dirname(one.worktree)),
     })
-    if (ran.code === 0) return yield* Effect.logInfo(`Tore down ${one.name}'s folder before it went`, { folderId })
+    if (ran.code === 0) {
+      yield* Effect.logInfo(`Tore down ${one.name}'s folder before it went`, { folderId })
+      return true
+    }
     const words = tornWords(one.name, ran)
     yield* Effect.logWarning(words, { folderId, code: ran.code, timedOut: ran.timedOut })
     if (one.threadId !== null)
@@ -118,7 +143,8 @@ export const tearDown = (folderId: string) =>
         description: null,
         details: ran.printed === '' ? shown : `${shown}\n\n${ran.printed}`,
       })
-  }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not tear down a task’s folder before it went', cause)))
+    return true
+  }).pipe(Effect.catchCause((cause) => Effect.as(Effect.logWarning('Could not tear down a task’s folder before it went', cause), true)))
 
 /**
  * Says in each task's thread a teardown its worker ran as it let the task's folder go (ADR-103) that didn't go through, as one
@@ -145,6 +171,7 @@ export const workerTornDown = (workerId: string, torn: ReadonlyArray<WorkerTorn>
       if (one === undefined) continue
       // What a worker runs: what a lead recorded on one, where one did; else the repository's own.
       const shown = (recordedOf(one.worker)?.teardown ?? recordedOf(one.recorded)?.teardown ?? []).join('\n')
+      const printed = redact(ran.printed)
       const words = tornWords(
         one.name,
         { code: ran.code, timedOut: ran.timedOut, started: true },
@@ -157,7 +184,7 @@ export const workerTornDown = (workerId: string, torn: ReadonlyArray<WorkerTorn>
           severity: 'warning',
           title: words,
           description: null,
-          details: ran.printed === '' ? shown : shown === '' ? ran.printed : `${shown}\n\n${ran.printed}`,
+          details: printed === '' ? shown : shown === '' ? printed : `${shown}\n\n${printed}`,
         })
     }
   }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not say how a worker’s teardown went', cause)))

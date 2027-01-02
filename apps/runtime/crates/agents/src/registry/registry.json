@@ -1,0 +1,2364 @@
+{
+  "agents": [
+    {
+      "id": "claude-code",
+      "name": "Claude Code",
+      "service": {
+        "name": "Anthropic",
+        "url": "https://api.anthropic.com"
+      },
+      "source": "bundled",
+      "launch": {
+        "command": "<node>",
+        "args": [
+          "<@agentclientprotocol/claude-agent-acp>/dist/index.js"
+        ],
+        "env": {
+          "NODE_USE_ENV_PROXY": "1",
+          "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
+          "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1"
+        },
+        "inheritEnv": [
+          "CLAUDE_CONFIG_DIR"
+        ]
+      },
+      "ownHelpers": {
+        "off": true,
+        "how": "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1",
+        "kept": "Agent within the turn"
+      },
+      "modes": {
+        "ask": "default",
+        "readOnly": "plan",
+        "reader": "default"
+      },
+      "options": {
+        "mode": "mode",
+        "model": "model",
+        "effort": "effort"
+      },
+      "signIn": {
+        "status": {
+          "command": "claude",
+          "args": [
+            "auth",
+            "status"
+          ]
+        },
+        "read": "loggedInField",
+        "paidBy": "claudePaidBy",
+        "endsAt": "claudeEndsAt",
+        "login": "claude auth login",
+        "inApp": {
+          "kind": "claude-login",
+          "ways": [
+            "browser"
+          ],
+          "run": {
+            "command": "claude",
+            "args": [
+              "auth",
+              "login",
+              "--claudeai"
+            ]
+          }
+        },
+        "logout": {
+          "run": {
+            "command": "claude",
+            "args": [
+              "auth",
+              "logout"
+            ]
+          },
+          "line": "claude auth logout"
+        }
+      },
+      "home": {
+        "variable": "CLAUDE_CONFIG_DIR",
+        "usual": {
+          "variable": "CLAUDE_CONFIG_DIR",
+          "set": "<value>",
+          "empty": false,
+          "else": "~/.claude"
+        },
+        "shared": {
+          "only": [
+            "settings.json",
+            "CLAUDE.md",
+            "agents",
+            "commands",
+            "skills",
+            "plugins",
+            "output-styles"
+          ]
+        }
+      },
+      "version": {
+        "command": "claude",
+        "args": [
+          "--version"
+        ]
+      },
+      "cli": {
+        "name": "claude",
+        "bundled": "claudeCode",
+        "drivenBy": "CLAUDE_CODE_EXECUTABLE",
+        "download": {
+          "npm": true,
+          "version": "0.3.355",
+          "assets": {
+            "darwin-arm64": {
+              "name": "@anthropic-ai/claude-agent-sdk-darwin-arm64",
+              "version": "0.3.355",
+              "integrity": "sha512-QSh2J//lY2glxWW7OZrlDVuOgD1uoZkofdz8qsmFEMGHgyuJzR/ulPp9qngD43EotkRbdiPqywRLHqZmBvtGjA==",
+              "tarball": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-darwin-arm64/-/claude-agent-sdk-darwin-arm64-0.3.355.tgz",
+              "program": "claude",
+              "prune": [],
+              "bytes": 160521651
+            },
+            "darwin-x64": {
+              "name": "@anthropic-ai/claude-agent-sdk-darwin-x64",
+              "version": "0.3.355",
+              "integrity": "sha512-rqrXcJsK7VEICMDGyyafbJzHvpYgY/NQn6y1ZwOBLZiVZdZUyPHOMPCS/nTQCNrnLRvhukvHzfN5Fs09exhRrQ==",
+              "tarball": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-darwin-x64/-/claude-agent-sdk-darwin-x64-0.3.355.tgz",
+              "program": "claude",
+              "prune": [],
+              "bytes": 159626953
+            },
+            "linux-arm64": {
+              "name": "@anthropic-ai/claude-agent-sdk-linux-arm64",
+              "version": "0.3.355",
+              "integrity": "sha512-jWqtzC2hGof1E0xSt5j8t0lpjmApx5vLRuRxDKcqvlb0cdoF8v25Zy6Cp4AAk8Y5USHQHj7VmbWOuso4vH6K/g==",
+              "tarball": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-arm64/-/claude-agent-sdk-linux-arm64-0.3.355.tgz",
+              "program": "claude",
+              "prune": [],
+              "bytes": 170239466
+            },
+            "linux-arm64-musl": {
+              "name": "@anthropic-ai/claude-agent-sdk-linux-arm64-musl",
+              "version": "0.3.355",
+              "integrity": "sha512-eyYDmNf7OwC69d5aTMfvfPcO1dMSsvUflNZxHKmbK6oTLFCPc4j6UUxmt9hCVHbiu6Qnie76FVr+I3G5FuQs/A==",
+              "tarball": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-arm64-musl/-/claude-agent-sdk-linux-arm64-musl-0.3.355.tgz",
+              "program": "claude",
+              "prune": [],
+              "bytes": 165019503
+            },
+            "linux-x64": {
+              "name": "@anthropic-ai/claude-agent-sdk-linux-x64",
+              "version": "0.3.355",
+              "integrity": "sha512-BAY9OFThLVV2U+m1PLFkYsOiifrV83pM5zBfANZ8GPKkTyyKGG0gOb1tJLhJvYdosL0AlkjwQ8zkmdLvk8YAEg==",
+              "tarball": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-x64/-/claude-agent-sdk-linux-x64-0.3.355.tgz",
+              "program": "claude",
+              "prune": [],
+              "bytes": 165695752
+            },
+            "linux-x64-musl": {
+              "name": "@anthropic-ai/claude-agent-sdk-linux-x64-musl",
+              "version": "0.3.355",
+              "integrity": "sha512-Gt0U5RE+ZZ2We3Iu8h2vUmU/vblFTwXMvJ5RqZ2zNS41HIb5ShAWli/85V0CIPV3nIz0QUQ+afbJNIPL2dCGnA==",
+              "tarball": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-x64-musl/-/claude-agent-sdk-linux-x64-musl-0.3.355.tgz",
+              "program": "claude",
+              "prune": [],
+              "bytes": 160535046
+            },
+            "win32-arm64": {
+              "name": "@anthropic-ai/claude-agent-sdk-win32-arm64",
+              "version": "0.3.355",
+              "integrity": "sha512-EkXDRKLvsR9q+FtChqSSADFUsx9yjlWstl0Yq8e+7ZnzxemZ/GS+jjx1MG5rTHeyYAY4j/F61GTzoNYi4jNoiQ==",
+              "tarball": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-win32-arm64/-/claude-agent-sdk-win32-arm64-0.3.355.tgz",
+              "program": "claude.exe",
+              "prune": [],
+              "bytes": 169688738
+            },
+            "win32-x64": {
+              "name": "@anthropic-ai/claude-agent-sdk-win32-x64",
+              "version": "0.3.355",
+              "integrity": "sha512-RIW7S1ifY32aJZrgc3uDxj4PCCidfs7naI7x+EEMN/4FDnySTpqhi7UirKVYIc3ePND7o1oouZ1WwAAsynkR7w==",
+              "tarball": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-win32-x64/-/claude-agent-sdk-win32-x64-0.3.355.tgz",
+              "program": "claude.exe",
+              "prune": [],
+              "bytes": 168588640
+            }
+          }
+        },
+        "fits": "claudeFits"
+      },
+      "permissions": {
+        "rejectAndContinue": [
+          "reject"
+        ],
+        "rejectAndStop": [],
+        "allowScopes": {
+          "allow-once": "once",
+          "exit-plan-default": "once"
+        },
+        "reasonInBand": true
+      },
+      "sessionMeta": "claudeCode",
+      "contains": "claudeSandboxStarts",
+      "ready": "claudeCode",
+      "program": "claudeCode",
+      "upFront": true,
+      "skills": {
+        "layout": "claude-plugin",
+        "capabilities": [
+          "subagents"
+        ],
+        "via": {
+          "kind": "meta"
+        }
+      },
+      "holds": "claudeHolds",
+      "skillsKeptIn": "claudeCode",
+      "shellFolder": "claudeShellFolder",
+      "reviewing": {},
+      "permissionJudge": {
+        "sessionMeta": {
+          "claudeCode": {
+            "options": {
+              "tools": [],
+              "settingSources": [],
+              "allowDangerouslySkipPermissions": false,
+              "strictMcpConfig": true,
+              "settings": {
+                "disableAllHooks": true
+              }
+            }
+          }
+        }
+      },
+      "knownGaps": [
+        "Starts in whatever mode the user set in Claude Code, which may be bypassPermissions, so Althar always sets the mode.",
+        "Hooks in the repository's or the user's settings run as code on the computer whenever Claude uses a tool; they cannot approve past the ask rules. A review's lead loads no settings and runs no hooks.",
+        "Its sandbox denies writes to a repository's tracked `.claude/` files, so git can fail to check those out inside it.",
+        "In a task of several repositories it starts in the folder that holds the worktrees, which isn't one, so its sandbox may not let git write the repositories' `.git`; a commit then runs outside the sandbox and asks, and Althar's rules answer it.",
+        "The adapter forwards the plan’s rate-limit event in usage_update `_meta[\"_claude/rateLimit\"]`, whose windows are in the CLI’s internal `unifiedWindows`, and the adapter holds one that arrives before a turn’s first usage figure for the next update (claude-agent-acp #1127, fixed upstream).",
+        "As the coordinator, its sandbox has to start where Althar asks for it (macOS, and Linux with bubblewrap and socat): where it can't, the coordinator's session fails rather than running commands outside it.",
+        "As the coordinator, a command it can't read itself, such as one with `$?`, asks rather than running in its sandbox; Althar lets it run there without reading it (ADR-071).",
+        "Its sandbox reaches the keychain's service on macOS: a credential helper git is told to use inside it could read what that helper stored."
+      ],
+      "strategy": {
+        "compacts": true,
+        "steers": true,
+        "usage": "sessions",
+        "maker": "Anthropic",
+        "plan": "Claude",
+        "switchers": [
+          {
+            "tool": "~/.claude-*",
+            "within": {
+              "else": "~"
+            },
+            "prefix": ".claude-",
+            "not": [
+              ".claude-code-router"
+            ]
+          }
+        ],
+        "usualOnDevice": "claude-usual"
+      },
+      "projectFolders": [
+        ".claude"
+      ]
+    },
+    {
+      "id": "codex",
+      "ownHelpers": {
+        "off": true,
+        "how": "features.multi_agent = false",
+        "kept": "none: its children never block"
+      },
+      "name": "Codex",
+      "service": {
+        "name": "OpenAI",
+        "url": "https://api.openai.com"
+      },
+      "source": "bundled",
+      "program": "codex",
+      "modes": {
+        "ask": "workspace-write",
+        "readOnly": "read-only",
+        "reader": "read-only"
+      },
+      "options": {
+        "mode": "mode",
+        "model": "model",
+        "effort": "reasoning_effort"
+      },
+      "signIn": {
+        "status": {
+          "command": "codex",
+          "args": [
+            "login",
+            "status"
+          ]
+        },
+        "read": "codex",
+        "paidBy": "codex",
+        "login": "codex login",
+        "inApp": {
+          "kind": "codex-app-server",
+          "ways": [
+            "browser",
+            "device"
+          ],
+          "run": {
+            "command": "codex",
+            "args": [
+              "app-server"
+            ]
+          }
+        },
+        "logout": {
+          "run": {
+            "command": "codex",
+            "args": [
+              "logout"
+            ]
+          },
+          "line": "codex logout"
+        }
+      },
+      "usage": {
+        "kind": "codex-app-server",
+        "run": {
+          "command": "codex",
+          "args": [
+            "app-server"
+          ]
+        }
+      },
+      "home": {
+        "variable": "CODEX_HOME",
+        "usual": {
+          "variable": "CODEX_HOME",
+          "set": "<value>",
+          "empty": false,
+          "else": "~/.codex"
+        },
+        "shared": {
+          "only": [
+            "config.toml",
+            "AGENTS.md",
+            "skills",
+            "prompts",
+            "rules"
+          ]
+        }
+      },
+      "version": {
+        "command": "codex",
+        "args": [
+          "--version"
+        ]
+      },
+      "withoutOwnTools": "codexWithoutOwnTools",
+      "reviewing": {
+        "env": "codexReviewing"
+      },
+      "sessionEnv": "codex",
+      "skills": {
+        "layout": "agents",
+        "capabilities": [],
+        "via": {
+          "kind": "directory"
+        }
+      },
+      "permissions": {
+        "rejectAndContinue": [
+          "decline"
+        ],
+        "rejectAndStop": [
+          "cancel"
+        ],
+        "carryOn": "decline",
+        "allowScopes": {
+          "allow_once": "once",
+          "allow_permissions_turn": "turn",
+          "allow_permissions_turn_strict_auto_review": "turn"
+        }
+      },
+      "knownGaps": [
+        "Its shell carries the person’s code-host sign-in, so a command Codex reads as safe runs without reaching Althar; a command it does not (a merge, a release, a post) asks Althar first. Commands Althar’s own rules can’t read still run, as ADR-097 allows.",
+        "Shell networking is open. The project's web switch controls native search and page opening separately.",
+        "codex-acp marks every session folder trusted, so a repository's own `.codex` config and hooks apply; a review's lead has hooks off.",
+        "The adapter holds usage limits but sends them nowhere over ACP (/status prints text); Althar asks the Codex app-server for them (`usage.ts`).",
+        "Beside Althar's skills it loads the person's own from the shared `skills` folder and `~/.agents/skills`, as it always does."
+      ],
+      "strategy": {
+        "compacts": true,
+        "usage": "channel",
+        "sharesWeek": "openai",
+        "maker": "OpenAI",
+        "plan": "ChatGPT",
+        "switchers": [
+          {
+            "tool": "codex-profiles",
+            "within": {
+              "else": "~"
+            },
+            "prefix": ".codex-"
+          },
+          {
+            "tool": "codex-profiles",
+            "within": {
+              "else": "~/Library/Application Support/Codex Profiles/accounts"
+            }
+          },
+          {
+            "tool": "codex-account-switcher",
+            "within": {
+              "variable": "CODEX_ACCOUNTS_HOME",
+              "set": "<value>/accounts",
+              "empty": true,
+              "else": "~/.local/share/codex-accounts/accounts"
+            }
+          }
+        ],
+        "sessionLog": "codex",
+        "skillsSaidBy": "$"
+      },
+      "skillsKeptIn": "codex",
+      "projectFolders": [
+        ".codex",
+        ".agents"
+      ],
+      "on": {
+        "darwin": {
+          "launch": {
+            "command": "<node>",
+            "args": [
+              "<@agentclientprotocol/codex-acp>/dist/index.js"
+            ],
+            "inheritEnv": [
+              "CODEX_HOME"
+            ]
+          },
+          "cli": {
+            "name": "codex",
+            "drivenBy": "CODEX_PATH",
+            "download": {
+              "npm": true,
+              "version": "0.180.0",
+              "assets": {
+                "darwin-arm64": {
+                  "name": "@openai/codex",
+                  "version": "0.180.0-darwin-arm64",
+                  "integrity": "sha512-19IG8fNGmwNPqdkP9EusfDJKCP1iexr+WqpgUMSBD5fSstK25p4G+g4w43G1Mlu286PI+nFEDWyA1bjVSTxAJA==",
+                  "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-darwin-arm64.tgz",
+                  "program": "vendor/aarch64-apple-darwin/bin/codex",
+                  "prune": [
+                    "vendor/aarch64-apple-darwin/codex-resources/voice"
+                  ],
+                  "bytes": 147801584
+                },
+                "darwin-x64": {
+                  "name": "@openai/codex",
+                  "version": "0.180.0-darwin-x64",
+                  "integrity": "sha512-ActayWiZ1sOVQCZkZEMFzRB5eEYi8Baiesav+QLZSkwjH8ZTPMRVVM/9mRkHRXv0LYdsjYrEr8okKSPNiqmHCA==",
+                  "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-darwin-x64.tgz",
+                  "program": "vendor/x86_64-apple-darwin/bin/codex",
+                  "prune": [
+                    "vendor/x86_64-apple-darwin/codex-resources/voice"
+                  ],
+                  "bytes": 159255419
+                },
+                "linux-arm64": {
+                  "name": "@openai/codex",
+                  "version": "0.180.0-linux-arm64",
+                  "integrity": "sha512-8biBqj5XLrjfB1PKB5/WlZjKUGhQ8koRBVi5CIRwg97ZXlcd039vizJ3gOfr/3z/0sUaI+9Rx8GVEtS+fsQ5sA==",
+                  "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-linux-arm64.tgz",
+                  "program": "vendor/aarch64-unknown-linux-musl/bin/codex",
+                  "prune": [
+                    "vendor/aarch64-unknown-linux-musl/codex-resources/voice"
+                  ],
+                  "bytes": 165824016
+                },
+                "linux-x64": {
+                  "name": "@openai/codex",
+                  "version": "0.180.0-linux-x64",
+                  "integrity": "sha512-J4NDVus5omTCK+onN+a8KFUcXmP2ddc3FB/FPikrGQfIU5eJyMZ/5gu5bvp49+9pbbvx2YwO6VDMqmT+arcyQg==",
+                  "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-linux-x64.tgz",
+                  "program": "vendor/x86_64-unknown-linux-musl/bin/codex",
+                  "prune": [
+                    "vendor/x86_64-unknown-linux-musl/codex-resources/voice"
+                  ],
+                  "bytes": 163489578
+                },
+                "win32-arm64": {
+                  "name": "@openai/codex",
+                  "version": "0.180.0-win32-arm64",
+                  "integrity": "sha512-Xgm/yL/aXoyP3AGMPKCGf7n0MK6svAjEr9KZCjodbGnhESTLEpxgw13Qotc4swycbqmRVLOTMvArq/jrVOFbcw==",
+                  "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-win32-arm64.tgz",
+                  "program": "vendor/aarch64-pc-windows-msvc/bin/codex.exe",
+                  "prune": [
+                    "vendor/aarch64-pc-windows-msvc/codex-resources/voice"
+                  ],
+                  "bytes": 160998024
+                },
+                "win32-x64": {
+                  "name": "@openai/codex",
+                  "version": "0.180.0-win32-x64",
+                  "integrity": "sha512-d2lvL89PG2IqUOoF66EeGOUP9swhXcXDrjcEUqf0oEwa6jUWbGGpi6pnZWugr4UsqsHNcPgMlA5JnHINRH6g0Q==",
+                  "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-win32-x64.tgz",
+                  "program": "vendor/x86_64-pc-windows-msvc/bin/codex.exe",
+                  "prune": [
+                    "vendor/x86_64-pc-windows-msvc/codex-resources/voice"
+                  ],
+                  "bytes": 173135347
+                }
+              }
+            },
+            "fits": "codexFits",
+            "bundled": "codex"
+          }
+        },
+        "linux": {
+          "launch": {
+            "command": "<node>",
+            "args": [
+              "<@agentclientprotocol/codex-acp>/dist/index.js"
+            ],
+            "inheritEnv": [
+              "CODEX_HOME"
+            ]
+          },
+          "cli": {
+            "name": "codex",
+            "drivenBy": "CODEX_PATH",
+            "download": {
+              "npm": true,
+              "version": "0.180.0",
+              "assets": {
+                "darwin-arm64": {
+                  "name": "@openai/codex",
+                  "version": "0.180.0-darwin-arm64",
+                  "integrity": "sha512-19IG8fNGmwNPqdkP9EusfDJKCP1iexr+WqpgUMSBD5fSstK25p4G+g4w43G1Mlu286PI+nFEDWyA1bjVSTxAJA==",
+                  "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-darwin-arm64.tgz",
+                  "program": "vendor/aarch64-apple-darwin/bin/codex",
+                  "prune": [
+                    "vendor/aarch64-apple-darwin/codex-resources/voice"
+                  ],
+                  "bytes": 147801584
+                },
+                "darwin-x64": {
+                  "name": "@openai/codex",
+                  "version": "0.180.0-darwin-x64",
+                  "integrity": "sha512-ActayWiZ1sOVQCZkZEMFzRB5eEYi8Baiesav+QLZSkwjH8ZTPMRVVM/9mRkHRXv0LYdsjYrEr8okKSPNiqmHCA==",
+                  "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-darwin-x64.tgz",
+                  "program": "vendor/x86_64-apple-darwin/bin/codex",
+                  "prune": [
+                    "vendor/x86_64-apple-darwin/codex-resources/voice"
+                  ],
+                  "bytes": 159255419
+                },
+                "linux-arm64": {
+                  "name": "@openai/codex",
+                  "version": "0.180.0-linux-arm64",
+                  "integrity": "sha512-8biBqj5XLrjfB1PKB5/WlZjKUGhQ8koRBVi5CIRwg97ZXlcd039vizJ3gOfr/3z/0sUaI+9Rx8GVEtS+fsQ5sA==",
+                  "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-linux-arm64.tgz",
+                  "program": "vendor/aarch64-unknown-linux-musl/bin/codex",
+                  "prune": [
+                    "vendor/aarch64-unknown-linux-musl/codex-resources/voice"
+                  ],
+                  "bytes": 165824016
+                },
+                "linux-x64": {
+                  "name": "@openai/codex",
+                  "version": "0.180.0-linux-x64",
+                  "integrity": "sha512-J4NDVus5omTCK+onN+a8KFUcXmP2ddc3FB/FPikrGQfIU5eJyMZ/5gu5bvp49+9pbbvx2YwO6VDMqmT+arcyQg==",
+                  "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-linux-x64.tgz",
+                  "program": "vendor/x86_64-unknown-linux-musl/bin/codex",
+                  "prune": [
+                    "vendor/x86_64-unknown-linux-musl/codex-resources/voice"
+                  ],
+                  "bytes": 163489578
+                },
+                "win32-arm64": {
+                  "name": "@openai/codex",
+                  "version": "0.180.0-win32-arm64",
+                  "integrity": "sha512-Xgm/yL/aXoyP3AGMPKCGf7n0MK6svAjEr9KZCjodbGnhESTLEpxgw13Qotc4swycbqmRVLOTMvArq/jrVOFbcw==",
+                  "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-win32-arm64.tgz",
+                  "program": "vendor/aarch64-pc-windows-msvc/bin/codex.exe",
+                  "prune": [
+                    "vendor/aarch64-pc-windows-msvc/codex-resources/voice"
+                  ],
+                  "bytes": 160998024
+                },
+                "win32-x64": {
+                  "name": "@openai/codex",
+                  "version": "0.180.0-win32-x64",
+                  "integrity": "sha512-d2lvL89PG2IqUOoF66EeGOUP9swhXcXDrjcEUqf0oEwa6jUWbGGpi6pnZWugr4UsqsHNcPgMlA5JnHINRH6g0Q==",
+                  "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-win32-x64.tgz",
+                  "program": "vendor/x86_64-pc-windows-msvc/bin/codex.exe",
+                  "prune": [
+                    "vendor/x86_64-pc-windows-msvc/codex-resources/voice"
+                  ],
+                  "bytes": 173135347
+                }
+              }
+            },
+            "fits": "codexFits",
+            "bundled": "codex"
+          }
+        },
+        "flatpak": {
+          "launch": {
+            "command": "<node>",
+            "args": [
+              "<@agentclientprotocol/codex-acp>/dist/index.js"
+            ],
+            "inheritEnv": [
+              "CODEX_HOME",
+              "CODEX_PATH",
+              "DBUS_SESSION_BUS_ADDRESS"
+            ]
+          },
+          "cli": {
+            "name": "codex",
+            "drivenBy": "ALTHAR_CODEX_PROGRAM",
+            "drivesOutThere": true,
+            "download": {
+              "npm": true,
+              "version": "0.180.0",
+              "assets": {
+                "darwin-arm64": {
+                  "name": "@openai/codex",
+                  "version": "0.180.0-darwin-arm64",
+                  "integrity": "sha512-19IG8fNGmwNPqdkP9EusfDJKCP1iexr+WqpgUMSBD5fSstK25p4G+g4w43G1Mlu286PI+nFEDWyA1bjVSTxAJA==",
+                  "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-darwin-arm64.tgz",
+                  "program": "vendor/aarch64-apple-darwin/bin/codex",
+                  "prune": [
+                    "vendor/aarch64-apple-darwin/codex-resources/voice"
+                  ],
+                  "bytes": 147801584
+                },
+                "darwin-x64": {
+                  "name": "@openai/codex",
+                  "version": "0.180.0-darwin-x64",
+                  "integrity": "sha512-ActayWiZ1sOVQCZkZEMFzRB5eEYi8Baiesav+QLZSkwjH8ZTPMRVVM/9mRkHRXv0LYdsjYrEr8okKSPNiqmHCA==",
+                  "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-darwin-x64.tgz",
+                  "program": "vendor/x86_64-apple-darwin/bin/codex",
+                  "prune": [
+                    "vendor/x86_64-apple-darwin/codex-resources/voice"
+                  ],
+                  "bytes": 159255419
+                },
+                "linux-arm64": {
+                  "name": "@openai/codex",
+                  "version": "0.180.0-linux-arm64",
+                  "integrity": "sha512-8biBqj5XLrjfB1PKB5/WlZjKUGhQ8koRBVi5CIRwg97ZXlcd039vizJ3gOfr/3z/0sUaI+9Rx8GVEtS+fsQ5sA==",
+                  "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-linux-arm64.tgz",
+                  "program": "vendor/aarch64-unknown-linux-musl/bin/codex",
+                  "prune": [
+                    "vendor/aarch64-unknown-linux-musl/codex-resources/voice"
+                  ],
+                  "bytes": 165824016
+                },
+                "linux-x64": {
+                  "name": "@openai/codex",
+                  "version": "0.180.0-linux-x64",
+                  "integrity": "sha512-J4NDVus5omTCK+onN+a8KFUcXmP2ddc3FB/FPikrGQfIU5eJyMZ/5gu5bvp49+9pbbvx2YwO6VDMqmT+arcyQg==",
+                  "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-linux-x64.tgz",
+                  "program": "vendor/x86_64-unknown-linux-musl/bin/codex",
+                  "prune": [
+                    "vendor/x86_64-unknown-linux-musl/codex-resources/voice"
+                  ],
+                  "bytes": 163489578
+                },
+                "win32-arm64": {
+                  "name": "@openai/codex",
+                  "version": "0.180.0-win32-arm64",
+                  "integrity": "sha512-Xgm/yL/aXoyP3AGMPKCGf7n0MK6svAjEr9KZCjodbGnhESTLEpxgw13Qotc4swycbqmRVLOTMvArq/jrVOFbcw==",
+                  "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-win32-arm64.tgz",
+                  "program": "vendor/aarch64-pc-windows-msvc/bin/codex.exe",
+                  "prune": [
+                    "vendor/aarch64-pc-windows-msvc/codex-resources/voice"
+                  ],
+                  "bytes": 160998024
+                },
+                "win32-x64": {
+                  "name": "@openai/codex",
+                  "version": "0.180.0-win32-x64",
+                  "integrity": "sha512-d2lvL89PG2IqUOoF66EeGOUP9swhXcXDrjcEUqf0oEwa6jUWbGGpi6pnZWugr4UsqsHNcPgMlA5JnHINRH6g0Q==",
+                  "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-win32-x64.tgz",
+                  "program": "vendor/x86_64-pc-windows-msvc/bin/codex.exe",
+                  "prune": [
+                    "vendor/x86_64-pc-windows-msvc/codex-resources/voice"
+                  ],
+                  "bytes": 173135347
+                }
+              }
+            },
+            "fits": "codexFits"
+          }
+        },
+        "win32": {
+          "launch": {
+            "command": "<node>",
+            "args": [
+              "<@agentclientprotocol/codex-acp>/dist/index.js"
+            ],
+            "inheritEnv": [
+              "CODEX_HOME"
+            ]
+          },
+          "cli": {
+            "name": "codex",
+            "drivenBy": "CODEX_PATH",
+            "download": {
+              "npm": true,
+              "version": "0.180.0",
+              "assets": {
+                "darwin-arm64": {
+                  "name": "@openai/codex",
+                  "version": "0.180.0-darwin-arm64",
+                  "integrity": "sha512-19IG8fNGmwNPqdkP9EusfDJKCP1iexr+WqpgUMSBD5fSstK25p4G+g4w43G1Mlu286PI+nFEDWyA1bjVSTxAJA==",
+                  "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-darwin-arm64.tgz",
+                  "program": "vendor/aarch64-apple-darwin/bin/codex",
+                  "prune": [
+                    "vendor/aarch64-apple-darwin/codex-resources/voice"
+                  ],
+                  "bytes": 147801584
+                },
+                "darwin-x64": {
+                  "name": "@openai/codex",
+                  "version": "0.180.0-darwin-x64",
+                  "integrity": "sha512-ActayWiZ1sOVQCZkZEMFzRB5eEYi8Baiesav+QLZSkwjH8ZTPMRVVM/9mRkHRXv0LYdsjYrEr8okKSPNiqmHCA==",
+                  "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-darwin-x64.tgz",
+                  "program": "vendor/x86_64-apple-darwin/bin/codex",
+                  "prune": [
+                    "vendor/x86_64-apple-darwin/codex-resources/voice"
+                  ],
+                  "bytes": 159255419
+                },
+                "linux-arm64": {
+                  "name": "@openai/codex",
+                  "version": "0.180.0-linux-arm64",
+                  "integrity": "sha512-8biBqj5XLrjfB1PKB5/WlZjKUGhQ8koRBVi5CIRwg97ZXlcd039vizJ3gOfr/3z/0sUaI+9Rx8GVEtS+fsQ5sA==",
+                  "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-linux-arm64.tgz",
+                  "program": "vendor/aarch64-unknown-linux-musl/bin/codex",
+                  "prune": [
+                    "vendor/aarch64-unknown-linux-musl/codex-resources/voice"
+                  ],
+                  "bytes": 165824016
+                },
+                "linux-x64": {
+                  "name": "@openai/codex",
+                  "version": "0.180.0-linux-x64",
+                  "integrity": "sha512-J4NDVus5omTCK+onN+a8KFUcXmP2ddc3FB/FPikrGQfIU5eJyMZ/5gu5bvp49+9pbbvx2YwO6VDMqmT+arcyQg==",
+                  "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-linux-x64.tgz",
+                  "program": "vendor/x86_64-unknown-linux-musl/bin/codex",
+                  "prune": [
+                    "vendor/x86_64-unknown-linux-musl/codex-resources/voice"
+                  ],
+                  "bytes": 163489578
+                },
+                "win32-arm64": {
+                  "name": "@openai/codex",
+                  "version": "0.180.0-win32-arm64",
+                  "integrity": "sha512-Xgm/yL/aXoyP3AGMPKCGf7n0MK6svAjEr9KZCjodbGnhESTLEpxgw13Qotc4swycbqmRVLOTMvArq/jrVOFbcw==",
+                  "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-win32-arm64.tgz",
+                  "program": "vendor/aarch64-pc-windows-msvc/bin/codex.exe",
+                  "prune": [
+                    "vendor/aarch64-pc-windows-msvc/codex-resources/voice"
+                  ],
+                  "bytes": 160998024
+                },
+                "win32-x64": {
+                  "name": "@openai/codex",
+                  "version": "0.180.0-win32-x64",
+                  "integrity": "sha512-d2lvL89PG2IqUOoF66EeGOUP9swhXcXDrjcEUqf0oEwa6jUWbGGpi6pnZWugr4UsqsHNcPgMlA5JnHINRH6g0Q==",
+                  "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-win32-x64.tgz",
+                  "program": "vendor/x86_64-pc-windows-msvc/bin/codex.exe",
+                  "prune": [
+                    "vendor/x86_64-pc-windows-msvc/codex-resources/voice"
+                  ],
+                  "bytes": 173135347
+                }
+              }
+            },
+            "fits": "codexFits",
+            "bundled": "codex"
+          }
+        }
+      }
+    },
+    {
+      "id": "copilot-direct",
+      "native": "copilot",
+      "name": "GitHub Copilot",
+      "source": "bundled",
+      "launch": null,
+      "modes": {
+        "ask": "ask",
+        "readOnly": "read-only",
+        "reader": "ask"
+      },
+      "options": {
+        "mode": "mode",
+        "model": "model",
+        "effort": "effort",
+        "ownEffort": ""
+      },
+      "signIn": {
+        "read": {
+          "always": null
+        },
+        "paidBy": {
+          "always": "plan"
+        },
+        "login": "",
+        "inApp": {
+          "kind": "copilot-device",
+          "ways": [
+            "browser"
+          ]
+        }
+      },
+      "home": {
+        "managed": true,
+        "variable": "ALTHAR_COPILOT_HOME",
+        "usual": {
+          "else": "~/.local/share/althar/copilot"
+        },
+        "shared": {
+          "only": []
+        }
+      },
+      "permissions": {
+        "rejectAndContinue": [
+          "reject"
+        ],
+        "rejectAndStop": [],
+        "allowScopes": {
+          "allow": "once"
+        },
+        "reasonInBand": true
+      },
+      "service": {
+        "name": "GitHub Copilot",
+        "url": "https://api.githubcopilot.com"
+      },
+      "ownHelpers": {
+        "off": true,
+        "how": "Althar owns the agent loop.",
+        "kept": "Helpers are started and supervised through Althar’s tools."
+      },
+      "skills": {
+        "layout": "plain",
+        "capabilities": [
+          "filesystem"
+        ],
+        "via": {
+          "kind": "env",
+          "env": "copilotDirect"
+        }
+      },
+      "knownGaps": [
+        "GitHub must allow Althar’s OAuth application and Copilot model access for the account.",
+        "Copilot’s inference endpoints are a compatibility integration and may change independently of Althar.",
+        "Commands ask Althar’s permission; the native agent does not supply an OS sandbox.",
+        "Copilot plan limits are recognized from request failures."
+      ],
+      "strategy": {
+        "compacts": false,
+        "usage": "plan"
+      }
+    },
+    {
+      "id": "opencode",
+      "name": "OpenCode",
+      "source": "user_installed",
+      "launch": {
+        "command": "opencode",
+        "args": [
+          "acp"
+        ],
+        "env": {
+          "OPENCODE_CONFIG_CONTENT": "{\"permission\":{\"edit\":\"ask\",\"bash\":\"ask\",\"webfetch\":\"ask\"},\"agent\":{\"build\":{\"permission\":{\"edit\":\"ask\",\"bash\":\"ask\",\"webfetch\":\"ask\"}},\"plan\":{\"permission\":{\"edit\":\"ask\",\"bash\":\"ask\",\"webfetch\":\"ask\"}}},\"experimental\":{\"continue_loop_on_deny\":true,\"location_idle_timeout\":false}}",
+          "OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS": "false"
+        },
+        "inheritEnv": [
+          "OPENCODE_CONFIG_DIR"
+        ]
+      },
+      "ownHelpers": {
+        "off": true,
+        "how": "OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS=false",
+        "kept": "task within the turn"
+      },
+      "modes": {
+        "ask": "build",
+        "readOnly": "plan",
+        "reader": "build"
+      },
+      "options": {
+        "mode": "mode",
+        "model": "model",
+        "effort": "effort",
+        "ownEffort": "default"
+      },
+      "signIn": {
+        "status": {
+          "command": "opencode",
+          "args": [
+            "auth",
+            "list",
+            "--standalone",
+            "--format",
+            "json"
+          ]
+        },
+        "statusFallback": {
+          "command": "opencode",
+          "args": [
+            "auth",
+            "list"
+          ]
+        },
+        "statusRejected": "opencode",
+        "read": "opencode",
+        "paidBy": {
+          "always": "key"
+        },
+        "providers": {
+          "read": "openCodeProviders",
+          "of": "opencode",
+          "name": "openCodeProviderName",
+          "plans": [
+            "opencode-go"
+          ],
+          "always": {
+            "opencode": "key",
+            "opencode-go": "plan"
+          }
+        },
+        "login": "opencode auth login --standalone",
+        "loginBefore": {
+          "major": 2,
+          "line": "opencode auth login"
+        },
+        "credentials": {
+          "command": "opencode",
+          "args": [
+            "auth",
+            "list",
+            "--standalone",
+            "--format",
+            "json"
+          ]
+        }
+      },
+      "usageLimits": {
+        "command": "opencode",
+        "args": [
+          "api",
+          "--standalone",
+          "experimental.usage.limits"
+        ]
+      },
+      "notStarted": "opencode",
+      "home": {
+        "variable": "XDG_DATA_HOME",
+        "usual": {
+          "variable": "XDG_DATA_HOME",
+          "set": "<value>",
+          "empty": false,
+          "else": "~/.local/share"
+        },
+        "shared": {
+          "allBut": [
+            "opencode"
+          ]
+        }
+      },
+      "version": {
+        "command": "opencode",
+        "args": [
+          "--version"
+        ]
+      },
+      "withoutOwnTools": "opencode",
+      "skillFolders": "opencode",
+      "reviewing": {
+        "env": "openCodeReviewing"
+      },
+      "skills": {
+        "layout": "plain",
+        "capabilities": [
+          "subagents"
+        ],
+        "via": {
+          "kind": "env",
+          "env": "opencode"
+        }
+      },
+      "sessionEnv": "opencode",
+      "cli": {
+        "name": "opencode",
+        "guide": "https://github.com/anomalyco/opencode",
+        "download": {
+          "repository": "anomalyco/opencode",
+          "line": "v2.",
+          "assets": {
+            "darwin-arm64": "opencode-darwin-arm64.zip",
+            "darwin-x64": "opencode-darwin-x64.zip",
+            "linux-arm64": "opencode-linux-arm64.tar.gz",
+            "linux-x64": "opencode-linux-x64.tar.gz",
+            "linux-arm64-musl": "opencode-linux-arm64-musl.tar.gz",
+            "linux-x64-musl": "opencode-linux-x64-musl.tar.gz",
+            "win32-arm64": "opencode-windows-arm64.zip",
+            "win32-x64": "opencode-windows-x64.zip"
+          },
+          "size": "45 MB"
+        }
+      },
+      "permissions": {
+        "rejectAndContinue": [
+          "reject"
+        ],
+        "rejectAndStop": [],
+        "allowScopes": {
+          "once": "once"
+        }
+      },
+      "knownGaps": [
+        "Provider rate limits come back as errors; API keys have no plan windows.",
+        "Carrying on after a rejection relies on an experimental setting, continue_loop_on_deny.",
+        "Beside Althar's skills it loads the person's own from `~/.claude/skills` and `~/.agents/skills`, as it always does."
+      ],
+      "strategy": {
+        "compacts": true,
+        "usage": "listing",
+        "plan": "OpenCode",
+        "sharesOthers": true
+      },
+      "projectFolders": [
+        ".opencode"
+      ]
+    },
+    {
+      "id": "copilot",
+      "ownHelpers": {
+        "off": true,
+        "how": "--excluded-tools task",
+        "kept": "none: one tool runs both ways"
+      },
+      "skills": null,
+      "name": "GitHub Copilot CLI",
+      "service": {
+        "name": "GitHub",
+        "url": "https://api.githubcopilot.com"
+      },
+      "source": "user_installed",
+      "failsInText": "Error: ",
+      "launch": {
+        "command": "copilot",
+        "args": [
+          "--acp",
+          "--no-auto-update",
+          "--excluded-tools",
+          "task"
+        ],
+        "env": {
+          "COPILOT_AUTO_UPDATE": "false",
+          "COPILOT_DISABLE_LOGIN_SHELL_ENV": "1"
+        },
+        "inheritEnv": [
+          "COPILOT_HOME",
+          "GH_HOST",
+          "COPILOT_GH_HOST"
+        ]
+      },
+      "modes": {
+        "ask": "https://agentclientprotocol.com/protocol/session-modes#agent",
+        "readOnly": "https://agentclientprotocol.com/protocol/session-modes#plan",
+        "reader": "https://agentclientprotocol.com/protocol/session-modes#agent"
+      },
+      "options": {
+        "mode": "mode",
+        "model": "model",
+        "effort": "reasoning_effort",
+        "held": {
+          "allow_all": "off"
+        }
+      },
+      "signIn": {
+        "read": {
+          "always": null
+        },
+        "login": "copilot login"
+      },
+      "usage": {
+        "kind": "copilot-sdk-server",
+        "run": {
+          "command": "copilot",
+          "args": [
+            "--headless",
+            "--stdio",
+            "--no-auto-update"
+          ],
+          "env": {
+            "COPILOT_AUTO_UPDATE": "false",
+            "COPILOT_DISABLE_LOGIN_SHELL_ENV": "1"
+          },
+          "inheritEnv": [
+            "COPILOT_HOME",
+            "GH_HOST",
+            "COPILOT_GH_HOST"
+          ]
+        }
+      },
+      "home": {
+        "variable": "COPILOT_HOME",
+        "usual": {
+          "variable": "COPILOT_HOME",
+          "set": "<value>",
+          "empty": false,
+          "else": "~/.copilot"
+        },
+        "shared": {
+          "only": [
+            "copilot-instructions.md",
+            "instructions",
+            "agents",
+            "skills"
+          ]
+        },
+        "accounts": "one"
+      },
+      "permissions": {
+        "rejectAndContinue": [],
+        "rejectAndStop": [
+          "reject_once"
+        ],
+        "allowScopes": {
+          "allow_once": "once"
+        }
+      },
+      "version": {
+        "command": "copilot",
+        "args": [
+          "--version"
+        ]
+      },
+      "cli": {
+        "name": "copilot",
+        "node": true,
+        "guide": "https://gh.io/copilot-install",
+        "download": {
+          "repository": "github/copilot-cli",
+          "assets": {
+            "darwin-arm64": "copilot-darwin-arm64.tar.gz",
+            "darwin-x64": "copilot-darwin-x64.tar.gz",
+            "linux-arm64": "copilot-linux-arm64.tar.gz",
+            "linux-x64": "copilot-linux-x64.tar.gz",
+            "linux-arm64-musl": "copilot-linuxmusl-arm64.tar.gz",
+            "linux-x64-musl": "copilot-linuxmusl-x64.tar.gz",
+            "win32-arm64": "copilot-win32-arm64.zip",
+            "win32-x64": "copilot-win32-x64.zip"
+          },
+          "size": "110 MB"
+        }
+      },
+      "commands": "althar",
+      "knownGaps": [
+        "A repository's hooks (`.github/hooks`, `.github/copilot/settings.json`, `.claude/settings.json`) run, and can approve a tool past its asking, with no way to turn them off from the launch: so it never leads a review of a pull request.",
+        "Every rejection ends the turn; Althar carries the turn on itself.",
+        "Loads the person's own MCP servers from its folder's `mcp-config.json`.",
+        "A signed-in `gh` alone doesn't sign its sessions in: Althar gives agents none of the person's code-host sign-ins, so it needs `copilot login`.",
+        "No status command, so its sign-in shows only when a session starts; and one account, until its keychain item is seen to be each folder’s own.",
+        "Its premium requests are read from the server its SDK drives, which is not yet seen against a real account; where that can’t answer, its limits come only as errors."
+      ],
+      "strategy": {
+        "compacts": false,
+        "usage": "channel",
+        "usageWhileWorking": true,
+        "signInHost": {
+          "variables": [
+            "COPILOT_GH_HOST",
+            "GH_HOST"
+          ],
+          "flag": "--host"
+        }
+      }
+    },
+    {
+      "id": "junie",
+      "ownHelpers": {
+        "off": false,
+        "how": "no switch found",
+        "kept": "its own: the brief asks for waitForResult"
+      },
+      "skills": null,
+      "name": "Junie",
+      "source": "user_installed",
+      "launch": {
+        "command": "junie",
+        "args": [
+          "--acp=true"
+        ],
+        "env": {
+          "JUNIE_SKIP_UPDATE_CHECK": "1",
+          "JUNIE_CONFIG_DEFAULT_LOCATIONS": "false",
+          "JUNIE_MCP_DEFAULT_LOCATIONS": "false"
+        },
+        "inheritEnv": [
+          "JUNIE_HOME"
+        ]
+      },
+      "modes": {
+        "ask": "default",
+        "readOnly": "plan",
+        "reader": "plan"
+      },
+      "options": {
+        "mode": "mode",
+        "model": "model",
+        "effort": "effort",
+        "held": {
+          "brave_mode": "off"
+        }
+      },
+      "signIn": {
+        "read": {
+          "always": null
+        },
+        "login": "junie"
+      },
+      "home": {
+        "variable": "JUNIE_HOME",
+        "usual": {
+          "variable": "JUNIE_HOME",
+          "set": "<value>",
+          "empty": false,
+          "else": "~/.junie"
+        },
+        "shared": {
+          "only": [
+            "AGENTS.md",
+            "skills",
+            "agent-skills",
+            "agents",
+            "commands"
+          ]
+        },
+        "accounts": "one"
+      },
+      "permissions": {
+        "rejectAndContinue": [
+          "No"
+        ],
+        "rejectAndStop": [
+          "stop"
+        ],
+        "allowScopes": {
+          "Yes": "once",
+          "continue": "once"
+        }
+      },
+      "version": {
+        "command": "junie",
+        "args": [
+          "--version"
+        ]
+      },
+      "cli": {
+        "name": "junie",
+        "guide": "https://junie.jetbrains.com/"
+      },
+      "commands": "althar",
+      "knownGaps": [
+        "Ordinary edits inside the project don't ask; edits to build, config and secret files, and outside it, do.",
+        "Its plan mode keeps commands, which ask; whether it keeps Althar’s tools there is not yet checked.",
+        "ACP launches trust the project: its skills, agents and commands load.",
+        "It keeps the brave mode a session is set to in its `settings.json`, so its own window starts with brave mode off too.",
+        "No status command, so its sign-in shows only when a session starts; and one account, until Althar signs a home out before removing it."
+      ],
+      "strategy": {
+        "compacts": false,
+        "usage": "plan"
+      }
+    },
+    {
+      "id": "grok",
+      "ownHelpers": {
+        "off": true,
+        "how": "GROK_SUBAGENTS=0",
+        "kept": "none"
+      },
+      "skills": null,
+      "name": "Grok Build",
+      "service": {
+        "name": "xAI",
+        "url": "https://api.x.ai"
+      },
+      "source": "user_installed",
+      "launch": {
+        "command": "grok",
+        "args": [
+          "agent",
+          "--no-leader",
+          "stdio"
+        ],
+        "env": {
+          "GROK_DISABLE_AUTOUPDATER": "1",
+          "GROK_SUBAGENTS": "0",
+          "GROK_CLAUDE_MCPS_ENABLED": "0",
+          "GROK_CURSOR_MCPS_ENABLED": "0",
+          "GROK_CLAUDE_HOOKS_ENABLED": "0",
+          "GROK_CURSOR_HOOKS_ENABLED": "0"
+        },
+        "inheritEnv": [
+          "GROK_HOME"
+        ]
+      },
+      "modes": {
+        "ask": null,
+        "readOnly": null,
+        "reader": null
+      },
+      "options": {
+        "mode": "mode",
+        "model": "model",
+        "effort": "reasoning_effort"
+      },
+      "signIn": {
+        "status": {
+          "command": "grok",
+          "args": [
+            "models"
+          ]
+        },
+        "read": "grok",
+        "paidBy": "grok",
+        "login": "grok login",
+        "logout": {
+          "run": {
+            "command": "grok",
+            "args": [
+              "logout"
+            ]
+          },
+          "line": "grok logout"
+        }
+      },
+      "home": {
+        "variable": "GROK_HOME",
+        "usual": {
+          "variable": "GROK_HOME",
+          "set": "<value>",
+          "empty": false,
+          "else": "~/.grok"
+        },
+        "shared": {
+          "only": [
+            "pager.toml",
+            "skills",
+            "agents",
+            "rules",
+            "workflows"
+          ]
+        }
+      },
+      "permissions": {
+        "rejectAndContinue": [],
+        "rejectAndStop": [
+          "reject-once",
+          "reject-always"
+        ],
+        "allowScopes": {
+          "allow-once": "once"
+        }
+      },
+      "sessionMeta": {
+        "always": {
+          "yoloMode": false,
+          "autoMode": false
+        }
+      },
+      "version": {
+        "command": "grok",
+        "args": [
+          "--version"
+        ]
+      },
+      "cli": {
+        "name": "grok",
+        "guide": "https://www.npmjs.com/package/@xai-official/grok"
+      },
+      "commands": "althar",
+      "knownGaps": [
+        "The allow rules in the person's `~/.claude/settings.json` approve its commands before Althar sees them.",
+        "Its web search never asks.",
+        "Every rejection ends the turn; Althar carries the turn on itself.",
+        "A worktree Althar makes is a folder it doesn't trust, so it doesn't read the repository's AGENTS.md."
+      ],
+      "strategy": {
+        "compacts": false,
+        "usage": "plan"
+      }
+    },
+    {
+      "id": "kimi",
+      "ownHelpers": {
+        "off": false,
+        "how": "TaskList, TaskOutput and TaskStop go in [tools] disabled of its config, which is the person’s own: left as they set it",
+        "kept": "Agent within the turn"
+      },
+      "skills": null,
+      "name": "Kimi Code",
+      "source": "user_installed",
+      "launch": {
+        "command": "kimi",
+        "args": [
+          "acp"
+        ],
+        "env": {
+          "KIMI_CODE_NO_AUTO_UPDATE": "1"
+        },
+        "inheritEnv": [
+          "KIMI_CODE_HOME"
+        ]
+      },
+      "modes": {
+        "ask": "default",
+        "readOnly": "plan",
+        "reader": "plan"
+      },
+      "options": {
+        "mode": "mode",
+        "model": "model",
+        "effort": "thinking"
+      },
+      "signIn": {
+        "status": {
+          "command": "kimi",
+          "args": [
+            "provider",
+            "list"
+          ]
+        },
+        "read": "kimi",
+        "login": "kimi login"
+      },
+      "home": {
+        "variable": "KIMI_CODE_HOME",
+        "usual": {
+          "variable": "KIMI_CODE_HOME",
+          "set": "<value>",
+          "empty": false,
+          "else": "~/.kimi-code"
+        },
+        "shared": {
+          "only": [
+            "tui.toml",
+            "skills",
+            "agents"
+          ]
+        }
+      },
+      "permissions": {
+        "rejectAndContinue": [
+          "reject"
+        ],
+        "rejectAndStop": [],
+        "allowScopes": {
+          "approve_once": "once"
+        }
+      },
+      "version": {
+        "command": "kimi",
+        "args": [
+          "--version"
+        ]
+      },
+      "cli": {
+        "name": "kimi",
+        "node": true,
+        "guide": "https://www.kimi.com/code/docs/en/"
+      },
+      "commands": "althar",
+      "knownGaps": [
+        "Edits inside a git repository don't ask; commands do.",
+        "Its web fetch and search never ask.",
+        "Loads the person's own MCP servers from its folder's `mcp.json`, and its plugins'.",
+        "The archived Kimi CLI 1.x answers to `kimi` too, with its own modes; a reader on it is refused."
+      ],
+      "strategy": {
+        "compacts": false,
+        "usage": "plan"
+      }
+    },
+    {
+      "id": "mistral-vibe",
+      "ownHelpers": {
+        "off": true,
+        "how": "VIBE_ENABLE_SUBAGENTS=false",
+        "kept": "none: its children never block"
+      },
+      "skills": null,
+      "name": "Mistral Vibe",
+      "service": {
+        "name": "Mistral",
+        "url": "https://api.mistral.ai"
+      },
+      "source": "user_installed",
+      "launch": {
+        "command": "vibe-acp",
+        "args": [],
+        "env": {
+          "VIBE_DEFAULT_AGENT": "ask",
+          "VIBE_BYPASS_TOOL_PERMISSIONS": "false",
+          "VIBE_SMART_APPROVE_DEFAULT": "false",
+          "VIBE_SMART_APPROVE_AVAILABLE": "false",
+          "VIBE_ENABLE_UPDATE_CHECKS": "false",
+          "VIBE_ENABLE_SUBAGENTS": "false"
+        },
+        "inheritEnv": [
+          "VIBE_HOME"
+        ]
+      },
+      "modes": {
+        "ask": "ask",
+        "readOnly": null,
+        "reader": "ask"
+      },
+      "options": {
+        "mode": "mode",
+        "model": "model",
+        "effort": "thinking"
+      },
+      "signIn": {
+        "read": {
+          "always": null
+        },
+        "login": "vibe --setup"
+      },
+      "home": {
+        "variable": "VIBE_HOME",
+        "usual": {
+          "variable": "VIBE_HOME",
+          "set": "<value>",
+          "empty": false,
+          "else": "~/.vibe"
+        },
+        "shared": {
+          "only": [
+            "AGENTS.md",
+            "agents",
+            "prompts",
+            "skills"
+          ]
+        },
+        "accounts": "one"
+      },
+      "permissions": {
+        "rejectAndContinue": [
+          "reject_once"
+        ],
+        "rejectAndStop": [],
+        "allowScopes": {
+          "allow_once": "once"
+        }
+      },
+      "version": {
+        "command": "vibe-acp",
+        "args": [
+          "--version"
+        ]
+      },
+      "cli": {
+        "name": "vibe-acp",
+        "guide": "https://github.com/mistralai/mistral-vibe"
+      },
+      "commands": "althar",
+      "knownGaps": [
+        "No read-only mode over ACP: a reader asks, and Althar’s rules deny it every write.",
+        "Loads the person's own MCP servers from its folder's `config.toml`, and Mistral's connectors.",
+        "No status command, so its sign-in shows only when a session starts; and one account, as its key is shared.",
+        "Whether its web search asks under its newer harness is not yet checked."
+      ],
+      "strategy": {
+        "compacts": false,
+        "usage": "plan"
+      }
+    },
+    {
+      "id": "qwen-code",
+      "ownHelpers": {
+        "off": false,
+        "how": "none: left on",
+        "kept": "its own, whose results come back as turns of its own over ACP"
+      },
+      "skills": null,
+      "name": "Qwen Code",
+      "source": "user_installed",
+      "launch": {
+        "command": "qwen",
+        "args": [
+          "--acp",
+          "--approval-mode",
+          "default"
+        ],
+        "inheritEnv": [
+          "QWEN_HOME"
+        ]
+      },
+      "modes": {
+        "ask": "default",
+        "readOnly": "plan",
+        "reader": "default"
+      },
+      "options": {
+        "mode": "mode",
+        "model": "model",
+        "effort": "reasoning_effort",
+        "ownEffort": "default"
+      },
+      "signIn": {
+        "read": {
+          "always": null
+        },
+        "login": "qwen"
+      },
+      "home": {
+        "variable": "QWEN_HOME",
+        "usual": {
+          "variable": "QWEN_HOME",
+          "set": "<value>",
+          "empty": false,
+          "else": "~/.qwen"
+        },
+        "shared": {
+          "only": [
+            "QWEN.md",
+            "skills",
+            "agents",
+            "commands",
+            "output-styles"
+          ]
+        }
+      },
+      "permissions": {
+        "rejectAndContinue": [],
+        "rejectAndStop": [
+          "cancel"
+        ],
+        "allowScopes": {
+          "proceed_once": "once"
+        }
+      },
+      "version": {
+        "command": "qwen",
+        "args": [
+          "--version"
+        ]
+      },
+      "cli": {
+        "name": "qwen",
+        "node": true,
+        "guide": "https://github.com/QwenLM/qwen-code"
+      },
+      "commands": "althar",
+      "knownGaps": [
+        "A repository's `.qwen/settings.json` can add allow rules, hooks and MCP servers, and it trusts every folder.",
+        "Commands it reads as only reading run without asking.",
+        "Every rejection ends the turn; Althar carries the turn on itself.",
+        "No status command, so its sign-in shows only when a session starts."
+      ],
+      "strategy": {
+        "compacts": false,
+        "usage": "plan"
+      }
+    },
+    {
+      "id": "antigravity",
+      "ownHelpers": {
+        "off": true,
+        "how": "_meta.agy.disabledTools: [\"start_subagent\"] on session/new",
+        "kept": "none: all are background"
+      },
+      "skills": null,
+      "name": "Google Antigravity",
+      "source": "user_installed",
+      "modes": {
+        "ask": "default",
+        "readOnly": null,
+        "reader": "default"
+      },
+      "sessionMeta": {
+        "always": {
+          "agy": {
+            "disabledTools": [
+              "start_subagent"
+            ]
+          }
+        }
+      },
+      "options": {
+        "mode": "mode",
+        "model": "model",
+        "held": {
+          "mode": "default"
+        }
+      },
+      "home": {
+        "variable": "GEMINI_HOME",
+        "usual": {
+          "variable": "GEMINI_HOME",
+          "set": "<value>",
+          "empty": false,
+          "else": "~/.gemini"
+        },
+        "shared": {
+          "only": [
+            "GEMINI.md"
+          ]
+        }
+      },
+      "permissions": {
+        "rejectAndContinue": [],
+        "rejectAndStop": [],
+        "allowScopes": {},
+        "questions": "interaction_"
+      },
+      "commands": "althar",
+      "knownGaps": [
+        "Google's Antigravity terms call reaching it with its Google sign-in from third-party software a breach that can suspend the account; Google lists this server for other editors, and Orca runs it so, but whether Althar counts is not settled.",
+        "Its usual folder's `config/` loads the person's own hooks and MCP servers; an account Althar made has neither.",
+        "Its approvals’ option ids are not yet seen, so each is read by its kind.",
+        "No status command, so its sign-in shows only when a session starts.",
+        "It unpacks about 1 GB into a temporary folder each time it starts, removed when it stops."
+      ],
+      "strategy": {
+        "compacts": false,
+        "usage": "plan"
+      },
+      "on": {
+        "darwin": {
+          "launch": {
+            "command": "agy_acp_server.par",
+            "args": [],
+            "env": {
+              "AGY_ACP_FORCE_FILE_STORAGE": "1",
+              "PYTHONUNBUFFERED": "1",
+              "BROWSER": "true"
+            },
+            "inheritEnv": [
+              "GEMINI_HOME"
+            ],
+            "privateTemp": true
+          },
+          "signIn": {
+            "read": {
+              "always": null
+            },
+            "login": "",
+            "inApp": {
+              "kind": "acp-authenticate",
+              "ways": [
+                "browser"
+              ],
+              "run": {
+                "command": "agy_acp_server.par",
+                "args": [],
+                "env": {
+                  "AGY_ACP_FORCE_FILE_STORAGE": "1",
+                  "PYTHONUNBUFFERED": "1",
+                  "BROWSER": "true"
+                },
+                "inheritEnv": [
+                  "GEMINI_HOME"
+                ],
+                "privateTemp": true
+              },
+              "method": "oauth-personal",
+              "link": {
+                "source": "Open the following link to authenticate the ACP server:\\s*(\\S+)",
+                "flags": ""
+              }
+            }
+          },
+          "cli": {
+            "name": "agy_acp_server.par",
+            "download": {
+              "version": "1.3.0",
+              "assets": {
+                "darwin-arm64": {
+                  "url": "https://dl.google.com/agy-extensions/releases/macos/agy-acp-server-1.3.0-darwin-arm64.zip",
+                  "sha256": "7cd97045f7b4fe81175a107cdf16f9c51484e3c78a5162cae415338bb6aa5b88",
+                  "files": {
+                    "agy_acp_server.par": "cb1f0725183ed922079ed6cd1d2422b4d8be44c5fb60be3e9a43d8d04f99a18e",
+                    "localharness_external": "b04b00662c1821b953a409d43626b86d1229130eeb2078b4e1304c06199aa481"
+                  }
+                },
+                "darwin-x64": {
+                  "url": "https://dl.google.com/agy-extensions/releases/macos/agy-acp-server-1.3.0-darwin-x86_64.zip",
+                  "sha256": "bb23956b89984bf5d354af2c3725e6c57f0cc1b7228e77a0e91c9c2bc1d47646",
+                  "files": {
+                    "agy_acp_server.par": "f31bd5797eeb225a5efa12e24573f1f4eb157ec00698dd6a2cda6f0d924705cf",
+                    "localharness_external": "d724f49b2c9e440c5d37925b1da203fc204c17dd9c662df45094c641f9806bc6"
+                  }
+                },
+                "linux-x64": {
+                  "url": "https://dl.google.com/agy-extensions/releases/linux/agy-acp-server-1.3.0-linux-x86_64.zip",
+                  "sha256": "9fb60956af0a9d76220a4db91ca9ac88e2a2372ad68f985ab5fceace6b825b96",
+                  "files": {
+                    "agy_acp_server.par": "cf6feaebdacfc2255dcfc8883db99b15de8554698554e2a1e78e5ccec1c68a20",
+                    "localharness_external": "63042ca43fc7a69600683920f7706689b82cf8aecefe21dc18cf35e99c9dde4d"
+                  }
+                },
+                "linux-arm64": {
+                  "url": "https://dl.google.com/agy-extensions/releases/linux/agy-acp-server-1.3.0-linux-arm64.zip",
+                  "sha256": "500b0bc0fb858e88f4df404d4cedf80bf9298c178291e39e383d6c50b111cbdf",
+                  "files": {
+                    "agy_acp_server.par": "03ea51ff7a60cb1b44e65da40fdb35f1f457db7950d1651d9e86945c8aa584c6",
+                    "localharness_external": "7fe676f1234889900800bad3ca50fb9b55f1e16ee4cb82b789f84ae5145fd582"
+                  }
+                },
+                "win32-x64": {
+                  "url": "https://dl.google.com/agy-extensions/releases/windows/agy-acp-server-1.3.0-windows-x86_64.zip",
+                  "sha256": "65215e0688681fa3116e048a9eab27ef53af1bbd6f3da3f1c52bd4911d8b17f9",
+                  "files": {
+                    "agy_acp_server.exe": "bc86a76bfe422a58aed70300fdab65457c7439b9fcb7d3f6c314ea6f79601fa3",
+                    "localharness_external.exe": "b200d5e01725784b45f99ee532b0da22f5fb43f01b16ecd69f225bf1ddf36557"
+                  }
+                },
+                "win32-arm64": {
+                  "url": "https://dl.google.com/agy-extensions/releases/windows/agy-acp-server-1.3.0-windows-arm64.zip",
+                  "sha256": "4a0f469720e9beb9438a979f543fdbfad5022ebe0992c052c590bd78b3144ca3",
+                  "files": {
+                    "agy_acp_server.exe": "060a99d358dcd0dc1cd95394621f53560c46e90be4e9073199ca703890523da9",
+                    "localharness_external.exe": "7c340151ffb33b633453e9521551a25cd131069374e09e464d1b9ddb65d9add7"
+                  }
+                }
+              },
+              "size": "115 MB"
+            }
+          }
+        },
+        "linux": {
+          "launch": {
+            "command": "agy_acp_server.par",
+            "args": [
+              "--uid="
+            ],
+            "env": {
+              "AGY_ACP_FORCE_FILE_STORAGE": "1",
+              "PYTHONUNBUFFERED": "1",
+              "BROWSER": "true"
+            },
+            "inheritEnv": [
+              "GEMINI_HOME"
+            ],
+            "privateTemp": true
+          },
+          "signIn": {
+            "read": {
+              "always": null
+            },
+            "login": "",
+            "inApp": {
+              "kind": "acp-authenticate",
+              "ways": [
+                "browser"
+              ],
+              "run": {
+                "command": "agy_acp_server.par",
+                "args": [
+                  "--uid="
+                ],
+                "env": {
+                  "AGY_ACP_FORCE_FILE_STORAGE": "1",
+                  "PYTHONUNBUFFERED": "1",
+                  "BROWSER": "true"
+                },
+                "inheritEnv": [
+                  "GEMINI_HOME"
+                ],
+                "privateTemp": true
+              },
+              "method": "oauth-personal",
+              "link": {
+                "source": "Open the following link to authenticate the ACP server:\\s*(\\S+)",
+                "flags": ""
+              }
+            }
+          },
+          "cli": {
+            "name": "agy_acp_server.par",
+            "download": {
+              "version": "1.3.0",
+              "assets": {
+                "darwin-arm64": {
+                  "url": "https://dl.google.com/agy-extensions/releases/macos/agy-acp-server-1.3.0-darwin-arm64.zip",
+                  "sha256": "7cd97045f7b4fe81175a107cdf16f9c51484e3c78a5162cae415338bb6aa5b88",
+                  "files": {
+                    "agy_acp_server.par": "cb1f0725183ed922079ed6cd1d2422b4d8be44c5fb60be3e9a43d8d04f99a18e",
+                    "localharness_external": "b04b00662c1821b953a409d43626b86d1229130eeb2078b4e1304c06199aa481"
+                  }
+                },
+                "darwin-x64": {
+                  "url": "https://dl.google.com/agy-extensions/releases/macos/agy-acp-server-1.3.0-darwin-x86_64.zip",
+                  "sha256": "bb23956b89984bf5d354af2c3725e6c57f0cc1b7228e77a0e91c9c2bc1d47646",
+                  "files": {
+                    "agy_acp_server.par": "f31bd5797eeb225a5efa12e24573f1f4eb157ec00698dd6a2cda6f0d924705cf",
+                    "localharness_external": "d724f49b2c9e440c5d37925b1da203fc204c17dd9c662df45094c641f9806bc6"
+                  }
+                },
+                "linux-x64": {
+                  "url": "https://dl.google.com/agy-extensions/releases/linux/agy-acp-server-1.3.0-linux-x86_64.zip",
+                  "sha256": "9fb60956af0a9d76220a4db91ca9ac88e2a2372ad68f985ab5fceace6b825b96",
+                  "files": {
+                    "agy_acp_server.par": "cf6feaebdacfc2255dcfc8883db99b15de8554698554e2a1e78e5ccec1c68a20",
+                    "localharness_external": "63042ca43fc7a69600683920f7706689b82cf8aecefe21dc18cf35e99c9dde4d"
+                  }
+                },
+                "linux-arm64": {
+                  "url": "https://dl.google.com/agy-extensions/releases/linux/agy-acp-server-1.3.0-linux-arm64.zip",
+                  "sha256": "500b0bc0fb858e88f4df404d4cedf80bf9298c178291e39e383d6c50b111cbdf",
+                  "files": {
+                    "agy_acp_server.par": "03ea51ff7a60cb1b44e65da40fdb35f1f457db7950d1651d9e86945c8aa584c6",
+                    "localharness_external": "7fe676f1234889900800bad3ca50fb9b55f1e16ee4cb82b789f84ae5145fd582"
+                  }
+                },
+                "win32-x64": {
+                  "url": "https://dl.google.com/agy-extensions/releases/windows/agy-acp-server-1.3.0-windows-x86_64.zip",
+                  "sha256": "65215e0688681fa3116e048a9eab27ef53af1bbd6f3da3f1c52bd4911d8b17f9",
+                  "files": {
+                    "agy_acp_server.exe": "bc86a76bfe422a58aed70300fdab65457c7439b9fcb7d3f6c314ea6f79601fa3",
+                    "localharness_external.exe": "b200d5e01725784b45f99ee532b0da22f5fb43f01b16ecd69f225bf1ddf36557"
+                  }
+                },
+                "win32-arm64": {
+                  "url": "https://dl.google.com/agy-extensions/releases/windows/agy-acp-server-1.3.0-windows-arm64.zip",
+                  "sha256": "4a0f469720e9beb9438a979f543fdbfad5022ebe0992c052c590bd78b3144ca3",
+                  "files": {
+                    "agy_acp_server.exe": "060a99d358dcd0dc1cd95394621f53560c46e90be4e9073199ca703890523da9",
+                    "localharness_external.exe": "7c340151ffb33b633453e9521551a25cd131069374e09e464d1b9ddb65d9add7"
+                  }
+                }
+              },
+              "size": "330 MB"
+            }
+          }
+        },
+        "flatpak": {
+          "launch": {
+            "command": "agy_acp_server.par",
+            "args": [
+              "--uid="
+            ],
+            "env": {
+              "AGY_ACP_FORCE_FILE_STORAGE": "1",
+              "PYTHONUNBUFFERED": "1",
+              "BROWSER": "true"
+            },
+            "inheritEnv": [
+              "GEMINI_HOME"
+            ],
+            "privateTemp": true
+          },
+          "signIn": {
+            "read": {
+              "always": null
+            },
+            "login": "",
+            "inApp": {
+              "kind": "acp-authenticate",
+              "ways": [
+                "browser"
+              ],
+              "run": {
+                "command": "agy_acp_server.par",
+                "args": [
+                  "--uid="
+                ],
+                "env": {
+                  "AGY_ACP_FORCE_FILE_STORAGE": "1",
+                  "PYTHONUNBUFFERED": "1",
+                  "BROWSER": "true"
+                },
+                "inheritEnv": [
+                  "GEMINI_HOME"
+                ],
+                "privateTemp": true
+              },
+              "method": "oauth-personal",
+              "link": {
+                "source": "Open the following link to authenticate the ACP server:\\s*(\\S+)",
+                "flags": ""
+              }
+            }
+          },
+          "cli": {
+            "name": "agy_acp_server.par",
+            "download": {
+              "version": "1.3.0",
+              "assets": {
+                "darwin-arm64": {
+                  "url": "https://dl.google.com/agy-extensions/releases/macos/agy-acp-server-1.3.0-darwin-arm64.zip",
+                  "sha256": "7cd97045f7b4fe81175a107cdf16f9c51484e3c78a5162cae415338bb6aa5b88",
+                  "files": {
+                    "agy_acp_server.par": "cb1f0725183ed922079ed6cd1d2422b4d8be44c5fb60be3e9a43d8d04f99a18e",
+                    "localharness_external": "b04b00662c1821b953a409d43626b86d1229130eeb2078b4e1304c06199aa481"
+                  }
+                },
+                "darwin-x64": {
+                  "url": "https://dl.google.com/agy-extensions/releases/macos/agy-acp-server-1.3.0-darwin-x86_64.zip",
+                  "sha256": "bb23956b89984bf5d354af2c3725e6c57f0cc1b7228e77a0e91c9c2bc1d47646",
+                  "files": {
+                    "agy_acp_server.par": "f31bd5797eeb225a5efa12e24573f1f4eb157ec00698dd6a2cda6f0d924705cf",
+                    "localharness_external": "d724f49b2c9e440c5d37925b1da203fc204c17dd9c662df45094c641f9806bc6"
+                  }
+                },
+                "linux-x64": {
+                  "url": "https://dl.google.com/agy-extensions/releases/linux/agy-acp-server-1.3.0-linux-x86_64.zip",
+                  "sha256": "9fb60956af0a9d76220a4db91ca9ac88e2a2372ad68f985ab5fceace6b825b96",
+                  "files": {
+                    "agy_acp_server.par": "cf6feaebdacfc2255dcfc8883db99b15de8554698554e2a1e78e5ccec1c68a20",
+                    "localharness_external": "63042ca43fc7a69600683920f7706689b82cf8aecefe21dc18cf35e99c9dde4d"
+                  }
+                },
+                "linux-arm64": {
+                  "url": "https://dl.google.com/agy-extensions/releases/linux/agy-acp-server-1.3.0-linux-arm64.zip",
+                  "sha256": "500b0bc0fb858e88f4df404d4cedf80bf9298c178291e39e383d6c50b111cbdf",
+                  "files": {
+                    "agy_acp_server.par": "03ea51ff7a60cb1b44e65da40fdb35f1f457db7950d1651d9e86945c8aa584c6",
+                    "localharness_external": "7fe676f1234889900800bad3ca50fb9b55f1e16ee4cb82b789f84ae5145fd582"
+                  }
+                },
+                "win32-x64": {
+                  "url": "https://dl.google.com/agy-extensions/releases/windows/agy-acp-server-1.3.0-windows-x86_64.zip",
+                  "sha256": "65215e0688681fa3116e048a9eab27ef53af1bbd6f3da3f1c52bd4911d8b17f9",
+                  "files": {
+                    "agy_acp_server.exe": "bc86a76bfe422a58aed70300fdab65457c7439b9fcb7d3f6c314ea6f79601fa3",
+                    "localharness_external.exe": "b200d5e01725784b45f99ee532b0da22f5fb43f01b16ecd69f225bf1ddf36557"
+                  }
+                },
+                "win32-arm64": {
+                  "url": "https://dl.google.com/agy-extensions/releases/windows/agy-acp-server-1.3.0-windows-arm64.zip",
+                  "sha256": "4a0f469720e9beb9438a979f543fdbfad5022ebe0992c052c590bd78b3144ca3",
+                  "files": {
+                    "agy_acp_server.exe": "060a99d358dcd0dc1cd95394621f53560c46e90be4e9073199ca703890523da9",
+                    "localharness_external.exe": "7c340151ffb33b633453e9521551a25cd131069374e09e464d1b9ddb65d9add7"
+                  }
+                }
+              },
+              "size": "330 MB"
+            }
+          }
+        },
+        "win32": {
+          "launch": {
+            "command": "agy_acp_server",
+            "args": [],
+            "env": {
+              "AGY_ACP_FORCE_FILE_STORAGE": "1",
+              "PYTHONUNBUFFERED": "1",
+              "BROWSER": "cmd /d /c exit 0 %s"
+            },
+            "inheritEnv": [
+              "GEMINI_HOME"
+            ],
+            "privateTemp": true
+          },
+          "signIn": {
+            "read": {
+              "always": null
+            },
+            "login": "",
+            "inApp": {
+              "kind": "acp-authenticate",
+              "ways": [
+                "browser"
+              ],
+              "run": {
+                "command": "agy_acp_server",
+                "args": [],
+                "env": {
+                  "AGY_ACP_FORCE_FILE_STORAGE": "1",
+                  "PYTHONUNBUFFERED": "1",
+                  "BROWSER": "cmd /d /c exit 0 %s"
+                },
+                "inheritEnv": [
+                  "GEMINI_HOME"
+                ],
+                "privateTemp": true
+              },
+              "method": "oauth-personal",
+              "link": {
+                "source": "Open the following link to authenticate the ACP server:\\s*(\\S+)",
+                "flags": ""
+              }
+            }
+          },
+          "cli": {
+            "name": "agy_acp_server",
+            "download": {
+              "version": "1.3.0",
+              "assets": {
+                "darwin-arm64": {
+                  "url": "https://dl.google.com/agy-extensions/releases/macos/agy-acp-server-1.3.0-darwin-arm64.zip",
+                  "sha256": "7cd97045f7b4fe81175a107cdf16f9c51484e3c78a5162cae415338bb6aa5b88",
+                  "files": {
+                    "agy_acp_server.par": "cb1f0725183ed922079ed6cd1d2422b4d8be44c5fb60be3e9a43d8d04f99a18e",
+                    "localharness_external": "b04b00662c1821b953a409d43626b86d1229130eeb2078b4e1304c06199aa481"
+                  }
+                },
+                "darwin-x64": {
+                  "url": "https://dl.google.com/agy-extensions/releases/macos/agy-acp-server-1.3.0-darwin-x86_64.zip",
+                  "sha256": "bb23956b89984bf5d354af2c3725e6c57f0cc1b7228e77a0e91c9c2bc1d47646",
+                  "files": {
+                    "agy_acp_server.par": "f31bd5797eeb225a5efa12e24573f1f4eb157ec00698dd6a2cda6f0d924705cf",
+                    "localharness_external": "d724f49b2c9e440c5d37925b1da203fc204c17dd9c662df45094c641f9806bc6"
+                  }
+                },
+                "linux-x64": {
+                  "url": "https://dl.google.com/agy-extensions/releases/linux/agy-acp-server-1.3.0-linux-x86_64.zip",
+                  "sha256": "9fb60956af0a9d76220a4db91ca9ac88e2a2372ad68f985ab5fceace6b825b96",
+                  "files": {
+                    "agy_acp_server.par": "cf6feaebdacfc2255dcfc8883db99b15de8554698554e2a1e78e5ccec1c68a20",
+                    "localharness_external": "63042ca43fc7a69600683920f7706689b82cf8aecefe21dc18cf35e99c9dde4d"
+                  }
+                },
+                "linux-arm64": {
+                  "url": "https://dl.google.com/agy-extensions/releases/linux/agy-acp-server-1.3.0-linux-arm64.zip",
+                  "sha256": "500b0bc0fb858e88f4df404d4cedf80bf9298c178291e39e383d6c50b111cbdf",
+                  "files": {
+                    "agy_acp_server.par": "03ea51ff7a60cb1b44e65da40fdb35f1f457db7950d1651d9e86945c8aa584c6",
+                    "localharness_external": "7fe676f1234889900800bad3ca50fb9b55f1e16ee4cb82b789f84ae5145fd582"
+                  }
+                },
+                "win32-x64": {
+                  "url": "https://dl.google.com/agy-extensions/releases/windows/agy-acp-server-1.3.0-windows-x86_64.zip",
+                  "sha256": "65215e0688681fa3116e048a9eab27ef53af1bbd6f3da3f1c52bd4911d8b17f9",
+                  "files": {
+                    "agy_acp_server.exe": "bc86a76bfe422a58aed70300fdab65457c7439b9fcb7d3f6c314ea6f79601fa3",
+                    "localharness_external.exe": "b200d5e01725784b45f99ee532b0da22f5fb43f01b16ecd69f225bf1ddf36557"
+                  }
+                },
+                "win32-arm64": {
+                  "url": "https://dl.google.com/agy-extensions/releases/windows/agy-acp-server-1.3.0-windows-arm64.zip",
+                  "sha256": "4a0f469720e9beb9438a979f543fdbfad5022ebe0992c052c590bd78b3144ca3",
+                  "files": {
+                    "agy_acp_server.exe": "060a99d358dcd0dc1cd95394621f53560c46e90be4e9073199ca703890523da9",
+                    "localharness_external.exe": "7c340151ffb33b633453e9521551a25cd131069374e09e464d1b9ddb65d9add7"
+                  }
+                }
+              },
+              "size": "125 MB"
+            }
+          }
+        }
+      }
+    }
+  ],
+  "catalog": {
+    "url": "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json",
+    "blocked": {
+      "devin": "Devin has no qualified mode that asks before edits.",
+      "factory-droid": "Factory Droid’s Script tool can run without asking Althar.",
+      "auggie": "Auggie needs tool-specific permission configuration and a licensing review before joining Althar."
+    },
+    "profiles": [
+      {
+        "id": "cursor",
+        "name": "Cursor",
+        "command": "cursor-agent",
+        "args": [
+          "acp"
+        ],
+        "mode": "default",
+        "readerMode": "plan",
+        "guide": "https://cursor.com/docs/cli/acp"
+      },
+      {
+        "id": "gemini",
+        "name": "Gemini CLI",
+        "command": "gemini",
+        "args": [
+          "--acp",
+          "--approval-mode",
+          "default"
+        ],
+        "mode": "default",
+        "readerMode": "default",
+        "guide": "https://geminicli.com/docs/ide-integration/"
+      },
+      {
+        "id": "goose",
+        "name": "Goose",
+        "command": "goose",
+        "args": [
+          "acp"
+        ],
+        "mode": "approve",
+        "readerMode": "approve",
+        "guide": "https://block.github.io/goose/docs/guides/acp/"
+      },
+      {
+        "id": "pi-acp",
+        "name": "Pi",
+        "command": "pi-acp",
+        "args": [],
+        "mode": null,
+        "readerMode": null,
+        "guide": "https://github.com/svkozak/pi-acp"
+      },
+      {
+        "id": "omp",
+        "name": "Oh My Pi",
+        "command": "omp",
+        "args": [
+          "acp"
+        ],
+        "env": {
+          "PI_NO_PTY": "1"
+        },
+        "mode": "default",
+        "readerMode": "default",
+        "guide": "https://omp.sh"
+      },
+      {
+        "id": "kiro",
+        "name": "Kiro",
+        "command": "kiro-cli",
+        "args": [
+          "acp",
+          "--agent-engine=v3"
+        ],
+        "mode": "default",
+        "readerMode": "default",
+        "guide": "https://kiro.dev/docs/cli/acp/"
+      },
+      {
+        "id": "muse-code",
+        "name": "Muse Code",
+        "command": "muse",
+        "args": [
+          "acp"
+        ],
+        "env": {
+          "MUSE_EXPERIMENTAL_ACP": "on"
+        },
+        "mode": "default",
+        "readerMode": "default",
+        "guide": "https://dev.meta.ai/docs/muse-code"
+      },
+      {
+        "id": "cline",
+        "name": "Cline",
+        "command": "cline",
+        "args": [
+          "--acp"
+        ],
+        "mode": "act",
+        "readerMode": "act",
+        "guide": "https://docs.cline.bot/cline-cli/overview"
+      },
+      {
+        "id": "kilo",
+        "name": "Kilo",
+        "command": "kilo",
+        "args": [
+          "acp"
+        ],
+        "mode": "build",
+        "readerMode": "build",
+        "guide": "https://kilo.ai/docs"
+      },
+      {
+        "id": "mastracode",
+        "name": "Mastra Code",
+        "command": "mastracode",
+        "args": [
+          "--acp"
+        ],
+        "mode": "build",
+        "readerMode": "build",
+        "guide": "https://mastra.ai/reference/code-sdk/acp-server"
+      },
+      {
+        "id": "hermes",
+        "name": "Hermes",
+        "command": "hermes",
+        "args": [
+          "acp"
+        ],
+        "mode": null,
+        "readerMode": null,
+        "guide": "https://hermes-agent.nousresearch.com/docs/user-guide/features/acp"
+      },
+      {
+        "id": "letta",
+        "name": "Letta",
+        "command": "npx",
+        "args": [
+          "--yes",
+          "@letta-ai/letta-acp"
+        ],
+        "mode": "standard",
+        "readerMode": "standard",
+        "modeOption": "permissions",
+        "guide": "https://github.com/letta-ai/letta-acp"
+      }
+    ]
+  },
+  "secrets": {
+    "places": [
+      ".ssh",
+      ".aws",
+      ".azure",
+      ".config/gcloud",
+      ".kube",
+      ".docker/config.json",
+      ".gnupg",
+      ".password-store",
+      ".netrc",
+      ".git-credentials",
+      ".config/git/credentials",
+      ".npmrc",
+      ".pypirc",
+      ".gem/credentials",
+      ".cargo/credentials",
+      ".cargo/credentials.toml",
+      ".config/gh",
+      ".config/glab-cli",
+      ".config/hub",
+      ".vault-token",
+      ".terraform.d/credentials.tfrc.json",
+      ".pgpass",
+      ".my.cnf",
+      ".boto",
+      ".s3cfg",
+      "Library/Keychains",
+      ".local/share/keyrings",
+      ".claude/.credentials.json",
+      ".codex/auth.json"
+    ],
+    "cliSignIns": [
+      ".config/gh",
+      ".config/glab-cli",
+      ".config/hub"
+    ]
+  },
+  "plainStrategy": {
+    "compacts": false,
+    "usage": "plan"
+  },
+  "refusalMeta": "althar/refusal",
+  "bwrapTry": [
+    "--ro-bind",
+    "/",
+    "/",
+    "--dev",
+    "/dev",
+    "--unshare-user",
+    "--unshare-net",
+    "true"
+  ]
+}

@@ -1,0 +1,45 @@
+import type { Scenario } from '../src/index'
+
+/** What a person does that no agent answers. */
+export const commands: ReadonlyArray<Scenario> = [
+  {
+    name: 'a project opened from its folder, its tasks kept, and what the person sets',
+    repositories: ['ledger', 'web'],
+    steps: [
+      { call: 'GrantWorkspaceFolder', with: { path: '$repository.ledger' }, keep: 'folder' },
+      { call: 'ReadFolder', with: { grant: '$folder.grant' } },
+      { call: 'OpenProject', with: { grant: '$folder.grant', name: 'Ledger' }, keep: 'project' },
+      { call: 'RenameProject', with: { projectId: '$project.id', name: 'The ledger' } },
+      { call: 'GrantWorkspaceFolder', with: { path: '$repository.web' }, keep: 'second' },
+      { call: 'AddRepositories', with: { projectId: '$project.id', grant: '$second.grant' } },
+      { call: 'GetRepositories', with: { projectId: '$project.id' } },
+      { call: 'CreateTask', with: { projectId: '$project.id', title: 'Round to the cent', repositories: ['ledger'] }, keep: 'task' },
+      { watch: ['$task.threadId'] },
+      { call: 'RenameTask', with: { taskId: '$task.id', title: 'Round each line to the cent' } },
+      { call: 'PinTask', with: { taskId: '$task.id', pinned: true } },
+      { call: 'GetPins', with: { projectId: '$project.id' } },
+      { call: 'CreateTask', with: { projectId: '$project.id', title: 'Page on failure', repositories: ['web'] }, keep: 'other' },
+      { call: 'AbandonTask', with: { taskId: '$other.id' } },
+      { call: 'ReopenTask', with: { taskId: '$other.id' } },
+      { call: 'ShelveTask', with: { taskId: '$other.id', shelf: 'scratch' } },
+      { call: 'SetInstructions', with: { body: 'Write in British English.' } },
+      { call: 'SetInstructions', with: { projectId: '$project.id', body: 'Run the tests with bun.' } },
+      { call: 'GetInstructions', with: { projectId: '$project.id' } },
+      {
+        call: 'SetProjectRules',
+        with: { projectId: '$project.id', permissions: 'ask', commands: [{ pattern: 'npm publish', decision: 'never' }] },
+      },
+      { call: 'GetProjectRules', with: { projectId: '$project.id' } },
+      { call: 'SetCoAuthor', with: { on: false } },
+      { call: 'SetAgentsAtOnce', with: { count: 3 } },
+      { do: 'advance', ms: 60_000 },
+      { call: 'SetPlansAndReviews', with: { rounds: 2 } },
+      { call: 'GetSettings' },
+      { call: 'GetSettingChanges', with: { projectId: null } },
+      { call: 'GetThread', with: { threadId: '$task.threadId' } },
+      { call: 'GetBoard', with: { projectId: '$project.id' } },
+      { call: 'GetHome' },
+      { call: 'RenameTask', with: { taskId: 'task_missing', title: 'Nowhere' }, refused: true },
+    ],
+  },
+]

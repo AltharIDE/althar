@@ -162,6 +162,8 @@ export type StoreFailure =
       readonly backup: string | null
       readonly reason: string
     }
+  /** A newer Althar moved it on: `version` opened it last, null where none said. */
+  | { readonly stopped: 'newer'; readonly backup: null; readonly reason: string; readonly version: string | null }
   | { readonly stopped: 'held'; readonly backup: null; readonly reason: string }
 
 /**

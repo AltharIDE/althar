@@ -225,12 +225,15 @@ export const taskShipRoute = (changes: Changes['Service'], taskId: string) =>
  * Where an open pull request a Ship goes on to merge stands, read from its host now: gone (merged or closed); to merge
  * now, as its branch's merge queue waits for the checks itself, or every check it requires has passed (or the host
  * can't say which); waiting, on the required checks still to finish (optional ones never hold it); or not to merge, a
- * required check having failed, by name. `refused`: its host refused to merge it or put it in its queue, so its checks are
- * read though its branch has a queue; those it is held to only missing, none queued or running, are checks that haven't
- * started (`unstarted`), which it waits for as long as its caller lets it.
+ * required check having failed, by name, and Althar running it again no more (`checksRunAgain`). `refused`: its host
+ * refused to merge it or put it in its queue, so its checks are read though its branch has a queue; those it is held to only
+ * missing, none queued or running, are checks that haven't started (`unstarted`), which it waits for as long as its caller
+ * lets it.
  */
 export type MergeStanding =
   | { readonly kind: 'gone'; readonly name: string }
+  /** At another commit than it was to merge at: someone pushed since. */
+  | { readonly kind: 'moved'; readonly name: string }
   | {
       readonly kind: 'merge'
       readonly name: string
@@ -245,25 +248,30 @@ export type MergeStanding =
       /** Refused with none of the checks it is held to queued or running: they haven't started, or never will. */
       readonly unstarted?: true
     }
+  /** A required check failed, and whether Althar runs it again isn't known, its host not answering when it was looked at. */
+  | { readonly kind: 'unseen'; readonly name: string; readonly target: string; readonly on: ReadonlyArray<string> }
+  /** Its host didn't answer: it is asked again. */
+  | { readonly kind: 'unread'; readonly name: string }
   | { readonly kind: 'failed'; readonly name: string; readonly failed: ReadonlyArray<string> }
 
 /** What holds a merge apart from its checks, that waiting on them never clears. Being behind isn't: a queue merges it as it is. */
 const BLOCKERS: ReadonlySet<HostNeed['kind']> = new Set(['approvals', 'code_owners', 'changes_requested', 'conversations', 'signatures'])
 
-export const mergeStandingOf = (changes: Changes['Service'], taskId: string, url: string, refused = false) =>
+export const mergeStandingOf = (changes: Changes['Service'], taskId: string, url: string, head: string | null, refused = false) =>
   Effect.gen(function* () {
     const { host, repository, change } = yield* changes.pullRequest(taskId, url)
     const name = nameOf(change)
-    const read = yield* host.change(repository, change.number, { queue: true })
+    const read = yield* changes.changeNow(taskId, url)
     if (read.state !== 'open') return { kind: 'gone', name } satisfies MergeStanding
     // In its branch's queue, or merging through one: the queue waits for its checks. Unless the queue refused it, as GitHub's
     // does a pull request whose own checks haven't passed yet.
     if (read.queued === true) return { kind: 'merge', name } satisfies MergeStanding
+    if (head === null || read.headSha !== head) return { kind: 'moved', name } satisfies MergeStanding
     if (!refused) {
       const ways = yield* host.mergeWays(repository, read.target).pipe(Effect.orElseSucceed(() => null))
       if (ways?.queue != null) return { kind: 'merge', name } satisfies MergeStanding
     }
-    const ran: ReadonlyArray<Check> | null = read.headSha === null ? null : yield* host.checks(repository, read.headSha)
+    const ran: ReadonlyArray<Check> = yield* host.checks(repository, head)
     const rules: MergeRules | null =
       host.mergeRules === undefined ? null : yield* host.mergeRules(repository, read).pipe(Effect.orElseSucceed(() => null))
     // Refused while something besides its checks holds it, as its host says (a conflict, an approval short), waiting on its
@@ -271,11 +279,18 @@ export const mergeStandingOf = (changes: Changes['Service'], taskId: string, url
     if (refused && (read.conflicts === true || (rules?.needs ?? []).some((need) => need.state === 'unmet' && BLOCKERS.has(need.kind))))
       return { kind: 'merge', name } satisfies MergeStanding
     const required = rules?.requiredChecks ?? null
-    const need = checksNeedOf(ran === null || read.headSha === null ? null : checksOf(read.headSha, ran), required)
-    if (need.state === 'unmet') return { kind: 'failed', name, failed: need.who ?? [] } satisfies MergeStanding
-    // Refused, a check it is held to that is queued or running will finish; one only missing may never start.
+    const need = checksNeedOf(checksOf(head, ran), required)
     const counted = (check: Check) => !Array.isArray(required) || (required as ReadonlyArray<string>).includes(check.name)
-    const unstarted = refused && (ran ?? []).every((check) => !counted(check) || (check.state !== 'queued' && check.state !== 'running'))
+    if (need.state === 'unmet') {
+      const on = need.who ?? []
+      const failing = ran.filter((check) => (check.state === 'failed' || check.state === 'cancelled') && counted(check))
+      const again = yield* changes.checksRunAgain(taskId, url, head, failing).pipe(Effect.orElseSucceed(() => 'unseen' as const))
+      if (again === 'yet') return { kind: 'waiting', name, target: read.target, on } satisfies MergeStanding
+      if (again === 'unseen') return { kind: 'unseen', name, target: read.target, on } satisfies MergeStanding
+      return { kind: 'failed', name, failed: again.over } satisfies MergeStanding
+    }
+    // Refused, a check it is held to that is queued or running will finish; one only missing may never start.
+    const unstarted = refused && ran.every((check) => !counted(check) || (check.state !== 'queued' && check.state !== 'running'))
     if (need.state === 'waiting')
       return {
         kind: 'waiting',
@@ -284,5 +299,8 @@ export const mergeStandingOf = (changes: Changes['Service'], taskId: string, url
         on: need.who ?? [],
         ...(unstarted ? { unstarted: true as const } : {}),
       } satisfies MergeStanding
+    // Its host can't say which are required, or that any ran: not past one seen red.
+    const red = need.state === 'met' ? [] : ((yield* changes.seenRed(taskId, url, head))?.red ?? [])
+    if (red.length > 0) return { kind: 'unseen', name, target: read.target, on: red } satisfies MergeStanding
     return { kind: 'merge', name, ...(need.state === 'met' ? { green: true as const } : {}) } satisfies MergeStanding
   })

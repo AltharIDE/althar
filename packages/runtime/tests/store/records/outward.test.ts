@@ -1,6 +1,6 @@
 import type { ProjectId } from '@althar/domain'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect } from 'effect'
+import { Deferred, Effect, Fiber } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { OutwardUncertain } from '../../../src/kit/errors/errors'
@@ -95,6 +95,35 @@ describe('an outward action’s record', () => {
         OutwardUncertain,
       )
       assert.strictEqual(calls, 0)
+    }).pipe(Effect.provide(runtime())),
+  )
+
+  it.live('records as uncertain one whose asker is let go of as its service answers, in this launch already', () =>
+    Effect.gen(function* () {
+      const projectId = yield* opened
+      const asked = yield* Deferred.make<void>()
+      const asking = yield* Effect.forkChild(act(projectId, 'let-go', Effect.andThen(Deferred.succeed(asked, undefined), Effect.never)))
+      yield* Deferred.await(asked)
+      yield* Fiber.interrupt(asking)
+      assert.deepStrictEqual(yield* recordOf('let-go'), { receipt: 'uncertain', response: null, item: 'uncertain', lastError: null })
+    }).pipe(Effect.provide(runtime())),
+  )
+
+  it.live('takes one cut short as it was asked for uncertain, and asks it no second time', () =>
+    Effect.gen(function* () {
+      const projectId = yield* opened
+      let calls = 0
+      const called = Effect.sync(() => (calls += 1))
+      for (const [key, cut] of [
+        ['stopped', Effect.interrupt],
+        ['fault', Effect.die(new TypeError('no such field'))],
+      ] as const) {
+        calls = 0
+        yield* Effect.exit(act(projectId, key, Effect.andThen(called, cut)))
+        assert.deepStrictEqual(yield* recordOf(key), { receipt: 'uncertain', response: null, item: 'uncertain', lastError: null })
+        assert.instanceOf(yield* Effect.flip(act(projectId, key, called)), OutwardUncertain)
+        assert.strictEqual(calls, 1)
+      }
     }).pipe(Effect.provide(runtime())),
   )
 })

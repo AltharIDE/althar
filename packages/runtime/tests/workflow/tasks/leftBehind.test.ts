@@ -18,7 +18,7 @@ import { Changes } from '../../../src/workflow/changes/changes'
 import { Connections } from '../../../src/connections/connections'
 import { Instance } from '../../../src/store/instance/instance'
 import { Launches } from '../../../src/workspace/launches/launches'
-import { doomedOf, forebearsOf, LeftBehind } from '../../../src/workflow/tasks/leftBehind'
+import { doomedOf, forebearsOf, LeftBehind, sparedOf } from '../../../src/workflow/tasks/leftBehind'
 import { type Listed, listProcesses, marksOf, RUN, WORK, WORKER } from '../../../src/kit/machine/machine'
 import { Plans } from '../../../src/workflow/plans/plans'
 import { processes, treeOf } from '../../../src/kit/machine/ports'
@@ -197,6 +197,16 @@ describe('what to stop by its mark', () => {
       doomedOf(listing, new Map(), () => true, 20, spared),
       [],
     )
+  })
+
+  it('is nothing of another runtime’s under the same harness, whose ids are the same', () => {
+    // The other runtime, under the harness that runs both, with an agent on the same task.
+    const beside = new Map([...listing, [70, { parent: 10, cpu: 0, memory: 0 }] as const, [71, { parent: 70, cpu: 0, memory: 0 }] as const])
+    const marked = new Map([...marks, [71, 'task:task_a'] as const])
+    const stopped = (harness?: number) =>
+      [...doomedOf(beside, marked, (work) => work === 'task:task_a', 20, sparedOf(beside, 20, harness))].toSorted((a, b) => a - b)
+    assert.deepStrictEqual(stopped(), [40, 41, 70, 71])
+    assert.deepStrictEqual(stopped(10), [40, 41])
   })
 })
 

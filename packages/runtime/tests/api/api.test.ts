@@ -35,6 +35,7 @@ import { SqlClient } from 'effect/sql'
 
 import { fakeGitHub, install } from '../../../skills/tests/support'
 import { defineTool } from '../../src/store/tools/toolDefinition'
+import { lineWith } from '../../src/agents/accounts/accounts'
 import { ToolServer } from '../../src/agents/tools/toolServer'
 import { thisDevice } from '../../src/store/words/device'
 import { connection, services } from '../../src/api/api'
@@ -680,7 +681,7 @@ describe('the API', () => {
         const status = yield* client.Status({})
         assert.strictEqual(status.apiVersion, API_VERSION)
         // What the workspace has it says to every client, a window too, so one of a newer release makes none it lacks.
-        assert.deepStrictEqual((yield* client.GetConnectionInfo({})).has, [...API_CALLS])
+        assert.deepStrictEqual((yield* client.GetConnectionInfo({})).has, API_CALLS.toSorted())
         assert.deepStrictEqual(
           status.agents.map((agent) => [agent.id, agent.signIn]),
           [
@@ -1533,7 +1534,7 @@ describe('accounts, through the API', () => {
           })
           assert.deepStrictEqual([client2.home, client2.adoptedFrom], [chosen, 'a folder you chose'])
           const signIn = yield* client.SignInAccount({ commandId: commandId(), accountId: work.id })
-          assert.deepStrictEqual(signIn, { line: `FAKE_HOME='${work.home}' fake-login codex`, opened: true })
+          assert.deepStrictEqual(signIn, { line: lineWith('FAKE_HOME', work.home ?? '', 'fake-login codex'), opened: true })
           assert.include(opened, signIn.line)
           yield* client.OrderAccounts({ commandId: commandId(), agentId: 'codex', accountIds: [client2.id] })
           yield* client.RenameAccount({ commandId: commandId(), accountId: work.id, name: 'Work plan' })
@@ -3585,7 +3586,7 @@ describe('code hosts and trackers, through the API', () => {
         const linear = makeFakeService({ product: 'linear' })
         linear.addIssue({ ref: 'MER-231', title: 'Rate-limit refunds like charges' })
         const jira = makeFakeService({ product: 'jira_dc' })
-        const { client, grant } = yield* connected({
+        const { client, grant, store } = yield* connected({
           countdown: Duration.millis(100),
           connectors: Layer.succeed(
             Connectors,
@@ -3647,7 +3648,19 @@ describe('code hosts and trackers, through the API', () => {
             .reason,
           'SignInUnavailable',
         )
+        // One a later Althar made with a product this one doesn't know is left out, and the others are listed.
+        yield* store(
+          Effect.flatMap(SqlClient.SqlClient, (sql) =>
+            Effect.andThen(
+              sql`INSERT INTO vocab_connection_product (word) VALUES ('later')`,
+              sql`INSERT INTO connections SELECT ${`conn_${'e'.repeat(32)}`}, device_id, 'later', web_url, api_url, account_id, account_login,
+                account_name, auth, credential_ref, expires_at, state, created_at, updated_at, revision, cli, workspace_key, workspace_name
+                FROM connections WHERE id = ${own.id}`,
+            ),
+          ),
+        )
         assert.lengthOf((yield* client.ListConnections()).connections, 3)
+        yield* store(Effect.flatMap(SqlClient.SqlClient, (sql) => sql`DELETE FROM connections WHERE product = 'later'`))
 
         const project = yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(working) })
         // Where its code is, as the list and connecting say it: on the GitHub its remote names.

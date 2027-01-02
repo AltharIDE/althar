@@ -1,17 +1,37 @@
 import { existsSync } from 'node:fs'
-import { type Account, type CodeHost, type ConnectorFailed, type PushTarget, type Repository, products } from '@althar/connectors'
+import {
+  type Account,
+  type Check,
+  type CodeHost,
+  type ConnectorFailed,
+  type PushTarget,
+  type Repository,
+  products,
+} from '@althar/connectors'
 import type { ActorId, ProjectId } from '@althar/domain'
 import type { Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
 import { Cause, Effect, Option, Schema } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 import { touchCard } from '../../store/threads/cards'
-import { type Asked, type ChangeSummary, type Held, type LinkRow, type Snapshot, type Store, filesWord, refusalOf } from './changeRecords'
+import {
+  type Asked,
+  type ChangeSummary,
+  type Held,
+  type LinkRow,
+  type PushedBy,
+  type Snapshot,
+  type Store,
+  filesWord,
+  refusalOf,
+} from './changeRecords'
 import { toldOf } from './listening'
+import { stepOwes } from './stepPublishing'
 import { LOGS_TO_LEAD, logForLead, logPage, readLog } from '../../connections/codeHosts/checkLogs'
 import type { Agents } from '../../store/instance/config'
 import type { Connections } from '../../connections/connections'
-import { editPullRequest, personsWordOf, replyOnPullRequest } from '../pullRequests/coordinatorPullRequests'
+import { editPullRequest, notDone, personsWordOf, repliedOn, replyOnPullRequest } from '../pullRequests/coordinatorPullRequests'
+import { answerLost } from '../../store/records/outward'
 import { thisDevice } from '../../store/words/device'
 import { TagAsked, tagOnHost } from '../pullRequests/coordinatorReleases'
 import type { AskedAction, Errands } from '../../connections/errands/errands'
@@ -151,6 +171,7 @@ interface ChangeLeadToolsDependencies {
   readonly leadRanAgain: (
     link: LinkRow,
     sha: string,
+    ran: ReadonlyArray<Check>,
   ) => Effect.Effect<
     void,
     SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict,
@@ -158,12 +179,7 @@ interface ChangeLeadToolsDependencies {
   >
   readonly locked: (taskId: string) => <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
   readonly provide: <A, E>(effect: Effect.Effect<A, E, Store>) => Effect.Effect<A, E, never>
-  readonly push: (
-    taskId: string,
-    seen: string,
-    url?: string,
-    by?: 'person' | 'althar' | 'ship',
-  ) => Effect.Effect<{ change: ChangeSummary }, unknown, Store>
+  readonly push: (taskId: string, seen: string, url?: string, by?: PushedBy) => Effect.Effect<{ change: ChangeSummary }, unknown, Store>
   readonly pushesFor: (taskId: string) => Effect.Effect<boolean, SqlError.SqlError | Schema.SchemaError, SqlClient.SqlClient | Policies>
   readonly pushFailed: (cause: Cause.Cause<unknown>) => string
   readonly pushTag: (
@@ -278,6 +294,19 @@ export const makeChangeLeadTools = (dependencies: ChangeLeadToolsDependencies) =
       pull_request: Schema.optional(Schema.NullOr(Schema.Union([Schema.Number, Schema.String]))),
     })
 
+    /** One of the task's pull requests, as the lead names it, or its only one; refused where the name is none of them, and said where it has none yet. */
+    const namedIn = (taskId: string, pullRequest: string | number | null | undefined) =>
+      Effect.gen(function* () {
+        const named = pullRequest == null ? null : String(pullRequest).trim().toLowerCase()
+        const seen = yield* urlsOf(taskId)
+        const chosen = named === null ? undefined : seen.find((candidate) => isNamed(candidate, named))
+        if (named !== null && chosen === undefined && seen.length > 0)
+          return yield* new ToolRefused({
+            message: `This task's pull requests are ${seen.map(shortNameOf).join(', ')}. Name one of those.`,
+          })
+        return yield* current(taskId, chosen?.url)
+      })
+
     /**
      * A check's whole log on the task's pull request, a page at a time
      * (ADR-041): the lead reads from where it asks, the last page without,
@@ -286,14 +315,7 @@ export const makeChangeLeadTools = (dependencies: ChangeLeadToolsDependencies) =
      */
     const readCheckLog = (taskId: string, asked: typeof LogAsked.Type) =>
       Effect.gen(function* () {
-        const named = asked.pull_request == null ? null : String(asked.pull_request).trim().toLowerCase()
-        const seen = yield* urlsOf(taskId)
-        const chosen = named === null ? undefined : seen.find((candidate) => isNamed(candidate, named))
-        if (named !== null && chosen === undefined)
-          return yield* new ToolRefused({
-            message: `This task's pull requests are ${seen.map(shortNameOf).join(', ')}. Name one of those.`,
-          })
-        const { snapshot, host, repository } = yield* current(taskId, chosen?.url)
+        const { snapshot, host, repository } = yield* namedIn(taskId, asked.pull_request)
         const now = yield* host.change(repository, snapshot.number, { queue: asked.queue === true })
         const ref = asked.queue === true ? now.queueSha : now.headSha
         if (ref === null || ref === undefined)
@@ -315,19 +337,6 @@ export const makeChangeLeadTools = (dependencies: ChangeLeadToolsDependencies) =
         // A log its host keeps but wouldn't give is refused, with why; a check it keeps none of is said, with what it reported.
         if (read.log === null) return read.kept ? yield* new ToolRefused({ message: logForLead(read) }) : `${on}: ${logForLead(read)}`
         return logPage(read.log, asked.from_line, check.name, on)
-      })
-
-    /** One of the task's pull requests, as the lead names it, or its only one; refused where the name is none of them. */
-    const namedIn = (taskId: string, pullRequest: string | number | null | undefined) =>
-      Effect.gen(function* () {
-        const named = pullRequest == null ? null : String(pullRequest).trim().toLowerCase()
-        const seen = yield* urlsOf(taskId)
-        const chosen = named === null ? undefined : seen.find((candidate) => isNamed(candidate, named))
-        if (named !== null && chosen === undefined)
-          return yield* new ToolRefused({
-            message: `This task's pull requests are ${seen.map(shortNameOf).join(', ')}. Name one of those.`,
-          })
-        return yield* current(taskId, chosen?.url)
       })
 
     const readChecks = (taskId: string, asked: typeof ChecksAsked.Type) =>
@@ -463,14 +472,7 @@ export const makeChangeLeadTools = (dependencies: ChangeLeadToolsDependencies) =
      */
     const rerunCheck = (taskId: string, asked: typeof RerunAsked.Type) =>
       Effect.gen(function* () {
-        const named = asked.pull_request == null ? null : String(asked.pull_request).trim().toLowerCase()
-        const seen = yield* urlsOf(taskId)
-        const chosen = named === null ? undefined : seen.find((candidate) => isNamed(candidate, named))
-        if (named !== null && chosen === undefined)
-          return yield* new ToolRefused({
-            message: `This task's pull requests are ${seen.map(shortNameOf).join(', ')}. Name one of those.`,
-          })
-        const { link, snapshot, host, repository } = yield* current(taskId, chosen?.url)
+        const { link, snapshot, host, repository } = yield* namedIn(taskId, asked.pull_request)
         const now = yield* host.change(repository, snapshot.number)
         const name = nameOf(snapshot)
         if (now.state !== 'open') return yield* new ToolRefused({ message: `${name} is ${now.state}, so its checks don't run again.` })
@@ -500,7 +502,11 @@ export const makeChangeLeadTools = (dependencies: ChangeLeadToolsDependencies) =
         const refused = tried.filter((one) => one.refused !== null)
         // Heard as a rerun's, so its new outcome is the lead's once it ends, and Althar doesn't run it again by itself.
         if (again.length > 0) {
-          yield* leadRanAgain(link, sha)
+          yield* leadRanAgain(
+            link,
+            sha,
+            tried.filter((one) => one.again).map((one) => one.check),
+          )
           yield* sayOn(link, `Running ${again.length === 1 ? 'a check' : `${again.length} checks`} on ${name} again.`)
           wakeNow(taskId)
         }
@@ -739,6 +745,7 @@ export const makeChangeLeadTools = (dependencies: ChangeLeadToolsDependencies) =
                   access.projectId,
                   { ...replied, pull_request: replied.pull_request },
                   by,
+                  agents.list.map((entry) => entry.definition.name),
                   personsWordOf(errands, access),
                 )
               if (seen.length > 1 && (named === undefined || matching.length > 1))
@@ -751,6 +758,11 @@ export const makeChangeLeadTools = (dependencies: ChangeLeadToolsDependencies) =
                   threadId: replied.thread_id ?? null,
                   by,
                   ...(named === undefined ? {} : { url: named.url }),
+                }),
+              ).pipe(
+                Effect.mapError((error) => {
+                  const on = named ?? seen[0]
+                  return answerLost(error) ? notDone(repliedOn(on === undefined ? 'the pull request' : nameOf(on)))(error) : error
                 }),
               )
               return `Replied on ${nameOf(change)}.`
@@ -790,7 +802,7 @@ export const makeChangeLeadTools = (dependencies: ChangeLeadToolsDependencies) =
                   personsWordOf(errands, access),
                 )
               // A name of the task's kind (web#3) must be one of its own, with one pull request as with several.
-              if ((named !== null || seen.length > 1) && (one === undefined || matching.length > 1))
+              if (seen.length > 0 && (named !== null || seen.length > 1) && (one === undefined || matching.length > 1))
                 return yield* new ToolRefused({
                   message:
                     seen.length > 1
@@ -885,7 +897,13 @@ export const makeChangeLeadTools = (dependencies: ChangeLeadToolsDependencies) =
                 // unless something holds them for the person: then they are asked, with why.
                 // What holds them is the last word: the fix for failing checks below doesn't go up past it.
                 const pushes = yield* pushesFor(taskId)
-                let held = pushes ? yield* heldOf(taskId, link, snapshot, path, branch, ahead) : null
+                // Nor while its run has yet to publish: what was committed past its step goes up on the person's word alone.
+                const owes = yield* stepOwes(taskId)
+                let held = owes
+                  ? "The task's own publishing isn't done yet"
+                  : pushes
+                    ? yield* heldOf(taskId, link, snapshot, path, branch, ahead)
+                    : null
                 if (pushes && held === null) {
                   const pushed = yield* Effect.exit(push(taskId, ahead.head, snapshot.url, 'althar'))
                   if (pushed._tag === 'Success')
@@ -896,18 +914,19 @@ export const makeChangeLeadTools = (dependencies: ChangeLeadToolsDependencies) =
                   yield* Effect.logWarning('Could not push the lead’s commits by itself: the person is asked instead', pushed.cause)
                   held = pushFailed(pushed.cause)
                 }
-                if (held !== null) yield* holdPush(link, ahead.head, held)
+                if (pushes && held !== null) yield* holdPush(link, ahead.head, held)
                 // Where every push is the person's, checks that failed are still the lead's to see through, whether or not the person
                 // has looked: its fix goes up at once (ADR-040, ADR-070), unless the person said something on the task since those
                 // checks came, when what it committed may be for that, or the branch had commits not pushed yet when the lead was told,
                 // which the fix would take up with it. Anything else waits for the person, as ever.
-                const fixing = pushes || snapshot.maintainerEdit === true ? null : yield* fixingOn(link)
+                const fixing =
+                  owes || pushes || snapshot.maintainerEdit === true || snapshot.guarded === true ? null : yield* fixingOn(link)
                 const earlier =
                   fixing !== null && fixing.open && fixing.failing && !fixing.spoken
                     ? yield* pendingAtFailure(link, snapshot.headSha, path, ahead.from)
                     : null
                 if (earlier === false) {
-                  const pushed = yield* Effect.exit(push(taskId, ahead.head, snapshot.url))
+                  const pushed = yield* Effect.exit(push(taskId, ahead.head, snapshot.url, 'lead'))
                   if (pushed._tag === 'Success')
                     return [
                       `Pushed ${commitsWord(ahead.count)} to ${where}: a fix for failing checks goes up as you make it. Its checks run again, and you'll be told if they fail.`,

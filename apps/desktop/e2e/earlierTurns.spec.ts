@@ -4,10 +4,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
-import { expect, type Locator, type Page, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, openFirstProject, shown, startTask, still, toConversation } from './support'
+import { expect, launch, type Loc, type Win } from './driver/driver'
+import { openFirstProject, shown, startTask, toConversation } from './driver/flows'
+import { type LongThread, longThread } from './driver/longThread'
 
 /*
  * Scrolling back through a long thread, with the runtime's own paging: 200
@@ -22,6 +24,9 @@ import { launch, openFirstProject, shown, startTask, still, toConversation } fro
 
 /** Exchanges between the person and an agent: two items each, so four pages of them. */
 const TURNS = 200
+
+/** How each turn starts, as `seed` writes them. */
+const TURN = /^(Question|History turn) \d+$/
 
 /** The items a thread reads at once, as the renderer asks for them (`PAGE` in @althar/contracts). */
 const PAGE = 100
@@ -77,125 +82,67 @@ const seed = (home: string) => {
   }
 }
 
-/** Puts the thread's scroller `top` pixels down, and says where its first visible turn was then, before the scroll is handled. */
-const scrollTo = (thread: Locator, top: number) =>
-  thread.evaluate((element, to) => {
-    let box = element.parentElement!
-    while (!/(auto|scroll)/.test(getComputedStyle(box).overflowY)) box = box.parentElement!
-    box.scrollTop = to
-    const edge = box.getBoundingClientRect().top
-    const item = [...element.querySelectorAll<HTMLElement>('[data-item]')].find((one) => one.getBoundingClientRect().bottom > edge)!
-    return { id: item.dataset.item!, top: item.getBoundingClientRect().top }
-  }, top)
-
 /**
  * Scrolls back page by page to the start of a thread of `total` items, which opened on its latest page, saying how far
  * the turn on show moved as each earlier page came in, in px.
  */
-const backToTheStart = async (page: Page, thread: Locator, total: number) => {
+const backToTheStart = async (page: Win, thread: LongThread, within: Loc, total: number) => {
   const moved: number[] = []
-  // The thread draws only what is near the view (VirtualBlocks): an earlier page shows as the column growing above it.
-  const tall = () =>
-    thread.evaluate((element) => {
-      let box = element.parentElement!
-      while (!/(auto|scroll)/.test(getComputedStyle(box).overflowY)) box = box.parentElement!
-      return box.scrollHeight
-    })
   // Its first message, drawn once the thread is read back to its beginning and scrolled there.
-  const first = thread.getByText('Question 1', { exact: true })
+  const first = within.getByText('Question 1', { exact: true })
   for (let earlier = Math.ceil(total / PAGE) - 1; earlier > 0 && (await first.count()) === 0; earlier--) {
-    const had = await tall()
+    const had = await thread.read()
     // Near the top first, as scrolling there would be, so what is in view at the top is drawn before reading back starts.
-    await thread.evaluate((element) => {
-      let box = element.parentElement!
-      while (!/(auto|scroll)/.test(getComputedStyle(box).overflowY)) box = box.parentElement!
-      box.scrollTop = box.clientHeight * 1.5
-      return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-    })
-    const before = await scrollTo(thread, 200)
+    await thread.near()
+    const before = await thread.scrollTo(200)
     // A page came in, here or as the view neared the top; or none was left to.
-    await expect.poll(async () => (await tall()) > had || (await first.count()) > 0).toBe(true)
-    await expect(thread.getByText('Loading…')).toHaveCount(0)
-    await still(page)
-    const after = await thread.locator(`[data-item="${before.id}"]`).evaluate((one) => one.getBoundingClientRect().top)
-    moved.push(Math.abs(after - before.top))
+    await expect.poll(async () => (await thread.read()) > had || (await first.count()) > 0).toBe(true)
+    await expect(within.getByText('Loading…')).toHaveCount(0)
+    await page.still()
+    moved.push(Math.abs((await thread.topOf(before.id)) - before.top))
   }
   return moved
 }
 
-/** Scrolls from the bottom to the top 40 px a frame and reports the frames' times, in ms. */
-const sweep = (thread: Locator) =>
-  thread.evaluate(
-    (element) =>
-      new Promise<{ frames: number; items: number; p95: number; worst: number }>((resolve) => {
-        let box = element.parentElement!
-        while (!/(auto|scroll)/.test(getComputedStyle(box).overflowY)) box = box.parentElement!
-        box.scrollTop = box.scrollHeight
-        const times: number[] = []
-        let last = performance.now()
-        const step = (now: number) => {
-          times.push(now - last)
-          last = now
-          if (box.scrollTop <= 0) {
-            const sorted = times.slice(1).sort((a, b) => a - b)
-            resolve({
-              frames: sorted.length,
-              items: element.querySelectorAll('[data-item]').length,
-              p95: Math.round(sorted[Math.floor(sorted.length * 0.95)]!),
-              worst: Math.round(sorted.at(-1)!),
-            })
-            return
-          }
-          box.scrollTop -= 40
-          requestAnimationFrame(step)
-        }
-        requestAnimationFrame(step)
-      }),
-  )
-
 test('task and coordinator threads scroll back through 400 turns without the turn on show moving', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-history-'))
   let app = await launch(home)
-  await openFirstProject(app.electronApp, app.page, repository(home))
-  await startTask(app.page, 'History scrolling')
-  await expect(shown(app.page, 'Ready', { exact: true }).first()).toBeVisible()
-  await app.electronApp.close()
+  await openFirstProject(app, repository(home))
+  await startTask(app.window, 'History scrolling')
+  await expect(shown(app.window, 'Ready', { exact: true }).first()).toBeVisible()
+  await app.close()
   const items = seed(home)
   expect(Object.keys(items).sort()).toEqual(['coordinator', 'task'])
   app = await launch(home)
-  const { page } = app
+  const page = app.window
   try {
     await page.getByRole('navigation', { name: 'Projects' }).getByText('kestrel').click()
-    const coordinator = page.locator('section[data-arrivals]').filter({ visible: true }).first()
+    const { thread: said, within: coordinator } = longThread(app, TURN)
     await expect(coordinator.getByText(`History turn ${TURNS}`, { exact: true })).toBeVisible()
-    await still(page)
-    const coordinatorOpened = await coordinator.locator('[data-item]').count()
-    const coordinatorMoved = await backToTheStart(page, coordinator, items.coordinator!)
+    await page.still()
+    const coordinatorOpened = await said.drawn()
+    const coordinatorMoved = await backToTheStart(page, said, coordinator, items.coordinator!)
     await expect(coordinator.getByText('History scrolling [coordinator:plan-no-review] [lead:finish]')).toBeAttached()
-    await scrollTo(coordinator, 0)
-    await still(page)
-    await page.screenshot({ path: 'test-results/history-coordinator-start.png', scale: 'css' })
-    const coordinatorFrames = await sweep(coordinator)
+    await said.scrollTo(0)
+    await page.still()
+    await page.screenshot({ path: 'test-results/history-coordinator-start.png' })
+    const coordinatorFrames = await said.sweep()
 
     await shown(page, /Open task/)
       .first()
       .click()
     await toConversation(page)
-    const task = page.locator('section[data-arrivals]').filter({ visible: true }).first()
+    const { thread: worked, within: task } = longThread(app, TURN)
     await expect(task.getByText(`History turn ${TURNS}`, { exact: true })).toBeVisible()
-    await still(page)
-    const taskOpened = await task.locator('[data-item]').count()
-    const taskMoved = await backToTheStart(page, task, items.task!)
-    await scrollTo(task, 0)
-    await still(page)
-    await page.screenshot({ path: 'test-results/history-task-start.png', scale: 'css' })
-    const taskFrames = await sweep(task)
+    await page.still()
+    const taskOpened = await worked.drawn()
+    const taskMoved = await backToTheStart(page, worked, task, items.task!)
+    await worked.scrollTo(0)
+    await page.still()
+    await page.screenshot({ path: 'test-results/history-task-start.png' })
+    const taskFrames = await worked.sweep()
     // From its latest turn, the navigator takes the person back to the first question, drawn for it.
-    await task.evaluate((element) => {
-      let box = element.parentElement!
-      while (!/(auto|scroll)/.test(getComputedStyle(box).overflowY)) box = box.parentElement!
-      box.scrollTop = box.scrollHeight
-    })
+    await worked.end()
     await expect(task.getByText(`History turn ${TURNS}`, { exact: true })).toBeVisible()
     await expect(task.getByText('Question 1', { exact: true })).toHaveCount(0)
     await page
@@ -212,10 +159,10 @@ test('task and coordinator threads scroll back through 400 turns without the tur
     await expect(task.getByText(middle, { exact: true })).toHaveCount(0)
     await expect(task.getByText(`History turn ${TURNS}`, { exact: true })).toHaveCount(0)
     await task.getByText('Question 1', { exact: true }).click()
-    await page.evaluate(() => document.execCommand('selectAll'))
+    await worked.selectAll()
     await page.keyboard.press('ControlOrMeta+C')
-    await expect.poll(() => app.electronApp.evaluate(({ clipboard }) => clipboard.readText())).toContain(`History turn ${TURNS}`)
-    const copied = await app.electronApp.evaluate(({ clipboard }) => clipboard.readText())
+    await expect.poll(() => app.clipboardText()).toContain(`History turn ${TURNS}`)
+    const copied = await app.clipboardText()
     expect(copied).toMatch(/^Question 1$/m)
     expect(copied).toMatch(new RegExp(`^${middle}$`, 'm'))
     expect(copied).toMatch(new RegExp(`^History turn ${TURNS}$`, 'm'))
@@ -239,6 +186,6 @@ test('task and coordinator threads scroll back through 400 turns without the tur
     expect(coordinatorFrames.items).toBeLessThan(80)
     for (const moved of [...coordinatorMoved, ...taskMoved]) expect(moved).toBeLessThan(2)
   } finally {
-    await app.electronApp.close()
+    await app.close()
   }
 })

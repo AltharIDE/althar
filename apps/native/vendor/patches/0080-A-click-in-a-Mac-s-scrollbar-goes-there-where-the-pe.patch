@@ -1,0 +1,86 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 21:53:55 +0000
+Subject: [PATCH] A click in a Mac's scrollbar goes there where the
+ person has set it so
+
+---
+ gpui/src/app.rs                     |  5 +++++
+ gpui/src/elements/scrollbars.rs     |  7 +++++--
+ gpui/src/platform.rs                |  6 ++++++
+ gpui_platform_macos/src/platform.rs | 10 ++++++++++
+ 4 files changed, 26 insertions(+), 2 deletions(-)
+
+diff --git a/gpui/src/app.rs b/gpui/src/app.rs
+index cda99c0..413ee0f 100644
+--- a/gpui/src/app.rs
++++ b/gpui/src/app.rs
+@@ -2360,6 +2360,11 @@ impl App {
+         crate::elements::scrollbar_gutter(&crate::Style::default(), self).right(true)
+     }
+ 
++    /// Whether a click in a scrollbar's track goes to the spot clicked, as the person has set their Mac.
++    pub(crate) fn scrollbars_jump(&self) -> bool {
++        self.platform.scrollbars_jump()
++    }
++
+     /// Restarts the application.
+     pub fn restart(&mut self) {
+         self.restart_observers
+diff --git a/gpui/src/elements/scrollbars.rs b/gpui/src/elements/scrollbars.rs
+index 8786372..4c4bb28 100644
+--- a/gpui/src/elements/scrollbars.rs
++++ b/gpui/src/elements/scrollbars.rs
+@@ -838,9 +838,12 @@ impl Target {
+             return;
+         };
+         let part = bar.part_at(event.position);
+-        // Pressed with Shift (or Option on a Mac, or the middle button on Linux), the track brings the thumb there.
++        // Pressed with Shift (or the middle button on Linux), the track brings the thumb there; on a Mac as the person
++        // has set it, and the other way with Option.
+         let brings = match event.button {
+-            MouseButton::Left if cfg!(target_os = "macos") => event.modifiers.alt,
++            MouseButton::Left if cfg!(target_os = "macos") => {
++                cx.scrollbars_jump() != event.modifiers.alt
++            }
+             MouseButton::Left => event.modifiers.shift,
+             MouseButton::Middle => cfg!(any(target_os = "linux", target_os = "freebsd")),
+             _ => return,
+diff --git a/gpui/src/platform.rs b/gpui/src/platform.rs
+index 0d796ec..1cfe35e 100644
+--- a/gpui/src/platform.rs
++++ b/gpui/src/platform.rs
+@@ -640,6 +640,12 @@ pub trait Platform: 'static {
+ 
+     fn should_auto_hide_scrollbars(&self) -> bool;
+ 
++    /// Whether a click in a scrollbar's track goes to the spot clicked, rather than a page towards it: a setting of
++    /// macOS's alone.
++    fn scrollbars_jump(&self) -> bool {
++        false
++    }
++
+     fn read_from_clipboard(&self) -> Option<ClipboardItem>;
+     fn write_to_clipboard(&self, item: ClipboardItem);
+ 
+diff --git a/gpui_platform_macos/src/platform.rs b/gpui_platform_macos/src/platform.rs
+index eb9bda7..65caa75 100644
+--- a/gpui_platform_macos/src/platform.rs
++++ b/gpui_platform_macos/src/platform.rs
+@@ -1281,6 +1281,16 @@ impl Platform for MacPlatform {
+         NSScroller::preferredScrollerStyle(self.1) == NSScrollerStyle::Overlay
+     }
+ 
++    fn scrollbars_jump(&self) -> bool {
++        let key = NSString::from_str("AppleScrollerPagingBehavior");
++        // SAFETY: `standardUserDefaults` is there on every Mac, and `boolForKey:` takes a string and answers a bool.
++        unsafe {
++            let defaults: *mut AnyObject = msg_send![class!(NSUserDefaults), standardUserDefaults];
++            let jumps: Bool = msg_send![defaults, boolForKey: &*key];
++            jumps.as_bool()
++        }
++    }
++
+     fn read_from_clipboard(&self) -> Option<ClipboardItem> {
+         let state = self.0.lock();
+         state.general_pasteboard.as_ref()?.read()

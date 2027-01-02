@@ -2,10 +2,11 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, openFirstProject } from './support'
+import { expect, launch } from './driver/driver'
+import { openFirstProject } from './driver/flows'
 
 /*
  * Dictating into the coordinator the first time, in the built app: the
@@ -19,9 +20,10 @@ import { launch, openFirstProject } from './support'
 test('offers the speech model on the first press, downloads it, listens, and writes at the cursor without sending', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const kestrel = repository(home, 'kestrel')
-  const { electronApp, page } = await launch(home, { ALTHAR_FAKE_SPEECH: '1' })
+  const app = await launch(home, { ALTHAR_FAKE_SPEECH: '1' })
+  const page = app.window
   try {
-    await openFirstProject(electronApp, page, kestrel)
+    await openFirstProject(app, kestrel)
     await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     const box = page.getByRole('textbox', { name: /^Tell .* something/ })
     await box.fill('Before the PR, ')
@@ -42,10 +44,9 @@ test('offers the speech model on the first press, downloads it, listens, and wri
     await expect(tray).toBeHidden()
     await expect(stop).toHaveAccessibleName('Stop dictating, 0:01')
     // What is heard shows faint where it will land, as it is said, and the field waits.
-    const faint = page.locator('[aria-hidden="true"][class*="interim"]')
     // The full stop the model ends each pass with shows only once the stretch settles.
-    await expect(faint).toHaveText('Before the PR, Also check the webhook retry path')
-    await expect(box).toHaveJSProperty('readOnly', true)
+    await expect(page.getByText('Before the PR, Also check the webhook retry path', { exact: true })).toBeVisible()
+    await expect(box).not.toBeEditable()
     await page.screenshot({ path: 'test-results/dictation-listening.png', animations: 'disabled' })
     await stop.click()
     await expect(box).toHaveValue('Before the PR, Also check the webhook retry path.')
@@ -53,7 +54,7 @@ test('offers the speech model on the first press, downloads it, listens, and wri
     await expect(page.getByText('Also check the webhook retry path.', { exact: true })).toBeHidden()
 
     // From now on the microphone listens at once, from the shortcut too; Escape throws it away.
-    await expect(box).toHaveJSProperty('readOnly', false)
+    await expect(box).toBeEditable()
     await box.focus()
     await box.press('ControlOrMeta+Shift+KeyD')
     await expect(stop).toBeVisible()
@@ -62,6 +63,6 @@ test('offers the speech model on the first press, downloads it, listens, and wri
     await expect(page.getByRole('button', { name: 'Dictate', exact: true })).toBeVisible()
     await expect(box).toHaveValue('Before the PR, Also check the webhook retry path.')
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

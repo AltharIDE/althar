@@ -9,6 +9,7 @@ import { SqlClient } from 'effect/sql'
 import { Instance } from '../../store/instance/instance'
 import { recordedOf } from '../../workspace/launches/recordedSetup'
 import { installIn, managerIn, manifestsIn, runOf, scriptsIn } from '../../kit/machine/runCommand'
+import { entryOf } from './programTables'
 import { cachesOf, TOOL_PLACES } from './toolPlaces'
 
 /*
@@ -285,7 +286,7 @@ const remoteHostOf = (remote: string): string | undefined =>
 /** The hosts a repository's remote reaches: its code host's, or the one it names. None for a remote that names no host. */
 export const hostsOfRemote = (remote: string): ReadonlyArray<string> => {
   const host = remoteHostOf(remote)
-  return host === undefined || host === '' ? [] : (CODE_HOSTS[host] ?? [host])
+  return host === undefined || host === '' ? [] : (entryOf(CODE_HOSTS, host) ?? [host])
 }
 
 /** A tracker's own hosts beyond its address and its API's: where it keeps what is attached to issues. */
@@ -293,6 +294,8 @@ const TRACKER_HOSTS: Partial<Record<Product, ReadonlyArray<string>>> = { linear:
 
 /** The hosts a connection to a tracker reaches, where it is one and not a code host (whose hosts its repositories' remotes give). */
 export const hostsOfTracker = (product: Product, webUrl: string, apiUrl: string): ReadonlyArray<string> => {
+  // One of a product this build doesn't know, made by a later Althar, is none it could reach.
+  if (!Object.hasOwn(products, product)) return []
   const info = products[product]
   if (!info.tracker || info.host) return []
   return [...new Set([hostnameOf(webUrl), hostnameOf(apiUrl), ...(TRACKER_HOSTS[product] ?? [])])].filter((host) => host !== null)

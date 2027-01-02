@@ -12,7 +12,7 @@ import { snapshotColumns } from '../../../src/store/records/linkSnapshots'
 import { Changes } from '../../../src/workflow/changes/changes'
 import { Connections } from '../../../src/connections/connections'
 import { Coordinator } from '../../../src/coordinator/coordinator'
-import { ShipRefused } from '../../../src/kit/errors/errors'
+import { ChangedSinceSeen, ShipRefused } from '../../../src/kit/errors/errors'
 import { Instance } from '../../../src/store/instance/instance'
 import { Policies } from '../../../src/policy/policies'
 import { Projects } from '../../../src/workspace/projects/projects'
@@ -66,7 +66,15 @@ const squashMerge = (bare: string, branch: string) => {
 /** A repository on the fake GitHub, its lead committing as the person does. */
 const onGitHub = (more: Omit<Parameters<typeof makeFakeService>[0] & object, 'pushUrl'> = {}) => {
   const { working, bare } = hosted()
-  const github = makeFakeService({ pushUrl: () => bare, ...more })
+  const github: FakeService = makeFakeService({
+    pushUrl: () => bare,
+    // A pull request is at what its branch has on the host.
+    headOf: (number) => {
+      const source = github.changes[number - 1]?.source
+      return source === undefined ? null : git(bare, 'rev-parse', source)
+    },
+    ...more,
+  })
   github.addRepository(['meridian', 'api'])
   identify(working, 'Fake', 'fake@althar.test')
   return { working, bare, github }
@@ -635,6 +643,28 @@ describe('talking to a lead once its plan is done', () => {
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 
+  it.live('stepped back into prototyping, a Ship sends nothing to a pull request that stands open and can’t be read', () => {
+    const { working, bare, github } = onGitHub()
+    return Effect.gen(function* () {
+      const runs = yield* Runs
+      const sql = yield* SqlClient.SqlClient
+      const task = yield* opened(working)
+      const lead = yield* leadOf(task)
+      const pushed = git(bare, 'rev-parse', BRANCH)
+      yield* callTool(lead, 'change_part', { part: 'preset', preset: 'Prototype', why: 'the person asked' })
+      writeFileSync(join(task.path, 'flat.md'), 'A flatter panel.\n')
+      git(task.path, 'add', '-A')
+      git(task.path, '-c', 'user.name=Fake', '-c', 'user.email=fake@althar.test', 'commit', '-q', '-m', 'Try a flatter panel')
+      // As its Ship begins, what was last seen of it is in a shape this Althar doesn't know, as a newer one keeps it.
+      yield* sql.unsafe(
+        `CREATE TRIGGER unread AFTER INSERT ON runs BEGIN UPDATE external_links SET snapshot = json_remove(snapshot, '$.words') WHERE kind = 'change'; END`,
+      )
+      yield* runs.ship({ envelope: yield* Runtime.envelope('task.ship', { taskId: task.taskId }), taskId: task.taskId })
+      yield* until(runsOf(task.taskId), (all) => all.length === 2 && all.every((run) => run.state !== 'running'))
+      assert.strictEqual(git(bare, 'rev-parse', BRANCH), pushed)
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
   it.live('a review stopped as its change stepped back into prototyping counts for nothing once it is a change again', () => {
     const { working, github } = onGitHub()
     return Effect.gen(function* () {
@@ -1035,7 +1065,7 @@ describe('a Ship', () => {
         (card) => card?.phase === 'kept' && card.held === undefined,
       )
       // The person opens its pull request on purpose, from its Change card: a draft.
-      yield* runs.publish(task.taskId)
+      yield* runs.publish(task.taskId, 'person')
       assert.deepStrictEqual([github.changes[0]?.source, github.changes[0]?.draft], [BRANCH, true])
       const [card] = yield* until(cards(task.projectId), (all) => all[0]?.change?.number === 1)
       assert.isUndefined(card?.held)
@@ -1148,6 +1178,43 @@ describe('a Ship', () => {
       )
       assert.deepStrictEqual([github.changes[1]?.source, github.changes[1]?.draft], [`${BRANCH}-2`, true])
       assert.strictEqual(git(bare, 'log', '-1', '--format=%s', `${BRANCH}-2`), 'Retry twice')
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
+  it.live('stopped as such a round ends, opens nothing by itself, while the person’s own press still does', () => {
+    const { working, bare, github } = onGitHub()
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const runs = yield* Runs
+      const task = yield* opened(working, '[coordinator:plan-no-review]')
+      squashMerge(bare, BRANCH)
+      github.mergeByHand(1)
+      yield* (yield* Changes).refresh(task.taskId)
+      yield* until(cards(task.projectId), (all) => all[0]?.phase === 'settled')
+      const lead = yield* leadOf(task)
+      assert.isTrue(yield* runs.madeRound(task.taskId, lead.sessionId))
+      yield* sql`UPDATE runs SET parameters = json_remove(parameters, '$.publishes') WHERE task_id = ${task.taskId} AND plan_id IS NULL`
+      writeFileSync(join(task.path, 'retry.md'), 'Twice.\n')
+      git(task.path, 'add', 'retry.md')
+      git(task.path, 'commit', '-q', '-m', 'Retry twice')
+      // The stop comes once the step is over and before the run is, as git or the host is asked in between.
+      yield* sql`CREATE TRIGGER stopped_as_it_ends AFTER UPDATE OF state ON node_attempts WHEN new.state = 'succeeded' BEGIN
+        UPDATE runs SET state = 'suspended' WHERE plan_id IS NULL AND state = 'running'; END`
+      yield* callTool(lead, 'finish_step', {
+        summary: 'Retries twice now.',
+        built: 'Checkout retries twice.',
+        descriptions: [{ text: 'Retries twice.' }],
+      })
+      const [round] = yield* sql<{ state: string }>`SELECT state FROM runs WHERE task_id = ${task.taskId} AND plan_id IS NULL`
+      assert.strictEqual(round?.state, 'suspended')
+      assert.lengthOf(github.changes, 1)
+      // Theirs to open all the same: had the round opened one, this would be refused.
+      yield* until((yield* Sessions).busy(task.threadId), (busy) => !busy)
+      yield* runs.publish(task.taskId, 'person')
+      assert.deepStrictEqual(
+        github.changes.map((change) => change.source),
+        [BRANCH, `${BRANCH}-2`],
+      )
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 
@@ -1497,6 +1564,7 @@ describe('Merge, with commits not shipped', () => {
         envelope: yield* Runtime.envelope('task.merge', { taskId: task.taskId, how: 'now' }),
         taskId: task.taskId,
         how: 'now',
+        head: git(bare, 'rev-parse', BRANCH),
       })
       // Up and merged at once: no review before it, no Ship run.
       assert.strictEqual(git(bare, 'log', '-1', '--format=%s', BRANCH), git(task.path, 'log', '-1', '--format=%s', tweak))
@@ -1516,6 +1584,29 @@ describe('Merge, with commits not shipped', () => {
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 
+  it.live('Merge now is refused where its pull request moved on since the person saw it, and sends nothing', () => {
+    const { working, bare, github } = onGitHub()
+    return Effect.gen(function* () {
+      const runs = yield* Runs
+      const task = yield* opened(working)
+      const there = git(bare, 'rev-parse', BRANCH)
+      yield* say(task.threadId, 'Make it retry twice. tidy pls [lead:commit]')
+      yield* until(heldAt(task.taskId), (at) => at !== null)
+      const refused = yield* Effect.flip(
+        runs.mergeWaiting({
+          envelope: yield* Runtime.envelope('task.merge', { taskId: task.taskId, how: 'now' }),
+          taskId: task.taskId,
+          how: 'now',
+          head: git(bare, 'rev-parse', `${BRANCH}^`),
+        }),
+      )
+      assert.instanceOf(refused, ChangedSinceSeen)
+      assert.lengthOf(github.merged, 0)
+      assert.strictEqual(git(bare, 'rev-parse', BRANCH), there)
+      assert.isNotNull(yield* heldAt(task.taskId))
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
   it.live('Review and merge ships what waits with one review, then merges it', () => {
     const { working, bare, github } = onGitHub()
     return Effect.gen(function* () {
@@ -1530,6 +1621,7 @@ describe('Merge, with commits not shipped', () => {
         envelope: yield* Runtime.envelope('task.merge', { taskId: task.taskId, how: 'review' }),
         taskId: task.taskId,
         how: 'review',
+        head: git(bare, 'rev-parse', BRANCH),
       })
       // A Ship's run that merges: its review reads what waited, then it goes up and merges.
       yield* until(
@@ -1552,7 +1644,7 @@ describe('Merge, with commits not shipped', () => {
   })
 
   it.live('with nothing waiting, either merges it as it stands', () => {
-    const { working, github } = onGitHub()
+    const { working, bare, github } = onGitHub()
     return Effect.gen(function* () {
       const runs = yield* Runs
       const task = yield* opened(working)
@@ -1560,6 +1652,7 @@ describe('Merge, with commits not shipped', () => {
         envelope: yield* Runtime.envelope('task.merge', { taskId: task.taskId, how: 'review' }),
         taskId: task.taskId,
         how: 'review',
+        head: git(bare, 'rev-parse', BRANCH),
       })
       assert.deepStrictEqual(
         github.merged.map((one) => one.number),

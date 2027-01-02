@@ -1,14 +1,15 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, utimesSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { assert, it as effect } from '@effect/vitest'
-import { Effect } from 'effect'
-import { describe, expect, it } from 'vitest'
+import { Effect, Fiber } from 'effect'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   addReadCopy,
+  askedRemoteTip,
   commitRecord,
   commitsOf,
   defaultBranch,
@@ -20,8 +21,11 @@ import {
   hostNameOf,
   indexStamp,
   isReadCopy,
+  namedRemotes,
   noGit,
+  redactUrl,
   remoteOf,
+  remoteUrls,
   sameWork,
   treeOf,
   workTreeOf,
@@ -101,6 +105,46 @@ describe('a copy to read someone else’s code', () => {
       assert.isFalse(existsSync(copy))
     }),
   )
+
+  effect.live('leaves none behind where making it was interrupted', () =>
+    Effect.gen(function* () {
+      const { path, head } = repository()
+      const copies = mkdtempSync(join(tmpdir(), 'althar-copies-'))
+      const copy = join(copies, 'copy')
+      // Refs enough that it is still at them as it is stopped.
+      const refs = Object.fromEntries(Array.from({ length: 500 }, (_, at) => [`refs/althar/review/${at}`, head]))
+      const making = yield* Effect.forkChild(addReadCopy(path, copy, head, refs))
+      while (!existsSync(join(copy, '.git', 'refs', 'althar', 'review', '0'))) yield* Effect.sleep('2 millis')
+      yield* Fiber.interrupt(making)
+      assert.deepStrictEqual(readdirSync(copies), [])
+    }),
+  )
+
+  describe('with the person’s config saying something', () => {
+    afterEach(() => vi.unstubAllEnvs())
+
+    effect.live('is read as one from any folder in it, whatever is there', () =>
+      Effect.gen(function* () {
+        const { path, head } = repository()
+        const copy = join(mkdtempSync(join(tmpdir(), 'althar-copies-')), 'copy')
+        yield* addReadCopy(path, copy, head)
+        vi.stubEnv('GIT_CONFIG_COUNT', '1')
+        vi.stubEnv('GIT_CONFIG_KEY_0', 'althar.theirs')
+        vi.stubEnv('GIT_CONFIG_VALUE_0', 'yes')
+        const theirs = (cwd: string) => Effect.map(gitOutcome(cwd, 'config', 'althar.theirs'), ({ stdout }) => stdout)
+        // An empty `.git` is no repository to git, which goes on up to the copy's.
+        for (const at of [copy, join(copy, 'src'), join(copy, 'src', 'deep')]) {
+          mkdirSync(join(at, '.git'), { recursive: true })
+          assert.isTrue(isReadCopy(at), at)
+          assert.strictEqual(yield* theirs(at), '', at)
+        }
+        const beside = join(path, 'src')
+        mkdirSync(beside)
+        assert.isFalse(isReadCopy(beside))
+        assert.strictEqual(yield* theirs(beside), 'yes')
+      }),
+    )
+  })
 })
 
 /** Runs git in a folder as the test, with an author: its output. */
@@ -122,6 +166,41 @@ describe('the host a remote names', () => {
     for (const url of ['/Users/me/code/engine', '../engine', 'file:///Users/me/engine.git', '', 'engine', 'C:\\code\\engine'])
       expect(hostNameOf(url), url).toBeNull()
   })
+
+  it('is what follows the last @ before its path, so no part of a password is taken for it, nor kept', () => {
+    expect(hostNameOf('https://me:p@ss@host.test/a@b')).toBe('host.test')
+    expect(redactUrl('https://me:p@ss@host.test/a@b')).toBe('https://host.test/a@b')
+    expect(redactUrl('https://host.test/a@b')).toBe('https://host.test/a@b')
+  })
+})
+
+describe('the remotes of a clone', () => {
+  effect.live('are each there where it is a partial one, whose filter git writes after them', () =>
+    Effect.gen(function* () {
+      const { path } = repository()
+      const url = 'https://github.test/meridian/api.git'
+      run(path, 'remote', 'add', 'origin', url)
+      run(path, 'config', 'remote.origin.promisor', 'true')
+      run(path, 'config', 'remote.origin.partialCloneFilter', 'blob:none')
+      assert.include(run(path, 'remote', '-v'), '(fetch) [blob:none]')
+      assert.deepStrictEqual(yield* remoteUrls(path), [url])
+      for (const which of ['fetch', 'push'] as const) assert.deepStrictEqual(yield* namedRemotes(path, which), [{ name: 'origin', url }])
+    }),
+  )
+
+  effect.live('say where the branch asked for is, never one whose name only ends in it', () =>
+    Effect.gen(function* () {
+      const remote = repository()
+      run(remote.path, 'commit', '-q', '--allow-empty', '-m', 'Next')
+      const next = run(remote.path, 'rev-parse', 'HEAD')
+      // As `git push origin HEAD:refs/heads/refs/heads/x` makes by mistake, and listed first.
+      run(remote.path, 'update-ref', 'refs/heads/refs/heads/x', remote.head)
+      const target = { url: remote.path, header: null }
+      assert.isNull(yield* askedRemoteTip(remote.path, target, 'x'))
+      run(remote.path, 'update-ref', 'refs/heads/x', next)
+      assert.strictEqual(yield* askedRemoteTip(remote.path, target, 'x'), next)
+    }),
+  )
 })
 
 describe('a repository’s default branch', () => {
@@ -136,6 +215,9 @@ describe('a repository’s default branch', () => {
       // Fetched, git knows it.
       run(path, 'fetch', '-q', 'origin')
       run(path, 'remote', 'set-head', 'origin', 'trunk')
+      assert.strictEqual(yield* defaultBranch(path), 'trunk')
+      // A branch here of the same name as origin's has git write it longer.
+      run(path, 'branch', 'origin/trunk')
       assert.strictEqual(yield* defaultBranch(path), 'trunk')
     }),
   )

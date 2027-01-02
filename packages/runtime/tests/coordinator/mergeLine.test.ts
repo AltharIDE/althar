@@ -1490,6 +1490,39 @@ describe('the coordinator merging through the host’s own queue', () => {
     }).pipe(Effect.provide(layer(service)))
   })
 
+  it.live('asked again for one whose checks failed goes on with the errand that waits for it, never behind itself', () => {
+    const { service, checks, pull } = host()
+    const { working } = hosted(['meridian', 'api'])
+    return Effect.gen(function* () {
+      const access = yield* opened(working)
+      const number = pull('Retry refunds')
+      const head = `head-${number}`
+      const asked = { pull_request: `#${number}`, head }
+      checks.set(head, 'failed')
+      const first = yield* turn(access, 'person')
+      assert.include(yield* merge(access, { ...asked, message: first }), 'checks failed')
+      const sql = yield* SqlClient.SqlClient
+      const kept = sql<{ id: string; state: string }>`SELECT id, state FROM errands ORDER BY created_at, rowid`
+      const [errand] = yield* kept
+      if (errand === undefined) return assert.fail('no errand was kept')
+      // Their checks run again, and the person says to merge it: the same errand waits, first in line.
+      checks.set(head, 'running')
+      const again = yield* turn(access, 'person')
+      const said = yield* merge(access, { ...asked, message: again })
+      assert.include(said, 'checks are running')
+      assert.notInclude(said, 'in line')
+      assert.deepStrictEqual(yield* kept, [errand])
+      // News gives no word for it.
+      const news = yield* turn(access, 'news')
+      assert.match(yield* merge(access, { ...asked, message: news }), /needs the person's message/)
+      checks.set(head, 'passed')
+      const last = yield* turn(access, 'person')
+      assert.include(yield* merge(access, { ...asked, message: last }), 'Merged')
+      assert.lengthOf(service.merged, 1)
+      assert.deepStrictEqual(yield* kept, [{ ...errand, state: 'done' }])
+    }).pipe(Effect.provide(layer(service)))
+  })
+
   it.live('reports manual queue removal and records that the errand ended without merging', () => {
     const { service, pull } = host()
     const { working } = hosted(['meridian', 'api'])
@@ -1558,7 +1591,7 @@ describe('the coordinator merging through the host’s own queue', () => {
       const number = pull('Retry refunds')
       const ref = { pull_request: number }
       service.enqueueByHand(number)
-      service.failNext('change', 'unreachable', undefined, 503, { after: 1 })
+      service.failNext('change', 'forbidden', undefined, 403, { after: 1 })
       assert.match(yield* callTool(access, 'leave_queue', ref), /didn’t take PR #1 out/)
       assert.match(yield* callTool(access, 'leave_queue', ref), /still has PR #1 set to merge/)
       assert.deepStrictEqual(service.merged, [])
@@ -1641,6 +1674,40 @@ describe('the coordinator merging through the host’s own queue', () => {
       assert.match(yield* takeStep(access, errands.get(first)?.id ?? ''), /is merged into main/)
       assert.strictEqual((yield* errandsOf(access)).get(first)?.state, 'done')
       assert.strictEqual((yield* errandsOf(access)).get(second)?.state, 'paused')
+    }).pipe(Effect.provide(layer(service)))
+  })
+
+  it.live('one taken out of its queue goes in again at once on the person’s word, not waited for as a merge still in flight', () => {
+    const { service, pull } = host()
+    const { working } = hosted(['meridian', 'api'])
+    return Effect.gen(function* () {
+      const access = yield* opened(working)
+      service.mergeQueue()
+      const number = pull('Retry refunds')
+      const message = yield* turn(access, 'person')
+      assert.match(yield* merge(access, { pull_request: number, head: `head-${number}`, message }), /is in main’s merge queue/)
+      assert.match(yield* callTool(access, 'leave_queue', { pull_request: number }), /Took PR #1 out of main’s merge queue/)
+      const errand = (yield* errandsOf(access)).get(number)?.id ?? ''
+      const again = yield* turn(access, 'person', 'Put it back in')
+      assert.match(yield* callTool(access, 'resume_errand', { errand, message: again }), /^Resumed the errand/)
+      assert.match(yield* merge(access, { errand, step: 'merge' }), /is in main’s merge queue/)
+      assert.lengthOf(service.merged, 2)
+    }).pipe(Effect.provide(layer(service)))
+  })
+
+  it.live('a queue withdrawal whose answer was lost is said as not known, never as not taken out', () => {
+    const { service, pull } = host()
+    const { working } = hosted(['meridian', 'api'])
+    return Effect.gen(function* () {
+      const access = yield* opened(working)
+      service.mergeQueue()
+      const number = pull('Retry refunds')
+      service.enqueueByHand(number)
+      service.failNext('leaveQueue', 'unreachable')
+      const said = yield* callTool(access, 'leave_queue', { pull_request: number })
+      assert.include(said, 'didn’t say whether it took PR #1 out: the person looks on ')
+      service.failNext('leaveQueue', 'forbidden', undefined, 403)
+      assert.match(yield* callTool(access, 'leave_queue', { pull_request: number }), /didn’t take PR #1 out: the person takes it out on /)
     }).pipe(Effect.provide(layer(service)))
   })
 
@@ -1752,6 +1819,29 @@ describe('the coordinator merging through the host’s own queue', () => {
       assert.strictEqual(said.length, 1)
       assert.match(said[0] ?? '', /GitHub won’t let Althar’s account update its branch .*message_lead/)
       assert.match(yield* merge(access, { pull_request: `#${second}`, head: `head-${second}`, message }), /Merged PR #2/)
+    }).pipe(Effect.provide(layer(service)))
+  })
+
+  it.live.each([
+    { from: 'its repository’s default branch', source: 'develop' },
+    { from: 'a protected one', source: 'release' },
+  ])('one from $from is never brought up to date there: it steps out of line, said once', ({ source }) => {
+    const { service } = host()
+    if (source === 'develop') service.addRepository(['meridian', 'api'], source)
+    else service.protect(source)
+    const { working } = hosted(['meridian', 'api'])
+    return Effect.gen(function* () {
+      const access = yield* opened(working)
+      const release = { path: ['meridian', 'api'], title: 'Release it', author: 'you', source, target: 'main' }
+      const number = service.addPullRequest(release).number
+      service.writeTo('main')
+      const message = yield* turn(access, 'person')
+      yield* merge(access, { pull_request: `#${number}`, head: `head-${number}`, message })
+      yield* sweep(access)
+      yield* sweep(access)
+      assert.deepStrictEqual(service.updated, [])
+      const said = (yield* news(access)).filter((body) => body.includes(`from ${source}, a default or protected branch`))
+      assert.strictEqual(said.length, 1)
     }).pipe(Effect.provide(layer(service)))
   })
 

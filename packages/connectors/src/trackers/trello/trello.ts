@@ -138,9 +138,9 @@ const cardCategory = (card: Card, list: List, board: Board): StatusCategory => {
 const labelsOf = (labels: Card['labels']): ReadonlyArray<string> =>
   (labels ?? []).flatMap((label) => (label.name == null || label.name === '' ? [] : [label.name]))
 
-/** The day a card is due, in UTC; null where it has no due date, or one that isn't a moment. */
+/** The day a card is due, in UTC; null where it has no due date, one that isn't a moment, or one past the year 9999, which no day is written as. */
 const dayOf = (due: string | null | undefined): string | null =>
-  due == null || Number.isNaN(Date.parse(due)) ? null : new Date(due).toISOString().slice(0, 10)
+  due == null || Number.isNaN(Date.parse(due)) ? null : (/^\d{4}-\d{2}-\d{2}/.exec(new Date(due).toISOString())?.[0] ?? null)
 
 /** When a card was made: its id's first eight hex digits are the Unix seconds; undefined for an id that isn't one of Trello's. */
 export const madeAt = (id: string): string | undefined =>

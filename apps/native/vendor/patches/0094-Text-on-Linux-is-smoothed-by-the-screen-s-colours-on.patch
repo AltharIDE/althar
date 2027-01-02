@@ -1,0 +1,296 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 02:17:48 +0000
+Subject: [PATCH] Text on Linux is smoothed by the screen's colours only where
+ the system says so
+
+It always was, with coloured fringes, where most systems ask for grey. As Chromium has it: what the desktop says
+(`Xft.rgba`), else what fontconfig comes to, which is opened as it is asked. An order down the screen, which isn't drawn,
+is grey. On Wayland the screen says which way across, where it does. A glyph in grey is a quarter as large in the atlas.
+---
+ gpui_platform_linux/src/linux.rs              |   2 +
+ gpui_platform_linux/src/linux/subpixels.rs    | 105 ++++++++++++++++++
+ .../src/linux/wayland/window.rs               |  15 ++-
+ gpui_platform_linux/src/linux/x11/client.rs   |  11 +-
+ gpui_platform_linux/src/linux/x11/window.rs   |  16 ++-
+ 5 files changed, 135 insertions(+), 14 deletions(-)
+ create mode 100644 gpui_platform_linux/src/linux/subpixels.rs
+
+diff --git a/gpui_platform_linux/src/linux.rs b/gpui_platform_linux/src/linux.rs
+index 7d434d8..6e5caab 100644
+--- a/gpui_platform_linux/src/linux.rs
++++ b/gpui_platform_linux/src/linux.rs
+@@ -5,6 +5,8 @@ mod keyboard;
+ mod platform;
+ #[cfg(any(feature = "wayland", feature = "x11"))]
+ mod power;
++#[cfg(any(feature = "wayland", feature = "x11"))]
++mod subpixels;
+ mod system_notifications;
+ #[cfg(any(feature = "wayland", feature = "x11"))]
+ mod text_system;
+diff --git a/gpui_platform_linux/src/linux/subpixels.rs b/gpui_platform_linux/src/linux/subpixels.rs
+new file mode 100644
+index 0000000..7b4a25c
+--- /dev/null
++++ b/gpui_platform_linux/src/linux/subpixels.rs
+@@ -0,0 +1,105 @@
++//! Whether text is smoothed by the screen's red, green and blue, as the person's system says, and which way they lie.
++//!
++//! As Chromium has it on Linux: what the desktop says (`Xft.rgba`), else what fontconfig comes to, and grey where neither
++//! names an order. Most systems name none, as their screens are dense or lie either way.
++
++use std::{
++    ffi::{CStr, c_char, c_int, c_void},
++    sync::OnceLock,
++};
++
++/// Which way a pixel's colours lie.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(crate) enum Subpixels {
++    Rgb,
++    Bgr,
++}
++
++impl Subpixels {
++    /// What `said` (`Xft.rgba`) comes to, or fontconfig where the desktop says nothing.
++    pub(crate) fn said(said: Option<&str>) -> Option<Self> {
++        match said.map(str::trim) {
++            Some(order) if order.eq_ignore_ascii_case("rgb") => Some(Self::Rgb),
++            Some(order) if order.eq_ignore_ascii_case("bgr") => Some(Self::Bgr),
++            // `none`, or one above another, which GPUI doesn't draw.
++            Some(order) if !order.is_empty() => None,
++            _ => Self::of_fontconfig(),
++        }
++    }
++
++    /// What fontconfig says of the default font, asked once.
++    pub(crate) fn of_fontconfig() -> Option<Self> {
++        static ORDER: OnceLock<Option<Subpixels>> = OnceLock::new();
++        *ORDER.get_or_init(|| match fontconfig_rgba()? {
++            1 => Some(Self::Rgb),
++            2 => Some(Self::Bgr),
++            _ => None,
++        })
++    }
++}
++
++/// `rgba` of the font fontconfig matches where none is asked for: 0 where it isn't known, 1 and 2 across, 3 and 4 down, 5
++/// for none. `None` where the system has no fontconfig. It is opened as it is asked, so nothing links to it.
++fn fontconfig_rgba() -> Option<c_int> {
++    type Pattern = *mut c_void;
++
++    fn symbol(library: *mut c_void, name: &CStr) -> Option<*mut c_void> {
++        // SAFETY: `library` is an open one, and `name` ends in a nul.
++        let found = unsafe { libc::dlsym(library, name.as_ptr()) };
++        (!found.is_null()).then_some(found)
++    }
++
++    // SAFETY: fontconfig's own library, which may be opened from any thread, and stays open.
++    let library = unsafe { libc::dlopen(c"libfontconfig.so.1".as_ptr(), libc::RTLD_LAZY) };
++    if library.is_null() {
++        return None;
++    }
++    // SAFETY: each is the function of that name as `fontconfig.h` declares it, called as it says: a pattern made here is
++    // destroyed here, and a null configuration is the current one.
++    unsafe {
++        let create: unsafe extern "C" fn() -> Pattern =
++            std::mem::transmute(symbol(library, c"FcPatternCreate")?);
++        let substitute: unsafe extern "C" fn(*mut c_void, Pattern, c_int) -> c_int =
++            std::mem::transmute(symbol(library, c"FcConfigSubstitute")?);
++        let default: unsafe extern "C" fn(Pattern) =
++            std::mem::transmute(symbol(library, c"FcDefaultSubstitute")?);
++        let matched: unsafe extern "C" fn(*mut c_void, Pattern, *mut c_int) -> Pattern =
++            std::mem::transmute(symbol(library, c"FcFontMatch")?);
++        let integer: unsafe extern "C" fn(Pattern, *const c_char, c_int, *mut c_int) -> c_int =
++            std::mem::transmute(symbol(library, c"FcPatternGetInteger")?);
++        let destroy: unsafe extern "C" fn(Pattern) =
++            std::mem::transmute(symbol(library, c"FcPatternDestroy")?);
++
++        let asked = create();
++        if asked.is_null() {
++            return None;
++        }
++        substitute(std::ptr::null_mut(), asked, 0);
++        default(asked);
++        let mut result = 0;
++        let font = matched(std::ptr::null_mut(), asked, &mut result);
++        destroy(asked);
++        if font.is_null() {
++            return None;
++        }
++        let mut rgba = 0;
++        let found = integer(font, c"rgba".as_ptr(), 0, &mut rgba) == 0;
++        destroy(font);
++        found.then_some(rgba)
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn the_desktop_s_word_goes_before_fontconfig_s() {
++        assert_eq!(Subpixels::said(Some("rgb")), Some(Subpixels::Rgb));
++        assert_eq!(Subpixels::said(Some("BGR")), Some(Subpixels::Bgr));
++        assert_eq!(Subpixels::said(Some("none")), None);
++        assert_eq!(Subpixels::said(Some("vrgb")), None);
++        assert_eq!(Subpixels::said(None), Subpixels::of_fontconfig());
++        assert_eq!(Subpixels::said(Some("")), Subpixels::of_fontconfig());
++    }
++}
+diff --git a/gpui_platform_linux/src/linux/wayland/window.rs b/gpui_platform_linux/src/linux/wayland/window.rs
+index dedfa96..74d7eb5 100644
+--- a/gpui_platform_linux/src/linux/wayland/window.rs
++++ b/gpui_platform_linux/src/linux/wayland/window.rs
+@@ -33,6 +33,7 @@ use wayland_protocols::{
+ use wayland_protocols_plasma::blur::client::org_kde_kwin_blur;
+ use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1;
+ 
++use crate::linux::subpixels::Subpixels;
+ use crate::linux::wayland::{display::WaylandDisplay, serial::SerialKind};
+ use crate::linux::{Globals, Output, PendingActivation, WaylandClientStatePtr, get_window};
+ use gpui::{
+@@ -663,11 +664,16 @@ impl WaylandWindowState {
+ 
+     fn update_subpixel_layout(&mut self) {
+         use wayland_client::protocol::wl_output::Subpixel;
+-        let is_bgr = self
++        let output = self
+             .display
+             .as_ref()
+-            .and_then(|(_, output)| output.subpixel)
+-            .is_some_and(|s| s == Subpixel::HorizontalBgr);
++            .and_then(|(_, output)| output.subpixel);
++        // The screen's own word on which way they lie, where it says it.
++        let is_bgr = match output {
++            Some(Subpixel::HorizontalBgr) => true,
++            Some(Subpixel::HorizontalRgb) => false,
++            _ => Subpixels::of_fontconfig() == Some(Subpixels::Bgr),
++        };
+         if let Some(renderer) = &mut self.renderer {
+             renderer.set_subpixel_layout(is_bgr);
+         }
+@@ -1973,6 +1979,9 @@ impl PlatformWindow for WaylandWindow {
+     }
+ 
+     fn is_subpixel_rendering_supported(&self) -> bool {
++        if Subpixels::of_fontconfig().is_none() {
++            return false;
++        }
+         let client = self.borrow().client.get_client();
+         let state = client.borrow();
+         state
+diff --git a/gpui_platform_linux/src/linux/x11/client.rs b/gpui_platform_linux/src/linux/x11/client.rs
+index 4be5201..c4c3612 100644
+--- a/gpui_platform_linux/src/linux/x11/client.rs
++++ b/gpui_platform_linux/src/linux/x11/client.rs
+@@ -58,7 +58,9 @@ use crate::linux::{
+     reveal_path_internal,
+     xdg_desktop_portal::{Event as XDPEvent, XDPEventSource},
+ };
+-use crate::linux::{LinuxCommon, LinuxKeyboardLayout, X11Window, modifiers_from_xinput_info};
++use crate::linux::{
++    LinuxCommon, LinuxKeyboardLayout, X11Window, modifiers_from_xinput_info, subpixels::Subpixels,
++};
+ 
+ use gpui::{
+     AnyWindowHandle, Bounds, ClipboardItem, CursorStyle, FileDropEvent, FrameRequestSource,
+@@ -1716,10 +1718,7 @@ impl X11Client {
+         let appearance = state.common.borrow().appearance;
+         let compositor_gpu = state.compositor_gpu.take();
+         let supports_xinput_gestures = state.supports_xinput_gestures;
+-        let is_bgr = state
+-            .resource_database
+-            .get_string("Xft.rgba", "Xft.Rgba")
+-            .is_some_and(|v| v.eq_ignore_ascii_case("bgr"));
++        let subpixels = Subpixels::said(state.resource_database.get_string("Xft.rgba", "Xft.Rgba"));
+         let window = X11Window::new(
+             handle,
+             X11ClientStatePtr(Rc::downgrade(&self.0)),
+@@ -1736,7 +1735,7 @@ impl X11Client {
+             appearance,
+             parent_window,
+             supports_xinput_gestures,
+-            is_bgr,
++            subpixels,
+         )?;
+         check_reply(
+             || "Failed to set XdndAware property",
+diff --git a/gpui_platform_linux/src/linux/x11/window.rs b/gpui_platform_linux/src/linux/x11/window.rs
+index 0c4c5f8..09e4301 100644
+--- a/gpui_platform_linux/src/linux/x11/window.rs
++++ b/gpui_platform_linux/src/linux/x11/window.rs
+@@ -1,7 +1,7 @@
+ use anyhow::{Context as _, anyhow};
+ use x11rb::connection::RequestConnection;
+ 
+-use crate::linux::X11ClientStatePtr;
++use crate::linux::{X11ClientStatePtr, subpixels::Subpixels};
+ use gpui::{
+     AnyWindowHandle, Bounds, Decorations, DevicePixels, ForegroundExecutor, GpuSpecs, Modifiers,
+     Pixels, PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow,
+@@ -256,6 +256,8 @@ pub struct Callbacks {
+ }
+ 
+ pub struct X11WindowState {
++    /// Which way the screen's colours lie, where text is smoothed by them.
++    subpixels: Option<Subpixels>,
+     parent: Option<X11WindowStatePtr>,
+     children: FxHashSet<xproto::Window>,
+     client: X11ClientStatePtr,
+@@ -476,7 +478,7 @@ impl X11WindowState {
+         appearance: WindowAppearance,
+         parent_window: Option<X11WindowStatePtr>,
+         supports_xinput_gestures: bool,
+-        is_bgr: bool,
++        subpixels: Option<Subpixels>,
+     ) -> anyhow::Result<Self> {
+         // Native popups are not implemented on X11 yet. Rejecting lets callers fall back to
+         // gpui's in-window popovers.
+@@ -783,7 +785,7 @@ impl X11WindowState {
+                 WgpuRenderer::new(gpu_context, &raw_window, config, compositor_gpu)?
+             };
+ 
+-            renderer.set_subpixel_layout(is_bgr);
++            renderer.set_subpixel_layout(subpixels == Some(Subpixels::Bgr));
+ 
+             // Set max window size hints based on the GPU's maximum texture dimension.
+             // This prevents the window from being resized larger than what the GPU can render.
+@@ -830,6 +832,7 @@ impl X11WindowState {
+             let display = Rc::new(X11Display::new(xcb, scale_factor, x_screen_index)?);
+ 
+             Ok(Self {
++                subpixels,
+                 parent,
+                 children: FxHashSet::default(),
+                 client,
+@@ -938,7 +941,7 @@ impl X11Window {
+         appearance: WindowAppearance,
+         parent_window: Option<X11WindowStatePtr>,
+         supports_xinput_gestures: bool,
+-        is_bgr: bool,
++        subpixels: Option<Subpixels>,
+     ) -> anyhow::Result<Self> {
+         let ptr = X11WindowStatePtr {
+             state: Rc::new(RefCell::new(X11WindowState::new(
+@@ -957,7 +960,7 @@ impl X11Window {
+                 appearance,
+                 parent_window,
+                 supports_xinput_gestures,
+-                is_bgr,
++                subpixels,
+             )?)),
+             callbacks: Rc::new(RefCell::new(Callbacks::default())),
+             xcb: xcb.clone(),
+@@ -1663,6 +1666,9 @@ impl PlatformWindow for X11Window {
+     }
+ 
+     fn is_subpixel_rendering_supported(&self) -> bool {
++        if self.0.state.borrow().subpixels.is_none() {
++            return false;
++        }
+         self.0
+             .state
+             .borrow()

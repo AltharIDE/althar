@@ -1,0 +1,26 @@
+@use 'sass:math';
+
+$gap: 8px !default;
+$sizes: (small: 12px, large: 20px);
+
+@mixin ring($width: 2px, $color: currentColor) {
+  outline: $width solid $color;
+  outline-offset: math.div($width, 2);
+}
+
+// A card, nested.
+.card {
+  padding: $gap * 2;
+  &:hover { @include ring(); }
+  &__title {
+    font-size: map-get($sizes, large);
+    #{$prop}-left: 0;
+  }
+  @each $name, $size in $sizes {
+    .text-#{$name} { font-size: $size; }
+  }
+  @if $gap > 4px { margin: 0; } @else { margin: 1px; }
+}
+
+%placeholder { color: red; }
+.extended { @extend %placeholder; }

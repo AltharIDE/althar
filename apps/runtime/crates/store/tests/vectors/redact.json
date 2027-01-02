@@ -1,0 +1,20 @@
+[
+{"name":"nothing","input":"fatal: not a git repository","output":"fatal: not a git repository"},
+{"name":"a header","input":"Authorization: Bearer only-words-here, then more","output":"Authorization: [REDACTED] [REDACTED], then more"},
+{"name":"a bearer alone","input":"sent bearer  only.words/here= and Basic words","output":"sent bearer [REDACTED] and Basic [REDACTED]"},
+{"name":"a name and its value","input":"token=words password: \"two words\" and passwd : 'more'; api_key=a,b apikey = x","output":"token=[REDACTED] password: [REDACTED] and passwd : [REDACTED]; api_key=[REDACTED],b apikey = [REDACTED]"},
+{"name":"names that only look like it","input":"path=/a/b tokens:1 secretary=yes author=me authorization2=x my-authorization=y","output":"path=/a/b tokens:[REDACTED] secretary=[REDACTED] author=me authorization2=x my-authorization=y"},
+{"name":"a name in quotes, as JSON has it","input":"{\"access_token\":\"words\",\"name\":\"kept\",\"client_secret\" : \"w\"}","output":"{\"access_token\":[REDACTED],\"name\":\"kept\",\"client_secret\" : [REDACTED]}"},
+{"name":"a url with a user","input":"cloning https://someone:words@host.test/a/b.git and http://a:b@c","output":"cloning https://[REDACTED]@host.test/a/b.git and http://[REDACTED]@c"},
+{"name":"a url with a key","input":"GET https://host.test/v1?key=words&page=2&access_token=more#top","output":"GET https://host.test/v1?key=[REDACTED]&page=2&access_token=[REDACTED]#top"},
+{"name":"a url with neither","input":"https://host.test:443/a?page=2","output":"https://host.test:443/a?page=2"},
+{"name":"a value cut by a comma","input":"secret=one,two;three four","output":"secret=[REDACTED],two;three four"},
+{"name":"an empty quoted value","input":"token=\"\" next","output":"token=[REDACTED] next"},
+{"name":"an unclosed quote","input":"token=\"never closed","output":"token=[REDACTED] closed"},
+{"name":"a value on the next line","input":"password:\n  words","output":"password:\n  [REDACTED]"},
+{"name":"other spaces","input":"token =﻿words token=words","output":"token =﻿[REDACTED] token=words"},
+{"name":"letters beyond ASCII","input":"étoken=words токен=words ſecret=words","output":"étoken=[REDACTED] токен=words ſecret=words"},
+{"name":"pairs one after another","input":"a=b=c token==words x:token:words","output":"a=b=c token=[REDACTED] x:token:words"},
+{"name":"a long run of letters","input":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:1 b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.token=1","output":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:1 b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.token=[REDACTED]"},
+{"name":"a provider’s token","input":"used sk-only-words-here-and-more and ghp_only_words_in_here, xsk-only-words-here","output":"used [REDACTED] and [REDACTED], xsk-only-words-here"}
+]

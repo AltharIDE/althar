@@ -1,0 +1,64 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Bal=C3=A1zs?= <balazs@otakomaiya.com>
+Date: Fri, 1 Jan 2027 22:01:23 +0000
+Subject: [PATCH] Whether a window is being drawn can be asked
+
+---
+ gpui/src/executor.rs | 24 ++++++++++++++++++++++++
+ gpui/src/window.rs   |  1 +
+ 2 files changed, 25 insertions(+)
+
+diff --git a/gpui/src/executor.rs b/gpui/src/executor.rs
+index 08182e7..6d13bd2 100644
+--- a/gpui/src/executor.rs
++++ b/gpui/src/executor.rs
+@@ -22,6 +22,8 @@ thread_local! {
+     static FRAME_TIME: Cell<(Option<Instant>, Option<Instant>)> = const { Cell::new((None, None)) };
+     /// How many times the person pressed something ([`presses`]).
+     static PRESSES: Cell<u64> = const { Cell::new(0) };
++    /// How many windows are being drawn, one in another where that is as it is drawn.
++    static DRAWING: Cell<usize> = const { Cell::new(0) };
+     /// How many of them there were as a window was last drawn.
+     static SHOWN: Cell<u64> = const { Cell::new(0) };
+     /// How far what moves is behind the display, for a press whose frame took long ([`Held`]).
+@@ -136,6 +138,28 @@ pub fn press_is_to_show() -> bool {
+     SHOWN.get() != PRESSES.get()
+ }
+ 
++/// Whether a window of this thread is being drawn: what its views are built of, laid out and painted. What says then that
++/// something they show changed has them drawn again for it, and where it does each time, without end.
++pub fn is_drawing() -> bool {
++    DRAWING.get() > 0
++}
++
++/// A window is being drawn, for as long as this is held.
++pub(crate) struct Drawing(());
++
++impl Drawing {
++    pub(crate) fn begin() -> Drawing {
++        DRAWING.set(DRAWING.get() + 1);
++        Drawing(())
++    }
++}
++
++impl Drop for Drawing {
++    fn drop(&mut self) {
++        DRAWING.set(DRAWING.get() - 1);
++    }
++}
++
+ /// A window is drawn: what was pressed until now shows in it.
+ pub(crate) fn shows_what_was_pressed() {
+     SHOWN.set(PRESSES.get());
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index 60811e8..4bfa85d 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -5614,6 +5614,7 @@ impl Window {
+     }
+ 
+     fn draw_soundly(&mut self, cx: &mut App) -> ArenaClearNeeded {
++        let _drawing = crate::executor::Drawing::begin();
+         let mut drawn = self.draw_frame(cx);
+         if !self.tabs_waiting.is_empty() {
+             self.defer(cx, |window, cx| window.move_waiting_tabs(cx));

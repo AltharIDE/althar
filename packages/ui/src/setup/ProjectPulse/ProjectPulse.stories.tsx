@@ -154,17 +154,19 @@ export const Rolling: Story = {
 export const ChoosingAnInk: Story = {
   play: async ({ args, canvasElement }) => {
     const c = within(canvasElement)
-    await userEvent.click(c.getByRole('radio', { name: 'Rose' }))
+    // One pointer through the play, so it leaves each dot it was on before the next press.
+    const user = userEvent.setup()
+    await user.click(c.getByRole('radio', { name: 'Rose' }))
     await expect(args.onInk).toHaveBeenCalledWith(ProjectInk.Rose)
     await expect(c.getByRole('radio', { name: 'Rose' })).toHaveFocus()
     // Radix moves focus on a timeout and chooses only while the arrow is held, as a person's key is: press, wait, release.
-    await userEvent.keyboard('{ArrowRight>}')
+    await user.keyboard('{ArrowRight>}')
     await new Promise((r) => setTimeout(r, 30))
-    await userEvent.keyboard('{/ArrowRight}')
+    await user.keyboard('{/ArrowRight}')
     await waitFor(() => expect(args.onInk).toHaveBeenLastCalledWith(ProjectInk.Brick))
-    await userEvent.click(c.getByRole('button', { name: 'The ink before' }))
+    await user.click(c.getByRole('button', { name: 'The ink before' }))
     await expect(args.onInk).toHaveBeenLastCalledWith(ProjectInk.Rose)
-    await userEvent.click(c.getByRole('button', { name: 'The ink before' }))
+    await user.click(c.getByRole('button', { name: 'The ink before' }))
     // Round the wheel: before rose is plum.
     await expect(args.onInk).toHaveBeenLastCalledWith(ProjectInk.Plum)
     await expect(c.getByRole('radio', { name: 'Plum' })).toBeChecked()

@@ -2,10 +2,11 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, type Page, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, openFirstProject, sizeWindow, still } from './support'
+import { expect, launch, type Win } from './driver/driver'
+import { openFirstProject } from './driver/flows'
 
 /*
  * The Layout group of ⋯ shows or hides the status line along the window's
@@ -13,8 +14,8 @@ import { launch, openFirstProject, sizeWindow, still } from './support'
  * it is back at once; and the choice is kept across launches.
  */
 
-const line = (page: Page) => page.getByLabel('Runs and terminals', { exact: true })
-const entry = async (page: Page) => {
+const line = (page: Win) => page.getByLabel('Runs and terminals', { exact: true })
+const entry = async (page: Win) => {
   await page.getByRole('button', { name: 'More' }).click()
   return page.getByRole('menuitemcheckbox', { name: /Terminal bar/ })
 }
@@ -22,10 +23,11 @@ const entry = async (page: Page) => {
 test('the Layout menu hides the terminal bar completely and brings it back', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const repo = repository(home)
-  const { electronApp, page } = await launch(home)
+  const app = await launch(home)
+  const page = app.window
   try {
-    await sizeWindow(electronApp, page, 1280, 820)
-    await openFirstProject(electronApp, page, repo)
+    await page.setSize(1280, 820)
+    await openFirstProject(app, repo)
     // With nothing running the bar is there, with a way to start a terminal: it opens one, raised.
     await expect(line(page)).toBeVisible()
     await line(page)
@@ -35,15 +37,15 @@ test('the Layout menu hides the terminal bar completely and brings it back', asy
 
     let item = await entry(page)
     await expect(item).toHaveAttribute('aria-checked', 'true')
-    await still(page)
-    await page.screenshot({ path: 'test-results/terminal-bar-before.png', scale: 'css' })
+    await page.still()
+    await page.screenshot({ path: 'test-results/terminal-bar-before.png' })
     await item.click()
     await expect(line(page)).toHaveCount(0)
 
     item = await entry(page)
     await expect(item).toHaveAttribute('aria-checked', 'false')
-    await still(page)
-    await page.screenshot({ path: 'test-results/terminal-bar-after.png', scale: 'css' })
+    await page.still()
+    await page.screenshot({ path: 'test-results/terminal-bar-after.png' })
     await item.click()
     await expect(line(page)).toBeVisible()
 
@@ -59,6 +61,6 @@ test('the Layout menu hides the terminal bar completely and brings it back', asy
     await page.keyboard.press('t')
     await expect(line(page)).toHaveCount(0)
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

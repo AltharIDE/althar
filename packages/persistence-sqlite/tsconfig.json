@@ -16,5 +16,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src", "tests", "vite.config.ts", "vite.real.config.ts"]
+  "include": ["src", "tests", "scripts", "vite.config.ts", "vite.real.config.ts", "vite.rust.config.ts"]
 }

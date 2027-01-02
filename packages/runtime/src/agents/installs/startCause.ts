@@ -66,8 +66,7 @@ export const localFoundIn = async (agentId: string, said: string, folder: string
   const cause = localCauseOf(said)
   if (cause === undefined) return undefined
   // A file in the way is the one to name, wherever the agent read: its own folder at the checkout's root, or along its path.
-  const stray =
-    folder !== null && (cause.kind === 'not_a_folder' || cause.kind === 'config') ? await strayIn(agentId, folder, cause.path) : undefined
+  const stray = cause.kind === 'not_a_folder' || cause.kind === 'config' ? await strayIn(agentId, folder, cause.path) : undefined
   const kind = stray === undefined ? cause.kind : 'not_a_folder'
   const full = stray ?? cause.path
   const path = full === undefined ? undefined : homeShortened(full)
@@ -143,23 +142,28 @@ export const askToFix = (attentionId: string, envelope: CommandEnvelope) =>
         AND json_extract(a.output, '$.local.key') = ${info.cause?.key ?? ''}`
     const at = yield* timestamp
     const payload: StuckInfo = { ...info, cause: { key: info.cause?.key ?? '', ...info.cause, askedAt: at } }
-    const revision = yield* change('attention_requests', attentionId, { payload: JSON.stringify(payload) })
-    yield* fact({
-      projectId: call.projectId,
-      aggregateType: 'attention_request',
-      aggregateId: attentionId,
-      revision,
-      type: 'attention_request.fix_asked',
-      payload: { cause: info.cause?.key },
-      actorId: envelope.actorId,
-      commandId: envelope.commandId,
-    })
-    if (task.threadId !== null)
-      yield* addItem({ projectId: call.projectId, threadId: task.threadId }, 'notice', {
-        source: 'runtime',
-        severity: 'info',
-        title: 'Asked the coordinator to fix it.',
-      })
+    // Together: a card never says the coordinator was asked where the thread and the record don't.
+    yield* sql.withTransaction(
+      Effect.gen(function* () {
+        const revision = yield* change('attention_requests', attentionId, { payload: JSON.stringify(payload) })
+        yield* fact({
+          projectId: call.projectId,
+          aggregateType: 'attention_request',
+          aggregateId: attentionId,
+          revision,
+          type: 'attention_request.fix_asked',
+          payload: { cause: info.cause?.key },
+          actorId: envelope.actorId,
+          commandId: envelope.commandId,
+        })
+        if (task.threadId !== null)
+          yield* addItem({ projectId: call.projectId, threadId: task.threadId }, 'notice', {
+            source: 'runtime',
+            severity: 'info',
+            title: 'Asked the coordinator to fix it.',
+          })
+      }),
+    )
     yield* touchCard(call.taskId)
     const agent = info.agentId ?? 'its agent'
     const body = [

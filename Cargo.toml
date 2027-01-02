@@ -1,12 +1,187 @@
 [workspace]
 resolver = "3"
-members = ["apps/worker", "apps/relay", "packages/access/core"]
-exclude = ["apps/relay/fuzz"]
+members = ["apps/worker", "apps/relay", "packages/access/core", "packages/contracts/rust", "apps/runtime/crates/*"]
+exclude = ["apps/relay/fuzz", "apps/native"]
 
 [workspace.package]
 edition = "2024"
 rust-version = "1.100"
 license = "Apache-2.0"
+
+# What the runtime's crates (apps/runtime/crates/*, docs/plans/native/runtime.md) build on, pinned once here, exactly, at
+# the versions the worker, the relay and access already pin where they have one, so the lock keeps one copy of each. A
+# crate takes one with `name = { workspace = true, features = [...] }`: features are its own, and where a crate's defaults
+# are more than the runtime wants they are off here, so a member turns on only what it uses.
+[workspace.dependencies]
+# The async runtime and what goes with it (the plan's 1.3).
+futures-core = "=0.3.34"
+futures-util = { version = "=0.3.34", default-features = false }
+tokio = "=1.54.1"
+tokio-stream = "=0.1.19"
+tokio-util = "=0.7.20"
+
+# SQLite, bundled at 3.54.1 (libsqlite3-sys 0.40.0): the version Node 24 ships in `node:sqlite`, so both runtimes read
+# and write a profile with the same engine, with FTS5 and JSON (the plan's 1.5).
+libsqlite3-sys = "=0.40.0"
+rusqlite = "=0.43.0"
+
+# Random bytes, for ids.
+getrandom = "=0.4.3"
+
+# The wire's and the store's JSON: floats read exactly and written as JavaScript writes them.
+ryu-js = { version = "=1.0.4", default-features = false }
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = { version = "=1.0.154", features = ["float_roundtrip"] }
+
+# Time and time zones (timestamps, slots, automations' schedules).
+jiff = "=1.1.1"
+
+# Errors and logs.
+thiserror = "=2.0.21"
+tracing = "=0.1.44"
+tracing-subscriber = { version = "=0.3.23", default-features = false }
+
+# Networks: HTTP, WebSockets, gRPC with the workers, TLS.
+base64 = "=0.22.1"
+bytes = "=1.12.2"
+h2 = "=0.4.20"
+http = "=1.5.0"
+http-body-util = "=0.1.5"
+hyper = "=1.12.0"
+hyper-util = "=0.1.21"
+prost = "=0.14.6"
+prost-build = "=0.14.6"
+protoc-bin-vendored = "=3.3.0"
+# HTTP as a client: code hosts and trackers, a provider's usage, Copilot's models, the person's MCP servers (the plan's
+# 1.6). On rustls with ring as everything here is; 0.13.4 is the last on base64 0.22, which the rest of the lock has.
+reqwest = { version = "=0.13.4", default-features = false }
+ring = "=0.17.14"
+rustls = { version = "=0.23.46", default-features = false }
+# The certificates this computer trusts, a company's own among them, as Node's `--use-system-ca` trusts them; the native
+# app's own pin.
+rustls-native-certs = "=0.8.5"
+# A port of the workspace's that takes IPv4 and IPv6 alike on every system, as Node opens one; tokio's own.
+socket2 = "=0.6.5"
+# This computer's addresses on its networks, which a worker is told to reach it at.
+if-addrs = "=0.16.0"
+# The certificates a workspace makes itself for the devices that reach it, and reading them: `rcgen` as the relay's tests
+# have it, `x509-parser` as `rcgen` does, and `time` as both say when one ends.
+rcgen = { version = "=0.14.10", default-features = false, features = ["crypto", "pem", "ring", "x509-parser"] }
+time = { version = "=0.3.55", default-features = false }
+x509-parser = { version = "=0.18.1", features = ["verify"] }
+# A file's name in git, which is its SHA-1: a skill's files are checked against the commit they came from.
+sha1 = { version = "=0.11.0", default-features = false }
+sha2 = { version = "=0.11.3", default-features = false }
+# A token compared in the same time wherever it differs, as rustls compares its own.
+subtle = "=2.6.1"
+tokio-rustls = { version = "=0.26.6", default-features = false }
+tokio-tungstenite = { version = "=0.30.0", default-features = false }
+tonic = { version = "=0.14.9", default-features = false }
+tonic-prost = "=0.14.9"
+webpki-roots = "=1.0.12"
+
+# The machine: processes, files, terminals.
+# A folder's link Windows makes without an administrator, as Node's `junction` is.
+junction = "=2.1.0"
+libc = "=0.2.191"
+rustix = "=1.1.6"
+windows-sys = "=0.61.2"
+
+# The Agent Client Protocol's own types, to coding agents; the connection itself is ours (the plan's 1.6).
+agent-client-protocol-schema = { version = "=1.26.1", default-features = false }
+
+# The Model Context Protocol's own SDK: the tools Althar serves its agents (the plan's 1.8).
+rmcp = { version = "=3.17.0", default-features = false }
+# The events `rmcp`'s HTTP client reads, by the crate it names them from.
+sse-stream = "=0.2.6"
+
+# Pictures made to fit what a code host takes: read, turned as they were taken, made smaller, written as JPEG.
+image = { version = "=0.25.10", default-features = false }
+
+# An agent's pinned archive, unpacked a file at a time (Antigravity's server), on the zlib written in Rust.
+zip = { version = "=9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+# A release's archive, and a project's tools', read an entry at a time and never by the computer's own tar: what may come out
+# of one is decided before any of it does. On the same zlib written in Rust.
+flate2 = { version = "=1.2.0", default-features = false, features = ["zlib-rs"] }
+tar = { version = "=0.4.47", default-features = false }
+
+# Text the runtime reads and writes: settings files, patterns.
+regex = "=1.13.1"
+# Codex keeps its older conversations compressed with zstd, which the runtime reads as it brings one in.
+ruzstd = { version = "=0.9.1", default-features = false, features = ["std"] }
+# A pattern the person wrote, matched as JavaScript matches it: one that goes back over itself is given up after so many steps.
+fancy-regex = { version = "=0.22.0", default-features = false, features = ["std", "unicode", "variable-lookbehinds"] }
+# Whether a pattern of the person's reads as JavaScript's, which is how Claude Code reads a hook's matcher.
+regress = { version = "=0.12.0", default-features = false, features = ["backend-pikevm", "std"] }
+# YAML's events, to read the front matter of a skill as `js-yaml` does.
+saphyr-parser = { version = "=0.5.0", default-features = false }
+toml = { version = "=1.2.3", default-features = false }
+unicode-normalization = "=0.1.26"
+
+# Addresses, read as the WHATWG's URL standard has them, which is how JavaScript's `URL` reads them: a remote's host and
+# path have to be the ones the TypeScript finds in it, and the permission rules compare the host an address names with the
+# ones a person named, so `http://0x7f.1` has to be 127.0.0.1 here too.
+url = "=2.5.9"
+
+# Text as a person's language sorts it, as JavaScript's `localeCompare` does with the same ICU data: a list of branches.
+icu_collator = { version = "=2.4.1", default-features = false, features = ["compiled_data"] }
+
+# Tests.
+tempfile = "=3.27.0"
+
+# SQLite optimized even in a debug build: unoptimized, migrating a store takes seconds, and every store test migrates one.
+[profile.dev.package.libsqlite3-sys]
+opt-level = 3
+
+# The runtime as people have it (apps/native/scripts/package/program.ts): half the size of a plain release, for the same
+# answers in the same time (docs/plans/native/runtime.md, "The build people have"). It unwinds: a call that panics is
+# caught, and answered as failed. What carries out commands is most of the program and runs once a call at most, so it is
+# built for size; what reads, writes and encodes stays built for speed.
+[profile.dist]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+strip = true
+
+[profile.dist.package.althar-agents]
+opt-level = "s"
+
+[profile.dist.package.althar-connectors]
+opt-level = "s"
+
+[profile.dist.package.althar-git]
+opt-level = "s"
+
+[profile.dist.package.althar-rt-api]
+opt-level = "s"
+
+[profile.dist.package.althar-rt-coordinator]
+opt-level = "s"
+
+[profile.dist.package.althar-rt-place]
+opt-level = "s"
+
+[profile.dist.package.althar-rt-reach]
+opt-level = "s"
+
+[profile.dist.package.althar-rt-sessions]
+opt-level = "s"
+
+[profile.dist.package.althar-rt-workers]
+opt-level = "s"
+
+[profile.dist.package.althar-rt-workflow]
+opt-level = "s"
+
+[profile.dist.package.althar-runtime]
+opt-level = "s"
+
+[profile.dist.package.althar-skills]
+opt-level = "s"
+
+[profile.dist.package.althar-tools]
+opt-level = "s"
 
 # The access rules as WebAssembly for the workspaces' TypeScript (packages/access/scripts/build.ts): small, and no unwinding
 # to carry, since nothing there catches a panic.
@@ -17,3 +192,8 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# The pins above are for the runtime's crates still to come: one not used yet is expected, not left over. Each member
+# inherits the workspace's lints (`[lints] workspace = true`).
+[workspace.lints.cargo]
+unused_workspace_dependencies = "allow"

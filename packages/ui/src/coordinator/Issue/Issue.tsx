@@ -66,7 +66,7 @@ export function Issue({ mark, source, id, tone = 'plain', title, href, status, p
           <b>{source}</b>
           <span className={s.id}>{id}</span>
         </span>
-        <span className={s.title}>
+        <span dir="auto" className={s.title}>
           {title}
           {link && <VisuallyHidden>{t.opensIn(source)}</VisuallyHidden>}
         </span>

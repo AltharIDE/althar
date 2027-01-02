@@ -1,10 +1,18 @@
 import type { PermissionRequest } from '@althar/provider-adapters'
 import { assert, describe, it } from '@effect/vitest'
 
-import { decideReader } from '../../../src/policy/rules/readerRules'
-import { MVP_RULES, type ProjectRuleSet, type RuleContext, sayAllowRule } from '../../../src/policy/rules/ruleContext'
-import { alwaysOf, decide, decideInside, holds, tallyKindOf } from '../../../src/policy/rules/rules'
-import { programOf, shortCommand } from '../../../src/policy/rules/shellCommands'
+import { MVP_RULES, type ProjectRuleSet, type RuleContext } from '../../../src/policy/rules/ruleContext'
+import {
+  alwaysOf,
+  decide,
+  decideInside,
+  decideReader,
+  holds,
+  programOf,
+  sayAllowRule,
+  shortCommand,
+  tallyKindOf,
+} from '../../support/heldRules'
 
 /*
  * The rules for agents' requests (ADR-013, ADR-018) at their edges: lines

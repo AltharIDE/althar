@@ -74,6 +74,18 @@ const view = (row: GoalRow | undefined): ThreadGoal | null =>
         setBy: row.setBy === 'socket' ? 'anotherConnection' : 'person',
       }
 
+/** Whether the thread's task is a draft whose plan is still to come, with no lead started on it nor chosen for its goal. */
+export const planStillToCome = (threadId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const drafts = yield* sql`
+      SELECT 1 FROM threads t JOIN tasks k ON k.id = t.task_id WHERE t.id = ${threadId} AND k.state = 'draft'
+        AND NOT EXISTS (SELECT 1 FROM task_plans p WHERE p.task_id = k.id AND p.state IN ('proposed', 'accepted'))
+        AND NOT EXISTS (SELECT 1 FROM provider_sessions s WHERE s.thread_id = t.id)
+        AND NOT EXISTS (SELECT 1 FROM thread_goals g WHERE g.thread_id = t.id AND g.launch_agent IS NOT NULL)`
+    return drafts.length > 0
+  })
+
 export const readGoal = (threadId: string) => Effect.map(goalRow(threadId), view)
 
 /** A goal its lead works toward now. */

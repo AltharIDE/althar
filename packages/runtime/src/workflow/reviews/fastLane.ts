@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+
 import type { ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
 import { Context, Effect, Layer, Option, Schema } from 'effect'
@@ -121,9 +123,11 @@ export class FastLane extends Context.Service<
           const change = yield* changeOf(taskId)
           if (change === undefined) return yield* new FastLaneRefused({ message: 'It has no pull request to review yet.' })
           if (yield* reviewed(change.url)) return
-          const commandId = `cmd_${(yield* Effect.sync(() =>
-            Buffer.from(`${taskId}\u0000${change.url}\u0000${input.afterMerge ? 'after' : 'before'}`).toString('hex'),
-          )).slice(0, 32)}`
+          // The same for the same pull request of the same task, so pressed twice it starts one: a digest of them whole.
+          const commandId = `cmd_${createHash('sha256')
+            .update(`${taskId}\u0000${change.url}\u0000${input.afterMerge ? 'after' : 'before'}`)
+            .digest('hex')
+            .slice(0, 32)}`
           yield* reviews
             .start({
               envelope: yield* envelope(

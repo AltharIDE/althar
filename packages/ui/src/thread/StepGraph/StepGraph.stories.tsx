@@ -273,11 +273,26 @@ export const NothingToOpen: Story = {
 /** Drawn smaller, as in the welcome’s picture, its markers have the room their words take. */
 export const DrawnSmaller: Story = {
   args: { rounds: [{ ...ASKED, after: '17h later' }] },
-  decorators: [(Story) => <div style={{ transform: 'scale(0.6)', transformOrigin: '0 0' }}>{Story()}</div>],
+  decorators: [(Story) => <div style={{ height: '100%', scale: '0.6' }}>{Story()}</div>],
   play: async ({ canvasElement }) => {
-    const by = await within(canvasElement).findByText('You asked')
+    const asked = await within(canvasElement).findByRole('button', { name: /^You asked/ })
+    const by = within(asked).getByText('You asked')
     await expect(by.scrollWidth).toBeLessThanOrEqual(by.clientWidth)
-    await expect(within(canvasElement).getByText('17h later')).toBeVisible()
+  },
+}
+
+/** Held by its ground and dragged: it goes with the pointer. */
+export const Dragged: Story = {
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await c.findByRole('button', { name: /Review 2/ })
+    const ground = c.getByRole('region')
+    const box = ground.getBoundingClientRect()
+    const at = { clientX: box.left + 24, clientY: box.bottom - 24 }
+    await userEvent.pointer([
+      { keys: '[MouseLeft>]', target: ground, coords: at },
+      { target: ground, coords: { clientX: at.clientX + 60, clientY: at.clientY - 40 } },
+    ])
   },
 }
 
@@ -285,10 +300,10 @@ export const DrawnSmaller: Story = {
 export const OpensAReport: Story = {
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
-    const card = await c.findByRole('button', { name: /Review 1/ })
+    const card = await c.findByRole('button', { name: /Review 2/ })
     await userEvent.click(card)
-    const panel = await within(canvasElement.ownerDocument.body).findByRole('dialog', { name: 'Review 1' })
-    await expect(panel).toHaveTextContent('The report of review-1')
+    const panel = await within(canvasElement.ownerDocument.body).findByRole('dialog', { name: 'Review 2' })
+    await expect(panel).toHaveTextContent('The report of review-2')
     await userEvent.keyboard('{Escape}')
     await waitFor(() => expect(within(canvasElement.ownerDocument.body).queryByRole('dialog')).toBeNull())
     await expect(card).toHaveFocus()

@@ -339,6 +339,24 @@ describe('ListMotion', () => {
     expect(twin.isConnected).toBe(false)
   })
 
+  it('lands a copy where its item shows, though its place moves as it travels', async () => {
+    const { rerender } = render(<Lists lists={[['a', 'b'], ['c']]} />)
+    rerender(<Lists lists={[['a'], ['b', 'c']]} />)
+    const twin = layer()!.firstElementChild as HTMLElement
+    expect(twin.style.top).toBe('0px')
+    // Its lane lays it a row further down, and narrower, by itself: no update of the list's.
+    narrowFirst = true
+    await vi.waitFor(() => expect(twin.style.width).toBe('200px'))
+    const row = document.createElement('li')
+    row.dataset.move = 'x'
+    item('b').before(row)
+    await vi.waitFor(() => expect(twin.style.top).toBe('50px'))
+    expect(of(twin)).toHaveLength(1)
+    of(twin)[0]!.finish()
+    row.remove()
+    expect(twin.isConnected).toBe(false)
+  })
+
   it('carries nothing to where an item has come before: it is drawn there, once the lists change again', () => {
     const { rerender } = render(<Lists lists={[['a', 'b'], ['c']]} />)
     // b changes lists: it travels there, the first time.
@@ -408,6 +426,20 @@ describe('ListMotion', () => {
     expect(a.parentElement).toBe(layer())
     expect(a.getBoundingClientRect()).toEqual(new DOMRect(0, 0, 280, 40))
     expect(of(a).at(-1)!.keyframes.at(-1)).toEqual({ opacity: 0, scale: '0.48 0.48' })
+  })
+
+  it('slides an item still growing in from where it stood, and no further: its own scale is no part of the page’s', () => {
+    // Laid out 280 × 40, and shown at nine tenths of it as it grows in.
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(280)
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(40)
+    rects.mockImplementation(function rect(this: Element) {
+      const { left, top, width, height } = placed(this)
+      return new DOMRect(left + width * 0.05, top + height * 0.05, width * 0.9, height * 0.9)
+    })
+    const { rerender } = render(<Lists lists={[['a', 'b']]} />)
+    for (const key of ['a', 'b']) item(key).style.scale = '0.9'
+    rerender(<Lists lists={[['b', 'a']]} />)
+    expect(of(item('b')).at(-1)!.keyframes[0]).toEqual({ translate: '0px 50px' })
   })
 
   it('fades an item gone mid-slide where it showed, its slide put away first', async () => {

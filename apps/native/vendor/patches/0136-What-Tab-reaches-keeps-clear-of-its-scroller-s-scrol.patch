@@ -1,0 +1,209 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 16:07:28 +0000
+Subject: [PATCH] What Tab reaches keeps clear of its scroller's scroll-padding
+
+What Tab reached was scrolled to the scroller's own edge, or its middle, where Chromium leaves its scroll-padding clear: in
+a thread it stood under the fade at the top. The box a stop is brought into view in is what the padding leaves.
+---
+ gpui/src/elements/div.rs        |  4 ++-
+ gpui/src/elements/list.rs       |  8 +++++-
+ gpui/src/elements/scrollbars.rs |  9 ++++---
+ gpui/src/style.rs               |  4 +++
+ gpui/src/styled.rs              |  6 +++++
+ gpui/src/window.rs              | 43 +++++++++++++++++++++++++++++++++
+ 6 files changed, 68 insertions(+), 6 deletions(-)
+
+diff --git a/gpui/src/elements/div.rs b/gpui/src/elements/div.rs
+index 374337a..79e7bb3 100644
+--- a/gpui/src/elements/div.rs
++++ b/gpui/src/elements/div.rs
+@@ -2874,9 +2874,11 @@ impl Interactivity {
+                                             && let Some(offset) = self.scroll_offset.clone()
+                                         {
+                                             let scrolls = Rc::new(ScrolledBox(offset));
++                                            let clear = (style.scroll_padding)
++                                                .to_pixels(window.rem_size());
+                                             let area = drawn
+                                                 .hear_keys(scrolls, hitbox, window)
+-                                                .area(bounds);
++                                                .area(bounds, clear);
+                                             window.next_frame.tab_stops.begin_area(area);
+                                             scrolled = true;
+                                         }
+diff --git a/gpui/src/elements/list.rs b/gpui/src/elements/list.rs
+index 974f27d..e166057 100644
+--- a/gpui/src/elements/list.rs
++++ b/gpui/src/elements/list.rs
+@@ -246,6 +246,8 @@ pub struct ListPrepaintState {
+     scrollbars: Option<DrawnScrollbars>,
+     hitbox: Hitbox,
+     layout: LayoutItemsResponse,
++    /// What it keeps clear at its edges of what is scrolled into view (`scroll-padding`).
++    clear: Edges<Pixels>,
+ }
+ 
+ #[derive(Clone)]
+@@ -1823,6 +1825,7 @@ impl Element for List {
+             hitbox,
+             layout,
+             scrollbars,
++            clear: style.scroll_padding.to_pixels(window.rem_size()),
+         }
+     }
+ 
+@@ -1881,7 +1884,10 @@ impl Element for List {
+                 area = Some(drawn.hear_keys(scrolls, Some(&prepaint.hitbox), window));
+             });
+             if let Some(area) = area {
+-                window.next_frame.tab_stops.begin_area(area.area(bounds));
++                window
++                    .next_frame
++                    .tab_stops
++                    .begin_area(area.area(bounds, prepaint.clear));
+                 scrolled = true;
+             }
+         }
+diff --git a/gpui/src/elements/scrollbars.rs b/gpui/src/elements/scrollbars.rs
+index 2a8d77f..9d2b76f 100644
+--- a/gpui/src/elements/scrollbars.rs
++++ b/gpui/src/elements/scrollbars.rs
+@@ -1185,11 +1185,12 @@ pub(crate) struct ScrolledByKey {
+ }
+ 
+ impl ScrolledByKey {
+-    /// The box as what is in it is brought into view: `inside` is where its content shows.
+-    pub(crate) fn area(self, inside: Bounds<Pixels>) -> ScrollArea {
++    /// The box as what is in it is brought into view: `inside` is where its content shows, and `clear` what it keeps
++    /// clear of that at each edge (`scroll-padding`).
++    pub(crate) fn area(self, inside: Bounds<Pixels>, clear: Edges<Pixels>) -> ScrollArea {
+         ScrollArea {
+             by_key: self,
+-            inside,
++            inside: inside.extend(clear.map(|by| -*by)),
+         }
+     }
+ 
+@@ -1233,7 +1234,7 @@ impl ScrolledByKey {
+ #[derive(Clone)]
+ pub(crate) struct ScrollArea {
+     by_key: ScrolledByKey,
+-    /// Where its content shows.
++    /// Where its content shows, but for what it keeps clear at its edges.
+     inside: Bounds<Pixels>,
+ }
+ 
+diff --git a/gpui/src/style.rs b/gpui/src/style.rs
+index e033d6c..d30ec8a 100644
+--- a/gpui/src/style.rs
++++ b/gpui/src/style.rs
+@@ -340,6 +340,9 @@ pub struct Style {
+     pub scrollbar_color: Option<crate::ScrollbarColor>,
+     /// When its vertical scrollbar has its room (`scrollbar-gutter`): once the content overflows, where it says none.
+     pub scrollbar_gutter: Option<crate::ScrollbarGutter>,
++    /// What it keeps clear at each of its edges as it scrolls what the focus reaches into view (`scroll-padding`).
++    #[refineable]
++    pub scroll_padding: Edges<AbsoluteLength>,
+     /// Whether its own width is worked out as if it held nothing (`container-type: inline-size`): what holds it says
+     /// how wide it is, or its own style does.
+     pub contain_inline_size: bool,
+@@ -1090,6 +1093,7 @@ impl Default for Style {
+             scrollbar_size: None,
+             scrollbar_color: None,
+             scrollbar_gutter: None,
++            scroll_padding: Edges::<AbsoluteLength>::zero(),
+             position: Position::Relative,
+             box_sizing: BoxSizing::BorderBox,
+             inset: Edges::auto(),
+diff --git a/gpui/src/styled.rs b/gpui/src/styled.rs
+index bffb65e..64d7525 100644
+--- a/gpui/src/styled.rs
++++ b/gpui/src/styled.rs
+@@ -71,6 +71,12 @@ pub trait Styled: Sized {
+         self
+     }
+ 
++    /// What it keeps clear at its top as it scrolls what the focus reaches into view (`scroll-padding-top`).
++    fn scroll_padding_top(mut self, clear: impl Into<AbsoluteLength>) -> Self {
++        self.style().scroll_padding.top = Some(clear.into());
++        self
++    }
++
+     /// Sets the whitespace of the element to `normal`.
+     /// [Docs](https://tailwindcss.com/docs/whitespace#normal)
+     fn whitespace_normal(mut self) -> Self {
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index 271c3ef..663df4b 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -12502,6 +12502,8 @@ mod tests {
+     struct Rows {
+         rows: Vec<(usize, FocusHandle)>,
+         scroll: ScrollHandle,
++        /// What it keeps clear at its top.
++        clear: Pixels,
+     }
+ 
+     impl Render for Rows {
+@@ -12511,6 +12513,7 @@ mod tests {
+                 .h(px(100.))
+                 .w(px(100.))
+                 .overflow_y_scroll()
++                .scroll_padding_top(self.clear)
+                 .track_scroll(&self.scroll)
+                 .children(
+                     self.rows
+@@ -12529,6 +12532,7 @@ mod tests {
+                     .map(|at| (at, cx.focus_handle().tab_stop(true)))
+                     .collect(),
+                 scroll,
++                clear: px(0.),
+             }
+         });
+         let handles = cx
+@@ -12629,6 +12633,45 @@ mod tests {
+         assert_eq!(reach(1, true), 300.);
+     }
+ 
++    /// What a scroller keeps clear at its top is no place for what Tab reaches: `scroll-padding-top`, as under a thread's
++    /// fade.
++    #[gpui::test]
++    fn tab_scrolls_what_it_reaches_clear_of_the_scroll_padding(cx: &mut TestAppContext) {
++        cx.update(|cx| {
++            cx.set_scrollbars(Some(crate::Scrollbars {
++                look: Some(crate::ScrollbarLook::Hidden),
++                size: crate::ScrollbarSize::Thin,
++                color: crate::ScrollbarColor {
++                    thumb: crate::black(),
++                    track: crate::transparent_black(),
++                },
++            }));
++        });
++        // Tab five times and back three, as Chromium leaves the same box: to the edge of what is left, or the middle of it.
++        // With 70 kept clear of its 100, each row is taller than what is left.
++        let kept = [
++            (20., [0., 0., 20., 80., 100., 100., 40., 20.]),
++            (70., [0., 0., 10., 55., 95., 55., 15., 0.]),
++        ];
++        for (clear, stands) in kept {
++            let (window, _, scroll) = rows(cx);
++            let padded = window.update(cx, |rows, _, cx| {
++                rows.clear = px(clear);
++                cx.notify();
++            });
++            padded.unwrap();
++            cx.run_until_parked();
++            let went: Vec<f32> = (0..8)
++                .map(|time| {
++                    tab(window, time >= 5, cx);
++                    cx.run_until_parked();
++                    -f32::from(scroll.offset().y)
++                })
++                .collect();
++            assert_eq!(went, stands, "{clear} kept clear");
++        }
++    }
++
+     /// A view that takes a while over each press on it, and changes for those that say so.
+     struct Slow {
+         changes: Rc<Cell<bool>>,

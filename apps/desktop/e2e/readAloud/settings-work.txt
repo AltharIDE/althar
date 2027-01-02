@@ -1,0 +1,96 @@
+navigation "projects"
+list
+listitem
+button "home"
+button "close home"
+listitem
+button "settings"
+button "close settings"
+listitem
+button "althar"
+button "close althar"
+list
+listitem
+button "kestrel"
+button "close kestrel"
+button "new project"
+button "computers" expanded=false opens=menu
+button "cpu 0%, mem 0%" expanded=false opens=dialog
+button "althar settings" expanded=false opens=dialog
+button "minimize the window"
+button "maximize the window"
+button "close the window"
+switch "keep awake" on=true
+button "keep awake while work runs"
+switch "notifications" on=true
+button "notifications when you’re away"
+switch "sound" on=false
+button "sound silent"
+switch "cpu and memory" on=true
+button "cpu and memory in the bar"
+navigation "settings"
+list
+listitem
+button "agents"
+listitem
+button "mcp servers"
+listitem
+button "skills"
+listitem
+button "instructions"
+listitem
+button "code hosts and trackers"
+list
+listitem
+button "tasks"
+listitem
+button "pull requests"
+listitem
+button "computers"
+listitem
+button "work on this computer" focused
+listitem
+button "notifications"
+listitem
+button "appearance"
+listitem
+button "editor and browser"
+list
+listitem
+button "about althar"
+region "work on this computer"
+heading "work on this computer" level=1
+region "while work runs"
+heading "while work runs" level=2
+text "keep this computer awake while work runs the display can still sleep"
+switch "keep this computer awake while work runs" on=true
+text "stay awake on battery drains the battery faster"
+switch "stay awake on battery" on=false
+text "agents at once default for this computer s 0 gb and 0 cores"
+slider "agents at once" value="0"
+text "show how hard this computer works"
+switch "show how hard this computer works" on=true
+region "althar in the background"
+heading "althar in the background" level=2
+text "let the command line reach althar"
+button "more about let the command line reach althar"
+text "so can anything else running as you agents too"
+switch "let the command line reach althar" on=true
+text "pause all automations runs under way finish"
+switch "pause all automations" on=false
+region "task folders"
+heading "task folders" level=2
+text "task folders 0 gb free set by althar worktrees"
+button "task folders home worktrees" expanded=false disabled opens=menu
+text "remove finished tasks folders"
+button "more about remove finished tasks’ folders"
+text "as each task finishes unless something still needs it"
+combobox "remove finished tasks’ folders" value="Smart" expanded=false opens=listbox
+text "no finished tasks folders yet a task s joins the bar once the task is finished"
+region "dictation"
+heading "dictation" level=2
+text "microphone which input dictation listens to"
+combobox "microphone" value="System default" expanded=false opens=listbox
+text "speech model"
+button "more about speech model"
+text "parakeet tdt 0b v0 isn t on this computer"

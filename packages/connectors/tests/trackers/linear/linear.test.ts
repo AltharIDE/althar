@@ -2,9 +2,10 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
 import type { Credential } from '../../../src/credentials/credential'
-import { categoryOf, filterOf, makeLinear } from '../../../src/trackers/linear/linear'
+import { categoryOf } from '../../../src/trackers/linear/linear'
 import type { IssueQuery } from '../../../src/model/model'
 import { type Route, stubFetch, variablesOf } from '../../stub'
+import { filterOf, makeLinear } from '../../held'
 
 const URL = 'https://api.linear.app/graphql'
 
@@ -1268,6 +1269,41 @@ describe('Linear', () => {
       assert.deepStrictEqual(variablesOf(sent[0]), { input: { teamId: 'team-mer', title: 'A title', description: '', priority: 4 } })
       yield* tracker.create('team-mer', { title: 'A title', body: '', labels: [], priority: 'none' })
       assert.deepStrictEqual(variablesOf(sent[1]), { input: { teamId: 'team-mer', title: 'A title', description: '' } })
+    }),
+  )
+
+  it.effect('reads an issue whose priority has no words, and whose person goes by their name alone', () =>
+    Effect.gen(function* () {
+      const { tracker } = linear([
+        [
+          'POST',
+          URL,
+          {
+            json: {
+              data: {
+                issue: issue({ priority: 2, priorityLabel: undefined, assignee: { id: 'u1', name: 'You Person' }, createdAt: undefined }),
+              },
+            },
+          },
+        ],
+      ])
+      const read = yield* tracker.issue('MER-231')
+      assert.deepStrictEqual(read.priority, { level: 'high', name: 'high' })
+      assert.deepStrictEqual(read.assignees, [{ id: 'u1', login: 'You Person', name: 'You Person', bot: false }])
+      assert.notProperty(read, 'createdAt')
+    }),
+  )
+
+  it('narrows by a time that doesn’t read as it was typed', () => {
+    assert.include(JSON.stringify(filterOf({ state: 'all', limit: 10, updatedSince: 'last week' })), 'last week')
+  })
+
+  it.effect('stops where Linear says there is more without saying from where', () =>
+    Effect.gen(function* () {
+      const { tracker } = linear([
+        ['POST', URL, { json: { data: { issues: { nodes: [issue()], pageInfo: { hasNextPage: true, endCursor: null } } } } }],
+      ])
+      assert.isNull((yield* tracker.find({ state: 'open', limit: 1 })).next)
     }),
   )
 })

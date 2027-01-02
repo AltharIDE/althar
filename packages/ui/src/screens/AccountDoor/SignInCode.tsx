@@ -61,7 +61,7 @@ export function SignInCode({
           letter === '-' ? (
             <span key={i} className={s.dash} aria-hidden="true" />
           ) : code === null ? (
-            <Skeleton key={i} className={s.cell} aria-hidden="true" />
+            <Skeleton key={i} className={s.cell} width={compact ? '32px' : '44px'} aria-hidden="true" />
           ) : (
             <span key={i} className={s.cell} aria-hidden="true">
               {letter}

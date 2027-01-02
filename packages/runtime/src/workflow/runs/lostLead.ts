@@ -17,7 +17,8 @@ export const lostLeadKey = (threadId: string) => `lead:${threadId}`
 /**
  * A task's lead whose agent went on its own in the middle of a turn, with no step of a plan under way (the person talking
  * to it after its plan, as a prototype's lead does): started again by itself, as a step's lead is (DEV-173) and as leads
- * are after Althar restarts. What the person said in that turn goes to it again (`tryAgain`), and its start waits for its
+ * are after Althar restarts. What the person said in that turn is held for them (`tryAgain`): it goes with their next word or
+ * their own Try again, and the agent started waits for it, with no turn on its brief alone. Its start waits for its
  * worker where one holds it still (sessions/sessions.ts), as a lost run there is said to have stopped. Only a turn on the person's own
  * words: what Althar tells a lead, as a check to fix, carries on its own way. Not where it went between turns (no work was
  * lost), the task isn't open, another session is on the thread already, it asked the person

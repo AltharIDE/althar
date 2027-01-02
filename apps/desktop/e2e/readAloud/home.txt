@@ -1,0 +1,48 @@
+navigation "projects"
+list
+listitem
+button "home , 0 call waits on you" focused
+button "close home"
+listitem
+button "althar"
+button "close althar"
+list
+listitem
+button "kestrel , 0 call waits on you"
+button "close kestrel"
+button "new project"
+button "computers" expanded=false opens=menu
+button "cpu 0%, mem 0%" expanded=false opens=dialog
+button "althar settings" expanded=false opens=dialog
+button "minimize the window"
+button "maximize the window"
+button "close the window"
+heading "home" level=1
+button "ask althar to example"
+textbox "ask anything"
+button "where it goes: no project" expanded=false opens=menu
+button "chat: claude small medium" expanded=false opens=dialog
+text "via code"
+region "needs you"
+heading "needs you" level=2
+region "kestrel"
+heading "kestrel" level=3
+article "add a retry to the checkout call"
+text "nothing built"
+heading "add a retry to the checkout call" level=4
+button "add a retry to the checkout call"
+text "did the task"
+button "open"
+button "0 thing since you looked, when" expanded=false
+complementary "projects"
+heading "projects" level=2
+text "0"
+button "new project"
+list
+listitem
+button "kestrel last task when , 0 needs you"
+button "manage kestrel" expanded=false opens=menu
+region "chats"
+heading "chats" level=2
+button "new chat"
+text "ask with no project picked and the chat is kept here"

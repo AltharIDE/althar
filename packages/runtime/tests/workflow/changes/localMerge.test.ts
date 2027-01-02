@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 
 import { assert, describe, it } from '@effect/vitest'
+import { Ids, newId } from '@althar/domain'
 import { Effect, Layer, Schedule } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -15,6 +16,7 @@ import { applyMerge, applyMerges, checkedOut, conflictsOf, planMerge, undoMerge 
 import { Projects } from '../../../src/workspace/projects/projects'
 import { Queries } from '../../../src/read/queries/queries'
 import * as Runtime from '../../../src/runtime'
+import { timestamp } from '../../../src/store/records/records'
 import { words } from '../../../src/store/words/words'
 import { notices, repository, runtime } from '../../support/support'
 import { identify } from '@althar/testing'
@@ -59,6 +61,12 @@ const taskIn = (roots: ReadonlyArray<string>, opened: string) =>
     const worktrees = yield* sql<{ slug: string; path: string }>`
       SELECT b.slug, w.path FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
       WHERE w.task_id = ${task.taskId} ORDER BY b.created_at, b.rowid`
+    // A turn of its lead's just over, so what these tests commit now is the lead's: one by hand says when it was written.
+    const at = yield* timestamp
+    const sessionId = yield* newId(Ids.providerSession)
+    const of = { projectId: project.projectId, threadId: task.threadId }
+    yield* sql`INSERT INTO provider_sessions ${sql.insert({ ...of, id: sessionId, agentId: 'codex', state: 'completed', startedAt: at, endedAt: at })}`
+    yield* sql`INSERT INTO turn_deliveries ${sql.insert({ ...of, id: yield* newId(Ids.turnDelivery), providerSessionId: sessionId, controllerGeneration: 1, state: 'completed', requestedAt: at, deliveredAt: at, endedAt: at })}`
     return { task, worktrees }
   })
 
@@ -111,6 +119,37 @@ describe('merging a task here', () => {
     git(root, 'remote', 'set-url', '--push', 'origin', fork)
     return { root, fork }
   }
+
+  it.live('pushes the branch alone, and says what went up where another repository’s remote refuses', () => {
+    const folder = realpathSync(mkdtempSync(join(tmpdir(), 'althar-folder-')))
+    const [api, web] = ['api', 'web'].map((name) => {
+      const root = join(folder, name)
+      mkdirSync(root)
+      git(root, 'init', '-q', '-b', 'main')
+      commit(root, 'README.md', `# ${name}\n`)
+      const bare = mkdtempSync(join(tmpdir(), 'althar-remote-'))
+      git(bare, 'init', '-q', '--bare', '-b', 'main')
+      git(root, 'remote', 'add', 'origin', bare)
+      return { root, bare }
+    }) as [{ root: string; bare: string }, { root: string; bare: string }]
+    writeFileSync(join(web.bare, 'hooks', 'pre-receive'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+    // As a person may have it, for their own pushes: their tags go with their commits.
+    git(api.root, 'config', 'push.followTags', 'true')
+    return Effect.gen(function* () {
+      const { task, worktrees } = yield* taskIn([api.root, web.root], folder)
+      const heads = worktrees.map((one) => ({ repository: one.slug, head: commit(one.path, 'retry.ts', 'retry\n') }))
+      git(worktrees[0]?.path ?? '', 'tag', '-a', 'mine', '-m', 'Mine alone', 'HEAD~1')
+      const refused = yield* Effect.flip((yield* Changes).pushBranch(task.taskId, heads))
+      assert.deepInclude(refused, { _tag: 'PushRefused' })
+      const branch = git(worktrees[0]?.path ?? '', 'rev-parse', '--abbrev-ref', 'HEAD')
+      assert.strictEqual(git(api.bare, 'for-each-ref', '--format=%(refname)'), `refs/heads/${branch}`)
+      assert.strictEqual(git(web.bare, 'for-each-ref'), '')
+      assert.include(
+        (yield* notices(task.threadId)).map((notice) => notice.title),
+        `Pushed ${branch}.`,
+      )
+    }).pipe(Effect.provide(withQueries()))
+  })
 
   it.live('pushes a fork’s branch to the fork, though its default branch follows upstream', () => {
     const { root, fork } = forkWithPushingOff()
@@ -193,6 +232,27 @@ describe('merging a task here', () => {
     }).pipe(Effect.provide(runtime())),
   )
 
+  it.live('merges what the person committed by hand as they made it, with no line of Althar’s', () =>
+    Effect.gen(function* () {
+      const root = repository()
+      const { task, worktrees } = yield* taskIn([root], root)
+      const worktree = worktrees[0]?.path ?? ''
+      const agents = commit(worktree, 'retry.ts', 'retry\n')
+      // Made before any turn, by both of its dates.
+      const at = '2026-01-02T03:04:05Z'
+      execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@t.test', 'commit', '-q', '--allow-empty', '-m', 'By hand'], {
+        cwd: worktree,
+        env: { ...process.env, GIT_AUTHOR_DATE: at, GIT_COMMITTER_DATE: at },
+      })
+      const hand = git(worktree, 'rev-parse', 'HEAD')
+      yield* mergeHere(task.taskId, [{ repository: worktrees[0]?.slug ?? '', head: hand }])
+      // The agent's under it stays with it, as crediting that would make the person's again.
+      assert.strictEqual(git(root, 'rev-parse', 'main'), hand)
+      assert.strictEqual(git(root, 'rev-parse', 'main~1'), agents)
+      assert.strictEqual(git(worktree, 'rev-parse', 'HEAD'), hand)
+    }).pipe(Effect.provide(runtime())),
+  )
+
   it.live('says there is nothing to merge when the branch has no commits ahead, and doesn’t settle it as merged', () => {
     const root = repository()
     return Effect.gen(function* () {
@@ -250,17 +310,26 @@ describe('merging a task here', () => {
       const mergedOf = Effect.map(queries.thread(task.threadId, {}), (snapshot) => snapshot.task.merged)
       assert.deepStrictEqual(yield* mergedOf, [])
       yield* mergeHere(task.taskId, [{ repository: slug, head }])
-      assert.deepStrictEqual(yield* mergedOf, [{ repository: slug, name: basename(root), branch: 'main', remote: 'origin/main', ahead: 1 }])
+      const tip = git(root, 'rev-parse', 'main')
+      const stands = { repository: slug, name: basename(root), branch: 'main', remote: 'origin/main' }
+      assert.deepStrictEqual(yield* mergedOf, [{ ...stands, ahead: 1, tip }])
       const changes = yield* Changes
-      assert.deepStrictEqual(yield* changes.pushHere(task.taskId), [{ branch: 'main', remote: 'origin/main' }])
+      // The person's own commit since goes with it: only what they saw does.
+      const more = commit(root, 'own.ts', 'own\n')
+      const unseen = yield* Effect.flip(changes.pushHere(task.taskId, undefined, [{ repository: slug, head: tip }]))
+      assert.strictEqual((unseen as { _tag?: string })._tag, 'ChangedSinceSeen')
+      assert.notStrictEqual(git(remote, 'rev-parse', 'main'), more)
+      assert.deepStrictEqual(yield* changes.pushHere(task.taskId, undefined, [{ repository: slug, head: more }]), [
+        { branch: 'main', remote: 'origin/main' },
+      ])
       // The task's commit as it merged: credited, Althar its co-author.
-      assert.strictEqual(git(remote, 'rev-parse', 'main'), git(worktrees[0]?.path ?? '', 'rev-parse', 'HEAD'))
-      assert.notStrictEqual(git(remote, 'rev-parse', 'main'), head)
-      assert.include(git(remote, 'log', '-1', '--format=%B', 'main'), coAuthorLine)
-      assert.deepStrictEqual(yield* mergedOf, [{ repository: slug, name: basename(root), branch: 'main', remote: 'origin/main', ahead: 0 }])
+      assert.strictEqual(git(remote, 'rev-parse', 'main~1'), git(worktrees[0]?.path ?? '', 'rev-parse', 'HEAD'))
+      assert.notStrictEqual(git(remote, 'rev-parse', 'main~1'), head)
+      assert.include(git(remote, 'log', '-1', '--format=%B', 'main~1'), coAuthorLine)
+      assert.deepStrictEqual(yield* mergedOf, [{ ...stands, ahead: 0, tip: more }])
       assert.include(
         (yield* notices(task.threadId)).map((notice) => notice.title),
-        'Pushed main.',
+        'Pushed main, 2 commits.',
       )
       // The remote moved on meanwhile: it refuses, and says how to put it right.
       const elsewhere = mkdtempSync(join(tmpdir(), 'althar-elsewhere-'))
@@ -982,6 +1051,18 @@ describe('a merge here, worked out', () => {
       // Once main has it, merging it again is nothing to do.
       git(root, 'merge', '-q', '--ff-only', 'task')
       assert.deepStrictEqual(yield* planMerge(root, 'main', head, 'Merge'), { kind: 'already' })
+    }),
+  )
+
+  it.live('names a file that conflicts as it is, whatever git would quote in it', () =>
+    Effect.gen(function* () {
+      const root = repository()
+      git(root, 'checkout', '-q', '-b', 'task')
+      const head = commit(root, 'été.txt', 'ours\n')
+      git(root, 'checkout', '-q', 'main')
+      commit(root, 'été.txt', 'theirs\n')
+      assert.deepStrictEqual(yield* conflictsOf(root, 'main', head), ['été.txt'])
+      assert.deepStrictEqual(yield* planMerge(root, 'main', head, 'Merge'), { kind: 'conflicts', files: ['été.txt'] })
     }),
   )
 

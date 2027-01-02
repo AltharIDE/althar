@@ -11,6 +11,7 @@ export interface HeldTeamLead {
 /**
  * Who leads from the next turn: the live choice, an explicit newer change to the team, or the last lead that actually
  * started. A plan's stored steps describe what was chosen then; switching its session need not rewrite that history.
+ * `untold`: the plan's newer lead is one the session on the thread was never told of, as a change cut short leaves it.
  */
 export const teamLeadsOf = (threadId: string, planned: PlanStep, changedAt?: string | null, held?: HeldTeamLead) =>
   Effect.gen(function* () {
@@ -40,7 +41,7 @@ export const teamLeadsOf = (threadId: string, planned: PlanStep, changedAt?: str
         AND f.aggregate_id = s.id AND f.type = 'provider_session.starting') DESC, s.started_at DESC, s.rowid DESC`
     // A replacement's row is kept before it connects. Until it takes over, the runtime's held session is the actual lead.
     const actual = rows.find((row) => row.id === held?.sessionId) ?? rows[0]
-    if (actual === undefined) return { current: null, next: planned }
+    if (actual === undefined) return { current: null, next: planned, untold: false }
     const [choice] = yield* sql<{
       sequence: number
       occurredAt: string
@@ -110,7 +111,7 @@ export const teamLeadsOf = (threadId: string, planned: PlanStep, changedAt?: str
       ...(choice.effort == null ? {} : { effort: choice.effort }),
       skipped: false,
     })
-    return { current: asStep(actual), next: asStep(next) }
+    return { current: asStep(actual), next: asStep(next), untold: newerPlan && held?.sessionId === actual.id }
   })
 
 export const teamLeadOf = (threadId: string, planned: PlanStep, changedAt?: string | null, held?: HeldTeamLead) =>

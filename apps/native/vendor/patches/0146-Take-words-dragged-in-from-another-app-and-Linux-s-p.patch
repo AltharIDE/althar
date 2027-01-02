@@ -1,0 +1,1072 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 20:55:40 +0000
+Subject: [PATCH] Take words dragged in from another app, and Linux's primary
+ selection
+
+Text, or a link's address, dragged in from another app is a drag of
+ExternalText: GPUI's own drag and drop hands it to what takes it, as it
+does files. X11 took a drag of words as a drag of no files, Wayland and
+Windows refused it, and macOS never heard of it.
+
+A field takes it where it is let go, a caret showing where, and puts it
+in as a paste does.
+
+On Linux and FreeBSD, words selected in a field are the primary
+selection, and the middle button pastes it where it is pressed.
+---
+ gpui-base/src/input/base/element.rs           |  24 ++-
+ gpui-base/src/input/base/state.rs             | 140 ++++++++++++++++++
+ gpui/src/app.rs                               |   5 +
+ gpui/src/interactive.rs                       |  18 +++
+ gpui/src/window.rs                            |  95 +++++++++---
+ gpui_platform_linux/src/linux/platform.rs     |  62 ++++++++
+ .../src/linux/wayland/client.rs               |  81 +++++-----
+ .../src/linux/wayland/clipboard.rs            |   2 +-
+ gpui_platform_linux/src/linux/x11/client.rs   |  69 ++++-----
+ gpui_platform_macos/src/window.rs             |  53 ++++++-
+ gpui_platform_windows/src/clipboard.rs        |  13 ++
+ gpui_platform_windows/src/window.rs           | 111 +++++++++-----
+ 12 files changed, 529 insertions(+), 144 deletions(-)
+
+diff --git a/gpui-base/src/input/base/element.rs b/gpui-base/src/input/base/element.rs
+index 7f0c57b..052b760 100644
+--- a/gpui-base/src/input/base/element.rs
++++ b/gpui-base/src/input/base/element.rs
+@@ -1349,9 +1349,11 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
+                 }
+ 
+                 // Stop auto-scroll when mouse up, and also stop selecting.
+-                state.update(cx, |state, _| {
++                state.update(cx, |state, cx| {
+                     state.auto_scroll.stop();
+-                    state.selecting = false;
++                    if std::mem::take(&mut state.selecting) {
++                        state.keep_as_primary(cx);
++                    }
+                     state.column_select_start = None;
+                 });
+             }
+@@ -5310,6 +5312,24 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
+                 }
+             }
+ 
++            // Where words dragged in from another app would land.
++            if !disabled
++                && cx.active_drag_of::<gpui::ExternalText>().is_some()
++                && prepaint.hitbox.is_hovered(window)
++            {
++                let state = self.state.read(cx);
++                let (offset, _) = state.index_for_mouse_position(window.mouse_position());
++                if state.is_editable()
++                    && let Some(at) = state.range_to_bounds(&(offset..offset))
++                {
++                    let caret = Bounds::new(at.origin, size(CURSOR_WIDTH, at.size.height));
++                    window.paint_quad(fill(
++                        snap_caret_to_device_pixels(caret, window.scale_factor()),
++                        editor_style.caret,
++                    ));
++                }
++            }
++
+             cursor_row_y
+         });
+ 
+diff --git a/gpui-base/src/input/base/state.rs b/gpui-base/src/input/base/state.rs
+index 01ee778..c21ee66 100644
+--- a/gpui-base/src/input/base/state.rs
++++ b/gpui-base/src/input/base/state.rs
+@@ -2014,6 +2014,7 @@ impl<M: InputModeKind> InputBaseState<M> {
+         cx: &mut Context<Self>,
+     ) {
+         self.select_all(window, cx);
++        self.keep_as_primary(cx);
+     }
+ 
+     pub(super) fn select_to_start(
+@@ -3211,6 +3212,57 @@ impl<M: InputModeKind> InputBaseState<M> {
+         self.auto_scroll.stop();
+     }
+ 
++    /// The words selected become the primary selection, where the system has one: the middle button pastes them.
++    pub(super) fn keep_as_primary(&self, cx: &mut Context<Self>) {
++        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
++        if self.is_copyable() {
++            cx.write_to_primary(ClipboardItem::new_string(self.selected_texts().join("\n")));
++        }
++        #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
++        let _ = cx;
++    }
++
++    /// The middle button pastes the primary selection where it is pressed.
++    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
++    fn on_middle_mouse_down(
++        &mut self,
++        event: &MouseDownEvent,
++        window: &mut Window,
++        cx: &mut Context<Self>,
++    ) {
++        if let Some(primary) = cx.read_from_primary() {
++            self.insert_at(event.position, primary, window, cx);
++        }
++    }
++
++    /// Words dragged in from another app land where they are let go.
++    fn on_text_dropped(
++        &mut self,
++        text: &gpui::ExternalText,
++        window: &mut Window,
++        cx: &mut Context<Self>,
++    ) {
++        let words = ClipboardItem::new_string(text.0.to_string());
++        self.insert_at(window.mouse_position(), words, window, cx);
++    }
++
++    /// Insert at a point of the window as a paste does, the caret and the focus going there first.
++    fn insert_at(
++        &mut self,
++        position: Point<Pixels>,
++        item: ClipboardItem,
++        window: &mut Window,
++        cx: &mut Context<Self>,
++    ) {
++        if !self.is_editable() {
++            return;
++        }
++        self.focus(window, cx);
++        let (offset, line_end_affinity) = self.index_for_mouse_position(position);
++        self.move_to_with_affinity(offset, None, line_end_affinity, cx);
++        self.insert_clipboard(item, window, cx);
++    }
++
+     /// Pressing the secondary modifier over a symbol arms go-to-definition at
+     /// the pointer, so Cmd/Ctrl+click works without moving the mouse first.
+     fn on_modifiers_changed(
+@@ -4849,6 +4901,7 @@ impl<M: InputModeKind> InputBaseState<M> {
+         self.selections.merge_overlapping();
+ 
+         self.scroll_to(self.cursor(), None, cx);
++        self.keep_as_primary(cx);
+         cx.notify()
+     }
+ 
+@@ -6467,6 +6520,14 @@ impl<M: InputModeKind> InputBaseState<M> {
+                 MouseButton::Right,
+                 window.listener_for(&entity, InputBaseState::on_mouse_down),
+             )
++            .when(self.is_editable(), |this| {
++                #[cfg(any(target_os = "linux", target_os = "freebsd"))]
++                let this = this.on_mouse_down(
++                    MouseButton::Middle,
++                    window.listener_for(&entity, InputBaseState::on_middle_mouse_down),
++                );
++                this.on_drop(window.listener_for(&entity, InputBaseState::on_text_dropped))
++            })
+             .on_mouse_up(
+                 MouseButton::Left,
+                 window.listener_for(&entity, InputBaseState::on_mouse_up),
+@@ -12652,6 +12713,85 @@ mod tests {
+         );
+     }
+ 
++    /// Words dragged in from another app land where they are let go, not where the caret was, and the field takes the
++    /// focus; one that can't be written in takes none.
++    #[gpui::test]
++    fn words_dragged_in_land_where_they_are_let_go(cx: &mut TestAppContext) {
++        cx.update(crate::init);
++        let view = InputView::<EditorMode>::new(cx);
++        let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
++        setup_cursors(&mut cx, &view.input, "alpha beta|");
++        let drop = |cx: &mut VisualTestContext, words: &str| {
++            let position = view.input.read_with(cx, |state, _| {
++                let before_beta = state.range_to_bounds(&(6..6)).unwrap();
++                before_beta.origin + point(px(1.), before_beta.size.height / 2.)
++            });
++            for event in [
++                gpui::FileDropEvent::TextEntered {
++                    position,
++                    text: gpui::ExternalText(words.to_owned().into()),
++                },
++                gpui::FileDropEvent::Pending { position },
++                gpui::FileDropEvent::Submit { position },
++            ] {
++                cx.simulate_event(event);
++            }
++        };
++        drop(&mut cx, "https://example.com/ ");
++        cx.update(|window, cx| {
++            let state = view.input.read(cx);
++            assert_eq!(state.value(), "alpha https://example.com/ beta\n");
++            assert_eq!(state.cursor(), "alpha https://example.com/ ".len());
++            assert!(state.focus_handle.is_focused(window));
++        });
++        view.input.update(&mut cx, |state, _| state.readonly = true);
++        cx.run_until_parked();
++        drop(&mut cx, "more ");
++        view.input.read_with(&cx, |state, _| {
++            assert_eq!(state.value(), "alpha https://example.com/ beta\n");
++        });
++    }
++
++    /// Words selected, by the pointer or by the keys, are the primary selection, and the middle button pastes it where
++    /// it is pressed. A press that selects nothing leaves it as it was.
++    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
++    #[gpui::test]
++    fn the_middle_button_pastes_what_was_selected(cx: &mut TestAppContext) {
++        cx.update(crate::init);
++        let view = InputView::<EditorMode>::new(cx);
++        let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
++        setup_cursors(&mut cx, &view.input, "|alpha beta");
++        let at = |cx: &mut VisualTestContext, offset: usize| {
++            view.input.read_with(cx, |state, _| {
++                let at = state.range_to_bounds(&(offset..offset)).unwrap();
++                at.origin + point(px(1.), at.size.height / 2.)
++            })
++        };
++        let primary = |cx: &mut VisualTestContext| {
++            cx.update(|_, cx| cx.read_from_primary().and_then(|item| item.text()))
++        };
++        let (start, end) = (at(&mut cx, 0), at(&mut cx, 5));
++        cx.simulate_mouse_down(start, MouseButton::Left, Default::default());
++        cx.simulate_mouse_move(end, MouseButton::Left, Default::default());
++        cx.simulate_mouse_up(end, MouseButton::Left, Default::default());
++        assert_eq!(primary(&mut cx).as_deref(), Some("alpha"));
++
++        let last = at(&mut cx, 10);
++        cx.simulate_mouse_down(last, MouseButton::Left, Default::default());
++        cx.simulate_mouse_up(last, MouseButton::Left, Default::default());
++        assert_eq!(primary(&mut cx).as_deref(), Some("alpha"));
++
++        let middle = at(&mut cx, 6);
++        cx.simulate_mouse_down(middle, MouseButton::Middle, Default::default());
++        cx.simulate_mouse_up(middle, MouseButton::Middle, Default::default());
++        view.input.read_with(&cx, |state, _| {
++            assert_eq!(state.value(), "alpha alphabeta\n");
++            assert_eq!(state.cursor(), 11);
++        });
++        cx.dispatch_action(SelectAll);
++        assert_eq!(primary(&mut cx).as_deref(), Some("alpha alphabeta\n"));
++    }
++
+     /// While the window is inactive, Cmd-hover and Cmd-click read the current
+     /// keyboard state instead of the stale modifiers of the mouse event, as
+     /// after a Cmd-click that brought a browser to the front.
+diff --git a/gpui/src/app.rs b/gpui/src/app.rs
+index 8f5386c..df46cd3 100644
+--- a/gpui/src/app.rs
++++ b/gpui/src/app.rs
+@@ -3332,6 +3332,11 @@ impl App {
+         self.active_drag.is_some()
+     }
+ 
++    /// What is being dragged, where it is a `T`.
++    pub fn active_drag_of<T: 'static>(&self) -> Option<&T> {
++        self.active_drag.as_ref()?.value.downcast_ref()
++    }
++
+     /// Gets the cursor style of the currently active drag operation.
+     pub fn active_drag_cursor_style(&self) -> Option<CursorStyle> {
+         self.active_drag.as_ref().and_then(|drag| drag.cursor_style)
+diff --git a/gpui/src/interactive.rs b/gpui/src/interactive.rs
+index 2c5fbc5..e93f8a1 100644
+--- a/gpui/src/interactive.rs
++++ b/gpui/src/interactive.rs
+@@ -721,6 +721,17 @@ impl ExternalPaths {
+     }
+ }
+ 
++/// Words dragged in from another app: text, or a link's address.
++#[derive(Debug, Clone, Default, Eq, PartialEq)]
++pub struct ExternalText(pub crate::SharedString);
++
++impl Render for ExternalText {
++    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++        // The platform draws what is dragged.
++        Empty
++    }
++}
++
+ /// Data offered to the platform when an internal drag leaves the window and is
+ /// promoted to a native drag session.
+ #[derive(Debug, Clone, Eq, PartialEq)]
+@@ -763,6 +774,13 @@ pub enum FileDropEvent {
+         /// The paths of the files that are being dragged.
+         paths: ExternalPaths,
+     },
++    /// Words have entered the window: text, or a link's address. What follows is what follows files.
++    TextEntered {
++        /// The position of the mouse relative to the window.
++        position: Point<Pixels>,
++        /// The words that are being dragged.
++        text: ExternalText,
++    },
+     /// The files are being dragged over the window
+     Pending {
+         /// The position of the mouse relative to the window.
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index 43ba20b..5453ed3 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -8622,22 +8622,10 @@ impl Window {
+             // to internal drag and drop events.
+             PlatformInput::FileDrop(file_drop) => match file_drop {
+                 FileDropEvent::Entered { position, paths } => {
+-                    self.mouse_position = position;
+-                    let source_window = self.handle.window_id();
+-                    if !cx.restore_platform_drag(source_window) && cx.active_drag.is_none() {
+-                        cx.active_drag = Some(AnyDrag {
+-                            value: Arc::new(paths.clone()),
+-                            view: cx.new(|_| paths).into(),
+-                            cursor_offset: position,
+-                            cursor_style: None,
+-                            external_payload_source: None,
+-                        });
+-                    }
+-                    PlatformInput::MouseMove(MouseMoveEvent {
+-                        position,
+-                        pressed_button: Some(MouseButton::Left),
+-                        modifiers: Modifiers::default(),
+-                    })
++                    self.dragged_in(position, paths, cx)
++                }
++                FileDropEvent::TextEntered { position, text } => {
++                    self.dragged_in(position, text, cx)
+                 }
+                 FileDropEvent::Pending { position } => {
+                     self.mouse_position = position;
+@@ -8729,6 +8717,31 @@ impl Window {
+         }
+     }
+ 
++    /// What another app drags in becomes the active drag, and the mouse move it comes with.
++    fn dragged_in<T: Render + Clone>(
++        &mut self,
++        position: Point<Pixels>,
++        dragged: T,
++        cx: &mut App,
++    ) -> PlatformInput {
++        self.mouse_position = position;
++        let source_window = self.handle.window_id();
++        if !cx.restore_platform_drag(source_window) && cx.active_drag.is_none() {
++            cx.active_drag = Some(AnyDrag {
++                value: Arc::new(dragged.clone()),
++                view: cx.new(|_| dragged).into(),
++                cursor_offset: position,
++                cursor_style: None,
++                external_payload_source: None,
++            });
++        }
++        PlatformInput::MouseMove(MouseMoveEvent {
++            position,
++            pressed_button: Some(MouseButton::Left),
++            modifiers: Modifiers::default(),
++        })
++    }
++
+     fn promote_external_drag_to_platform(&mut self, event: &PlatformInput, cx: &mut App) {
+         let PlatformInput::MouseMove(mouse_move) = event else {
+             return;
+@@ -11100,7 +11113,7 @@ mod tests {
+     use crate::{
+         AnyWindowHandle, AppContext as _, AtlasKey, BackGestureEvent, BackGesturePhase, Bounds,
+         ContentMask, Context, Corners, CursorStyle, DevicePixels, DispatchPhase, DragMoveEvent,
+-        Empty, Entity, ExternalDragPayload, ExternalPaths, FileDragPaths, FileDropEvent,
++        Empty, Entity, ExternalDragPayload, ExternalPaths, ExternalText, FileDragPaths, FileDropEvent,
+         FocusHandle, FontId, GlyphId, InputEvent as _, InteractiveElement as _, IntoElement,
+         KeyDownEvent, Keystroke, LongPressEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+         MouseUpEvent, ParentElement, Pixels, PlatformAtlas as _, PlatformInput, Point, Render,
+@@ -13367,6 +13380,54 @@ mod tests {
+         assert_eq!(*dropped.borrow(), [path]);
+     }
+ 
++    /// Words dragged in from another app land as files do, and only on what takes words.
++    #[gpui::test]
++    fn words_are_dropped_from_another_app(cx: &mut TestAppContext) {
++        struct Target(Rc<RefCell<Vec<String>>>);
++
++        impl Render for Target {
++            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++                let (words, files) = (self.0.clone(), self.0.clone());
++                div()
++                    .size_full()
++                    .on_drop(move |text: &ExternalText, _, _| {
++                        words.borrow_mut().push(text.0.to_string());
++                    })
++                    .on_drop(move |_: &ExternalPaths, _, _| {
++                        files.borrow_mut().push("files".into());
++                    })
++            }
++        }
++
++        let dropped = Rc::new(RefCell::new(Vec::new()));
++        let window = cx.add_window({
++            let dropped = dropped.clone();
++            move |_, _| Target(dropped)
++        });
++        let position = point(px(10.), px(10.));
++        let entered = || FileDropEvent::TextEntered {
++            position,
++            text: ExternalText("https://example.com/".into()),
++        };
++        cx.update_window(window.into(), |_, window, cx| {
++            window.draw(cx).clear(cx);
++            // Dragged out again, and then let go inside.
++            for event in [
++                entered(),
++                FileDropEvent::Exited,
++                entered(),
++                FileDropEvent::Pending { position },
++                FileDropEvent::Submit { position },
++            ] {
++                window.dispatch_event(PlatformInput::FileDrop(event), cx);
++                window.draw(cx).clear(cx);
++            }
++            assert!(!cx.has_active_drag());
++        })
++        .unwrap();
++        assert_eq!(*dropped.borrow(), ["https://example.com/"]);
++    }
++
+     struct FileDropExitView(Rc<Cell<usize>>);
+ 
+     impl Render for FileDropExitView {
+diff --git a/gpui_platform_linux/src/linux/platform.rs b/gpui_platform_linux/src/linux/platform.rs
+index f2da2f9..f81498f 100644
+--- a/gpui_platform_linux/src/linux/platform.rs
++++ b/gpui_platform_linux/src/linux/platform.rs
+@@ -1301,6 +1301,40 @@ pub(super) fn copied_files(uri_list: &[u8]) -> Option<gpui::ClipboardItem> {
+     })
+ }
+ 
++/// What another app drags in, as `bytes` of a `text/uri-list` or of plain text: its files, else its links' addresses or
++/// its words. `None` where it holds neither.
++#[cfg(any(feature = "wayland", feature = "x11"))]
++pub(super) fn dragged_in(
++    bytes: &[u8],
++    uri_list: bool,
++    position: gpui::Point<gpui::Pixels>,
++) -> Option<gpui::FileDropEvent> {
++    // `STRING` is Latin-1; everything else asked for is UTF-8.
++    let words = match std::str::from_utf8(bytes) {
++        Ok(words) => words.to_owned(),
++        Err(_) => bytes.iter().copied().map(char::from).collect(),
++    };
++    let words = words.trim_end_matches('\0');
++    let words = if uri_list {
++        if let Some(gpui::ClipboardEntry::ExternalPaths(paths)) =
++            copied_files(words.as_bytes()).and_then(|files| files.into_entries().next())
++        {
++            return Some(gpui::FileDropEvent::Entered { position, paths });
++        }
++        let links: Vec<_> = words
++            .lines()
++            .filter(|line| !line.is_empty() && !line.starts_with('#'))
++            .collect();
++        links.join("\n")
++    } else {
++        words.to_owned()
++    };
++    (!words.is_empty()).then(|| gpui::FileDropEvent::TextEntered {
++        position,
++        text: gpui::ExternalText(words.into()),
++    })
++}
++
+ #[cfg(any(feature = "wayland", feature = "x11"))]
+ pub(super) fn open_uri_internal(
+     executor: BackgroundExecutor,
+@@ -1858,6 +1892,34 @@ mod tests {
+     use super::*;
+     use gpui::{Point, px};
+ 
++    #[cfg(any(feature = "wayland", feature = "x11"))]
++    #[test]
++    fn what_another_app_drags_in_is_its_files_or_its_words() {
++        let dragged = |bytes: &[u8], uri_list| match dragged_in(bytes, uri_list, Default::default())
++        {
++            Some(gpui::FileDropEvent::Entered { paths, .. }) => format!("{:?}", paths.paths()),
++            Some(gpui::FileDropEvent::TextEntered { text, .. }) => text.0.to_string(),
++            _ => "nothing".to_owned(),
++        };
++        assert_eq!(
++            dragged(b"file:///tmp/a%20b\r\n", true),
++            "[\"/tmp/a b\"]"
++        );
++        assert_eq!(
++            dragged(
++                b"# links\r\nhttps://example.com/\r\nhttps://example.org/\r\n",
++                true
++            ),
++            "https://example.com/\nhttps://example.org/"
++        );
++        // Words are words, though they read as a file's address.
++        assert_eq!(dragged(b"file:///tmp/a", false), "file:///tmp/a");
++        assert_eq!(dragged("Größe\0".as_bytes(), false), "Größe");
++        assert_eq!(dragged(b"Gr\xf6\xdfe", false), "Größe");
++        assert_eq!(dragged(b"", false), "nothing");
++        assert_eq!(dragged(b"# nothing\r\n", true), "nothing");
++    }
++
+     #[test]
+     fn power_mode_callbacks_can_reenter_and_replace_themselves() -> anyhow::Result<()> {
+         let event_loop = EventLoop::<()>::try_new()?;
+diff --git a/gpui_platform_linux/src/linux/wayland/client.rs b/gpui_platform_linux/src/linux/wayland/client.rs
+index 717c988..7c6f106 100644
+--- a/gpui_platform_linux/src/linux/wayland/client.rs
++++ b/gpui_platform_linux/src/linux/wayland/client.rs
+@@ -22,7 +22,6 @@ use calloop_wayland_source::WaylandSource;
+ use filedescriptor::Pipe;
+ use gpui_util::{ResultExt as _, collections::FxHashMap};
+ use http_client::Url;
+-use smallvec::SmallVec;
+ use wayland_backend::client::ObjectId;
+ use wayland_backend::protocol::WEnum;
+ use wayland_client::event_created_child;
+@@ -89,9 +88,10 @@ use super::{
+ 
+ use crate::linux::{
+     DOUBLE_CLICK_INTERVAL, LinuxCommon, LinuxKeyboardLayout, PIPE_READ_TIMEOUT, SCROLL_LINES,
+-    capslock_from_xkb, cursor_style_to_icon_names, get_xkb_compose_state, is_within_click_distance,
+-    keystroke_from_xkb, keystroke_underlying_dead_key, modifiers_from_xkb, new_xkb_context,
+-    open_uri_internal, read_fd_with_timeout, reveal_path_internal,
++    capslock_from_xkb, cursor_style_to_icon_names, dragged_in, get_xkb_compose_state,
++    is_within_click_distance, keystroke_from_xkb, keystroke_underlying_dead_key,
++    modifiers_from_xkb, new_xkb_context, open_uri_internal, read_fd_with_timeout,
++    reveal_path_internal,
+     wayland::{
+         clipboard::{Clipboard, DataOffer, FILE_LIST_MIME_TYPE, HTML_MIME_TYPE, TEXT_MIME_TYPES},
+         cursor::Cursor,
+@@ -496,7 +496,7 @@ where
+         data_offer: DataOffer,
+         window: Window,
+         position: Point<Pixels>,
+-        paths: gpui::ExternalPaths,
++        dragged: FileDropEvent,
+     ) -> Option<(Window, PlatformInput)> {
+         if !self.is_uri_read_current(generation) {
+             data_offer.destroy();
+@@ -506,10 +506,7 @@ where
+         self.data_offer = Some(data_offer);
+         self.window = Some(window.clone());
+         self.position = position;
+-        Some((
+-            window,
+-            PlatformInput::FileDrop(FileDropEvent::Entered { position, paths }),
+-        ))
++        Some((window, PlatformInput::FileDrop(dragged)))
+     }
+ }
+ 
+@@ -2945,18 +2942,34 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
+                     const ACTIONS: DndAction = DndAction::Copy;
+                     data_offer.set_actions(ACTIONS, ACTIONS);
+ 
++                    // Its files or links, else its words.
++                    let mime_type = state
++                        .data_offers
++                        .iter()
++                        .find(|wrapper| wrapper.inner.id() == data_offer.id())
++                        .and_then(|offer| {
++                            std::iter::once(FILE_LIST_MIME_TYPE)
++                                .chain(TEXT_MIME_TYPES)
++                                .find(|mime_type| offer.has_mime_type(mime_type))
++                        });
++                    data_offer.accept(serial, mime_type.map(str::to_owned));
++                    let Some(mime_type) = mime_type else {
++                        data_offer.destroy();
++                        return;
++                    };
++
+                     let pipe = Pipe::new().unwrap();
+-                    data_offer.receive(FILE_LIST_MIME_TYPE.to_string(), unsafe {
++                    data_offer.receive(mime_type.to_owned(), unsafe {
+                         BorrowedFd::borrow_raw(pipe.write.as_raw_fd())
+                     });
+                     let fd = pipe.read;
+                     drop(pipe.write);
+ 
+-                    let read_task = state.common.borrow().background_executor.spawn(async {
+-                        let buffer = read_fd_with_timeout(fd, PIPE_READ_TIMEOUT)?;
+-                        let text = String::from_utf8(buffer)?;
+-                        anyhow::Ok(text)
+-                    });
++                    let read_task = state
++                        .common
++                        .borrow()
++                        .background_executor
++                        .spawn(async { read_fd_with_timeout(fd, PIPE_READ_TIMEOUT) });
+ 
+                     let this = this.clone();
+                     state
+@@ -2965,32 +2978,21 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
+                         .foreground_executor
+                         .clone()
+                         .spawn(async move {
+-                            let file_list = match read_task.await {
+-                                Ok(list) => list,
++                            let bytes = match read_task.await {
++                                Ok(bytes) => bytes,
+                                 Err(err) => {
+                                     log::error!("error reading drag and drop pipe: {err:?}");
+                                     return;
+                                 }
+                             };
+ 
+-                            let paths: SmallVec<[_; 2]> = file_list
+-                                .lines()
+-                                .filter_map(|path| Url::parse(path).log_err())
+-                                .filter_map(|url| match url.to_file_path() {
+-                                    Ok(url) => Some(url),
+-                                    Err(()) => {
+-                                        log::error!("Failed turn {url:?} into a file path");
+-                                        None
+-                                    }
+-                                })
+-                                .collect();
+                             let position = Point::new(x.into(), y.into());
+-
+-                            // Prevent dropping text from other programs.
+-                            if paths.is_empty() {
++                            let Some(dragged) =
++                                dragged_in(&bytes, mime_type == FILE_LIST_MIME_TYPE, position)
++                            else {
+                                 data_offer.destroy();
+                                 return;
+-                            }
++                            };
+                             let Some(client) = this.0.upgrade() else {
+                                 data_offer.destroy();
+                                 return;
+@@ -3001,7 +3003,7 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
+                                 data_offer,
+                                 drag_window,
+                                 position,
+-                                gpui::ExternalPaths(paths),
++                                dragged,
+                             );
+ 
+                             drop(state);
+@@ -3059,14 +3061,6 @@ impl Dispatch<wl_data_offer::WlDataOffer, ()> for WaylandClientStatePtr {
+         let mut state = client.borrow_mut();
+ 
+         if let wl_data_offer::Event::Offer { mime_type } = event {
+-            // Drag and drop
+-            if mime_type == FILE_LIST_MIME_TYPE {
+-                let serial = state.serial_tracker.get(SerialKind::DataDevice);
+-                let mime_type = mime_type.clone();
+-                data_offer.accept(serial.as_raw(), Some(mime_type));
+-            }
+-
+-            // Clipboard
+             if let Some(offer) = state
+                 .data_offers
+                 .iter_mut()
+@@ -3354,7 +3348,10 @@ mod tests {
+             data_offer,
+             window,
+             Point::default(),
+-            gpui::ExternalPaths(SmallVec::from_vec(vec![PathBuf::from("/tmp/file")])),
++            FileDropEvent::Entered {
++                position: Point::default(),
++                paths: gpui::ExternalPaths([PathBuf::from("/tmp/file")].into_iter().collect()),
++            },
+         )
+     }
+ 
+diff --git a/gpui_platform_linux/src/linux/wayland/clipboard.rs b/gpui_platform_linux/src/linux/wayland/clipboard.rs
+index 47f0f8a..0169639 100644
+--- a/gpui_platform_linux/src/linux/wayland/clipboard.rs
++++ b/gpui_platform_linux/src/linux/wayland/clipboard.rs
+@@ -75,7 +75,7 @@ impl<T: ReceiveData> DataOffer<T> {
+         self.mime_types.push(mime_type)
+     }
+ 
+-    fn has_mime_type(&self, mime_type: &str) -> bool {
++    pub(crate) fn has_mime_type(&self, mime_type: &str) -> bool {
+         self.mime_types.iter().any(|t| t == mime_type)
+     }
+ 
+diff --git a/gpui_platform_linux/src/linux/x11/client.rs b/gpui_platform_linux/src/linux/x11/client.rs
+index 112e022..b76ec7d 100644
+--- a/gpui_platform_linux/src/linux/x11/client.rs
++++ b/gpui_platform_linux/src/linux/x11/client.rs
+@@ -10,9 +10,7 @@ use gpui_util::{
+     ResultExt as _,
+     collections::{FxHashMap, FxHashSet},
+ };
+-use http_client::Url;
+ use log::Level;
+-use smallvec::SmallVec;
+ use std::{
+     cell::{RefCell, RefMut},
+     collections::BTreeMap,
+@@ -51,9 +49,10 @@ use super::{
+ };
+ 
+ use crate::linux::{
+-    DEFAULT_CURSOR_ICON_NAME, capslock_from_xkb, cursor_style_to_icon_names, get_xkb_compose_state,
+-    is_within_click_distance, keystroke_from_xkb, keystroke_underlying_dead_key,
+-    log_cursor_icon_warning, modifiers_from_xkb, new_xkb_context, open_uri_internal,
++    DEFAULT_CURSOR_ICON_NAME, capslock_from_xkb, cursor_style_to_icon_names, dragged_in,
++    get_xkb_compose_state, is_within_click_distance, keystroke_from_xkb,
++    keystroke_underlying_dead_key, log_cursor_icon_warning, modifiers_from_xkb, new_xkb_context,
++    open_uri_internal,
+     platform::{DOUBLE_CLICK_INTERVAL, SCROLL_LINES},
+     reveal_path_internal,
+     xdg_desktop_portal::{Event as XDPEvent, XDPEventSource},
+@@ -1001,12 +1000,8 @@ impl X11Client {
+                             state.xdnd_state.other_window,
+                         );
+                     } else {
+-                        if let Some(atom) = [arg2, arg3, arg4]
+-                            .into_iter()
+-                            .find(|atom| xdnd_is_atom_supported(*atom, &state.atoms))
+-                        {
+-                            state.xdnd_state.drag_type = atom;
+-                        }
++                        state.xdnd_state.drag_type =
++                            xdnd_best_atom(&[arg2, arg3, arg4], &state.atoms);
+                     }
+                 } else if event.type_ == state.atoms.XdndLeave {
+                     let position = state.xdnd_state.position;
+@@ -1082,24 +1077,14 @@ impl X11Client {
+                 let Some(reply) = reply else {
+                     return Some(());
+                 };
+-                if let Ok(file_list) = str::from_utf8(&reply.value) {
+-                    let paths: SmallVec<[_; 2]> = file_list
+-                        .lines()
+-                        .filter_map(|path| Url::parse(path).log_err())
+-                        .filter_map(|url| match url.to_file_path() {
+-                            Ok(url) => Some(url),
+-                            Err(()) => {
+-                                log::error!("Failed turn {url:?} into a file path");
+-                                None
+-                            }
+-                        })
+-                        .collect();
+-                    let input = PlatformInput::FileDrop(FileDropEvent::Entered {
+-                        position: state.xdnd_state.position,
+-                        paths: gpui::ExternalPaths(paths),
+-                    });
+-                    drop(state);
+-                    window.handle_input(input);
++                let dragged = dragged_in(
++                    &reply.value,
++                    reply.type_ == state.atoms.TextUriList,
++                    state.xdnd_state.position,
++                );
++                drop(state);
++                if let Some(dragged) = dragged {
++                    window.handle_input(PlatformInput::FileDrop(dragged));
+                     self.0.borrow_mut().xdnd_state.retrieved = true;
+                 }
+             }
+@@ -2471,13 +2456,19 @@ fn check_gtk_frame_extents_supported(
+     supported_atom_ids.contains(&atoms._GTK_FRAME_EXTENTS)
+ }
+ 
+-fn xdnd_is_atom_supported(atom: u32, atoms: &XcbAtoms) -> bool {
+-    atom == atoms.TEXT
+-        || atom == atoms.STRING
+-        || atom == atoms.UTF8_STRING
+-        || atom == atoms.TEXT_PLAIN
+-        || atom == atoms.TEXT_PLAIN_UTF8
+-        || atom == atoms.TextUriList
++/// The best of the types a drag offers: its files or links, then its words. Zero where it offers neither.
++fn xdnd_best_atom(offered: &[u32], atoms: &XcbAtoms) -> u32 {
++    [
++        atoms.TextUriList,
++        atoms.UTF8_STRING,
++        atoms.TEXT_PLAIN_UTF8,
++        atoms.TEXT_PLAIN,
++        atoms.STRING,
++        atoms.TEXT,
++    ]
++    .into_iter()
++    .find(|atom| offered.contains(atom))
++    .unwrap_or(0)
+ }
+ 
+ fn xdnd_get_supported_atom(
+@@ -2499,11 +2490,7 @@ fn xdnd_get_supported_atom(
+     .log_with_level(Level::Warn)
+         && let Some(atoms) = reply.value32()
+     {
+-        for atom in atoms {
+-            if xdnd_is_atom_supported(atom, supported_atoms) {
+-                return atom;
+-            }
+-        }
++        return xdnd_best_atom(&atoms.collect::<Vec<_>>(), supported_atoms);
+     }
+     0
+ }
+diff --git a/gpui_platform_macos/src/window.rs b/gpui_platform_macos/src/window.rs
+index a852335..71c4c3b 100644
+--- a/gpui_platform_macos/src/window.rs
++++ b/gpui_platform_macos/src/window.rs
+@@ -9,7 +9,7 @@ use block2::RcBlock;
+ use dispatch2::DispatchQueue;
+ use gpui::{
+     AnyWindowHandle, BackgroundExecutor, Bounds, Capslock, CursorStyle, ExternalDragPayload,
+-    ExternalPaths, FileDropEvent, ForegroundExecutor, FrameRequestSource, KeyDownEvent,
++    ExternalPaths, ExternalText, FileDropEvent, ForegroundExecutor, FrameRequestSource, KeyDownEvent,
+     KeybindingKeystroke, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent,
+     MouseMoveEvent, MouseUpEvent, Pixels, PlatformAtlas, PlatformDisplay, PlatformFrameSignal,
+     PlatformInput, PlatformInputHandler, PlatformWindow, Point, PromptButton, PromptLevel,
+@@ -42,7 +42,7 @@ use objc2_app_kit::{
+     NSAlert, NSAlertStyle, NSAppearance, NSAutoresizingMaskOptions, NSBackingStoreType, NSBeep,
+     NSButton, NSColor, NSDragOperation, NSDraggingContext, NSDraggingImageComponent,
+     NSDraggingImageComponentIconKey, NSDraggingItem, NSEventModifierFlags, NSEventType,
+-    NSPasteboardWriting, NSRequestUserAttentionType, NSScreen, NSTrackingArea,
++    NSPasteboard, NSPasteboardTypeString, NSPasteboardTypeURL, NSPasteboardWriting, NSRequestUserAttentionType, NSScreen, NSTrackingArea,
+     NSTrackingAreaOptions, NSView, NSViewLayerContentsRedrawPolicy, NSVisualEffectBlendingMode,
+     NSVisualEffectMaterial, NSVisualEffectState, NSWindow, NSWindowAnimationBehavior,
+     NSWindowButton, NSWindowCollectionBehavior, NSWindowOcclusionState, NSWindowOrderingMode,
+@@ -1155,7 +1155,11 @@ impl MacWindow {
+             let () = msg_send![
+                 native_window,
+                 registerForDraggedTypes:
+-                    &*NSArray::from_slice(&[NSFilenamesPboardType])
++                    &*NSArray::from_slice(&[
++                        NSFilenamesPboardType,
++                        NSPasteboardTypeString,
++                        NSPasteboardTypeURL,
++                    ])
+             ];
+             let () = msg_send![
+                 native_window,
+@@ -4155,7 +4159,15 @@ extern "C" fn dragging_entered(
+     let window_state = unsafe { get_window_state(this) };
+     let position = drag_event_position(&window_state, dragging_info);
+     let paths = external_paths_from_event(dragging_info);
+-    if let Some(event) = paths.map(|paths| FileDropEvent::Entered { position, paths })
++    if let Some(event) = paths
++        .map(|paths| FileDropEvent::Entered { position, paths })
++        .or_else(|| {
++            // SAFETY: AppKit gives a drag's own pasteboard, which lives as long as the drag.
++            let pasteboard: Option<Retained<NSPasteboard>> =
++                unsafe { msg_send![dragging_info, draggingPasteboard] };
++            let text = dragged_text(&*pasteboard?)?;
++            Some(FileDropEvent::TextEntered { position, text })
++        })
+         && send_file_drop_event(window_state, event)
+     {
+         if is_source_window {
+@@ -4223,6 +4235,16 @@ fn external_paths_from_event(dragging_info: *mut AnyObject) -> Option<ExternalPa
+     Some(ExternalPaths(paths))
+ }
+ 
++/// The words a drag carries, or its link's address where it has no words, as a browser takes them.
++fn dragged_text(pasteboard: &NSPasteboard) -> Option<ExternalText> {
++    // SAFETY: AppKit's own names for its types, which are never null.
++    let types = unsafe { [NSPasteboardTypeString, NSPasteboardTypeURL] };
++    types.into_iter().find_map(|kind| {
++        let text = pasteboard.stringForType(kind)?.to_string();
++        (!text.is_empty()).then(|| ExternalText(text.into()))
++    })
++}
++
+ extern "C" fn conclude_drag_operation(this: &AnyObject, _: Sel, _: *mut AnyObject) {
+     let window_state = unsafe { get_window_state(this) };
+     send_file_drop_event(window_state, FileDropEvent::Exited);
+@@ -4315,7 +4337,7 @@ fn send_file_drop_event(
+     file_drop_event: FileDropEvent,
+ ) -> bool {
+     let external_files_dragged = match file_drop_event {
+-        FileDropEvent::Entered { .. } => Some(true),
++        FileDropEvent::Entered { .. } | FileDropEvent::TextEntered { .. } => Some(true),
+         FileDropEvent::Exited | FileDropEvent::Ended => Some(false),
+         _ => None,
+     };
+@@ -4549,6 +4571,27 @@ extern "C" fn toggle_tab_bar(this: &AnyObject, _sel: Sel, _id: *mut AnyObject) {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn words_dragged_in_on_a_pasteboard_are_taken_or_its_links_address() {
++        autoreleasepool(|_| {
++            let pasteboard = NSPasteboard::pasteboardWithUniqueName();
++            let hold = |kind, text: &str| {
++                // SAFETY: no owner is given, so none has to outlive the pasteboard.
++                unsafe { pasteboard.declareTypes_owner(&NSArray::from_slice(&[kind]), None) };
++                assert!(pasteboard.setString_forType(&NSString::from_str(text), kind));
++                dragged_text(&pasteboard).map(|text| text.0.to_string())
++            };
++            // SAFETY: AppKit's own names for its types, which are never null.
++            let (words, link) = unsafe { (NSPasteboardTypeString, NSPasteboardTypeURL) };
++            assert_eq!(hold(words, "Größe").as_deref(), Some("Größe"));
++            assert_eq!(
++                hold(link, "https://example.com/").as_deref(),
++                Some("https://example.com/")
++            );
++            assert_eq!(hold(words, ""), None);
++        });
++    }
++
+     #[test]
+     fn display_id_for_screen_handles_missing_metadata() {
+         assert_eq!(display_id_for_screen(ptr::null_mut::<AnyObject>()), None);
+diff --git a/gpui_platform_windows/src/clipboard.rs b/gpui_platform_windows/src/clipboard.rs
+index 6ea188d..870a9a0 100644
+--- a/gpui_platform_windows/src/clipboard.rs
++++ b/gpui_platform_windows/src/clipboard.rs
+@@ -394,6 +394,19 @@ impl Drop for ClipboardGuard {
+     }
+ }
+ 
++/// The words of a `CF_UNICODETEXT`, as another app drags them in.
++pub(crate) fn text_of(global: HGLOBAL) -> Option<String> {
++    let locked = LockedGlobal::lock(global)?;
++    let units: Vec<u16> = locked
++        .as_bytes()
++        .chunks_exact(2)
++        .map(|unit| u16::from_ne_bytes([unit[0], unit[1]]))
++        .take_while(|unit| *unit != 0)
++        .collect();
++    let text = String::from_utf16_lossy(&units).replace("\r\n", "\n");
++    (!text.is_empty()).then_some(text)
++}
++
+ struct LockedGlobal {
+     global: HGLOBAL,
+     ptr: *const u8,
+diff --git a/gpui_platform_windows/src/window.rs b/gpui_platform_windows/src/window.rs
+index b5ad934..20afbb3 100644
+--- a/gpui_platform_windows/src/window.rs
++++ b/gpui_platform_windows/src/window.rs
+@@ -1249,6 +1249,51 @@ impl WindowsDragDropHandler {
+     }
+ }
+ 
++/// What another app drags in: its files, else its words, which a link's address is too. `None` where it holds neither.
++fn dragged_in(data: &IDataObject, position: Point<Pixels>) -> Option<FileDropEvent> {
++    let held = |format: CLIPBOARD_FORMAT| {
++        let config = FORMATETC {
++            cfFormat: format.0,
++            ptd: std::ptr::null_mut(),
++            dwAspect: DVASPECT_CONTENT.0,
++            lindex: -1,
++            tymed: TYMED_HGLOBAL.0 as _,
++        };
++        // SAFETY: `config` outlives both calls, and what is given is released below.
++        unsafe {
++            if data.QueryGetData(&config) != S_OK {
++                return None;
++            }
++            data.GetData(&config).log_err()
++        }
++    };
++    if let Some(mut files) = held(CF_HDROP) {
++        // SAFETY: asked for as an HGLOBAL, so it is one, and it is released once read.
++        let global = unsafe { files.u.hGlobal };
++        let mut paths = SmallVec::<[PathBuf; 2]>::new();
++        if !global.is_invalid() {
++            with_file_names(HDROP(global.0), |file_name| {
++                if let Some(path) = PathBuf::from_str(&file_name).log_err() {
++                    paths.push(path);
++                }
++            });
++        }
++        // SAFETY: as above.
++        unsafe { ReleaseStgMedium(&mut files) };
++        let paths = ExternalPaths(paths);
++        return Some(FileDropEvent::Entered { position, paths });
++    }
++    let mut words = held(CF_UNICODETEXT)?;
++    // SAFETY: asked for as an HGLOBAL, so it is one, and it is released once read.
++    let text = unsafe {
++        let text = crate::clipboard::text_of(words.u.hGlobal);
++        ReleaseStgMedium(&mut words);
++        text
++    };
++    let text = ExternalText(text?.into());
++    Some(FileDropEvent::TextEntered { position, text })
++}
++
+ #[allow(non_snake_case)]
+ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
+     fn DragEnter(
+@@ -1260,44 +1305,17 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
+     ) -> windows::core::Result<()> {
+         unsafe {
+             let idata_obj = pdataobj.ok()?;
+-            let config = FORMATETC {
+-                cfFormat: CF_HDROP.0,
+-                ptd: std::ptr::null_mut() as _,
+-                dwAspect: DVASPECT_CONTENT.0,
+-                lindex: -1,
+-                tymed: TYMED_HGLOBAL.0 as _,
+-            };
+             let cursor_position = POINT { x: pt.x, y: pt.y };
+-            if idata_obj.QueryGetData(&config as _) == S_OK {
++            let mut in_window = cursor_position;
++            ScreenToClient(self.0.hwnd, &mut in_window).ok().log_err();
++            let position = logical_point(
++                in_window.x as f32,
++                in_window.y as f32,
++                self.0.state.scale_factor.get(),
++            );
++            if let Some(dragged) = dragged_in(idata_obj, position) {
+                 *pdweffect = DROPEFFECT_COPY;
+-                let Some(mut idata) = idata_obj.GetData(&config as _).log_err() else {
+-                    return Ok(());
+-                };
+-                if idata.u.hGlobal.is_invalid() {
+-                    return Ok(());
+-                }
+-                let hdrop = HDROP(idata.u.hGlobal.0);
+-                let mut paths = SmallVec::<[PathBuf; 2]>::new();
+-                with_file_names(hdrop, |file_name| {
+-                    if let Some(path) = PathBuf::from_str(&file_name).log_err() {
+-                        paths.push(path);
+-                    }
+-                });
+-                ReleaseStgMedium(&mut idata);
+-                let mut cursor_position = cursor_position;
+-                ScreenToClient(self.0.hwnd, &mut cursor_position)
+-                    .ok()
+-                    .log_err();
+-                let scale_factor = self.0.state.scale_factor.get();
+-                let input = PlatformInput::FileDrop(FileDropEvent::Entered {
+-                    position: logical_point(
+-                        cursor_position.x as f32,
+-                        cursor_position.y as f32,
+-                        scale_factor,
+-                    ),
+-                    paths: ExternalPaths(paths),
+-                });
+-                self.handle_drag_drop(input);
++                self.handle_drag_drop(PlatformInput::FileDrop(dragged));
+             } else {
+                 *pdweffect = DROPEFFECT_NONE;
+             }
+@@ -1823,6 +1841,27 @@ mod tests {
+     use gpui::{DevicePixels, MouseButton, point};
+     use std::time::Duration;
+ 
++    /// The clipboard's own data object is one another app could drag in: its words come in.
++    #[test]
++    fn words_another_app_dragged_in_are_taken() {
++        use super::dragged_in;
++        use gpui::{ClipboardItem, FileDropEvent};
++        use windows::Win32::System::Ole::{OleGetClipboard, OleInitialize};
++
++        // SAFETY: once on this thread, before anything of OLE's is asked for.
++        unsafe { OleInitialize(None).unwrap() };
++        crate::clipboard::write_to_clipboard(ClipboardItem::new_string(
++            "https://example.com/\nGröße".into(),
++        ));
++        // SAFETY: OLE was initialized above.
++        let data = unsafe { OleGetClipboard().unwrap() };
++        let Some(FileDropEvent::TextEntered { text, .. }) = dragged_in(&data, Default::default())
++        else {
++            panic!("no words were dragged in");
++        };
++        assert_eq!(text.0.as_ref(), "https://example.com/\nGröße");
++    }
++
+     #[test]
+     fn test_double_click_interval() {
+         let state = ClickState::new();

@@ -1,0 +1,163 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 14:33:59 +0000
+Subject: [PATCH] A small drawing's strokes cover their pixels as Chromium's do
+
+tiny-skia puts an edge to a quarter of a pixel each way. Skia's analytic rasterizer does so down alone, one halfway going
+to the lower, and works out how much of each pixel an edge covers across. An icon's stroke is 1.25 pixels wide with its
+edges at eighths, and was drawn as 1: fainter than the web's. An SVG no larger than an icon, its strokes all wider than a
+pixel, is drawn four times as wide and averaged, a hair lower for the halves; what is kept of it is as large as before. A
+stroke a pixel wide or less is a hairline to both, and one of fills alone is drawn as it was.
+---
+ gpui/src/svg_renderer.rs | 125 +++++++++++++++++++++++++++++++++++++--
+ 1 file changed, 119 insertions(+), 6 deletions(-)
+
+diff --git a/gpui/src/svg_renderer.rs b/gpui/src/svg_renderer.rs
+index 36f07f3..c067bed 100644
+--- a/gpui/src/svg_renderer.rs
++++ b/gpui/src/svg_renderer.rs
+@@ -398,18 +398,70 @@ fn rasterize_tree(tree: &usvg::Tree, size: SvgSize) -> Result<Pixmap, usvg::Erro
+     width *= scale;
+     height *= scale;
+ 
+-    // Render the SVG to a pixmap with the specified width and height.
+-    let mut pixmap = resvg::tiny_skia::Pixmap::new(width as u32, height as u32)
+-        .ok_or(usvg::Error::InvalidSize)?;
++    // Render the SVG to a pixmap with the specified width and height: a small one with strokes several times wider, for how
++    // much of each pixel their edges cover. Not where one is a pixel wide or less, which both Skia and tiny-skia draw as a
++    // hairline.
++    let (wide, tall) = (width as u32, height as u32);
++    let larger = (width / svg_size.width()).min(height / svg_size.height());
++    let wider = || thinnest_stroke(tree.root()).is_some_and(|thinnest| thinnest * larger > 1.);
++    let (finer, down) = match wide.saturating_mul(tall) <= SMALL_AREA && wider() {
++        true => (FINER, HALVES_DOWN),
++        false => (1, 0.),
++    };
++    let mut pixmap =
++        resvg::tiny_skia::Pixmap::new(wide * finer, tall).ok_or(usvg::Error::InvalidSize)?;
+ 
+     let transform = resvg::tiny_skia::Transform::from_scale(
+-        width / svg_size.width(),
++        width * finer as f32 / svg_size.width(),
+         height / svg_size.height(),
+-    );
++    )
++    .post_translate(0., down);
+ 
+     resvg::render(tree, transform, &mut pixmap.as_mut());
+ 
+-    Ok(pixmap)
++    match finer {
++        1 => Ok(pixmap),
++        _ => averaged(&pixmap, finer).ok_or(usvg::Error::InvalidSize),
++    }
++}
++
++/// The width of the thinnest stroke in `group`, as large as it says it is; `None` where nothing in it is stroked.
++fn thinnest_stroke(group: &usvg::Group) -> Option<f32> {
++    let width = |node: &usvg::Node| match node {
++        usvg::Node::Group(group) => thinnest_stroke(group),
++        usvg::Node::Path(path) => {
++            let (across, down) = path.abs_transform().get_scale();
++            path.stroke()
++                .map(|stroke| stroke.width().get() * across.min(down))
++        }
++        _ => None,
++    };
++    group.children().iter().filter_map(width).reduce(f32::min)
++}
++
++/// How many times wider a stroked SVG no larger than [`SMALL_AREA`] is drawn, then averaged. tiny-skia puts an edge to a
++/// quarter of a pixel each way, where Skia's analytic rasterizer does so down alone (`SkAnalyticEdge::SnapY`) and works
++/// out what an edge covers across: an icon's stroke 1.25 pixels wide, its edges at eighths, was drawn as 1.
++const FINER: u32 = 4;
++/// How far down, in pixels, such a drawing is moved: an edge halfway between two quarters goes to the lower, as Skia's
++/// does.
++const HALVES_DOWN: f32 = 1. / 64.;
++/// In pixels: an icon's, not a picture's, whose drawing it would make dear.
++const SMALL_AREA: u32 = 96 * 96;
++
++/// `pixmap` a `by`th as wide, each pixel the average of those it is made of.
++fn averaged(pixmap: &Pixmap, by: u32) -> Option<Pixmap> {
++    let mut narrow = Pixmap::new(pixmap.width() / by, pixmap.height())?;
++    let wide = pixmap.data().chunks_exact(by as usize * 4);
++    for (pixel, from) in narrow.data_mut().chunks_exact_mut(4).zip(wide) {
++        for (channel, value) in pixel.iter_mut().enumerate() {
++            let sum: u32 = (from.iter().skip(channel).step_by(4))
++                .map(|&one| u32::from(one))
++                .sum();
++            *value = ((sum + by / 2) / by) as u8;
++        }
++    }
++    Some(narrow)
+ }
+ 
+ const MAX_OWNED_FONT_BYTES: u64 = 64 * 1024 * 1024;
+@@ -837,6 +889,67 @@ mod tests {
+             .expect("SVG with mixed-font text should parse");
+     }
+ 
++    /// A stroke covers as much of the pixels it falls between as it is wide, as Skia draws one.
++    #[test]
++    fn a_thin_stroke_is_as_wide_as_it_is() -> Result<()> {
++        let renderer = SvgRenderer::new(Arc::new(()));
++        for (left, wide) in [(1.125, 1.25), (4., 1.25), (4.3, 1.25)] {
++            // On an icon's grid of 24.
++            let svg = format!(
++                "<svg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24'>\
++                 <path d='M{} 0V24' stroke='black' stroke-width='{}'/></svg>",
++                (left + wide / 2.) * 24. / 14.,
++                wide * 24. / 14.
++            );
++            let pixmap = renderer.render_pixmap(svg.as_bytes(), SvgSize::ScaleFactor(1.))?;
++            let row = &pixmap.pixels()[7 * 14..8 * 14];
++            let ink: f32 = row
++                .iter()
++                .map(|pixel| f32::from(pixel.alpha()) / 255.)
++                .sum();
++            assert!(
++                (ink - wide).abs() < 0.07,
++                "{ink} pixels of {wide} at {left}"
++            );
++        }
++        Ok(())
++    }
++
++    /// Down, a stroke's edges are at quarters of a pixel, one halfway between two at the lower: a stop button's sides, 1.25
++    /// pixels thick, as Chromium draws them.
++    #[test]
++    fn a_stroke_across_is_at_quarters() -> Result<()> {
++        let renderer = SvgRenderer::new(Arc::new(()));
++        for (top, rows) in [(1.125, [0., 0.75, 0.5]), (0.625, [0.25, 1., 0.])] {
++            let svg = format!(
++                "<svg xmlns='http://www.w3.org/2000/svg' width='14' height='14'>\
++                 <path d='M0 {}H14' stroke='black' stroke-width='1.25'/></svg>",
++                top + 0.625
++            );
++            let pixmap = renderer.render_pixmap(svg.as_bytes(), SvgSize::ScaleFactor(1.))?;
++            for (row, share) in rows.into_iter().enumerate() {
++                let shown = f32::from(pixmap.pixels()[row * 14 + 7].alpha()) / 255.;
++                assert!(
++                    (shown - share).abs() < 0.02,
++                    "{shown} of row {row}, not {share}"
++                );
++            }
++        }
++        Ok(())
++    }
++
++    /// A stroke no wider than a pixel stays a hairline: along a diagonal, one pixel to a row, as Skia draws it.
++    #[test]
++    fn a_hairline_stays_one() -> Result<()> {
++        let renderer = SvgRenderer::new(Arc::new(()));
++        let svg = "<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'>\
++                   <path d='M0 0L10 10' stroke='black'/></svg>";
++        let pixmap = renderer.render_pixmap(svg.as_bytes(), SvgSize::ScaleFactor(1.))?;
++        let row = &pixmap.pixels()[5 * 10..6 * 10];
++        assert_eq!(row.iter().filter(|pixel| pixel.alpha() > 0).count(), 1);
++        Ok(())
++    }
++
+     #[test]
+     fn test_is_emoji_presentation() {
+         let cases = [

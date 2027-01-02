@@ -31,6 +31,8 @@ import { Agents, RuntimeConfig, type AgentEntry } from '../../store/instance/con
 import { Instance } from '../../store/instance/instance'
 import { Background } from '../../kit/background/background'
 import { Installs, isInstalled } from './installs'
+import { bringOutgrown } from './outgrown'
+import { agentsOff } from '../models/preferences'
 import { change, timestamp } from '../../store/records/records'
 import { redact } from '../../store/artifacts/diagnostics'
 
@@ -98,6 +100,27 @@ export class AgentCatalog extends Context.Service<
         yield* ledger.notify({ aggregateType: 'setting', aggregateId: `acp-catalog:${instance.deviceId}`, aggregateRevision: next })
         return next
       })
+      // One turned off is left as it is: nothing offers it. Each brought, the windows read the agents and their models again.
+      yield* (yield* Background).fork(
+        'AgentCatalog.outgrown',
+        Effect.gen(function* () {
+          const off = yield* agentsOff
+          const theirs = agents.list.flatMap(({ definition }) => (off.includes(definition.id) ? [] : [definition]))
+          yield* bringOutgrown(installs, theirs, (agentId) =>
+            lock.withPermits(1)(
+              Effect.map(
+                sql.withTransaction(
+                  Effect.tap(bump, () => ledger.notify({ aggregateType: 'model_preference', aggregateId: agentId, aggregateRevision: 1 })),
+                ),
+                (next) => {
+                  revision = next
+                },
+              ),
+            ),
+          )
+        }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not see whether an agent is out of date', cause))),
+        scope,
+      )
       const decode = Schema.decodeUnknownSync(Schema.fromJsonString(AcpSavedConnection))
       const asDefinition = (connection: AcpConnection) => externalDefinition({ ...connection, id: connection.id as `acp-${string}` })
       const entryOf = (connection: AcpConnection, version?: string): AgentEntry => {
@@ -297,7 +320,7 @@ export class AgentCatalog extends Context.Service<
               const liveCheck = Effect.gen(function* () {
                 const processId = yield* newId(Ids.process)
                 const spec = entry.definition.launch(adapterNode())
-                yield* sql`INSERT INTO processes ${sql.insert({ id: processId, deviceId: instance.deviceId, runtimeInstanceId: instance.id, purpose: 'probe', executable: spec.command, argsRedacted: redact(JSON.stringify(spec.args)), controllerGeneration: 1, state: 'launching', launchedAt: yield* timestamp })}`
+                yield* sql`INSERT INTO processes ${sql.insert({ id: processId, deviceId: instance.deviceId, runtimeInstanceId: instance.id, purpose: 'probe', executable: spec.command, argsRedacted: JSON.stringify(spec.args.map(redact)), controllerGeneration: 1, state: 'launching', launchedAt: yield* timestamp })}`
                 return yield* qualifyAcp(entry.definition, entry.transport, config.probeRoot, (process) =>
                   change('processes', processId, {
                     pid: process.pid,
@@ -327,7 +350,20 @@ export class AgentCatalog extends Context.Service<
                       const result = Exit.isSuccess(exit)
                         ? { ...checking, state: 'ready' as const, version: exit.value }
                         : { ...checking, state: 'failed' as const, reason: failure(exit.cause) }
-                      yield* persist(result)
+                      // Never left checking: what the check found is gone, and the person may ask again.
+                      const unkept = {
+                        ...checking,
+                        state: 'unchecked' as const,
+                        reason: 'The result of the compatibility check could not be kept. Check again.',
+                      }
+                      yield* persist(result).pipe(
+                        Effect.onError(() =>
+                          Effect.sync(() => {
+                            saved.set(id, unkept)
+                            running.delete(id)
+                          }),
+                        ),
+                      )
                       if (result.state === 'ready' && result.version !== null) agents.register?.(entryOf(value.connection, result.version))
                       running.delete(id)
                     }),

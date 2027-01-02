@@ -61,6 +61,7 @@ const MERGE_INTO = {
   moved: 'a.ts moved meanwhile. Merge again.',
   missing: undefined,
   nothing: "Its work is already in main: there's nothing to merge.",
+  astray: 'It goes into a.ts, not main. Point it at main on its host, then merge again.',
 } as const
 
 /** The same, with no branch named and no files, only what it is about. */
@@ -77,6 +78,7 @@ const MERGE_BARE = {
   moved: 'main moved meanwhile. Merge again.',
   missing: undefined,
   nothing: "Its work is already in the default branch: there's nothing to merge.",
+  astray: 'It goes into main, not the default branch. Point it at the default branch on its host, then merge again.',
 } as const
 
 /** A pull request with nothing to open, the files it concerns named. */
@@ -89,6 +91,18 @@ const OPEN_FILES = {
   conflicts:
     'It conflicts with the default branch, in a.ts, b.ts. Ask the lead to merge the default branch in, then open the pull request again.',
 } as const
+
+/** A folder on another branch than its change's, or on none. */
+const OPEN_ELSEWHERE = [
+  {
+    code: { _tag: 'NoChangeToOpen', why: 'elsewhere', branch: 'althar/retry', on: 'fix-login' },
+    said: 'The folder of althar/retry is on fix-login, so nothing was pushed. Put it back on althar/retry, then try again.',
+  },
+  {
+    code: { _tag: 'NoChangeToOpen', why: 'elsewhere', branch: 'althar/retry' },
+    said: 'The folder of althar/retry is on no branch, so nothing was pushed. Put it back on althar/retry, then try again.',
+  },
+] satisfies ReadonlyArray<PinnedSentence>
 
 /** The same, with none named. */
 const OPEN_BARE = {
@@ -289,6 +303,7 @@ const PROJECTS: ReadonlyArray<PinnedSentence> = [
  * said only the workspace has.
  */
 const HOSTS: ReadonlyArray<PinnedSentence> = [
+  { code: { _tag: 'NotConnected' }, said: "Althar isn't connected to that service. Connect it, then try again." },
   { code: { _tag: 'NotConnected', service: 'GitHub' }, said: "Althar isn't connected to GitHub. Connect it, then try again." },
   { code: { _tag: 'NotAnIssue', what: 'pull request' }, said: 'That link is to a pull request, not an issue.' },
   { code: { _tag: 'DraftClosed', state: 'filed' }, said: 'That issue is filed already. Change it on its tracker.' },
@@ -1230,6 +1245,10 @@ export const PINNED_SENTENCES: ReadonlyArray<PinnedSentence> = [
     code: { _tag: 'CantMerge', why: 'untracked', into: 'web’s main', files: ['src/new.ts'], detail: '/code/web' },
     said: 'Your web’s main checkout has an untracked file in the way: new.ts.',
   },
+  {
+    code: { _tag: 'CantMerge', why: 'astray', into: 'main', files: [], detail: 'althar/lane-heights', change: 'PR #12' },
+    said: 'PR #12 goes into althar/lane-heights, not main. Point it at main on its host, then merge again.',
+  },
   // New with it: a client released before it reads the same sentence as the workspace's message.
   ...byWhy(
     {
@@ -1264,6 +1283,7 @@ export const PINNED_SENTENCES: ReadonlyArray<PinnedSentence> = [
     code: { _tag: 'NoChangeToOpen', why: 'uncommitted', paths: ['a.ts', 'b.ts', 'c.ts', 'd.ts', 'e.ts', 'f.ts'] },
     said: 'The lead left changes it didn’t commit, in a.ts, b.ts, c.ts, d.ts, e.ts and 1 more. Ask it to commit them, then open the pull request again.',
   },
+  ...OPEN_ELSEWHERE,
   { code: { _tag: 'ChangedSinceSeen' }, said: 'The pull request changed since you looked. Look again, then accept it.' },
   { code: { _tag: 'ChangedSinceSeen', what: 'branch' }, said: 'The branch changed since you looked. Look again, then push.' },
   { code: { _tag: 'ChangedSinceSeen', what: 'folder' }, said: 'The task’s folder changed since you looked. Look again, then remove it.' },

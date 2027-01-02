@@ -89,6 +89,12 @@ export interface FakeServiceOptions {
   readonly webUrl?: string
   /** Where a push to a repository goes. Without it, a push target that fails. */
   readonly pushUrl?: (path: ReadonlyArray<string>) => string
+  /**
+   * The commit a branch is at where pushes to its repository go (`pushUrl`), as the host has it once pushed; null where it
+   * can't be read or isn't there. An open change's head follows its branch there, from a name of the fake's own on, until a
+   * test or a call puts it at another. Without it, no push moves one.
+   */
+  readonly branchAt?: (url: string, branch: string) => string | null
   /** The header that signs a push or a fetch there in, as a host's sign-in does; none unless said. */
   readonly pushHeader?: string
   /** The commit a change's branch is at on the host, as the host reads it now; without it, a name of the fake's own. */
@@ -238,6 +244,8 @@ export interface FakeControls {
     parent: ReadonlyArray<string> | null,
     more?: { readonly addresses?: ReadonlyArray<string>; readonly source?: ReadonlyArray<string> },
   ): void
+  /** Its clock is at this time from now on, a second further at each thing that happens. */
+  clockAt(iso: string): void
   addIssue(issue: {
     readonly ref: string
     readonly key?: string
@@ -296,10 +304,14 @@ export interface FakeControls {
   /** Someone merges a change on the host itself. */
   mergeByHand(number: number): void
   close(number: number): void
+  /** Someone touches a change on the host in a way it says nothing of, as with a label: it was updated now. */
+  touch(number: number): void
   /** Someone reopens a closed change on the host itself. */
   reopen(number: number): void
   /** Someone marks a draft ready on the host itself. */
   readyByHand(number: number): void
+  /** Someone puts a change back in draft on the host itself. */
+  draftByHand(number: number): void
   /**
    * Reading a change answers it as it stands now, until `catchUp`, whatever
    * happens to it meanwhile: as a host's replicas can, for a moment after it
@@ -318,6 +330,10 @@ export interface FakeControls {
    * refuses a plain merge and is entered only on its site (`enqueueByHand`).
    */
   mergeQueue(): void
+  /** Its target branches require these checks from now on, as its rules say where a test's `rulesOf` doesn't. */
+  requires(checks: ReadonlyArray<string>): void
+  /** A branch of its repositories is protected from now on. */
+  protect(branch: string): void
   /** Someone puts a change in the merge queue outside Althar, as on the host's site. */
   enqueueByHand(number: number): void
   /**
@@ -349,17 +365,21 @@ export interface FakeControls {
   readonly updated: ReadonlyArray<number>
   /**
    * The next call to `method` fails with this: when to try again for a rate limit, and the HTTP status a host would give; with
-   * `said`, in the host's words, and `after` calls that go through first.
+   * `said`, in the host's words, `after` calls that go through first, and `undone` where it failed before it was sent.
    */
   failNext(
     method: string,
     reason: ConnectorFailed['reason'],
     retryAt?: string,
     status?: number,
-    said?: { readonly message?: string; readonly after?: number },
+    said?: { readonly message?: string; readonly after?: number; readonly undone?: boolean },
   ): void
-  /** The next call to `method` is done on the host and its answer lost on the way back, as `unreachable`: `openChange` so far. */
-  loseAnswer(method: 'openChange'): void
+  /** Calls to `method` are held from now on, until `letGo`: `isHeld`, for what waits for them (`waitsFor`). */
+  hold(method: string): void
+  letGo(): void
+  isHeld(method: string): boolean
+  /** The next call to `method` is done on the host and its answer lost on the way back, as `unreachable`: these two so far. */
+  loseAnswer(method: 'openChange' | 'merge'): void
   /** Every change opened, with every comment on it, Althar's included. */
   readonly changes: ReadonlyArray<ChangeRequest>
   /** The ids of the checks Althar ran again, in order. */
@@ -409,7 +429,7 @@ export interface FakeControls {
   /** Someone pushes to the change's branch on the host, so it is at a commit the caller hasn't read. */
   pushByHand(number: number): void
   /** Someone changes a change's title or description on the host itself. */
-  editByHand(number: number, set: { readonly title?: string; readonly body?: string }): void
+  editByHand(number: number, set: { readonly title?: string; readonly body?: string; readonly target?: string }): void
   /** The account may push to the branch of a change from a fork (an outside author's, which allows it): by default it may not. */
   allowForkPush(number: number, allow?: boolean): void
   /** Every branch brought up to date, in order, by the number of the change and the commit it is at after. */
@@ -494,6 +514,7 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
   const starting = new Set<string>()
   /** Who made each commit a test said, by the commit. */
   const makers = new Map<string, Person>()
+  const guarded = new Set<string>()
   /** How each commit's checks stand where a test said, by the commit. */
   const standing = new Map<string, 'passed' | 'failed' | 'running'>()
   /** Whether each change conflicts, and where its reviews leave it, by number, where a test said. */
@@ -527,7 +548,14 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
   const statusesOf = (issue: Issue) => (issue.ref.includes('#') ? OPEN_CLOSED : STATUSES)
   const failures = new Map<
     string,
-    { readonly reason: ConnectorFailed['reason']; readonly retryAt?: string; readonly status?: number; message?: string; after: number }
+    {
+      readonly reason: ConnectorFailed['reason']
+      readonly retryAt?: string
+      readonly status?: number
+      readonly message?: string
+      readonly undone?: boolean
+      after: number
+    }
   >()
   const calls: Array<string> = []
   const deleted: Array<number> = []
@@ -539,6 +567,9 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
   /** Whether a merge is taken but not landed yet. */
   let landsLater = false
   let readsBackLater = false
+  /** Its answer on what merging a change needs. */
+  const ruled = (rulesOf: (number: number) => MergeRules) => (_repository: Repository, change: ChangeRequest) =>
+    Effect.andThen(called('mergeRules'), () => Effect.succeed(rulesOf(change.number)))
   /** Whether merges go through a merge queue; the changes in it, and why the queue last took each out. */
   let queues = false
   const inQueue = new Set<number>()
@@ -575,7 +606,13 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
     inQueue.delete(number)
     autoMerging.delete(number)
     if (change.state !== 'open') return
-    update(number, { state: 'merged', mergeCommit: `merge-${number}` })
+    // Beside its head, where a host's own answer has it: what is kept of it is written so.
+    const { id, number: numbered, title, body, url, draft, source, target, headSha, ...rest } = change
+    const stands = { id, number: numbered, title, body, url, state: 'merged' as const, draft, source, target, headSha }
+    const at = changes.findIndex((one) => one.number === number)
+    changes[at] = { ...stands, mergeCommit: `merge-${number}`, ...rest, state: 'merged' }
+    update(number, {})
+    ended.set(number, changeNumbered(number).updatedAt)
     historyOf(repositoryOf.get(number) ?? '', change.target).push(`merge-${number}`)
   }
 
@@ -586,8 +623,28 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
       const waits = options.waitsFor?.(method)
       return waits === undefined ? failing(method) : Effect.andThen(waits, failing(method))
     })
+  /** The commit each change's branch was last seen pushed at. */
+  const pushedAt = new Map<number, string>()
+  /** Puts each open change where its branch was pushed since the last call, with no checks on it yet, as on a real host. */
+  const seePushes = () => {
+    const { branchAt, pushUrl } = options
+    if (branchAt === undefined || pushUrl === undefined) return
+    for (const [index, change] of changes.entries()) {
+      const { number, headSha } = change
+      const its = headSha === `head-${number}` || headSha === pushedAt.get(number)
+      const path = forks.get(number) ?? [...repositories.values()].find(({ id }) => id === repositoryOf.get(number))?.path.join('/')
+      if (change.state !== 'open' || !its || path === undefined || path === '') continue
+      const head = branchAt(pushUrl(path.split('/')), change.source)
+      if (head === null) continue
+      const was = pushedAt.get(number)
+      if (was !== undefined && was !== head) checks.delete(number)
+      pushedAt.set(number, head)
+      changes[index] = { ...change, headSha: head }
+    }
+  }
   const failing = (method: string) =>
     Effect.suspend(() => {
+      seePushes()
       const failure = failures.get(method)
       if (failure === undefined) return Effect.void
       if (failure.after > 0) {
@@ -602,6 +659,7 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
           message: failure.message ?? `The fake ${method} failed (${failure.reason})`,
           ...(failure.retryAt === undefined ? {} : { retryAt: failure.retryAt }),
           ...(failure.status === undefined ? {} : { status: failure.status }),
+          ...(failure.undone === undefined ? {} : { undone: failure.undone }),
         }),
       )
     })
@@ -626,11 +684,18 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
     if (change === undefined) throw new Error(`No change ${number}`)
     return change
   }
+  /** The methods whose calls wait. */
+  const held = new Set<string>()
+  /** When each that merged or closed did. */
+  const ended = new Map<number, string>()
   const update = (number: number, set: Partial<ChangeRequest>) => {
     const index = changes.findIndex((candidate) => candidate.number === number)
     const change = changes[index]
     if (change === undefined) return
-    changes[index] = { ...change, ...set, updatedAt: now() }
+    const at = now()
+    changes[index] = { ...change, ...set, updatedAt: at }
+    if (set.state === 'open') ended.delete(number)
+    else if (set.state !== undefined && set.state !== change.state) ended.set(number, at)
   }
   const person = (login: string, bot = false): Person => (login === me.login ? me : { id: `user-${login}`, login, name: login, bot })
   /** Where issues can be filed: its repositories, by path, then the containers a test added. */
@@ -807,7 +872,11 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
         repositoryOf.set(number, repository.id)
         upTo.set(number, historyOf(repository.id, change.target).at(-1) ?? '')
         if (change.from !== undefined) forks.set(number, change.from.path.join('/'))
-        return answered('openChange', opened)
+        seePushes()
+        // Asked again now it is among the changes, by a test that reads a head from its change's branch.
+        const head = options.headOf?.(number)
+        const stands = changeNumbered(number)
+        return answered('openChange', head == null ? stands : { ...stands, headSha: head })
       }),
     change: (_repository, number, ask) =>
       Effect.andThen(called('change'), () => {
@@ -834,14 +903,7 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
           ...(autoMerges && (product === 'gitlab' || ask?.queue === true) ? { autoMerge: autoMerging.has(number) } : {}),
         })
       }),
-    ...(options.rulesOf === undefined
-      ? {}
-      : {
-          mergeRules: (_repository: Repository, change: ChangeRequest) =>
-            Effect.andThen(called('mergeRules'), () =>
-              Effect.succeed(options.rulesOf?.(change.number) ?? { requiredChecks: null, needs: [] }),
-            ),
-        }),
+    ...(options.rulesOf === undefined ? {} : { mergeRules: ruled(options.rulesOf) }),
     listChanges: (repository, query) =>
       Effect.andThen(called('listChanges'), () => {
         if (options.lists === false) return Effect.fail(noListing(product, service.words))
@@ -881,9 +943,11 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
           const fork = forks.get(change.number)
           const conflicts = change.state === 'open' ? (options.conflictsOf?.(change.number) ?? conflicting.get(change.number)) : undefined
           const decision = decided.get(change.number)
+          const over = ended.get(change.number)
           return {
             ...change,
             body: '',
+            ...(over === undefined ? {} : { endedAt: over }),
             ...(conflicts === undefined ? {} : { conflicts }),
             forkOwner: fork === undefined || fork === '' ? null : (fork.split('/')[0] ?? null),
             reviewDecision:
@@ -953,7 +1017,7 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
         }
         mergesAsked.push({ number: change.number, how: 'merge', method, head: change.headSha })
         if (!landsLater) land(change.number)
-        return Effect.succeed(changeNumbered(change.number))
+        return answered('merge', changeNumbered(change.number))
       }),
     ...(product === 'github'
       ? {
@@ -1010,6 +1074,12 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
       }),
     branchHead: (repository, branch) =>
       Effect.andThen(called('branchHead'), () => Effect.succeed(historyOf(repository.id, branch).at(-1) ?? `${branch}-0`)),
+    ...(product === 'github' || product === 'gitlab'
+      ? {
+          isProtected: (_repository: Repository, branch: string) =>
+            Effect.andThen(called('isProtected'), () => Effect.succeed(guarded.has(branch))),
+        }
+      : {}),
     madeBy: (_repository, sha) => Effect.andThen(called('madeBy'), () => Effect.succeed(makers.get(sha) ?? me)),
     contains: (repository, change, sha) =>
       Effect.andThen(called('contains'), () => {
@@ -1467,6 +1537,9 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
             }
       repositories.set(key, { ...found, parent: said })
     },
+    clockAt: (iso) => {
+      tick = Math.floor((Date.parse(iso) - START) / 1000)
+    },
     addIssue: (input) => {
       const added = now()
       const container = input.ref.includes('#') ? (input.ref.split('#')[0] ?? null) : (input.ref.split('-')[0] ?? null)
@@ -1527,7 +1600,10 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
       return review
     },
     setChecks: (number, list) => {
+      seePushes()
       update(number, { headSha: `head-${number}` })
+      // At what is pushed already, which is no push after these.
+      seePushes()
       checks.set(
         number,
         list.map((check, index) => {
@@ -1548,13 +1624,17 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
     },
     mergeByHand: (number) => land(number),
     close: (number) => update(number, { state: 'closed' }),
+    touch: (number) => update(number, {}),
     reopen: (number) => update(number, { state: 'open' }),
     readyByHand: (number) => update(number, { draft: false }),
+    draftByHand: (number) => update(number, { draft: true }),
     lagReads: () => void (lagged = [...changes]),
     catchUp: () => void (lagged = null),
     landLater: () => void (landsLater = true),
     readBackLater: () => void (readsBackLater = true),
     mergeQueue: () => void (queues = true),
+    requires: (checks) => void Object.assign(service, { mergeRules: ruled(() => ({ requiredChecks: checks, needs: [] })) }),
+    protect: (branch) => void guarded.add(branch),
     enqueueByHand: (number) => {
       inQueue.add(number)
       leftQueue.delete(number)
@@ -1577,6 +1657,7 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
     },
     branchHeadOf: (branch, path) => historyOf(repositoryAt(path).id, branch).at(-1) ?? `${branch}-0`,
     pushTo: (number, pushed) => {
+      seePushes()
       const head = pushed ?? `${changeNumbered(number).headSha ?? 'head'}+push-${(writes += 1)}`
       update(number, { headSha: head })
       return head
@@ -1588,6 +1669,9 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
     get updated() {
       return [...updates]
     },
+    hold: (method) => void held.add(method),
+    letGo: () => held.clear(),
+    isHeld: (method) => held.has(method),
     failNext: (method, reason, retryAt, status, said) =>
       void failures.set(method, {
         reason,
@@ -1595,6 +1679,7 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
         ...(said?.message === undefined ? {} : { message: said.message }),
         ...(retryAt === undefined ? {} : { retryAt }),
         ...(status === undefined ? {} : { status }),
+        ...(said?.undone === undefined ? {} : { undone: said.undone }),
       }),
     loseAnswer: (method) => void lostAnswers.add(method),
     get reruns() {

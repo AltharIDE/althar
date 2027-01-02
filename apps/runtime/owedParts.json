@@ -1,0 +1,5 @@
+{
+  "about": "What the Rust runtime still leaves out of the calls it serves, which owed.json can't say: both must be empty before it takes over. `refused`: refused as not served yet, with nothing of the call kept, each by the words the code owes it in (`ActError::owed`, `ReadError::Owed`); crates/api/tests/owed_parts.rs holds it to the code, so a part served leaves it, and one left is written here with what it waits for. `leftOut`: answered as done with something left out, kept by hand.",
+  "leftOut": [],
+  "refused": []
+}

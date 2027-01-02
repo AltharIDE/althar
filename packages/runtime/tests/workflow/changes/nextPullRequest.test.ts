@@ -140,7 +140,7 @@ describe('a task’s next pull request, from its worktree as it is', () => {
       const head = commitIn(task.path, 'slider.txt', 'Slider')
       yield* until(cards(task.projectId), (all) => all[0]?.phase === 'ready' && all[0].unshipped != null)
       appendFileSync(join(task.path, 'slider.txt'), 'Warmer, not committed\n')
-      const refused = (yield* Effect.flip((yield* Runs).publish(task.taskId))) as NoChangeToOpen
+      const refused = (yield* Effect.flip((yield* Runs).publish(task.taskId, 'person'))) as NoChangeToOpen
       assert.deepStrictEqual([refused._tag, refused.why, refused.detail], ['NoChangeToOpen', 'uncommitted', 'slider.txt'])
       assert.strictEqual(git(task.path, 'rev-parse', '--abbrev-ref', 'HEAD'), 'althar/add-a-retry')
       assert.strictEqual(git(task.path, 'rev-parse', 'HEAD'), head)
@@ -165,7 +165,7 @@ describe('a task’s next pull request, from its worktree as it is', () => {
         assert.deepStrictEqual(ready?.unshipped, { commits: 2, add: 1, del: 0 })
         // A branch of the next one's name is here already, from before: it takes the next free one.
         git(task.path, 'branch', 'althar/add-a-retry-2', 'HEAD~1')
-        yield* (yield* Runs).publish(task.taskId)
+        yield* (yield* Runs).publish(task.taskId, 'person')
         yield* until(
           Effect.sync(() => github.changes),
           (all) => all.length === 2,
@@ -177,6 +177,56 @@ describe('a task’s next pull request, from its worktree as it is', () => {
       }).pipe(Effect.provide(runtimeWith(github)))
     },
   )
+
+  it.live('goes back to its branch where one conflicts, though one before it came out otherwise beside what main has', () => {
+    const { working, bare, github } = onGitHub()
+    const list = (three: string, five: string) => `one\ntwo\n${three}\nfour\n${five}\nsix\nseven\n`
+    writeFileSync(join(working, 'list.txt'), list('three', 'five'))
+    git(working, 'add', '-A')
+    git(working, 'commit', '-q', '-m', 'List')
+    git(working, 'push', '-q', bare, 'HEAD:main')
+    return Effect.gen(function* () {
+      const task = yield* merged(working, bare, github)
+      writeFileSync(join(task.path, 'list.txt'), list('three', 'FIVE'))
+      git(task.path, 'commit', '-q', '-am', 'Five')
+      const head = commitIn(task.path, 'slider.txt', 'Slider')
+      yield* until(cards(task.projectId), (all) => all[0]?.phase === 'ready' && all[0].unshipped != null)
+      const theirs = mkdtempSync(join(tmpdir(), 'althar-theirs-'))
+      git(theirs, 'clone', '-q', bare, '.')
+      writeFileSync(join(theirs, 'list.txt'), list('THREE', 'five'))
+      writeFileSync(join(theirs, 'slider.txt'), 'Theirs\n')
+      git(theirs, 'add', '-A')
+      git(theirs, 'commit', '-q', '-m', 'Theirs')
+      git(theirs, 'push', '-q', 'origin', 'HEAD:main')
+      const refused = (yield* Effect.flip((yield* Runs).publish(task.taskId, 'person'))) as NoChangeToOpen
+      assert.deepStrictEqual([refused._tag, refused.why, refused.detail], ['NoChangeToOpen', 'conflicts', 'slider.txt'])
+      assert.strictEqual(git(task.path, 'rev-parse', '--abbrev-ref', 'HEAD'), 'althar/add-a-retry')
+      assert.strictEqual(git(task.path, 'rev-parse', 'HEAD'), head)
+      assert.strictEqual(git(task.path, 'branch', '--list', 'althar/add-a-retry-2'), '')
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
+  it.live('leaves no commit behind where git can’t sign what it picks, and says why', () => {
+    const { working, bare, github } = onGitHub()
+    return Effect.gen(function* () {
+      const task = yield* merged(working, bare, github)
+      commitIn(task.path, 'slider.txt', 'Slider')
+      const head = commitIn(task.path, 'warmer.txt', 'Warmer')
+      yield* until(cards(task.projectId), (all) => all[0]?.phase === 'ready' && all[0].unshipped != null)
+      // As where the person's signing agent is locked.
+      git(task.path, 'config', 'commit.gpgsign', 'true')
+      git(task.path, 'config', 'gpg.format', 'openpgp')
+      git(task.path, 'config', 'gpg.program', join(task.path, 'no-such-program'))
+      const refused = yield* Effect.flip((yield* Runs).publish(task.taskId, 'person'))
+      assert.deepInclude(refused, { _tag: 'GitFailed' })
+      assert.strictEqual(git(task.path, 'rev-parse', 'HEAD'), head)
+      assert.strictEqual(git(task.path, 'rev-parse', '--abbrev-ref', 'HEAD'), 'althar/add-a-retry')
+      assert.lengthOf(github.changes, 1)
+      git(task.path, 'config', 'commit.gpgsign', 'false')
+      yield* (yield* Runs).publish(task.taskId, 'person')
+      assert.strictEqual(git(bare, 'log', '-2', '--format=%s', 'althar/add-a-retry-2'), 'Warmer\nSlider')
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
 
   it.live('is nothing to open once its worktree is gone', () => {
     const { working, bare, github } = onGitHub()
@@ -203,7 +253,7 @@ describe('a task’s next pull request, from its worktree as it is', () => {
       git(clone, 'cherry-pick', 'FETCH_HEAD')
       git(clone, 'push', '-q', 'origin', 'main')
       const main = git(clone, 'rev-parse', 'HEAD')
-      yield* (yield* Runs).publish(task.taskId)
+      yield* (yield* Runs).publish(task.taskId, 'person')
       // Nothing new for a pull request: none opens, and the commit stays on the task's first branch.
       assert.lengthOf(github.changes, 1)
       assert.strictEqual(git(task.path, 'rev-parse', 'althar/add-a-retry'), mine)
@@ -222,7 +272,7 @@ describe('a task’s next pull request, where git would write a test’s identit
       yield* until(cards(task.projectId), (all) => all[0]?.phase === 'ready' && all[0].unshipped != null)
       // What a test left in the repository's own config, which every worktree of it shares.
       identify(working, 'T', 't@t.test')
-      yield* (yield* Runs).publish(task.taskId)
+      yield* (yield* Runs).publish(task.taskId, 'person')
       yield* until(
         Effect.sync(() => github.changes),
         (all) => all.length === 2,

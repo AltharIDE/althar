@@ -186,6 +186,7 @@ const errorsOf = (code: SentCode): ReadonlyArray<unknown> => {
           detail: code.detail,
           files: code.files,
           ...(code.into === undefined ? {} : { into: code.into }),
+          ...(code.change === undefined ? {} : { change: code.change }),
         }),
       ]
     case 'NotInWorkspace':
@@ -199,6 +200,8 @@ const errorsOf = (code: SentCode): ReadonlyArray<unknown> => {
           why: code.why,
           ...(code.files === undefined ? {} : { detail: code.files }),
           ...(code.paths === undefined ? {} : { files: code.paths }),
+          ...(code.branch === undefined ? {} : { branch: code.branch }),
+          ...(code.on === undefined ? {} : { on: code.on }),
         }),
       ]
     case 'ChangedSinceSeen':

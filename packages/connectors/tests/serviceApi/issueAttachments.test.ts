@@ -1,8 +1,8 @@
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
-import { makeServiceApi } from '../../src/serviceApi/api'
 import { stubFetch } from '../stub'
+import { makeServiceApi } from '../held'
 
 describe('issue file uploads', () => {
   for (const product of ['github', 'gitlab'] as const)
@@ -82,6 +82,40 @@ describe('issue file uploads', () => {
       yield* Effect.flip(api.uploadAttachment('DEV-1', 'report.txt', 'text/plain', new Uint8Array(5 * 1024 * 1024 + 1)))
       yield* Effect.flip(api.uploadAttachment('DEV-1', 'bad\r\nname', 'text/plain', new Uint8Array()))
       assert.lengthOf(sent, 0)
+    }),
+  )
+
+  it.effect('refuses a file for no issue, on a server with nowhere for one, or on a host that has no issues', () =>
+    Effect.gen(function* () {
+      const file = (product: 'github' | 'bitbucket_cloud', webUrl: string, issue: string) => {
+        const { fetch, sent } = stubFetch([
+          [
+            'GET',
+            /\/repos\/a\/b$/,
+            { json: { id: 1, full_name: 'a/b', default_branch: 'main', html_url: `${webUrl}/a/b`, permissions: { push: true } } },
+          ],
+        ])
+        const api = makeServiceApi(product, {
+          apiUrl: `${webUrl}/api/v3`,
+          webUrl,
+          fetch,
+          credential: Effect.succeed({ kind: 'bearer', token: 't' }),
+        })
+        return Effect.map(Effect.flip(api.uploadAttachment(issue, 'report.txt', 'text/plain', new Uint8Array([65]))), (error) => ({
+          error,
+          posts: sent.filter((one) => one.method !== 'GET'),
+        }))
+      }
+      for (const [product, webUrl, issue, why] of [
+        ['github', 'https://github.com', 'DEV-1', 'needs its repository and issue number'],
+        ['github', 'https://github.example.test', 'a/b#12', 'does not expose a supported file-upload endpoint'],
+        ['bitbucket_cloud', 'https://bitbucket.org', 'a/b#12', 'has no issue attachment upload API'],
+      ] as const) {
+        const { error, posts } = yield* file(product, webUrl, issue)
+        assert.strictEqual(error.reason, 'rejected')
+        assert.include(error.message, why)
+        assert.lengthOf(posts, 0)
+      }
     }),
   )
 })

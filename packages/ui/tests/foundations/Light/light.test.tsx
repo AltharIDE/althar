@@ -106,7 +106,7 @@ describe('the light', () => {
     expect(before.every((run) => run.cancel.mock.calls.length > 0)).toBe(true)
     const sinking = runs.filter((run) => run.target.tagName === 'CANVAS')
     expect(sinking).toHaveLength(COLUMN_COUNT)
-    expect(sinking.every((run) => run.frames.at(-1)?.transform === 'scaleY(0)')).toBe(true)
+    expect(sinking.every((run) => run.frames.at(-1)?.transform === 'translateX(0px) scaleY(0)')).toBe(true)
     // The edges go first.
     expect(Number(sinking[0]?.options.delay)).toBeLessThan(Number(sinking[Math.floor(COLUMN_COUNT / 2)]?.options.delay))
     await act(async () => {

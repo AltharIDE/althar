@@ -12,6 +12,8 @@ import { SqlClient } from 'effect/sql'
 import { Questions } from '../../../src/policy/permissions/questions'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
+import { Background } from '../../../src/kit/background/background'
+import { FollowUps } from '../../../src/store/records/followUps'
 import { Tasks } from '../../../src/workflow/tasks/tasks'
 import { Instance } from '../../../src/store/instance/instance'
 import { addItem, endPage, transcript, transcriptEnd } from '../../../src/store/threads/threads'
@@ -356,8 +358,15 @@ describe('a task’s course, where there is nothing to do', () => {
 
       yield* marked({ waitsForPlace: '2026-01-01T00:00:00.000Z' })
       assert.isFalse(yield* said, 'kept for a place')
-      yield* marked({ telling: instance.id })
-      assert.isFalse(yield* said, 'on its way in this launch')
+      const owed = yield* sql.withTransaction(
+        (yield* FollowUps).owe(at.projectId, { _tag: 'AttentionClosed', threadId: at.threadId, attentionId, outcome: 'answered' }),
+      )
+      yield* marked({ telling: owed.id })
+      assert.isFalse(yield* said, 'on its way')
+      yield* (yield* FollowUps).forgo(owed)
+      yield* (yield* Background).settled
+      assert.isTrue(yield* said, 'its telling over')
+      // An earlier release kept the launch that told it, which owes nothing.
       yield* marked({ telling: `rt_${'9'.repeat(32)}` })
       assert.isTrue(yield* said, 'on its way in a launch that ended')
       yield* marked({})

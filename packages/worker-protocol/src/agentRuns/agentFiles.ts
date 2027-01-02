@@ -303,12 +303,20 @@ export const makeWorkerFiles = (
       }
       const file = { runId, fileId }
       const sha256 = createHash('sha256').update(bytes).digest()
-      send({
-        case: 'filePut',
-        value: create(AgentFilePutSchema, { file, workspaceId: folderId, relativePath, size: bytes.byteLength, sha256 }),
-      })
-      for (let offset = 0; offset < bytes.byteLength; offset += MAX_CHUNK)
-        send({ case: 'filePutChunk', value: create(AgentFileChunkSchema, { file, data: bytes.subarray(offset, offset + MAX_CHUNK) }) })
+      // A frame at a time, as the stream has room: a large file's are many more than may wait at once.
+      try {
+        await sendInTurn({
+          case: 'filePut',
+          value: create(AgentFilePutSchema, { file, workspaceId: folderId, relativePath, size: bytes.byteLength, sha256 }),
+        })
+        for (let offset = 0; offset < bytes.byteLength && putting?.id === fileId; offset += MAX_CHUNK)
+          await sendInTurn({
+            case: 'filePutChunk',
+            value: create(AgentFileChunkSchema, { file, data: bytes.subarray(offset, offset + MAX_CHUNK) }),
+          })
+      } catch (error) {
+        if (putting?.id === fileId) putDone()?.done.reject(error instanceof Error ? error : new Error('The worker couldn’t take the file.'))
+      }
       return done.promise
     },
     written(frame: FilePutPayload) {

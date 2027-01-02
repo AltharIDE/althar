@@ -35,6 +35,12 @@ const updates = {
   ready: (version: string) => `Althar ${version} is ready`,
   readyDetail: 'Restart now to use it. Otherwise it installs when you quit Althar.',
   readyWorking: 'Work is running, so Althar won’t restart now. It installs when you quit Althar, or restart once the work is done.',
+  /** On a Mac whose account isn't an administrator's: it goes in only by a password, which is asked for only at a restart. */
+  readyAsks: 'Restart now to use it. Your Mac asks for an administrator’s password first.',
+  readyAsksWorking:
+    'Work is running, so Althar won’t restart now. Restart once the work is done. Your Mac asks for an administrator’s password first.',
+  /** Said by the system beside the password it asks for. */
+  password: 'Althar needs an administrator’s password to update itself.',
   restart: 'Restart',
   later: 'Later',
   ok: 'OK',
@@ -45,7 +51,26 @@ const updates = {
 const runtime = {
   stoppedTitle: 'Althar stopped',
   stopped: (code: number) => `Althar's runtime keeps stopping (code ${code}). Open Althar again to carry on.`,
+  /** In place of `stopped` where what stops it is the folder its data is in. */
+  noRoom: (folder: string) => `There is no room left in ${folder}, where Althar keeps its data. Make some, then open Althar again.`,
+  noWriting: (folder: string) => `Althar can’t write in ${folder}, where it keeps its data. Allow it to, then open Althar again.`,
   startLocalFirst: 'Start the local workspace before connecting to the worker.',
+}
+
+/** Said by the system itself, as Althar goes, where no window of its opens: the computer has nothing to draw one with. */
+const unopened = {
+  title: 'Althar couldn’t open its window',
+  body: 'This computer’s graphics driver can’t draw Althar. Your projects are as you left them.',
+  /** After either: the last version that draws another way, and the address it is downloaded from. */
+  earlier: (version: string, address: string) => `Althar ${version} may still open here: ${address}`,
+  /** The same, where the version isn’t known. */
+  earlierOnes: (address: string) => `An earlier version may still open here: ${address}`,
+  bodyOnLinux:
+    'Althar draws with Vulkan, and this computer has no driver for it. On most systems the package is mesa-vulkan-drivers. Your projects are as you left them.',
+  /** In the terminal it was started from: no screen is there to open on, as over ssh. */
+  noDisplay: 'Althar opens in a window, and there is no display here to open it on. Start it from your desktop.',
+  /** The same, where one is named and doesn’t answer; `named` is as the environment says it, DISPLAY=:0. */
+  displaySilent: (named: string) => `Althar can’t reach the display it was given (${named}). Start it from your desktop.`,
 }
 
 /** What a window on another computer's workspace is told where it asks for something of this computer's. */
@@ -65,6 +90,16 @@ const folders = {
   cloneTitle: 'Choose where to clone it',
   clone: 'Choose the folder the repository is cloned into',
   cloneHere: 'Clone here',
+  /** The native app on a Linux desktop whose portal has no file chooser, where no picker opens. */
+  unopened: 'The file picker couldn’t be opened.',
+  unopenedDetail: 'Install your desktop’s xdg-desktop-portal, with its file chooser, then try again.',
+}
+
+/** The native app's page in a screen's place, once drawing it failed twice in a row. */
+const window = {
+  brokeTitle: 'This screen stopped working',
+  broke: 'Althar opened it again, and it failed again. Your work goes on, and what you typed is kept.',
+  home: 'Go to Home',
 }
 
 /** Settings' row for where new tasks' folders go: its picker, and why a folder is refused. */
@@ -93,6 +128,16 @@ const savePicture = {
   cannot: 'This picture can’t be saved.',
   notFound: 'Couldn’t find this picture.',
   failed: 'Couldn’t save it there.',
+}
+
+/** The system's picker where a page takes only some kinds of file: what each is called, then the choice of any. */
+const kindsOfFile = {
+  pictures: 'Pictures',
+  sounds: 'Sounds',
+  videos: 'Videos',
+  /** Files of one extension, as PDF files. */
+  of: (extension: string) => `${extension} files`,
+  every: 'All files',
 }
 
 /** Downloading a canvas, or one board of it. */
@@ -375,11 +420,14 @@ export const app = {
   quit,
   updates,
   runtime,
+  unopened,
   windows,
   folders,
   taskFolders,
+  window,
   savePicture,
   canvases,
+  kindsOfFile,
   preview,
   pagePermissions,
   elements,

@@ -89,7 +89,7 @@ export const searchDocuments = Effect.fn('Search.documents')(function* (
         SELECT 'said:' || i.id AS id, 'said' AS kind, i.project_id, t.id AS thread_id, t.task_id, i.id AS item_id,
           trim(coalesce(json_extract(i.content, '$.text'), json_extract(i.content, '$.summary'), '') || char(10) ||
             coalesce((SELECT group_concat(coalesce(json_extract(f.value, '$.title') || ' ', '') || json_extract(f.value, '$.claim'), char(10))
-              FROM json_each(i.content, '$.findings') f), ''), char(10)) AS title,
+              FROM json_each(i.content, '$.findings') f WHERE f.type = 'object'), ''), char(10)) AS title,
           coalesce(json_extract(i.content, '$.built'), '') AS body, coalesce(k.title, 'Conversation') AS ref, NULL AS url,
           i.created_at AS changed_at, '' AS state
         FROM batch JOIN thread_items i ON i.id = batch.id
@@ -133,7 +133,7 @@ export const searchDocuments = Effect.fn('Search.documents')(function* (
       SELECT k.id AS task_id, ${phase.columns} FROM tasks k
       LEFT JOIN threads ch ON ch.id = (SELECT h.id FROM threads h WHERE h.project_id = k.project_id AND h.kind = 'coordinator' LIMIT 1)
       LEFT JOIN task_plans p ON p.id = (SELECT id FROM task_plans WHERE task_id = k.id AND state IN ('proposed', 'accepted') ORDER BY proposed_at DESC LIMIT 1)
-      LEFT JOIN runs n ON n.id = (SELECT id FROM runs WHERE task_id = k.id ORDER BY created_at DESC LIMIT 1)
+      LEFT JOIN runs n ON n.id = (SELECT id FROM runs WHERE task_id = k.id ORDER BY created_at DESC, rowid DESC LIMIT 1)
       WHERE k.id IN ${sql.in(ids)}`)
     const stateByTask = new Map(states.map((one) => [one.taskId, one]))
     for (let i = 0; i < documents.length; i++) {

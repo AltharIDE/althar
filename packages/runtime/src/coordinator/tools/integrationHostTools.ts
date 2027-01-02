@@ -4,12 +4,24 @@ import { SqlClient } from 'effect/sql'
 
 import { Connections } from '../../connections/connections'
 import { Instance } from '../../store/instance/instance'
-import { Reviews } from '../../workflow/reviews/reviews'
+import { ReviewDraftClosed, ReviewDraftIncomplete, Reviews } from '../../workflow/reviews/reviews'
 import { signed } from '../../connections/codeHosts/pullRequestWords'
 import { placeOf } from '../../workflow/pullRequests/coordinatorPullRequests'
 import type { FreshAction } from '../../connections/errands/errands'
-import { connected, connectionInput, ensureSuccess, integration, refused, wordInput, Word, write } from './integrationSupport'
+import {
+  cleaned,
+  connected,
+  connectionInput,
+  ensureSuccess,
+  integration,
+  messageOr,
+  refused,
+  wordInput,
+  Word,
+  write,
+} from './integrationSupport'
 import { defineTool } from '../../store/tools/toolDefinition'
+import { DraftChanged, NotFound } from '../../kit/errors/errors'
 import { ActionNotPerformed } from '../../kit/errors/toolErrors'
 
 const PullAsked = Schema.Struct({
@@ -239,6 +251,10 @@ export const hostIntegrationTools = [
             WHERE project_id = ${access.projectId} AND (${asked.draft ?? null} IS NULL OR id = ${asked.draft ?? null})
               AND (${asked.draft ?? null} IS NOT NULL OR task_id = ${access.taskId}) ORDER BY created_at DESC, rowid DESC LIMIT 1`
           if (draft === undefined) return yield* refused('No review draft was found in this project.')
+          const reviews = yield* Reviews
+          // Posted already, it is as the person asked: its card says so, and nothing is sent.
+          const posted = yield* reviews.posted(draft.id)
+          if (posted !== null) return JSON.stringify(posted)
           const found = yield* pullAt(access.projectId, draft.url)
           const verdict = asked.verdict === 'request_changes' ? 'changes' : (asked.verdict ?? draft.verdict ?? draft.suggested)
           const own = yield* sql<{
@@ -247,11 +263,23 @@ export const hostIntegrationTools = [
           const account = yield* found.host.account
           if (verdict === 'approve' && (own.length > 0 || found.change.author?.id === account.id))
             return yield* refused('An agent cannot approve its own work or a pull request Althar opened.')
-          const reviews = yield* Reviews
           const actor = (yield* Instance).personId
+          // Refused before its host is asked, nothing was posted: that is known.
+          const unsent = (error: unknown) => new ActionNotPerformed({ message: messageOr(error, 'The review was not posted.') })
           const act = Effect.gen(function* () {
-            yield* reviews.change(draft.id, { verdict }, actor)
-            const card = yield* reviews.post(draft.id, actor)
+            yield* reviews.change(draft.id, { verdict }, actor).pipe(Effect.mapError(unsent))
+            const card = yield* reviews
+              .post(draft.id, actor)
+              .pipe(
+                Effect.mapError((error) =>
+                  error instanceof ReviewDraftClosed ||
+                  error instanceof ReviewDraftIncomplete ||
+                  error instanceof DraftChanged ||
+                  error instanceof NotFound
+                    ? unsent(error)
+                    : error,
+                ),
+              )
             if (card.state === 'failed') return yield* new ActionNotPerformed({ message: card.error ?? 'The host refused the review.' })
             if (card.state !== 'posted') return yield* refused(card.error ?? 'The review was not confirmed posted.')
             return JSON.stringify(card)
@@ -277,7 +305,7 @@ export const hostIntegrationTools = [
         }
         if (asked.pull_request === undefined || asked.verdict === undefined || asked.body === undefined || asked.commit === undefined)
           return yield* refused('Give a draft ID, or pull_request, verdict, body and commit for a new review.')
-        const { verdict, body, commit } = asked
+        const { verdict, commit } = asked
         const found = yield* pullAt(access.projectId, asked.pull_request)
         if (!found.host.capabilities.reviews) return yield* refused('This host does not yet support posting reviews through its adapter.')
         const owned = yield* sql<{
@@ -304,18 +332,21 @@ export const hostIntegrationTools = [
                 : Effect.succeed({ state: 'ready' as const, head: now.headSha ?? undefined }),
             ),
           )
+        const { prose } = yield* cleaned
+        const body = prose(asked.body)
+        const comments = (asked.comments ?? []).map((one) => ({ ...one, body: prose(one.body) }))
         return yield* write(
           'post_review',
           access,
           asked,
           found.change.url,
-          { verdict, body, commit, comments: asked.comments ?? [] },
+          { verdict, body, commit, comments },
           found.host
             .postReview(found.repository, found.change.number, {
               event: verdict,
               body: signed(body, null),
               commit,
-              comments: asked.comments ?? [],
+              comments,
             })
             .pipe(Effect.map(JSON.stringify)),
           read,

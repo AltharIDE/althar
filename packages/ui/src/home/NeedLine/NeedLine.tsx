@@ -137,7 +137,7 @@ export function NeedLine({
         {kind}
       </span>
       <div className={s.main}>
-        <Heading level={headingLevel ?? lines.headingLevel} className={s.title} id={titleId} title={title}>
+        <Heading level={headingLevel ?? lines.headingLevel} dir="auto" className={s.title} id={titleId} title={title}>
           {onOpen ? (
             <button type="button" className={s.open} onClick={onOpen}>
               {title}

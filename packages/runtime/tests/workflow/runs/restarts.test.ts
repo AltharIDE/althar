@@ -266,6 +266,25 @@ describe('A step a restart stopped', () => {
     }),
   )
 
+  it.live('carries on with what it was publishing though another step a restart stopped can’t be marked', () =>
+    Effect.gen(function* () {
+      const file = join(mkdtempSync(join(tmpdir(), 'althar-restart-')), 'profile.sqlite')
+      const stuck = yield* working(file)
+      const published = yield* working(file)
+      const store = new DatabaseSync(file)
+      const stepsOf = `SELECT n.id FROM nodes n JOIN workflow_executions e ON e.id = n.execution_id JOIN runs r ON r.id = e.run_id WHERE r.task_id`
+      // As it stopped while it published, and the other's step can't be written.
+      store.exec(`UPDATE nodes SET node_key = 'publish' WHERE id IN (${stepsOf} = '${published.taskId}');
+        UPDATE node_attempts SET state = 'running' WHERE node_id IN (${stepsOf} = '${stuck.taskId}');
+        CREATE TABLE unmarked AS SELECT id FROM node_attempts WHERE node_id IN (${stepsOf} = '${stuck.taskId}');
+        CREATE TRIGGER held BEFORE UPDATE ON node_attempts WHEN OLD.id IN (SELECT id FROM unmarked) BEGIN SELECT RAISE(ABORT, 'held'); END`)
+      store.close()
+      yield* Effect.gen(function* () {
+        yield* until(notices(published.threadId), (all) => all.some((notice) => notice['title'] === CARRIED))
+      }).pipe(Effect.provide(runtime(file)))
+    }),
+  )
+
   it.live('carries on a day later where its agent’s first turns do nothing, as Claude Code’s do while its sign-in is renewed', () =>
     Effect.gen(function* () {
       const file = store()
@@ -376,6 +395,12 @@ describe('A step a restart stopped', () => {
         assert.strictEqual(again?.agentId, 'codex')
         assert.deepStrictEqual(yield* callsOf(task.taskId), [])
         assert.strictEqual((yield* notices(task.threadId)).filter((notice) => notice.title === CARRIED).length, 1)
+        // The round the restart cut short is ended by Althar, which carried it on, not by the person.
+        const sql = yield* SqlClient.SqlClient
+        assert.deepStrictEqual(
+          yield* sql`SELECT a.kind FROM record_events e JOIN actors a ON a.id = e.actor_id WHERE e.type = 'node_attempt.failed'`,
+          [{ kind: 'system' }],
+        )
       }).pipe(Effect.provide(runtime(file)))
     }),
   )
@@ -524,6 +549,52 @@ describe('A step a restart stopped', () => {
       yield* Effect.gen(function* () {
         yield* until(sessionsOf(task.threadId), (rows) => rows.length === 3)
         assert.deepStrictEqual(yield* callsOf(task.taskId), [])
+      }).pipe(Effect.provide(runtime(file)))
+    }),
+  )
+
+  it.live('tells its lead what the person answered, where Althar stopped before the lead had started with it', () =>
+    Effect.gen(function* () {
+      const file = store()
+      const task = yield* working(file)
+      const note = 'Use the second API. [lead:wait]'
+      // Let into its place as the person had answered, and no further.
+      const letIn = (words: string) => {
+        const db = new DatabaseSync(file)
+        const info = { step: 'implement', why: 'stalled', detail: null, agentId: 'codex', round: 0, open: 0 }
+        const place = { how: 'answered', info, answer: { kind: 'tell', note: words }, sender: { kind: 'window' } }
+        db.prepare("UPDATE node_attempts SET state = 'admitted', output = ? WHERE state = 'running'").run(
+          JSON.stringify({ place, since: new Date().toISOString() }),
+        )
+        db.close()
+        crashed(file)
+      }
+      letIn(note)
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const said = sql<{ state: string; senderKind: string }>`
+          SELECT state, sender_kind FROM user_inputs WHERE thread_id = ${task.threadId} AND body = ${note}`
+        const told = yield* until(said, (rows) => rows.length > 0 && rows[0]?.state !== 'queued')
+        assert.deepStrictEqual(
+          told.map((row) => row.senderKind),
+          ['window'],
+        )
+        yield* until(implement, (rows) => rows[0]?.state === 'running')
+        assert.strictEqual((yield* notices(task.threadId)).filter((notice) => notice.title === CARRIED).length, 1)
+        assert.deepStrictEqual(yield* callsOf(task.taskId), [])
+      }).pipe(Effect.provide(runtime(file)))
+      // Crashed on it again at once, it needs the person, with what they said in its thread.
+      letIn('Or the third.')
+      yield* Effect.gen(function* () {
+        const [call] = yield* until(callsOf(task.taskId), (rows) => rows.length === 1)
+        assert.strictEqual(call?.why, 'restarted')
+        const sql = yield* SqlClient.SqlClient
+        const said = yield* sql<{ body: string }>`
+          SELECT body FROM user_inputs WHERE thread_id = ${task.threadId} AND body IN (${note}, 'Or the third.') ORDER BY sequence`
+        assert.deepStrictEqual(
+          said.map((row) => row.body),
+          [note, 'Or the third.'],
+        )
       }).pipe(Effect.provide(runtime(file)))
     }),
   )

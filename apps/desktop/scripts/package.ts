@@ -146,7 +146,10 @@ const signer = (): string | undefined => {
 }
 const identity = mac ? signer() : undefined
 const adHoc = mac && identity === '-'
+// A certificate a runner made for itself has no team for a library to match, as nothing signed ad hoc has (native-package.yml's move).
+const noTeam = adHoc || (mac && process.env.ALTHAR_MAC_NO_TEAM === '1')
 if (mac && ci && adHoc) throw new Error('A release from CI is signed with a Developer ID, not ad hoc.')
+if (ci && noTeam) throw new Error('ALTHAR_MAC_NO_TEAM signs an app for the Mac that built it, never a release.')
 const auth = mac && !adHoc ? notaryAuth(process.env) : null
 if (mac && ci && auth === null) throw new Error(NOT_NOTARIZING)
 if (mac && !adHoc && auth === null) process.stdout.write(`${NOT_NOTARIZING}\n`)
@@ -270,7 +273,7 @@ const signEach = (arch: string) => async (options: SignOptions) => {
     ...options,
     optionsForFile: (file) => ({
       ...options.optionsForFile?.(file),
-      entitlements: [...entitlementsFor(relative(options.app, file), adHoc, arch)],
+      entitlements: [...entitlementsFor(relative(options.app, file), noTeam, arch)],
     }),
   })
 }

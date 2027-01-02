@@ -7,7 +7,7 @@ import { SqlClient } from 'effect/sql'
 import { listenDue } from '../../../src/workflow/changes/changeRecords'
 import { Coordinator } from '../../../src/coordinator/coordinator'
 import { coordinatorNews, modelNamer } from '../../../src/sessions/briefs/coordinatorNews'
-import { makeFollowing } from '../../../src/workflow/pullRequests/follow'
+import { dueRank, makeFollowing } from '../../../src/workflow/pullRequests/follow'
 import { Projects } from '../../../src/workspace/projects/projects'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
@@ -448,5 +448,25 @@ describe('following a repository whose host fails', () => {
       }
       assert.strictEqual(lists(), before + 1)
     }).pipe(Effect.provide(quiet(github)))
+  })
+})
+
+describe('a clock set back', () => {
+  it('leaves nothing listened to waiting for the time it was last asked to come again', () => {
+    const now = Date.now()
+    const every = Duration.seconds(30)
+    const asked = (polledAt: number) => listenDue({ now, polledAt, newsAt: polledAt, every })
+    assert.isTrue(asked(now + 3_600_000))
+    assert.isFalse(asked(now - 1000))
+    const read = (polledAt: number) =>
+      dueRank({
+        row: { headSha: HEAD, checksSha: HEAD, checksOutcome: 'running', failedAt: null },
+        awaitedDue: null,
+        now,
+        polledAt,
+        every: 60_000,
+      })
+    assert.strictEqual(read(now + 3_600_000), 1)
+    assert.isNull(read(now - 1000))
   })
 })

@@ -1,0 +1,51 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Bal=C3=A1zs?= <balazs@otakomaiya.com>
+Date: Thu, 31 Dec 2026 11:02:03 +0000
+Subject: [PATCH] What is over the window is painted in the words it is laid
+ out in
+
+---
+ gpui/src/kept.rs   | 7 ++++++-
+ gpui/src/window.rs | 4 ++++
+ 2 files changed, 10 insertions(+), 1 deletion(-)
+
+diff --git a/gpui/src/kept.rs b/gpui/src/kept.rs
+index fd69166..8d52637 100644
+--- a/gpui/src/kept.rs
++++ b/gpui/src/kept.rs
+@@ -4524,7 +4524,12 @@ mod tests {
+             });
+             // It scrolls sideways where it is too narrow for its lanes, as a board does: here it isn't.
+             let board = div().id("board").size_full().overflow_x_scroll();
+-            let dialog = |lane| div().w(px(200.)).overflow_hidden().rounded(px(24.)).child(lane);
++            // Over the window, as a dialog is, in words that are no longer the window's own.
++            let dialog = |lane| {
++                let dialog = div().w(px(200.)).overflow_hidden().rounded(px(24.));
++                let over = crate::deferred(dialog.child(lane));
++                div().text_color(rgb(0x334455)).child(over)
++            };
+             let lane = match round {
+                 true => dialog(lane).into_any_element(),
+                 false => lane.into_any_element(),
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index a0ec822..94b00bb 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -6332,6 +6332,9 @@ impl Window {
+             }
+             self.element_id_stack
+                 .clone_from(&deferred_draw.element_id_stack);
++            // What is drawn in it later, alone, is painted in these: it would seem to be painted otherwise.
++            self.text_style_stack
++                .clone_from(&deferred_draw.text_style_stack);
+             self.next_frame
+                 .dispatch_tree
+                 .set_active_node(deferred_draw.parent_node);
+@@ -6361,6 +6364,7 @@ impl Window {
+         }
+         self.next_frame.deferred_draws = deferred_draws;
+         self.element_id_stack.clear();
++        self.text_style_stack.clear();
+         self.paint_left_behind(None, cx);
+         self.go_on_leaving();
+         over

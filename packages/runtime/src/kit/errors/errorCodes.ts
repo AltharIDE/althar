@@ -17,7 +17,7 @@ import { saysFull } from './diskFull'
 type Gone = NonNullable<Extract<ErrorCode, { readonly _tag: 'NotFound' }>['what']>
 
 /** What isn't there any more, by the runtime's kind for it: the word the interface names it with. A kind not here has none. */
-const gone: Readonly<Record<string, Gone>> = {
+export const gone: Readonly<Record<string, Gone>> = {
   project: 'project',
   task: 'task',
   'task thread': 'task',
@@ -43,7 +43,7 @@ const gone: Readonly<Record<string, Gone>> = {
 }
 
 /** The codes whose words need no fact: the error's tag is its code. */
-const BARE = [
+export const BARE = [
   'SessionRunning',
   'NoSession',
   'RetryRefused',
@@ -63,7 +63,7 @@ const BARE = [
 ] as const satisfies ReadonlyArray<ErrorCode['_tag']>
 
 /** The runtime's errors that carry their code whole, made as they are refused, and are said by it. */
-const CARRIED = [
+export const CARRIED = [
   'ChangeRefused',
   'MergeReviewRefused',
   'ServerRefused',
@@ -150,6 +150,7 @@ const made = (error: unknown): unknown => {
         ...(text(error, 'into') === '' ? {} : { into: text(error, 'into') }),
         files: Array.isArray(files) ? files.filter((file): file is string => typeof file === 'string') : [],
         detail: text(error, 'detail'),
+        ...some('change', text(error, 'change')),
       }
     }
     case 'NotInWorkspace': {
@@ -164,6 +165,8 @@ const made = (error: unknown): unknown => {
         why: fieldOf(error, 'why'),
         ...(text(error, 'detail') === '' ? {} : { files: text(error, 'detail') }),
         ...(Array.isArray(paths) && paths.length > 0 ? { paths: strings(error, 'files') } : {}),
+        ...(text(error, 'branch') === '' ? {} : { branch: text(error, 'branch') }),
+        ...(text(error, 'on') === '' ? {} : { on: text(error, 'on') }),
       }
     }
     case 'ChangedSinceSeen': {

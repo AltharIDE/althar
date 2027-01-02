@@ -10,6 +10,7 @@ import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 
 import { Background } from '../../kit/background/background'
+import { redact } from '../../store/artifacts/diagnostics'
 import { type AgentEntry, Agents, RuntimeConfig } from '../../store/instance/config'
 import type { UnknownAgent } from '../../kit/errors/errors'
 import { startsAgain } from '../installs/startAgain'
@@ -468,7 +469,8 @@ export class Models extends Context.Service<
       // Found signed in: an account asked before its sign-in was done said nothing, and is asked again at the next read; one
       // signed in again may be someone else's sign-in now, offered other models, and is asked afresh.
       const signedIn = yield* signIns.signedIn
-      yield* (yield* Background).run(
+      const background = yield* Background
+      yield* background.run(
         'Models.signedIn',
         (loop) =>
           loop.stream(signedIn, ({ agentId, accountId, how }) =>
@@ -507,7 +509,7 @@ export class Models extends Context.Service<
                   runtimeInstanceId: instance.id,
                   purpose: 'probe',
                   executable: transport.spec.command,
-                  argsRedacted: JSON.stringify(transport.spec.args),
+                  argsRedacted: JSON.stringify(transport.spec.args.map(redact)),
                   controllerGeneration: 1,
                   state: 'launching',
                   launchedAt: yield* timestamp,
@@ -626,7 +628,8 @@ export class Models extends Context.Service<
           if (!probing.has(account.id) && isInstalled(installs, definition)) {
             const reservation = Symbol()
             probing.set(account.id, reservation)
-            yield* Effect.forkIn(
+            yield* background.fork(
+              'Models.probe',
               signIns.account(account).pipe(
                 Effect.flatMap(({ status }) => {
                   if (!ownsProbe(account.id, reservation)) return Effect.void

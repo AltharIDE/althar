@@ -754,7 +754,7 @@ export function TaskLaunch({
             </span>
           )}
           {/* its slug is for whoever looks for it, not a line of its own */}
-          <p className={s.title} title={title === '' ? undefined : t.task(task)}>
+          <p dir="auto" className={s.title} title={title === '' ? undefined : t.task(task)}>
             {title === '' ? <Skeleton width="58%" height={11} /> : <Roll key={title}>{title}</Roll>}
           </p>
           {(worksIn !== undefined || runsOn !== undefined) && drafting === undefined && (

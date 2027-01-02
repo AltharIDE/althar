@@ -93,7 +93,9 @@ export const tool = {
    */
   tensed: (phrase: string, tense: 'running' | 'done'): string => {
     const space = phrase.indexOf(' ')
-    const verb = verbs[space < 0 ? phrase : phrase.slice(0, space)]
+    const first = space < 0 ? phrase : phrase.slice(0, space)
+    // Its own verbs, never what every object has (`toString`).
+    const verb = Object.hasOwn(verbs, first) ? verbs[first] : undefined
     if (verb === undefined) return phrase
     return `${verb[tense === 'running' ? 0 : 1]}${space < 0 ? '' : phrase.slice(space)}`
   },

@@ -170,6 +170,49 @@ export const viewedReaders: Readers = {
   table: () => Promise.resolve(tableOf()),
 }
 
+/** A drawing, as its own address. */
+const chart = (bars: ReadonlyArray<number>) =>
+  `data:image/svg+xml,${encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="280"><rect width="480" height="280" fill="#f6f2ea"/>${bars
+      .map((bar, index) => `<rect x="${40 + index * 82}" y="${240 - bar}" width="54" height="${bar}" fill="#b8652f"/>`)
+      .join('')}</svg>`,
+  )}`
+
+/** A notebook whose cells print what the one above doesn't: raw text, what went to stderr, a drawing and words as results. */
+const PRINTED: Notebook = {
+  language: 'python',
+  cells: [
+    { kind: 'raw', text: 'Kept as it is: refunds.csv, exported on 1 December.' },
+    {
+      kind: 'code',
+      count: 1,
+      text: 'refunds.plot.bar()',
+      outputs: [
+        { kind: 'text', stream: 'stdout', text: '24 days read\n' },
+        { kind: 'text', stream: 'stderr', text: 'UserWarning: 2 rows have no partner\n' },
+        { kind: 'picture', url: chart([60, 110, 90, 170, 200]), alt: 'Refunds by day' },
+      ],
+    },
+    {
+      kind: 'code',
+      count: 2,
+      text: 'Markdown(summary)',
+      outputs: [{ kind: 'markdown', text: '**Globex** asked for the most, *1,204.50* in all.' }],
+    },
+  ],
+}
+
+/** The same readers, opening the notebook above. */
+export const printedReaders: Readers = { ...viewedReaders, notebook: () => Promise.resolve(PRINTED) }
+
+/** Readers of files with nothing in them: no cell, no row, no sheet. */
+export const emptyReaders: Readers = {
+  ...viewedReaders,
+  notebook: () => Promise.resolve({ language: 'python', cells: [] }),
+  table: () => Promise.resolve({ head: [], total: 0, next: () => Promise.resolve([]), close: () => {} }),
+  sheet: () => Promise.resolve({ ...WORKBOOK, tabs: [], first: null }),
+}
+
 /** Readers that open nothing, for this reason. */
 export const troubledReaders = (code: Trouble): Readers => {
   const troubled = () => Promise.reject(Object.assign(new Error(code), { code }))
@@ -182,13 +225,16 @@ export const slowReaders: Readers = (() => {
   return { pdf: slow, word: slow, slides: slow, sheet: slow, notebook: slow, table: slow }
 })()
 
-/** A drawing, as its own address. */
-const chart = (bars: ReadonlyArray<number>) =>
-  `data:image/svg+xml,${encodeURIComponent(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="280"><rect width="480" height="280" fill="#f6f2ea"/>${bars
-      .map((bar, index) => `<rect x="${40 + index * 82}" y="${240 - bar}" width="54" height="${bar}" fill="#b8652f"/>`)
-      .join('')}</svg>`,
-  )}`
+/** Readers partly through a large file. */
+export const halfwayReaders: Readers = {
+  ...slowReaders,
+  sheet: async (_, __, onProgress) => {
+    // Said only once it has taken longer than a glance.
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    onProgress(12_400_000, 48_900_000)
+    return new Promise<never>(() => {})
+  },
+}
 
 export const chartNow = chart([60, 110, 90, 170, 200])
 export const chartBefore = chart([60, 80, 70, 100, 120])

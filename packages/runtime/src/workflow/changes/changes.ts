@@ -1,21 +1,23 @@
 import { existsSync } from 'node:fs'
-import { type CodeHost, ConnectorFailed, type Repository } from '@althar/connectors'
+import { type ChangeRequest, type Check, type CodeHost, ConnectorFailed, type Repository } from '@althar/connectors'
 import { knownModelName, standsFor } from '@althar/contracts'
 import type { ActorId, CommandEnvelope, ProjectId } from '@althar/domain'
 import { Cause, Clock, Context, Duration, Effect, Layer, Option, Queue, Result, Schema, Scope, Semaphore } from 'effect'
 import { SqlClient } from 'effect/sql'
 import { Background } from '../../kit/background/background'
 import { Busy } from '../busy/busy'
-import { touchCard } from '../../store/threads/cards'
+import { touchCard, touchTask } from '../../store/threads/cards'
+import { type HowLooked, makeBases } from '../conflicts/bases'
 import { type ChangeConflictsDependencies, makeChangeConflicts } from '../conflicts/changeConflicts'
 import { type ChangeHostDependencies, makeChangeHost } from './changeHost'
 import { makeChangeLeadTools } from './changeLeadTools'
-import { type ChangeListeningDependencies, makeChangeListening, toldOf } from './listening'
+import { type ChangeListeningDependencies, inTurns, makeChangeListening, type RunAgain, toldOf } from './listening'
 import { type ChangePublishingDependencies, makeChangePublishing } from './changePublishing'
 import {
   type AttachInput,
   type Attached,
   BASE_TURNS,
+  CATCHES_UP,
   type ChangeSummary,
   type ConflictStanding,
   FIX_ROUNDS,
@@ -23,6 +25,7 @@ import {
   type Hands,
   type Held,
   type Host,
+  LANDING_EVERY,
   type LinkRow,
   type OnHost,
   type PublishInput,
@@ -36,11 +39,14 @@ import {
   couldntRead,
   listenDue,
 } from './changeRecords'
-import { type ChangeShippingDependencies, makeChangeShipping } from './shipping'
+import { type ChangeShippingDependencies, decodeStanding, makeChangeShipping } from './shipping'
+import { makeStepPublishing } from './stepPublishing'
 import { Agents, RuntimeConfig } from '../../store/instance/config'
 import type { Conflict } from '../conflicts/conflicts'
+import { hereOf, makeUnsentConflicts } from '../conflicts/unsentConflicts'
+import { cantResolveIn } from './itsBranch'
 import { Connections, NotConnected } from '../../connections/connections'
-import { type Memory, coAuthorOn, creditBranch, recallMade, rememberMade, withoutAgentCredit } from '../../connections/codeHosts/credit'
+import { type Memory, coAuthorOn, creditBranch, recallMade, rememberMade, forHost } from '../../connections/codeHosts/credit'
 import { Errands } from '../../connections/errands/errands'
 import { ChangedSinceSeen, NotFound, ShipRefused } from '../../kit/errors/errors'
 import { awayTasks, fromWorker, backFirst } from '../../workspace/workers/workerPush'
@@ -57,6 +63,7 @@ import { makeKeyedLock } from '../../kit/background/keyedLock'
 import { LeftBehind } from '../tasks/leftBehind'
 import type { LiveEvent } from '../../store/instance/live'
 import { conflictsOf } from './localMerge'
+import { turnsOf } from './writtenInTurns'
 import { Models } from '../../agents/models/models'
 import { BETWEEN_AGENTS_MS } from '../../workspace/tasks/needsYou'
 
@@ -117,6 +124,12 @@ export class Changes extends Context.Service<
      * Call within exclusive(taskId): git checkout and its folder update must stay together before branch discovery reads them.
      */
     publish(input: PublishInput): Effect.Effect<Published, unknown>
+    /** The same for a run's step, at its attempt: what it first was to send, whatever was committed since (stepPublishing.ts). */
+    publishStep(input: PublishInput, attemptId: string): Effect.Effect<Published, unknown>
+    /** Keeps what a run was to send whose end stopped before its publishing could. */
+    keepSends(taskId: string, runId: string): Effect.Effect<void, unknown>
+    /** Holds for Ship what was committed past what a run's step was to send, as the run ends without it: call within exclusive(taskId). */
+    holdPastStep(taskId: string, runId: string): Effect.Effect<void, unknown>
     /**
      * Brings the task's open pull requests in line with the issues it comes
      * from now, as one added or switched to only part of: each description
@@ -131,8 +144,18 @@ export class Changes extends Context.Service<
      * nothing to open or merge, so it settles as Done, and no pull request is opened for it.
      */
     nothingBuilt(taskId: string): Effect.Effect<boolean, unknown>
-    /** The task's repositories whose last pull request merged or closed with commits after it: what a next pull request would have. */
-    unshipped(taskId: string, options?: { readonly kept?: boolean }): Effect.Effect<ReadonlyArray<Unshipped>, unknown>
+    /**
+     * The task's repositories whose last pull request merged or closed with commits after it: what a next pull request would
+     * have. Of one git couldn't read whole, what it could; `whole`, for what is lost where it says less than there is, it fails.
+     */
+    unshipped(
+      taskId: string,
+      options?: { readonly kept?: boolean; readonly whole?: boolean },
+    ): Effect.Effect<ReadonlyArray<Unshipped>, unknown>
+    /** Records each of the task's worktrees on its next pull request's branch that a stop kept from the record, before anything is read of them. */
+    takeUp(taskId: string): Effect.Effect<void, unknown>
+    /** Refuses where a folder of the task's is on another branch than its change's, so what is counted there isn't the change's. */
+    onItsBranches(taskId: string): Effect.Effect<void, unknown>
     /**
      * Whether the task's change is in Althar's hands (ADR-040), as `handsOf`
      * says: null where it isn't; else how often its checks failed, whether
@@ -190,6 +213,13 @@ export class Changes extends Context.Service<
       ReadonlyArray<{ readonly where: string; readonly count: number; readonly url: string; readonly change: string | null }>,
       unknown
     >
+    /** A commit of a task's folder as it is on its branch now: it, or what crediting made of it; refused where it was written again since. */
+    acceptedHead(taskId: string, path: string, pinned: string): Effect.Effect<string, unknown>
+    /**
+     * The folders whose commit accepted for a Ship, `heads`, can't go up any more: their branch was written again since, or
+     * brought in what their pull request has.
+     */
+    overtaken(taskId: string, heads: Readonly<Record<string, string>>): Effect.Effect<ReadonlyArray<string>, unknown>
     /**
      * The task's changes with something for Ship (a task is a conversation plus parts, "Each change ships and is followed on
      * its own"): held, ahead of their pull request, or with work in none yet; by folder, the bottom of each stack first.
@@ -199,8 +229,17 @@ export class Changes extends Context.Service<
       taskId: string,
       change?: string,
     ): Effect.Effect<ReadonlyArray<{ readonly id: string; readonly name: string | null }>, unknown>
+    /** Those of them that wait for the person's own Push, from a branch only they push to, by folder: `waitingChanges` has none. */
+    waitingTheirs(taskId: string, change?: string): Effect.Effect<ReadonlyArray<string>, unknown>
+    /** What waits on a branch only the person pushes to, as its host says now, with what they read of it: a Ship leaves it. */
+    theirsOf(
+      taskId: string,
+      among?: ReadonlyArray<string>,
+    ): Effect.Effect<ReadonlyArray<{ readonly folderId: string; readonly url: string; readonly said: string }>, unknown>
     /** What Ship would send to the task's open pull requests now, by pull request, sending nothing. */
-    aheadOfOpen(taskId: string): Effect.Effect<ReadonlyArray<{ readonly where: string; readonly count: number }>, unknown>
+    aheadOfOpen(
+      taskId: string,
+    ): Effect.Effect<ReadonlyArray<{ readonly where: string; readonly count: number; readonly url: string }>, unknown>
     /**
      * Whether what waits for the task's open pull requests only brings their
      * base branch in, as a merge of main that settled no conflict does: none of
@@ -271,16 +310,55 @@ export class Changes extends Context.Service<
     /** Whether this pull request leaves commits held for Ship behind if merged as it stands. Read under exclusive when acting. */
     waitsForShip(taskId: string, url?: string): Effect.Effect<boolean, unknown>
     /**
-     * Merges the task's pull request at the head its host has now, where the
-     * person's word covered what waited and has just gone up: Review and merge
-     * once its review passed, or Merge now (a task is a conversation plus
-     * parts, "Merge, with commits not shipped"). `stands`, where given, is
+     * Merges the task's pull request at its commit in `heads`, by address, the
+     * one the person's word covered: what they shipped, or saw, with what waited and has just gone
+     * up, by Review and merge once its review passed, or Merge now (a task is a
+     * conversation plus parts, "Merge, with commits not shipped"). At another
+     * commit now, someone pushed since: it isn't merged, and they look again.
+     * Those beneath it in its stack merge first, each at its own. `stands`, where given, is
      * read in the transaction that records the merge's intent, after the lock
      * and the host's reads, as the last thing before the merge request: its
      * failure sends none, and is mergeAsItStands' (a Ship's route, changed by
      * RouteShip while its merge stop read the host).
      */
-    mergeAsItStands(taskId: string, url: string, stands?: Effect.Effect<void, unknown>): Effect.Effect<void, unknown>
+    mergeAsItStands(
+      taskId: string,
+      url: string,
+      heads: Readonly<Record<string, string>>,
+      stands?: Effect.Effect<void, unknown>,
+    ): Effect.Effect<void, unknown>
+    /** A pull request of the task's and those open beneath it in its stack, from it down, each with its folder here. */
+    stackAt(
+      taskId: string,
+      url: string,
+    ): Effect.Effect<
+      ReadonlyArray<{
+        readonly url: string
+        readonly headSha: string | null
+        /** What Althar last pushed there. */
+        readonly sentSha: string | null
+        readonly folderId: string | null
+      }>,
+      unknown
+    >
+    /**
+     * The task's pull request at `url` as its host has it now, asked again for
+     * a while where it hasn't read Althar's last push yet, so nothing is read
+     * of the head before.
+     */
+    changeNow(taskId: string, url: string): Effect.Effect<ChangeRequest, unknown>
+    /**
+     * Whether `failing`, on a commit of the task's pull request at `url`, are run again yet by Althar, as it does
+     * once in case they failed by chance (ADR-041). It looks at the pull request first, so that is so whoever saw them fail
+     * before the other: listening, or a Ship waiting to merge on them.
+     */
+    checksRunAgain(taskId: string, url: string, head: string, failing: ReadonlyArray<Check>): Effect.Effect<RunAgain, unknown>
+    /** What was last seen of one of the task's pull requests, its host not asked: the checks seen red on `head` that none seen since passed. */
+    seenRed(
+      taskId: string,
+      url: string,
+      head: string,
+    ): Effect.Effect<{ readonly name: string; readonly target: string; readonly red: ReadonlyArray<string> } | null, unknown>
     /**
      * Points a running task's change at another branch to work toward, or back at its repository's default with null (a
      * task is a conversation plus parts, "Changing the branch a task works toward"), between its lead's turns. Nothing pushed
@@ -347,11 +425,13 @@ export class Changes extends Context.Service<
      * Pushes each default branch the task merged into here to the remote it
      * follows, with the person's own git sign-in (their keychain or SSH
      * agent), not a code host's: what they would run themselves. `stands`, as
-     * mergeHere's, once it holds the locks.
+     * mergeHere's, once it holds the locks. `heads`: where the person saw
+     * each, refused where one has moved since.
      */
     pushHere(
       taskId: string,
       stands?: Effect.Effect<unknown, unknown>,
+      heads?: ReadonlyArray<{ readonly repository: string; readonly head: string }>,
     ): Effect.Effect<ReadonlyArray<{ readonly branch: string; readonly remote: string }>, unknown>
     /** Has a task's worker push its branch, and takes it into the workspace's copy (workerPush.ts): refused with why where it can't. */
     pushFromWorker(taskId: string): Effect.Effect<void, unknown>
@@ -416,6 +496,8 @@ export class Changes extends Context.Service<
     read(taskId: string): Effect.Effect<string, unknown>
     /** The task's changes, as last seen. */
     ofTask(taskId: string): Effect.Effect<ReadonlyArray<ChangeSummary>, unknown>
+    /** Those of them that can be read, for what goes on whatever they say: one that can't hides none of the others. */
+    readableOf(taskId: string): Effect.Effect<ReadonlyArray<ChangeSummary>>
     /**
      * The task's pull request at `url`, with its host and repository, as the
      * person's actions on it reach them: fails where Althar isn't connected
@@ -505,10 +587,20 @@ export class Changes extends Context.Service<
     pushNow(where: { readonly projectId?: string }): Effect.Effect<void>
     /**
      * What a task's lead left waiting goes up now, as its turn's end would send it, where the project's rules push it and
-     * nothing holds it: for what came back from its worker just before a merge. Run within the task's own lock, as a merge
-     * holds it; it fails for nothing, what couldn't go saying so on its card.
+     * nothing holds it. Run within the task's own lock, as a merge holds it; it fails for nothing, what couldn't go saying so
+     * on its card.
      */
     publishLeft(taskId: string): Effect.Effect<void>
+    /**
+     * The same before the pull request at `url` merges: whether it lacked any of it, and has it now (`sent`) or still doesn't
+     * (`unsent`), its card saying why. Merged then, it would leave it out, or take in what nobody saw.
+     */
+    sendLeft(taskId: string, url: string): Effect.Effect<'nothing' | 'sent' | 'unsent', unknown>
+    /**
+     * What the task's pull request at `url` lacks of its branch that an agent's merge never leaves out, though the person's own
+     * Merge is their word for it: for its lead to send, or the person, where the project leaves pushing to them (`persons`).
+     */
+    lacksForAgent(taskId: string, url: string): Effect.Effect<'unsent' | 'persons' | null, unknown>
     /** Does something with a task's pull request as one action: one at a time with replying, pushing, marking ready and merging. */
     exclusive<A, E, R>(taskId: string, effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R>
     /**
@@ -597,16 +689,23 @@ export class Changes extends Context.Service<
 
       /**
        * A worktree's branch with the commits not sent yet credited as the
-       * person set it (connections/codeHosts/credit.ts): the agents' lines out, Althar's in. `known`
-       * were sent before and stay. What `head` became, and `settle`, which
+       * person set it (connections/codeHosts/credit.ts): the agents' lines out, Althar's in, and what the person
+       * wrote outside every turn as they made it. `known` were sent before and stay. What `head` became, and `settle`, which
        * moves the branch onto it once it is sent. `head` may be one from
        * before the branch was credited, which the person saw: it becomes the
        * same commit the branch did.
        */
-      const credited = (cwd: string, branch: string, head: string, known: ReadonlyArray<string | null>) =>
+      const credited = (taskId: string, cwd: string, branch: string, head: string, known: ReadonlyArray<string | null>) =>
         Effect.gen(function* () {
           const coAuthor = yield* coAuthorOn
-          const credited = yield* creditBranch(cwd, branch, { head, known, coAuthor, agents: agentNames, memory })
+          const credited = yield* creditBranch(cwd, branch, {
+            head,
+            known,
+            coAuthor,
+            agents: agentNames,
+            inATurn: yield* turnsOf(taskId),
+            memory,
+          })
           return { head: credited.head, settle: credited.settle }
         })
       /** A saved accepted endpoint, allowing only the rewrite Althar itself credited, still on this branch. */
@@ -621,21 +720,17 @@ export class Changes extends Context.Service<
       const newsAt = new Map<string, number>()
       const polledAt = new Map<string, number>()
       const news = (taskId: string) => Effect.map(Clock.currentTimeMillis, (now) => void newsAt.set(taskId, now))
-      /*
-       * Why each task whose branch conflicts wasn't asked of its lead, or couldn't be looked at for one (`checked` false): its card
-       * says so until it is, or conflicts no more.
-       */
-      const unsent = new Map<string, { readonly why: string; readonly checked: boolean }>()
+      /* Why conflicts weren't asked of their leads, or tasks couldn't be looked at for one: their cards say so. */
+      const unsent = makeUnsentConflicts()
       /*
        * Pull requests, by their link, whose branch here merged cleanly with what they go into, last Althar looked: at which head,
        * and whether the host said then that they conflict. Said so, and merging cleanly all the same, nothing goes to the lead
        * while the head is the same, so the task's card isn't on its way back to work (`dueOf`).
        */
       const cleanHere = new Map<string, { readonly head: string | null; readonly hostSaid: boolean }>()
-      /* Where each repository's default branch was when last fetched to look for conflicts, and when, by binding and ref. */
-      const fetchedAt = new Map<string, { readonly at: number; readonly tip: string }>()
       /* How often a default branch is fetched at most to look for conflicts with what goes into it: a few listening turns. */
       const baseEvery = Duration.toMillis(every) * BASE_TURNS
+      const bases = makeBases(baseEvery)
       /* Pull requests whose host hasn't worked out yet whether they conflict, by how many turns running: asked again next turn. */
       const unknownFor = new Map<string, number>()
       /*
@@ -652,15 +747,11 @@ export class Changes extends Context.Service<
       const baseMoved = (projectId: string) =>
         Effect.andThen(
           Effect.sync(() => {
-            fetchedAt.clear()
+            bases.moved()
             Queue.offerUnsafe(sweepWake, true)
           }),
           sessions.hostMoved(projectId),
         )
-      /* The last reason logged for each task's conflict not sent to its lead: each is logged once. */
-      const logged = new Map<string, string>()
-      /* Tasks the person pressed Resolve now on: why it went nowhere stays, though the rules leave it to them, until it is answered. */
-      const pressed = new Set<string>()
       const provide = <A, E>(effect: Effect.Effect<A, E, Store>) => Effect.provideContext(effect, context)
       const decodeSnapshot = Schema.decodeUnknownEffect(Schema.fromJsonString(Snapshot))
 
@@ -670,6 +761,18 @@ export class Changes extends Context.Service<
           return yield* sql<LinkRow>`
             SELECT id, project_id, task_id, connection_id, product, snapshot, cursor, listening FROM external_links
             WHERE task_id = ${taskId} AND kind = 'change' ORDER BY created_at`
+        })
+
+      /** A pull request as its host has it now, asked again where it hasn't read Althar's last push yet. */
+      const changeNow = (taskId: string, url: string) =>
+        Effect.gen(function* () {
+          const { link, snapshot, host, repository } = yield* current(taskId, url)
+          for (let asked = 1; ; asked++) {
+            const read = yield* host.change(repository, snapshot.number, { queue: true })
+            const headSha = yield* caughtUp(link, read, host, repository)
+            if (headSha === read.headSha || asked > CATCHES_UP) return { ...read, headSha }
+            yield* Effect.sleep(LANDING_EVERY)
+          }
         })
 
       const summaryOf = (link: LinkRow) =>
@@ -747,13 +850,13 @@ export class Changes extends Context.Service<
             WHERE h.id = ${threadId} LIMIT 1`
           // An agent may sign what it writes as it signs a commit; that stays here too.
           return bodyOf({
-            built: built === null ? null : withoutAgentCredit(built, agentNames),
-            lead: lead === undefined ? null : withoutAgentCredit(lead.summary, agentNames),
+            built: built === null ? null : forHost(built, agentNames),
+            lead: lead === undefined ? null : forHost(lead.summary, agentNames),
             // Its finding and commits come first where it answers one: the lead's summary of the task doesn't say why this exists.
             ...(fallback === null ? {} : fallback.answers ? { ahead: fallback.text } : { fallback: fallback.text }),
             issue,
             template: repository.template,
-            written: written === undefined || written.text === null ? null : withoutAgentCredit(written.text, agentNames),
+            written: written === undefined || written.text === null ? null : forHost(written.text, agentNames),
             credit: yield* coAuthorOn,
             automation: automated?.name ?? null,
             review,
@@ -852,6 +955,10 @@ export class Changes extends Context.Service<
         lineIn,
         publish,
         retarget,
+        stillMoving,
+        takeUpAtStart,
+        takeUpIn,
+        onItsBranches,
         askToward,
         checkToward,
         towardSettled,
@@ -873,6 +980,9 @@ export class Changes extends Context.Service<
           return editOnHost
         },
         follow,
+        get holdBeforePush(): ChangePublishingDependencies['holdBeforePush'] {
+          return holdBeforePush
+        },
         hostOfRemotes,
         instance,
         get issueKeyOf(): ChangePublishingDependencies['issueKeyOf'] {
@@ -885,6 +995,9 @@ export class Changes extends Context.Service<
         news,
         get refusal(): ChangePublishingDependencies['refusal'] {
           return refusal
+        },
+        get notOntoTheirs(): ChangePublishingDependencies['notOntoTheirs'] {
+          return notOntoTheirs
         },
         get outOfQueue(): ChangePublishingDependencies['outOfQueue'] {
           return outOfQueue
@@ -920,7 +1033,6 @@ export class Changes extends Context.Service<
         behindAny,
         bottomUp,
         branchRepositoryOf,
-        bringInWaiting,
         close,
         conflictHere,
         edit,
@@ -931,9 +1043,12 @@ export class Changes extends Context.Service<
         lastSetBody,
         markReady,
         merge,
+        mergeFollows,
         mergeHere,
         mergeNote,
         nextOpening,
+        notOntoTheirs,
+        isTheirs,
         push,
         pushBranch,
         pushHere,
@@ -947,10 +1062,10 @@ export class Changes extends Context.Service<
         replace,
         reply,
         repositoriesHere,
-        retargetAbove,
         seenNow,
         sentTo,
         settleAsked,
+        stackOf,
         stampMerged,
         tipBeforePush,
         waitingOn,
@@ -980,8 +1095,15 @@ export class Changes extends Context.Service<
           return heard
         },
         heldBelow,
+        get releaseHolds(): ChangeHostDependencies['releaseHolds'] {
+          return releaseHolds
+        },
         get holdBeforePush(): ChangeHostDependencies['holdBeforePush'] {
           return holdBeforePush
+        },
+        bases,
+        get listen(): ChangeHostDependencies['listen'] {
+          return listen
         },
         hostOfRemotes,
         instance,
@@ -1022,18 +1144,23 @@ export class Changes extends Context.Service<
       })
       const {
         arrive,
+        caughtUp,
         checksSent,
         fixesOf,
         fixingOn,
         handsOf,
         heard,
         leadRanAgain,
+        listen,
         othersFirst,
         poll,
         publishing,
         ranAgain,
         read,
+        leftToPush,
         roundUnderWay,
+        redOn,
+        runAgainYet,
         sayOn,
         shortNameOf,
         tellLead,
@@ -1042,8 +1169,8 @@ export class Changes extends Context.Service<
       } = yield* makeChangeListening({
         askedOf,
         baseMoved,
+        bases,
         behindAny,
-        bringInWaiting,
         get checked(): ChangeListeningDependencies['checked'] {
           return checked
         },
@@ -1061,23 +1188,24 @@ export class Changes extends Context.Service<
         get lookAt(): ChangeListeningDependencies['lookAt'] {
           return lookAt
         },
+        mergeFollows,
         mergeNote,
         pushTargetOf,
-        retargetAbove,
         saveClosed,
         saveSnapshot,
         scope,
         sentTo,
         sessions,
         settleAsked,
-        get settleIfDone(): ChangeListeningDependencies['settleIfDone'] {
-          return settleIfDone
-        },
         stampMerged,
         stuckAfter,
         get taken(): ChangeListeningDependencies['taken'] {
           return taken
         },
+        get fetchDue(): ChangeListeningDependencies['fetchDue'] {
+          return fetchDue
+        },
+        locked,
         get tellUntold(): ChangeListeningDependencies['tellUntold'] {
           return tellUntold
         },
@@ -1089,6 +1217,7 @@ export class Changes extends Context.Service<
         followTurns,
         heldOf,
         holdAfterRestart,
+        holdAfterTurn,
         holdBeforePush,
         holdHands,
         holdPush,
@@ -1098,6 +1227,7 @@ export class Changes extends Context.Service<
         mergeOf,
         nothingBuiltOf,
         onlyBaseWaitsOf,
+        openFrom,
         pushFailed,
         pushLeft,
         pushNow,
@@ -1107,15 +1237,23 @@ export class Changes extends Context.Service<
         remotesOf,
         sendBaseOnly,
         settleIfDone,
+        overtaken,
         shipToOpen,
         unshippedOf,
+        unshippedWhole,
+        waitingTheirs,
+        attachedOf,
+        theirsOf,
         waitingChanges,
+        lacksForAgent,
+        sendLeft,
         waitsForShip,
       } = makeChangeShipping({
         acceptedHead,
         aheadOf,
         asCredited,
         attach,
+        behindAny,
         bottomUp,
         get busyUpTo(): ChangeShippingDependencies['busyUpTo'] {
           return busyUpTo
@@ -1132,6 +1270,7 @@ export class Changes extends Context.Service<
         leftBehind,
         linksOf,
         locked,
+        isTheirs,
         provide,
         publishing,
         push,
@@ -1139,11 +1278,13 @@ export class Changes extends Context.Service<
         get reportsWithin(): ChangeShippingDependencies['reportsWithin'] {
           return reportsWithin
         },
+        leftToPush,
         roundUnderWay,
         sayOn,
         scope,
         sentTo,
         sessions,
+        takeUpIn,
         worktreeOf,
       })
       const {
@@ -1153,6 +1294,8 @@ export class Changes extends Context.Service<
         busyUpTo,
         checked,
         failedOn,
+        fetchDue,
+        fetchFirst,
         forgetUnsent,
         look,
         lookAt,
@@ -1168,18 +1311,16 @@ export class Changes extends Context.Service<
         taken,
         unfollowed,
       } = yield* makeChangeConflicts({
-        baseEvery,
+        adapters: (connectionId) => connections.adapters(connectionId),
+        bases,
         busy,
         cleanHere,
         decodeSnapshot,
-        fetchedAt,
         fixingOn,
         followUps,
         heard,
         instance,
         locked,
-        logged,
-        pressed,
         provide,
         push,
         ranAgain,
@@ -1278,6 +1419,8 @@ export class Changes extends Context.Service<
             const reran = yield* ranAgain(link, sum.sha)
             const folder = yield* worktreeOf(link.taskId, row.url).pipe(Effect.orElseSucceed(() => undefined))
             const branch = folder === undefined ? null : yield* commitOf(folder.path, 'HEAD').pipe(Effect.orElseSucceed(() => null))
+            // Stopped by the person as its logs were read, they are theirs: neither told, nor handed over.
+            if ((yield* fixingOn(link))?.stopped === true) return true
             yield* heard(link, 'checks_told', `told:${sum.sha}${reran?.again ?? ''}`, { sha: sum.sha, branch })
             return yield* tellLead(
               link,
@@ -1466,7 +1609,13 @@ export class Changes extends Context.Service<
       // What a lead committed as an earlier launch ended goes up now, where its project's rules push it on its own (ADR-072).
       // What a turn the person began committed before Althar stopped is held for Ship first, as its end would have: a turn cut
       // short by the stop ends with no event to hold it by, and nothing it committed may go up before Ship.
-      yield* Effect.forkScoped(afterOpen(provide(Effect.andThen(holdAfterRestart, pushNow({})))))
+      // Before either, a worktree's move onto its next pull request's branch that the stop left unrecorded is taken up.
+      const takeAllUp = Effect.gen(function* () {
+        for (const one of yield* stillMoving)
+          yield* locked(one.taskId)(takeUpAtStart(one)).pipe(contained('Changes.sweep', () => undefined))
+      }).pipe(contained('Changes.sweep', () => undefined))
+      const takingUp = provide(Effect.andThen(takeAllUp, Effect.andThen(holdAfterRestart, pushNow({}))))
+      yield* Effect.forkScoped(afterOpen(background.fork('Changes.takeUp', takingUp, scope)))
 
       /*
        * A settled task's pull request that Althar stopped listening to while
@@ -1509,12 +1658,17 @@ export class Changes extends Context.Service<
       )
 
       /* Listening: each listened change is asked about when its time comes, sooner when its task asks, later when its service says to wait. */
-      const waitUntil = new Map<string, number>()
+      const waitUntil = new Map<string, { readonly at: number; readonly limited: boolean }>()
       const wake = yield* Queue.sliding<string | null>(16)
       const wakeNow = (taskId: string | null) => void Queue.offerUnsafe(wake, taskId)
 
       /** Every open pull request in the project's repositories, for news: asked in these same turns, as much as the hosts' allowances let. */
       const following = makeFollowing({ every, due: listenDue })
+      /** Whether its host may be asked about a pull request now. One it may not isn't written down as asked, or the look after the wait came late. */
+      const isLet = (link: LinkRow, now: number) => {
+        const waits = waitUntil.get(link.id)
+        return waits === undefined || !waits.limited || waits.at <= now
+      }
       const listenOnce = (only: string | null) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
@@ -1523,17 +1677,19 @@ export class Changes extends Context.Service<
             WHERE kind = 'change' AND listening = 1 AND project_id IN (SELECT id FROM projects WHERE archived_at IS NULL)
               ${only === null ? sql`` : sql`AND task_id = ${only}`}`
           const now = yield* Clock.currentTimeMillis
+          const began = yield* bases.begins
           for (const link of due) {
             if (only === null) {
-              if ((waitUntil.get(link.id) ?? 0) > now) continue
+              if ((waitUntil.get(link.id)?.at ?? 0) > now) continue
               // A pull request first seen this launch counts as busy until it has been quiet a while.
               if (!newsAt.has(link.taskId)) newsAt.set(link.taskId, now)
               const unknown = unknownFor.get(link.id) ?? 0
               const due = listenDue({ now, polledAt: polledAt.get(link.id), newsAt: newsAt.get(link.taskId) ?? now, every })
               if (!due && (unknown === 0 || unknown > UNKNOWN_TURNS)) continue
             }
+            if (!isLet(link, now)) continue
             polledAt.set(link.id, now)
-            yield* listenTo(link, now)
+            yield* listenTo(link, now, { force: false, fresh: false, began })
           }
           // A change no longer listened to, merged, closed, its task or project gone, is forgotten: these would keep one for each forever.
           if (only === null) {
@@ -1542,32 +1698,34 @@ export class Changes extends Context.Service<
             for (const id of polledAt.keys()) if (!links.has(id)) polledAt.delete(id)
             for (const id of waitUntil.keys()) if (!links.has(id)) waitUntil.delete(id)
             for (const id of sweptConflicts.keys()) if (!links.has(id)) sweptConflicts.delete(id)
+            for (const id of bases.repositories.keys()) if (!links.has(id)) bases.repositories.delete(id)
             for (const id of newsAt.keys()) if (!tasks.has(id)) newsAt.delete(id)
             yield* following.tick.pipe(contained('Changes.follow', () => undefined))
           }
         })
 
-      /** Asks the host about one listened change now; one that can't be asked waits, as long as its service says or a while. */
-      const listenTo = (link: LinkRow, now: number, how?: { readonly force: boolean; readonly fresh: boolean }) =>
-        locked(link.taskId)(
-          Effect.gen(function* () {
-            // A stop may have held the lock while this turn chose its links. Honour it before asking the host.
-            const current = (yield* linksOf(link.taskId)).find((one) => one.id === link.id)
-            return current?.listening === 1 ? yield* poll(current, how) : false
-          }),
-        ).pipe(
-          Effect.flatMap((happened) => (happened ? news(link.taskId) : Effect.void)),
+      /**
+       * Asks the host about one listened change now; one that can't be asked waits, as long as its service says or a while. Told
+       * to wait, it isn't asked before, whoever asks: not as the person looks at its task, nor as what opened it is done.
+       */
+      const listenTo = (link: LinkRow, now: number, how: HowLooked) => {
+        if (!isLet(link, now)) return Effect.succeed(false)
+        return listen(link, how).pipe(
+          Effect.flatMap((happened) => Effect.as(happened ? news(link.taskId) : Effect.void, true)),
+          // Whether it was looked at.
           Effect.catchCause((cause) =>
             Effect.gen(function* () {
               const error = Option.getOrUndefined(Cause.findErrorOption(cause))
-              if (error instanceof ConnectorFailed && error.reason === 'rate_limited' && error.retryAt !== undefined)
-                waitUntil.set(link.id, Date.parse(error.retryAt))
-              else waitUntil.set(link.id, now + Duration.toMillis(every) * 4)
+              const limited = error instanceof ConnectorFailed && error.reason === 'rate_limited'
+              const until = limited && error.retryAt !== undefined ? Date.parse(error.retryAt) : now + Duration.toMillis(every) * 4
+              waitUntil.set(link.id, { at: until, limited })
               if (!(error instanceof ConnectorFailed) || error.reason === 'invalid_response')
                 yield* Effect.logWarning('Could not listen to a pull request', cause)
+              return false
             }),
           ),
         )
+      }
 
       /**
        * A task's conflicts here, looked for where its lead is to resolve them
@@ -1583,37 +1741,53 @@ export class Changes extends Context.Service<
             const first = yield* askable(task.taskId, null, { force })
             // Under way; one that waits for its lead's work to come back is looked at again.
             if (first === 'resolving') return yield* lookBackAgain(task.taskId)
-            // Turned off, a branch merging here is the person's: Merge says it conflicts, as ever.
-            if (first === 'off' || first === 'checking' || (typeof first === 'object' && first.off === true)) return
-            const found: Array<Conflict> = []
-            // Why a branch couldn't be looked at here: no conflict found isn't none there.
-            let couldnt: string | null = null
-            for (const repository of yield* repositoriesHere(task.taskId)) {
-              if (repository.opened !== 0) continue
-              const read = yield* commitOf(repository.worktree, 'HEAD').pipe(Effect.result)
-              if (Result.isFailure(read)) {
-                if (existsSync(repository.worktree))
-                  yield* Effect.logWarning('Could not read the branch a task works on', Cause.fail(read.failure))
-                couldnt ??= existsSync(repository.worktree)
-                  ? couldntRead(read.failure)
-                  : `Its folder isn’t on this computer, so Althar can’t merge ${repository.base} into it here.`
+            const { taskId } = task
+            const listened = (yield* linksOf(taskId)).flatMap((link) => (link.listening === 1 ? [link.id] : []))
+            const here = (yield* repositoriesHere(taskId)).filter((repository) => repository.opened === 0)
+            // What it no longer listens to, or no longer has here, is said no more.
+            if (unsent.only(taskId, [...listened, ...here.map(hereOf)])) yield* touchTask(taskId)
+            if (first === 'checking') return
+            // Turned off, a branch merging here is the person's: Merge says it conflicts, as ever. Pressed, why that went nowhere
+            // stays while it conflicts.
+            const off = first === 'off' || (typeof first === 'object' && first.off === true)
+            const found: Array<Conflict & { readonly about: string; readonly path: string; readonly on: string }> = []
+            for (const repository of here) {
+              const about = hereOf(repository)
+              if (off && !unsent.isPressed(taskId, about)) {
+                yield* forgetUnsent(taskId, about)
                 continue
               }
-              const head = read.success
-              const files = yield* conflictsOf(repository.root, repository.base, head)
-              if (files === null) couldnt ??= `Git couldn’t merge ${repository.base} with the branch here.`
-              else if (files.length > 0) found.push(yield* conflictHere(repository, files))
+              // Why it couldn't be looked at here: no conflict found isn't none there.
+              const couldnt = (why: string) => (off ? Effect.void : notSent(taskId, about, why, { checked: false, pressed: force }))
+              const isThere = existsSync(repository.worktree)
+              // The branch itself, whatever its folder is on.
+              const read = yield* commitOf(repository.worktree, `refs/heads/${repository.branch}`).pipe(Effect.result)
+              if (Result.isFailure(read)) {
+                if (isThere) yield* Effect.logWarning('Could not read the branch a task works on', Cause.fail(read.failure))
+                yield* couldnt(
+                  isThere
+                    ? couldntRead(read.failure)
+                    : `Its folder isn’t on this computer, so Althar can’t merge ${repository.base} into it here.`,
+                )
+                continue
+              }
+              const files = yield* conflictsOf(repository.root, repository.base, read.success)
+              if (files === null) yield* couldnt(`Git couldn’t merge ${repository.base} with the branch here.`)
+              else if (files.length === 0) yield* forgetUnsent(taskId, about)
+              else if (!off)
+                found.push({ ...(yield* conflictHere(repository, files)), about, path: repository.worktree, on: repository.branch })
             }
-            if (found.length === 0) {
-              // A task with a pull request too is said of as that is looked at, unless a branch here couldn't be: that, where it says no conflict.
-              const listened = (yield* linksOf(task.taskId)).some((link) => link.listening === 1)
-              if (couldnt !== null && !(listened && unsent.get(task.taskId)?.checked === true))
-                yield* notSent(task.taskId, couldnt, true, false)
-              else if (couldnt === null && !listened) yield* forgetUnsent(task.taskId)
-              return
+            if (found.length === 0) return
+            const asked = yield* askable(taskId, null, { force, targets: found.map((one) => one.target) })
+            const theLeads: Array<Conflict> = []
+            for (const { about, path, on, ...conflict } of found) {
+              if (!(yield* sayingWhy(taskId, about, asked, force))) continue
+              // Its lead would merge into whatever the folder is on.
+              const cant = yield* cantResolveIn({ path, branch: on })
+              if (cant === null) theLeads.push(conflict)
+              else yield* notSent(taskId, about, cant, { pressed: force })
             }
-            const asked = yield* askable(task.taskId, null, { force, targets: found.map((one) => one.target) })
-            if (yield* sayingWhy(task.taskId, asked)) yield* beginRound(task, null, found)
+            if (theLeads.length > 0) yield* beginRound(task, null, theLeads)
           }),
         )
 
@@ -1627,7 +1801,8 @@ export class Changes extends Context.Service<
         Effect.gen(function* () {
           yield* lookHere(task, force)
           const now = yield* Clock.currentTimeMillis
-          for (const link of yield* linksOf(task.taskId)) if (link.listening === 1) yield* listenTo(link, now, { force, fresh: true })
+          const how = { force, fresh: true, began: yield* bases.begins }
+          for (const link of yield* linksOf(task.taskId)) if (link.listening === 1) yield* listenTo(link, now, how)
         })
 
       /**
@@ -1654,7 +1829,6 @@ export class Changes extends Context.Service<
       /** Each open task, of the project or the one task, looked at now for what already conflicts. */
       const resolveNow = (where: { readonly projectId: string } | { readonly taskId: string }, force = false) =>
         Effect.gen(function* () {
-          if (force && 'taskId' in where) pressed.add(where.taskId)
           for (const task of yield* openHere(where))
             yield* conflictsNow(task, force && 'taskId' in where).pipe(
               Effect.catchCause((cause) => Effect.logWarning('Could not look for a conflict to resolve', cause)),
@@ -1678,7 +1852,10 @@ export class Changes extends Context.Service<
           WHERE kind = 'change' AND listening = 1 AND state = 'open'
             AND project_id IN (SELECT id FROM projects WHERE archived_at IS NULL)
           ORDER BY created_at`
-        for (const listed of links)
+        const began = yield* bases.begins
+        for (const listed of links) {
+          const [link] = (yield* linksOf(listed.taskId)).filter((one) => one.id === listed.id)
+          if (link?.listening === 1) yield* fetchFirst(link, { force: false, fresh: false, began })
           yield* locked(listed.taskId)(
             Effect.gen(function* () {
               // Read again once it has the task's lock: a look that held it meanwhile may have heard more of it, such as its
@@ -1696,10 +1873,11 @@ export class Changes extends Context.Service<
                 { target: before.target, conflicts: before.conflicts, headSha: before.headSha },
                 adapters.host,
                 repository,
-                { force: false, fresh: false, sweep: true },
+                { force: false, fresh: false, sweep: true, began },
               )
             }),
           ).pipe(contained('Changes.sweep', () => undefined))
+        }
         for (const task of yield* openHere(null)) yield* lookHere(task, false).pipe(contained('Changes.sweep', () => undefined))
       })
 
@@ -1739,17 +1917,12 @@ export class Changes extends Context.Service<
 
       yield* background.run('Changes.listen', (loop) =>
         provide(
-          Effect.forever(
+          inTurns(loop, wake, every, (only) =>
             Effect.gen(function* () {
-              const only = Option.getOrNull(yield* loop.take(wake, every))
-              yield* loop.round(
-                Effect.gen(function* () {
-                  // A review after a merge that didn't start goes again, before the news of the turn.
-                  yield* fastLane.retryPendingReviews().pipe(contained('Changes.reviewsAfterMerge', () => undefined))
-                  // A round that failed is kept to that round: the next one listens again.
-                  yield* listenOnce(only).pipe(contained('Changes.listen', () => undefined))
-                }),
-              )
+              // A review after a merge that didn't start goes again, before the news of the turn.
+              yield* fastLane.retryPendingReviews().pipe(contained('Changes.reviewsAfterMerge', () => undefined))
+              // A round that failed is kept to that round: the next one listens again.
+              yield* listenOnce(only).pipe(contained('Changes.listen', () => undefined))
             }),
           ),
         ),
@@ -1830,8 +2003,24 @@ export class Changes extends Context.Service<
         worktreeOf,
       })
 
+      const { holdPastStep, keepSends, publishStep } = makeStepPublishing({
+        aheadOf,
+        asCredited,
+        behindAny,
+        holdAfterTurn,
+        instance,
+        openFrom,
+        overtaken,
+        publish,
+        takeUpIn,
+        wakeNow,
+      })
+
       return Changes.of({
         publish: (input) => provide(publish(input)),
+        publishStep: (input, attemptId) => provide(publishStep(input, attemptId)),
+        keepSends: (taskId, runId) => provide(keepSends(taskId, runId)),
+        holdPastStep: (taskId, runId) => provide(holdPastStep(taskId, runId)),
         issuesChanged: (taskId) =>
           Effect.asVoid(
             Effect.forkIn(
@@ -1842,7 +2031,10 @@ export class Changes extends Context.Service<
             ),
           ),
         nothingBuilt: (taskId) => provide(nothingBuiltOf(taskId)),
-        unshipped: (taskId, options) => provide(unshippedOf(taskId, options?.kept === true)),
+        unshipped: (taskId, options) =>
+          provide(options?.whole === true ? unshippedWhole(taskId) : unshippedOf(taskId, options?.kept === true)),
+        takeUp: (taskId) => provide(takeUpIn(taskId)),
+        onItsBranches: (taskId) => provide(onItsBranches(taskId)),
         inHands: (taskId) => provide(handsOf(taskId)),
         fixing: (taskId) =>
           provide(
@@ -1886,7 +2078,10 @@ export class Changes extends Context.Service<
                   })
                 // What its lead did on its worker comes back first: what the person saw isn't all of it otherwise.
                 yield* backFirst(taskId)
-                if ((yield* holdsOf(taskId)).length > 0) return yield* new ShipRefused({ taskId, why: 'held' })
+                // One a Ship never sends (`guarded`) waits for none of what is held elsewhere in the task.
+                const guarded = Effect.map(current(taskId, url), ({ snapshot }) => snapshot.guarded === true)
+                if ((yield* holdsOf(taskId)).length > 0 && !(yield* Effect.orElseSucceed(guarded, () => false)))
+                  return yield* new ShipRefused({ taskId, why: 'held' })
                 yield* taken(taskId, 'pushed')
                 return yield* push(taskId, head, url)
               }),
@@ -1894,7 +2089,17 @@ export class Changes extends Context.Service<
           ),
         holds: (taskId) => provide(holdsOf(taskId)),
         shipToOpen: (taskId, only, heads) => provide(locked(taskId)(shipToOpen(taskId, true, only, heads))),
+        acceptedHead: (taskId, path, pinned) => provide(acceptedHead(taskId, path, pinned)),
+        overtaken: (taskId, heads) => provide(overtaken(taskId, heads)),
         waitingChanges: (taskId, change) => provide(waitingChanges(taskId, change)),
+        waitingTheirs: (taskId, change) => provide(waitingTheirs(taskId, change)),
+        // With none of them it waits for no one.
+        theirsOf: (taskId, among) =>
+          provide(
+            Effect.flatMap(attachedOf(taskId), (ones) =>
+              ones.length === 0 ? Effect.succeed([]) : locked(taskId)(theirsOf(taskId, among)),
+            ),
+          ),
         aheadOfOpen: (taskId) => provide(shipToOpen(taskId, false)),
         onlyBaseWaits: (taskId) => provide(onlyBaseWaitsOf(taskId)),
         keptOpen: (taskId) => provide(keptOpenOf(taskId)),
@@ -1915,15 +2120,7 @@ export class Changes extends Context.Service<
           provide(
             Effect.gen(function* () {
               for (const link of yield* linksOf(taskId)) {
-                const snapshot = yield* Schema.decodeUnknownEffect(
-                  Schema.fromJsonString(
-                    Schema.Struct({
-                      state: Schema.Literals(['open', 'merged', 'closed']),
-                      url: Schema.String,
-                      headSha: Schema.optional(Schema.NullOr(Schema.String)),
-                    }),
-                  ),
-                )(link.snapshot)
+                const snapshot = yield* decodeStanding(link.snapshot)
                 if (
                   (url === undefined || snapshot.url === url) &&
                   (yield* waitsForShip(taskId, link, { ...snapshot, headSha: snapshot.headSha ?? null }))
@@ -1937,16 +2134,19 @@ export class Changes extends Context.Service<
           provide(
             locked(taskId)(
               Effect.gen(function* () {
-                const { link, snapshot } = yield* current(taskId, url)
+                // What the person saw, before anything below goes up: this one, and each beneath it in its stack.
+                const stack = yield* stackOf(taskId, url)
+                const heads = new Map(stack.map(({ snapshot }) => [snapshot.url, snapshot.headSha ?? null]))
                 // What its lead did on its worker comes back first, and goes up as its turn's end would send it, where the project's
                 // rules push it and nothing holds it: merged without it, the pull request would leave it out unseen. Gone up, the
                 // pull request's head is past what the person saw, and they are told so.
                 yield* backFirst(taskId)
-                yield* pushLeft(taskId)
+                yield* pushLeft(taskId, 'asked')
                 // Merged as it stands, the pull request would leave out what waits for Ship, unreviewed: Ship, Review and merge, or
                 // Merge now, each the person's word for them, take it.
-                if (yield* waitsForShip(taskId, link, snapshot)) return yield* new ShipRefused({ taskId, why: 'held' })
-                yield* merge(taskId, head, url, bypassQueue)
+                for (const { link, snapshot } of stack)
+                  if (yield* waitsForShip(taskId, link, snapshot)) return yield* new ShipRefused({ taskId, why: 'held' })
+                yield* merge(taskId, head, url, { bypassQueue: bypassQueue === true, heads })
               }),
             ),
           ),
@@ -1958,22 +2158,60 @@ export class Changes extends Context.Service<
         joinChanges: (taskId, change, into, actorId) => provide(locked(taskId)(joinChanges(taskId, change, into, actorId))),
         dropChange: (taskId, change, actorId) => provide(locked(taskId)(dropChange(taskId, change, actorId))),
         leaveWorktree: (taskId, actorId) => provide(locked(taskId)(leaveWorktree(taskId, actorId))),
-        mergeAsItStands: (taskId, url, stands) =>
+        stackAt: (taskId, url) =>
+          provide(
+            Effect.gen(function* () {
+              return yield* Effect.forEach(yield* stackOf(taskId, url), ({ link, snapshot }) =>
+                Effect.gen(function* () {
+                  return {
+                    url: snapshot.url,
+                    headSha: snapshot.headSha ?? null,
+                    sentSha: yield* sentTo(link.projectId, snapshot.url),
+                    folderId: (yield* worktreeOf(taskId, snapshot.url))?.id ?? null,
+                  }
+                }),
+              )
+            }),
+          ),
+        mergeAsItStands: (taskId, url, heads, stands) =>
           provide(
             locked(taskId)(
               Effect.gen(function* () {
-                const { snapshot, host, repository } = yield* current(taskId, url)
-                if (snapshot.state !== 'open') return
+                if ((yield* current(taskId, url)).snapshot.state !== 'open') return
                 yield* backFirst(taskId)
-                const read = yield* host.change(repository, snapshot.number)
-                yield* merge(taskId, read.headSha ?? snapshot.headSha ?? '', url, false, stands)
+                yield* changeNow(taskId, url)
+                yield* merge(taskId, heads[url] ?? '', url, { stands, heads: new Map(Object.entries(heads)) })
               }),
             ),
           ),
+        changeNow: (taskId, url) => provide(changeNow(taskId, url)),
+        seenRed: (taskId, url, head) =>
+          provide(
+            Effect.gen(function* () {
+              for (const link of yield* linksOf(taskId)) {
+                const seen = yield* decodeSnapshot(link.snapshot)
+                if (seen.url !== url || seen.state !== 'open') continue
+                return { name: nameOf(seen), target: seen.target ?? 'its target', red: yield* redOn(link, head) }
+              }
+              return null
+            }),
+          ),
+        checksRunAgain: (taskId, url, head, failing) =>
+          provide(
+            Effect.gen(function* () {
+              const { link } = yield* current(taskId, url)
+              const now = yield* Clock.currentTimeMillis
+              if (!isLet(link, now)) return 'unseen'
+              polledAt.set(link.id, now)
+              if (!(yield* listenTo(link, now, { force: false, fresh: false, began: yield* bases.begins }))) return 'unseen'
+              const looked = (yield* linksOf(taskId)).find((one) => one.id === link.id)
+              return looked === undefined ? 'unseen' : yield* runAgainYet(looked, head, failing)
+            }),
+          ),
         mergeHere: (taskId, heads, stands = Effect.void) =>
           provide(locked(taskId)(branches.withPermits(1)(Effect.andThen(stands, mergeHere(taskId, heads))))),
-        pushHere: (taskId, stands = Effect.void) =>
-          provide(locked(taskId)(branches.withPermits(1)(Effect.andThen(stands, pushHere(taskId))))),
+        pushHere: (taskId, stands = Effect.void, heads) =>
+          provide(locked(taskId)(branches.withPermits(1)(Effect.andThen(stands, pushHere(taskId, heads))))),
         // Once at a time for a task, whoever looks.
         askRemotes: (taskId) =>
           Effect.suspend(() => {
@@ -1989,10 +2227,15 @@ export class Changes extends Context.Service<
         reply: (taskId, input) => provide(locked(taskId)(reply(taskId, input))),
         edit: (taskId, asked, by) => provide(locked(taskId)(edit(taskId, asked, by))),
         followTitle: (taskId) => provide(locked(taskId)(followTitle(taskId))),
-        followTitleLater,
+        followTitleLater: (taskId) => followTitleLater(taskId, locked(taskId)),
         redescribe: (taskId, given, built) => provide(locked(taskId)(redescribe(taskId, given, built))),
         read: (taskId) => provide(read(taskId)),
         ofTask: (taskId) => provide(Effect.flatMap(linksOf(taskId), (links) => Effect.forEach(links, summaryOf))),
+        readableOf: (taskId) =>
+          provide(Effect.flatMap(linksOf(taskId), (links) => Effect.forEach(links, (link) => Effect.option(summaryOf(link))))).pipe(
+            Effect.map((all) => all.flatMap((one) => (Option.isSome(one) ? [one.value] : []))),
+            Effect.orElseSucceed(() => []),
+          ),
         pullRequest: (taskId, url) =>
           provide(
             Effect.gen(function* () {
@@ -2039,7 +2282,7 @@ export class Changes extends Context.Service<
             if (taskId !== null) yield* provide(lookingAt(taskId)).pipe(Effect.orElseSucceed(() => undefined))
             const looks =
               taskId === null ? resolveNow(where, force) : resolveNow(where, force).pipe(Effect.ensuring(Effect.ignore(lookedAt(taskId))))
-            yield* Effect.forkIn(provide(looks), scope)
+            yield* background.fork('Changes.resolveNow', provide(looks), scope)
           }),
         setResolveConflicts: (input) => provide(setResolveConflicts(input)),
         // The person looking at the task counts as something happening on it.
@@ -2068,8 +2311,10 @@ export class Changes extends Context.Service<
         hostsFor: (projectId, taskId) => provide(hostsFor(projectId, taskId)).pipe(Effect.orElseSucceed(() => [])),
         conflictStanding: (taskId) => provide(standingOfRound(taskId)).pipe(Effect.orElseSucceed(() => null)),
         pushing: (taskId) => provide(pushingOf(taskId)).pipe(Effect.orElseSucceed(() => null)),
-        pushNow: (where) => Effect.asVoid(Effect.forkIn(provide(pushNow(where)), scope)),
-        publishLeft: (taskId) => provide(pushLeft(taskId)).pipe(Effect.ignore),
+        pushNow: (where) => Effect.asVoid(background.fork('Changes.pushNow', provide(pushNow(where)), scope)),
+        publishLeft: (taskId) => provide(pushLeft(taskId, 'asked')).pipe(Effect.ignore),
+        sendLeft: (taskId, url) => provide(sendLeft(taskId, url)),
+        lacksForAgent: (taskId, url) => provide(lacksForAgent(taskId, url)),
       })
     }),
   )

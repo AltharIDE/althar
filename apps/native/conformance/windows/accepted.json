@@ -1,0 +1,249 @@
+[
+  {
+    "case": "*",
+    "component": "Thread",
+    "rules": ["boxes"],
+    "saying": ["region \"Conversation\"*", "region \"Thread\"*"],
+    "reason": "A thread's region is as tall as all it holds on the web, scrolled out of view; native draws only what shows, and its region is the pane that scrolls",
+    "by": "native-p3-engine-paint"
+  },
+  {
+    "case": "settings--about/*",
+    "component": "AboutPage",
+    "rules": ["texts"],
+    "saying": ["\"* ?B\"*", "\"*%\"*", "native paints \"* ?B\"*", "native paints \"*%\"*"],
+    "reason": "What Althar keeps on this disk is read from it, and each app's run writes its own",
+    "by": "native-p3-engine-paint"
+  },
+  {
+    "case": "settings--computers/*+w1280",
+    "component": "ComputerOverview",
+    "threshold": 1,
+    "area": {
+      "x": 90,
+      "y": 245,
+      "width": 530,
+      "height": 30
+    },
+    "reason": "The line of the last minutes is as long as the app has run",
+    "by": "native-p3-engine-paint"
+  },
+  {
+    "case": "busy--computers/*+w1280",
+    "component": "ComputerOverview",
+    "threshold": 1,
+    "area": {
+      "x": 90,
+      "y": 245,
+      "width": 530,
+      "height": 30
+    },
+    "reason": "The line of the last minutes is as long as the app has run",
+    "by": "native-p3-engine-paint"
+  },
+  {
+    "case": "dialogs--connect-a-workspace/*",
+    "component": "ConnectWorkspace",
+    "rules": ["pixels"],
+    "saying": ["a spot at 7?0, 5?5, 9?×5?, *", "a spot at 5?5, 5?5, *", "a spot at 5?0, 510, *"],
+    "reason": "The ring of the button the dialog focuses: Chromium rings what a script focuses unless a press gave the last focus, and a menu opened by a press takes the focus by script. Native shows the focus a key moved alone",
+    "by": "native-p3-engine-paint"
+  },
+  {
+    "case": "project--new/*",
+    "component": "NewProject",
+    "rules": ["boxes"],
+    "saying": ["heading \"New project\"*", "heading \"Its folders\"*"],
+    "reason": "Two headings for a screen reader alone, a pixel wide on the web and none on native: nothing of them is drawn",
+    "by": "native-p3-engine-paint"
+  },
+  {
+    "case": "project--new/*",
+    "component": "ProjectMark",
+    "rules": ["pixels"],
+    "threshold": 1,
+    "area": {
+      "x": 610,
+      "y": 90,
+      "width": 260,
+      "height": 130
+    },
+    "reason": "A new project's mark is made from an id each app draws at random",
+    "by": "native-p3-engine-paint"
+  },
+  {
+    "case": "settings--computers/*+w880",
+    "component": "ComputerOverview",
+    "threshold": 1,
+    "area": {
+      "x": 225,
+      "y": 270,
+      "width": 350,
+      "height": 35
+    },
+    "reason": "The line of the last minutes is as long as the app has run",
+    "by": "native-p3-engine-paint"
+  },
+  {
+    "case": "busy--computers/*+w880",
+    "component": "ComputerOverview",
+    "threshold": 1,
+    "area": {
+      "x": 225,
+      "y": 270,
+      "width": 475,
+      "height": 35
+    },
+    "reason": "The line of the last minutes is as long as the app has run",
+    "by": "native-p3-engine-paint"
+  },
+  {
+    "case": "menus--finder*",
+    "component": "Finder",
+    "rules": ["tree"],
+    "saying": ["heading \"Search\" *"],
+    "reason": "The finder's title is for a screen reader alone: native gives it the title, and draws none of it, so it has no box to be read with",
+    "by": "native-p3-engine-paint"
+  },
+  {
+    "case": "*+w880",
+    "component": "VirtualBlocks",
+    "rules": ["tree"],
+    "saying": [
+      "article \"Add a retry to the checkout call\" *",
+      "list \"Steps\" *",
+      "listitem [*is missing on native",
+      "button \"Open task\" *"
+    ],
+    "reason": "A thread draws 900 px beyond its view on both; the web still holds a part 10 px further, drawn before the window was made narrower",
+    "by": "native-p3-engine-paint"
+  },
+  {
+    "case": "*+w880",
+    "component": "Outputs",
+    "rules": ["tree"],
+    "saying": ["heading \"WHAT CHANGED\" *", "native has a heading \"WHAT CHANGED\" *"],
+    "reason": "Narrow, what it changed is shown first (`order: -1`): the web still reads it last, native in the order it is seen",
+    "by": "native-p3-engine-paint"
+  },
+  {
+    "case": "settings--this-mac/*",
+    "component": "TaskFolders",
+    "rules": ["texts", "tree", "boxes"],
+    "saying": ["\"* ?B *\"*", "native paints \"* ?B *\"*", "button \"Task folders *: description \"* ?B *", "\"·Set by *"],
+    "reason": "The room left on this disk is read from it, and each app's run writes its own",
+    "by": "native-p3-engine-paint"
+  },
+  {
+    "case": "project--artifact/*",
+    "component": "ArtifactRoom",
+    "rules": ["tree"],
+    "saying": [
+      "native has a button \"Pages: *",
+      "native has a radiogroup \"Boards\" *",
+      "native has a radio \"Every board\" *",
+      "native has a radio \"One board at a time\" *",
+      "native has a button \"Zoom: *",
+      "native has a toolbar \"Tools\" *",
+      "native has a button \"Point at a part\" *",
+      "native has a button \"Move around\" *",
+      "native has a button \"Use the boards\" *"
+    ],
+    "reason": "An artifact's page is a view of its own over Electron's window, so what is in it (its pages, its boards, its zoom) isn't in the window's tree; native draws and reads it in the window",
+    "by": "native-p3-engine-paint"
+  },
+  {
+    "case": "settings--about/*+w1280",
+    "component": "AboutPage",
+    "area": {
+      "x": 990,
+      "y": 385,
+      "width": 100,
+      "height": 85
+    },
+    "reason": "What Althar keeps on this disk is read from it, and each app's run writes its own",
+    "threshold": 1,
+    "by": "native-p3-engine-paint"
+  },
+  {
+    "case": "settings--about/*+w880",
+    "component": "AboutPage",
+    "area": {
+      "x": 720,
+      "y": 385,
+      "width": 100,
+      "height": 85
+    },
+    "reason": "What Althar keeps on this disk is read from it, and each app's run writes its own",
+    "threshold": 1,
+    "by": "native-p3-engine-paint"
+  },
+  {
+    "case": "menus--machine/*+w1280",
+    "component": "MachineMenu",
+    "threshold": 1,
+    "area": {
+      "x": 815,
+      "y": 95,
+      "width": 305,
+      "height": 30
+    },
+    "reason": "The line of the last minutes is as long as the app has run",
+    "by": "native-p3-engine-paint"
+  },
+  {
+    "case": "menus--machine/*+w880",
+    "component": "MachineMenu",
+    "threshold": 1,
+    "area": {
+      "x": 415,
+      "y": 95,
+      "width": 305,
+      "height": 30
+    },
+    "reason": "The line of the last minutes is as long as the app has run",
+    "by": "native-p3-engine-paint"
+  },
+  {
+    "case": "settings--this-mac/*+w1280",
+    "component": "TaskFolders",
+    "threshold": 1,
+    "area": {
+      "x": 365,
+      "y": 722,
+      "width": 265,
+      "height": 24
+    },
+    "reason": "The room left on this disk is read from it, and each app's run writes its own",
+    "by": "native-p3-engine-paint"
+  },
+  {
+    "case": "settings--this-mac/*+w1280",
+    "component": "DiskBar",
+    "threshold": 1,
+    "area": {
+      "x": 365,
+      "y": 805,
+      "width": 905,
+      "height": 20
+    },
+    "reason": "The room left on this disk is read from it, and each app's run writes its own",
+    "by": "native-p3-engine-paint"
+  },
+  {
+    "case": "waiting--question/*",
+    "component": "Question",
+    "rules": ["boxes"],
+    "saying": ["radio \"*\"*"],
+    "reason": "An answer's radio is a pixel no one sees, placed absolutely in an answer that places nothing, so on the web it stays where the page had it as the thread scrolls away from it; native keeps it with its answer, where a screen reader looks for it",
+    "by": "native-p3-engine-paint"
+  },
+  {
+    "case": "busy--scrolled-up/*+w880",
+    "component": "ThreadNavigator",
+    "rules": ["boxes"],
+    "saying": ["button \"Go to message *"],
+    "reason": "The marks beside a talk scroll no further than the one being read needs, so where they stand says what was read on the way there, as the talk was laid out at each width it had",
+    "by": "native-p3-engine-paint"
+  }
+]

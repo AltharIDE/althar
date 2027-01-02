@@ -23,6 +23,7 @@ interface Merge {
   readonly into?: string | undefined
   readonly files: ReadonlyArray<string>
   readonly detail: string
+  readonly change?: string | undefined
 }
 
 const DEFAULT_BRANCH = 'the default branch'
@@ -90,7 +91,7 @@ export const general = {
     notARepository: (path: string) => `${path} isn't a git repository. Choose another folder.`,
     branchNotFound: (repository: string, branch: string) => `${repository} has no branch ${branch}, on its remote or here.`,
     unknownAgent: (agentId: string) => `Althar has no agent called ${agentId}.`,
-    notConnected: (service: string | undefined) => `Althar isn't connected to ${service ?? 'The service'}. Connect it, then try again.`,
+    notConnected: (service: string | undefined) => `Althar isn't connected to ${service ?? 'that service'}. Connect it, then try again.`,
     notAnIssue: (what: string) => `That link is to a ${what}, not an issue.`,
     cliUnanswered: (tool: string) => `${tool} didn't answer in time. Try again in a moment.`,
     cliElsewhere: (tool: string, address: string) =>
@@ -213,6 +214,8 @@ export const general = {
     moved: ({ detail }: Merge) => `${detail} moved meanwhile. Merge again.`,
     missing: () => undefined,
     nothing: ({ into = DEFAULT_BRANCH }: Merge) => `Its work is already in ${into}: there's nothing to merge.`,
+    astray: ({ into = DEFAULT_BRANCH, detail, change = 'It' }: Merge) =>
+      `${change} goes into ${detail}, not ${into}. Point it at ${into} on its host, then merge again.`,
     unknown: () => undefined,
   },
 
@@ -237,5 +240,8 @@ export const general = {
       `The lead left changes it didn’t commit${files === '' ? '' : `, in ${files}`}. Ask it to commit them, then open the pull request again.`,
     conflicts: (files: string) =>
       `It conflicts with the default branch${files === '' ? '' : `, in ${files}`}. Ask the lead to merge the default branch in, then open the pull request again.`,
+    /** Its folder is on another branch, or on none (empty): what is there isn't the change's own. */
+    elsewhere: (branch: string, on: string) =>
+      `The folder of ${branch} is on ${on === '' ? 'no branch' : on}, so nothing was pushed. Put it back on ${branch}, then try again.`,
   },
 }

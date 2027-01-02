@@ -1,7 +1,7 @@
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
-import { makeFakeService } from '../../src/testing'
+import { makeFakeService } from '../held'
 
 /* What a test tells the fake of a pull request, a commit or an issue, it says as a host would: listing, reading and its checks. */
 
@@ -33,6 +33,8 @@ describe('the fake service', () => {
       fake.close(change.number)
       const [closed] = (yield* fake.listChanges(repository, { state: 'closed', limit: 5 })).changes
       assert.isFalse('conflicts' in (closed ?? {}))
+      // It says when it closed.
+      assert.strictEqual(closed?.endedAt, closed?.updatedAt)
     }),
   )
 

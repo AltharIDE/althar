@@ -1334,11 +1334,15 @@ const answersIn = (sql: SqlClient.SqlClient) => sql`(
       FROM json_each(a.payload, '$.answers') n WHERE n.type = 'object' AND n.key = f.value ->> '$.id' LIMIT 1), '(no answer)'), ' / ' ORDER BY f.key)
   FROM json_each(i.content, '$.fields') f WHERE f.type = 'object')`
 
-/** Whether what waits tells a question's answer: kept for a place, on its way to the queue in this launch, or in the queue. */
+/**
+ * Whether what waits tells a question's answer: kept for a place, in the queue, or owed its telling, in this launch or the
+ * next. Once in the queue, how its message stands says it alone.
+ */
 const toldByWhatWaits = (sql: SqlClient.SqlClient) => sql`(
   a.payload ->> '$.waitsForPlace' IS NOT NULL
-  OR a.payload ->> '$.telling' = (SELECT id FROM runtime_instances ORDER BY started_at DESC, rowid DESC LIMIT 1)
-  OR EXISTS (SELECT 1 FROM user_inputs u WHERE u.id = a.payload ->> '$.toldAs' AND u.state IN ('queued', 'noted')))`
+  OR CASE WHEN a.payload ->> '$.toldAs' IS NULL
+    THEN EXISTS (SELECT 1 FROM work_items w WHERE w.id = a.payload ->> '$.telling' AND w.state = 'claimed')
+    ELSE EXISTS (SELECT 1 FROM user_inputs u WHERE u.id = a.payload ->> '$.toldAs' AND u.state IN ('queued', 'noted')) END)`
 
 /**
  * The thread's items as `saidIn` reads them, without what was undone or no agent will read; `read` is what is read of each

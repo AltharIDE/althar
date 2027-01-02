@@ -880,8 +880,8 @@ export class Elsewhere extends Context.Service<
 
       /** A repository's default branch as this computer knows it, without the network: origin's, else main or master. */
       const localDefault = (path: string) =>
-        git(path, 'symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD').pipe(
-          Effect.map((ref) => ref.replace(/^origin\//, '')),
+        git(path, 'symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD').pipe(
+          Effect.map((ref) => ref.slice('refs/remotes/origin/'.length)),
           Effect.catch(() => Effect.as(git(path, 'rev-parse', '--verify', '--quiet', 'refs/heads/main'), 'main')),
           Effect.catch(() => Effect.as(git(path, 'rev-parse', '--verify', '--quiet', 'refs/heads/master'), 'master')),
           Effect.orElseSucceed(() => null),

@@ -16,6 +16,7 @@ import { structure as documents } from '../packages/documents/structure.js'
 import { structure as domain } from '../packages/domain/structure.js'
 import { structure as persistence } from '../packages/persistence-sqlite/structure.js'
 import { structure as adapters } from '../packages/provider-adapters/structure.js'
+import { structure as runtimeConformance } from '../packages/runtime-conformance/structure.js'
 import { structure as skills } from '../packages/skills/structure.js'
 import { structure as testing } from '../packages/testing/structure.js'
 import { structure as transport } from '../packages/transport-node/structure.js'
@@ -95,6 +96,7 @@ export const TABLES = [
   domain,
   persistence,
   adapters,
+  runtimeConformance,
   skills,
   testing,
   transport,

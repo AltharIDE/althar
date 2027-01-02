@@ -40,7 +40,7 @@ const standing = () => {
     if (element.tagName === 'CANVAS') {
       const i = Array.from(element.parentElement!.children).indexOf(element)
       return (
-        i === 0 ? { transform: 'none', opacity: '' } : { transform: `matrix(1, 0, 0, 0.${i}, 0, 0)`, opacity: '0.8' }
+        i === 0 ? { transform: 'none', opacity: '' } : { transform: `matrix(1, 0, 0, 0.${i}, ${i}, 0)`, opacity: '0.8' }
       ) as CSSStyleDeclaration
     }
     if (element.className.includes('light'))
@@ -204,12 +204,12 @@ describe('the light, sinking', () => {
     expect(sinking).toHaveLength(COLUMN_COUNT)
     // One not yet up sinks from where it would stand, whole.
     expect(sinking[0]?.frames).toEqual([
-      { transform: `scaleY(${COLUMNS[0]!.height * 0.62})`, opacity: '1' },
-      { transform: 'scaleY(0)', opacity: '1' },
+      { transform: `translateX(0px) scaleY(${COLUMNS[0]!.height * 0.62})`, opacity: '1' },
+      { transform: 'translateX(0px) scaleY(0)', opacity: '1' },
     ])
     expect(sinking[5]?.frames).toEqual([
-      { transform: 'matrix(1, 0, 0, 0.5, 0, 0)', opacity: '0.8' },
-      { transform: 'scaleY(0)', opacity: '0.8' },
+      { transform: 'translateX(5px) scaleY(0.5)', opacity: '0.8' },
+      { transform: 'translateX(5px) scaleY(0)', opacity: '0.8' },
     ])
     expect(sinking[5]?.options.duration).toBe(LIGHT.sink.length)
   })

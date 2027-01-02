@@ -1,0 +1,74 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 22:06:24 +0000
+Subject: [PATCH] =?UTF-8?q?A=20line's=20"=E2=80=A6"=20has=20no=20letter-sp?=
+ =?UTF-8?q?acing?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Chromium shapes the "…" of a line it cuts by the font alone. It was measured and drawn here with the words' own letter-spacing, so
+where that is negative a line kept a letter more than the web's: 170.70 px of words and "…" in a box as wide, where it is 170.77.
+---
+ gpui/src/elements/text.rs            | 13 ++++++++-----
+ gpui/src/text_system/line_wrapper.rs |  6 ++++--
+ 2 files changed, 12 insertions(+), 7 deletions(-)
+
+diff --git a/gpui/src/elements/text.rs b/gpui/src/elements/text.rs
+index bb2c69a..e1a910a 100644
+--- a/gpui/src/elements/text.rs
++++ b/gpui/src/elements/text.rs
+@@ -836,19 +836,22 @@ impl TextMeasure {
+ 
+         // Chromium keeps the glyphs it kept where the whole line had them, and sets the affix,
+         // shaped on its own, where the first character it cut was: shaped with the affix, the
+-        // last letter would be kerned against it ("v…" by most of a pixel at 13px).
++        // last letter would be kerned against it ("v…" by most of a pixel at 13px). It has no
++        // letter-spacing, as it was measured.
+         if let Some((cut, whole)) = cut_line
+             && let [line] = lines.as_mut_slice()
+             && line.layout.wrap_boundaries.is_empty()
+             && let Some(affix_run) = runs.last()
+         {
++            let mut affix_run = TextRun {
++                len: truncation_affix.len(),
++                ..affix_run.clone()
++            };
++            affix_run.font.letter_spacing = Pixels::ZERO;
+             let affix = window.text_system().layout_line(
+                 truncation_affix.clone(),
+                 font_size,
+-                &[TextRun {
+-                    len: truncation_affix.len(),
+-                    ..affix_run.clone()
+-                }],
++                &[affix_run],
+                 None,
+             );
+             line.layout = Arc::new(WrappedLineLayout {
+diff --git a/gpui/src/text_system/line_wrapper.rs b/gpui/src/text_system/line_wrapper.rs
+index f79d7a0..3b9b8f8 100644
+--- a/gpui/src/text_system/line_wrapper.rs
++++ b/gpui/src/text_system/line_wrapper.rs
+@@ -330,7 +330,8 @@ impl LineWrapper {
+ 
+     /// Truncates a line at its end as CSS's `text-overflow: ellipsis` does: it keeps the most
+     /// graphemes whose shaped advance (kerning and letter-spacing included), with the affix
+-    /// after them, fits the width, and trims nothing before the affix. `shaped` is the whole
++    /// after them, fits the width, and trims nothing before the affix. The affix is measured by
++    /// the font alone, with no letter-spacing, as Chromium shapes its own. `shaped` is the whole
+     /// line, shaped with `runs`. Where it cut, if it did, is the cut line's length less the
+     /// affix's; [`LineLayout::cut_with_affix`] sets the affix there as Chromium does.
+     pub fn truncate_shaped_line_end<'a>(
+@@ -344,9 +345,10 @@ impl LineWrapper {
+         if shaped.width <= truncate_width {
+             return (line, Cow::Borrowed(runs));
+         }
++        let spacing = runs.last().map_or(px(0.), |run| run.font.letter_spacing);
+         let affix_width: Pixels = truncation_affix
+             .chars()
+-            .map(|c| self.width_for_char(c))
++            .map(|c| self.width_for_char(c) - spacing)
+             .sum();
+         let mut cut = 0;
+         for (ix, _) in line.grapheme_indices(true) {

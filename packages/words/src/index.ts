@@ -18,6 +18,9 @@ const LOCALES = { en } satisfies Record<string, Words>
 
 export type Locale = keyof typeof LOCALES
 
+/** Whether a tag is a locale's: one of its own, never what every object has (`toString`). */
+const isLocale = (tag: string): tag is Locale => Object.hasOwn(LOCALES, tag)
+
 /** The locales a person can choose between: the setting is shown once there are two. */
 export const locales = Object.keys(LOCALES) as ReadonlyArray<Locale>
 
@@ -51,14 +54,14 @@ export const inEnglish = <T>(read: () => T): T => {
 }
 
 /** The words of one locale, whatever is in use: for a process that stays on English but says some things to a person. */
-export const wordsIn = (tag: string): Words => (tag === 'pseudo' ? pseudoOf(en) : tag in LOCALES ? LOCALES[tag as Locale] : en)
+export const wordsIn = (tag: string): Words => (tag === 'pseudo' ? pseudoOf(en) : isLocale(tag) ? LOCALES[tag] : en)
 
 /**
  * Puts a locale's words in use; `pseudo` is the pseudo-locale, and a tag there is no locale for is English. A process
  * calls it as it starts, before anything that reads a word, since what is read at a module's top level is read then.
  */
 export const setLocale = (tag: string): void => {
-  locale = tag === 'pseudo' || tag in LOCALES ? (tag as Locale | 'pseudo') : 'en'
+  locale = tag === 'pseudo' || isLocale(tag) ? tag : 'en'
   words = locale === 'pseudo' ? pseudoOf(en) : LOCALES[locale]
   datesIn = locale === 'en' || locale === 'pseudo' ? undefined : locale
 }

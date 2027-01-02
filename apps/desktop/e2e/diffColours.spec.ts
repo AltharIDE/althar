@@ -3,10 +3,11 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
-import { expect, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { author, repository } from '../tests/repository'
-import { launch, openFirstProject, sizeWindow, startTask, still } from './support'
+import { expect, launch } from './driver/driver'
+import { holdsTo, openFirstProject, startTask } from './driver/flows'
 
 /*
  * A task's change in its Outputs, in the file's colours: a TypeScript file
@@ -52,10 +53,11 @@ test('a task’s change shows in its file’s colours, light and dark', async ()
   write(repo, 'src/refunds/limits.ts', LIMITS(' * Twenty a day, for everyone.', ''))
   git(repo, 'add', '.')
   git(repo, 'commit', '-q', '-m', 'Limits')
-  const { electronApp, page } = await launch(home)
+  const app = await launch(home)
+  const page = app.window
   try {
-    await sizeWindow(electronApp, page, 1300, 900)
-    await openFirstProject(electronApp, page, repo)
+    await page.setSize(1300, 900)
+    await openFirstProject(app, repo)
     await startTask(page, 'Rate-limit refunds per partner', '[lead:finish]')
     const worktree = git(repo, 'worktree', 'list', '--porcelain')
       .split('\n\n')
@@ -79,21 +81,30 @@ test('a task’s change shows in its file’s colours, light and dark', async ()
       .getByRole('radio', { name: /Outputs/ })
       .click()
     await page.getByRole('button', { name: 'Open the diff of src/refunds/limits.ts' }).click()
-    const diff = page.locator('[data-diff]')
+    const diff = page.getByRole('group', { name: 'src/refunds/limits.ts' })
     await expect(diff).toBeVisible()
     // A word in a syntax ink, not any styled span: the words read out for added and removed lines are styled too.
-    if ((process.env.ALTHAR_SHOTS ?? 'after') === 'after') await expect(diff.locator('span[style*="--syn-"]').first()).toBeVisible()
+    if ((process.env.ALTHAR_SHOTS ?? 'after') === 'after') await expect(diff.inked().first()).toBeVisible()
     for (const scheme of ['light', 'dark'] as const) {
-      await page.emulateMedia({ colorScheme: scheme })
-      await expect(page.locator('html')).toHaveAttribute('data-theme', scheme)
-      await still(page)
+      await page.emulate({ colorScheme: scheme })
+      await expect.poll(() => page.appearance()).toBe(scheme)
+      await page.still()
       await page.screenshot({
         path: join(SHOTS, `${process.env.ALTHAR_SHOTS ?? 'after'}-outputs-${scheme}.png`),
-        scale: 'css',
         animations: 'disabled',
       })
     }
+    // From the keyboard: the arrows go from line to line, and Shift takes them for a comment.
+    const numbers = diff.getByRole('button', { name: /^Comment on line / })
+    await numbers.first().focus()
+    await page.keyboard.press('ArrowDown')
+    await expect(numbers.nth(1)).toBeFocused()
+    await expect(page.getByRole('textbox', { name: /^Comment on/ })).toHaveCount(0)
+    await page.keyboard.press('Shift+ArrowDown')
+    const comment = page.getByRole('textbox', { name: /^Comment on lines \d+–\d+$/ })
+    await expect(comment).toBeFocused()
+    await holdsTo(comment, 8000)
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

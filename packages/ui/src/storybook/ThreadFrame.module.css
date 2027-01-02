@@ -10,6 +10,11 @@
 .withPanel {
   grid-template-columns: minmax(0, 1fr) minmax(360px, 44%);
   min-height: 520px;
+  /* the panel fills its column, as in the app; the thread stays in the middle of its own */
+  justify-items: stretch;
+}
+.withPanel > .column {
+  justify-self: center;
 }
 .column {
   width: 100%;

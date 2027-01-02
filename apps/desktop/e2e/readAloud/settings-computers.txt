@@ -1,0 +1,71 @@
+navigation "projects"
+list
+listitem
+button "home"
+button "close home"
+listitem
+button "settings"
+button "close settings"
+listitem
+button "althar"
+button "close althar"
+list
+listitem
+button "kestrel"
+button "close kestrel"
+button "new project"
+button "computers" expanded=false opens=menu
+button "cpu 0%, mem 0%" expanded=false opens=dialog
+button "althar settings" expanded=false opens=dialog
+button "minimize the window"
+button "maximize the window"
+button "close the window"
+switch "keep awake" on=true
+button "keep awake while work runs"
+switch "notifications" on=true
+button "notifications when you’re away"
+switch "sound" on=false
+button "sound silent"
+switch "cpu and memory" on=true
+button "cpu and memory in the bar"
+navigation "settings"
+list
+listitem
+button "agents"
+listitem
+button "mcp servers"
+listitem
+button "skills"
+listitem
+button "instructions"
+listitem
+button "code hosts and trackers"
+list
+listitem
+button "tasks"
+listitem
+button "pull requests"
+listitem
+button "computers" focused
+listitem
+button "work on this computer"
+listitem
+button "notifications"
+listitem
+button "appearance"
+listitem
+button "editor and browser"
+list
+listitem
+button "about althar"
+region "computers"
+heading "computers" level=1
+region "workspace"
+heading "workspace" level=2
+button "this computer keeps your projects cpu 0% althar’s work 0% memory 0 gb of 0 gb althar’s work 0% agents 0 of 0"
+region "workers"
+heading "workers" level=2
+button "add a worker a linux computer this workspace runs tasks on"
+region "phones"
+heading "phones" level=2
+button "pair a phone answer your tasks on the go"

@@ -202,6 +202,27 @@ describe('the coordinator marking ready, closing and reopening', () => {
 })
 
 describe('the coordinator replying', () => {
+  it.live('says it isn’t known whether a reply went, or a close, where its host’s answer was lost, so it isn’t done twice', () => {
+    const github = makeFakeService()
+    const working = seeded(github)
+    const mine = github.addPullRequest({ path: ['meridian', 'api'], title: 'Retry checkout', author: 'althar' })
+    return Effect.gen(function* () {
+      const { projectId, taskId, coordinator } = yield* project(working)
+      yield* openedFor(projectId, taskId, mine.url, mine.number)
+      for (const [call, tool, whether] of [
+        ['reply', 'reply_on_pull_request', 'the reply went on PR #1'],
+        ['closeChange', 'close_pull_request', 'PR #1 is closed'],
+      ] as const) {
+        github.failNext(call, 'unreachable')
+        const said = yield* callTool(coordinator, tool, { pull_request: '#1', body: 'Fixed.' })
+        assert.match(
+          said,
+          new RegExp(`^Althar couldn't tell whether ${whether}: .+ Read it with read_pull_request before you do it again\\.$`),
+        )
+      }
+    }).pipe(Effect.provide(withQueries(github)))
+  })
+
   it.live('replies, signed, on Althar’s own and on a member’s, and on an outside author’s on the person’s word', () => {
     const github = makeFakeService()
     const working = seeded(github)
@@ -229,6 +250,14 @@ describe('the coordinator replying', () => {
       )
       assert.lengthOf(github.commentsOn(3), 1)
       assert.include(yield* callTool(coordinator, 'reply_on_pull_request', { pull_request: '#1', body: '  ' }), 'Say what to reply')
+      // What looks like a credential doesn't go with it.
+      const made = 'words-4-'.repeat(3)
+      yield* callTool(coordinator, 'reply_on_pull_request', { pull_request: '#1', body: `Sent as \`Bearer ${made}\`.` })
+      assert.include(github.commentsOn(1).at(-1)?.body, 'Sent as `Bearer [REDACTED]`.')
+      // Nor does an agent's credit.
+      const signed = 'In seconds.\n\nCo-Authored-By: Claude <noreply@anthropic.com>'
+      yield* callTool(coordinator, 'reply_on_pull_request', { pull_request: '#1', body: signed })
+      assert.match(github.commentsOn(1).at(-1)?.body ?? '', /^In seconds\.\n\n<sub>From Althar/)
     }).pipe(Effect.provide(withQueries(github)))
   })
 })
@@ -345,6 +374,28 @@ describe('the coordinator bringing a pull request’s branch up to date', () => 
       assert.include(said, 'is merging main into PR #1')
       assert.lengthOf(github.branchesUpdated, 1)
       assert.include(yield* callTool(coordinator, 'update_branch', { pull_request: '#1' }), 'has all of main already')
+    }).pipe(Effect.provide(withQueries(github)))
+  })
+
+  it.live('leaves one from a protected branch, or its repository’s default, to the person', () => {
+    const github = makeFakeService()
+    const working = seeded(github)
+    for (const source of ['release', 'main'])
+      github.addPullRequest({ path: ['meridian', 'api'], title: 'Release it', author: 'dana', member: true, source, target: 'live' })
+    github.protect('release')
+    return Effect.gen(function* () {
+      const { coordinator } = yield* project(working)
+      github.fallBehind(1)
+      github.fallBehind(2)
+      for (const [number, source] of [
+        [1, 'release'],
+        [2, 'main'],
+      ] as const)
+        assert.include(
+          yield* callTool(coordinator, 'update_branch', { pull_request: `#${number}` }),
+          `PR #${number} is from ${source}, a default or protected branch`,
+        )
+      assert.lengthOf(github.branchesUpdated, 0)
     }).pipe(Effect.provide(withQueries(github)))
   })
 

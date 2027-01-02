@@ -1,10 +1,9 @@
 import { assert, describe, it } from '@effect/vitest'
 import { Effect, Logger } from 'effect'
 
-import { iso, makeBitbucketCloud, mergesOf, slugOf, statusState, strategyOf } from '../../../src/codeHosts/bitbucket/bitbucketCloud'
-import * as dc from '../../../src/codeHosts/bitbucket/bitbucketDataCenter'
-import type { Repository } from '../../../src/model/model'
+import type { ChangeRequest, Repository } from '../../../src/model/model'
 import { type Route, stubFetch } from '../../stub'
+import { dataCenter as dc, iso, makeBitbucketCloud, mergesOf, slugOf, statusState, strategyOf } from '../../held'
 
 /*
  * Bitbucket Cloud's answers are recorded from public repositories on
@@ -29,6 +28,25 @@ const ace: Repository = {
   merges: ['merge', 'squash', 'rebase'],
   parent: null,
 }
+
+/** A pull request as Althar last saw it. */
+const changeNumbered = (number: number): ChangeRequest => ({
+  id: String(number),
+  number,
+  title: '',
+  body: '',
+  url: '',
+  state: 'open',
+  draft: false,
+  source: 'feature',
+  target: 'master',
+  headSha: 'abc',
+  author: null,
+  additions: null,
+  deletions: null,
+  changedFiles: null,
+  updatedAt: '',
+})
 
 const cloud = (routes: ReadonlyArray<Route>, kind: 'basic' | 'bearer' = 'basic') => {
   const { fetch, sent } = stubFetch(routes)
@@ -701,6 +719,22 @@ describe('Bitbucket Cloud as a code host', () => {
       const refused = yield* Effect.flip(refusing.host.merge(ace, { ...seen, headSha: null }))
       assert.deepInclude(refused, { reason: 'rejected', message: 'You can’t merge until you resolve all merge checks.' })
       assert.deepStrictEqual(refusing.sent.find((request) => request.method === 'POST')?.body, {})
+    }),
+  )
+
+  it.effect('says a merge was never sent where what it reads first failed, and nothing of one whose own answer didn’t come', () =>
+    Effect.gen(function* () {
+      const down = { status: 503, json: {} }
+      const seen = { ...(yield* cloud([['GET', PR, { json: pull() }]]).host.change(ace, 552)), headSha: null }
+      const unread = cloud([['GET', PR, down]])
+      assert.deepInclude(yield* Effect.flip(unread.host.merge(ace, seen)), { reason: 'unreachable', undone: true })
+      const lost = cloud([
+        ['GET', PR, { json: pull() }],
+        ['GET', `${ACE}/refs/branches/master`, { json: { name: 'master' } }],
+        ['POST', `${PR}/merge`, down],
+      ])
+      const error = yield* Effect.flip(lost.host.merge(ace, seen))
+      assert.deepStrictEqual([error.reason, error.undone], ['unreachable', undefined])
     }),
   )
 
@@ -1781,6 +1815,23 @@ describe('Bitbucket Data Center as a code host', () => {
     }),
   )
 
+  it.effect('says a merge was never sent where what it reads first failed, or refused where why can’t be read', () =>
+    Effect.gen(function* () {
+      const down = { status: 503, json: {} }
+      const seen = yield* center([['GET', PULL, { json: pr() }]]).host.change(prj, 101)
+      const read: Array<Route> = [['GET', PULL, { json: pr() }]]
+      const settled: Array<Route> = [...read, ['GET', `${MY}/settings/pull-requests`, settings()]]
+      const undone = (routes: ReadonlyArray<Route>) =>
+        Effect.map(Effect.flip(center(routes).host.merge(prj, seen)), (error) => [error.reason, error.undone])
+      assert.deepStrictEqual(yield* undone([['GET', PULL, down]]), ['unreachable', true])
+      assert.deepStrictEqual(yield* undone([...read, ['GET', `${MY}/settings/pull-requests`, down]]), ['unreachable', true])
+      const merge = `${PULL}/merge?version=3`
+      assert.deepStrictEqual(yield* undone([...settled, ['POST', merge, down]]), ['unreachable', undefined])
+      const refused: Route = ['POST', merge, { status: 409, json: {} }]
+      assert.deepStrictEqual(yield* undone([...settled, refused, ['GET', `${PULL}/merge`, down]]), ['unreachable', true])
+    }),
+  )
+
   it.effect('tells a 409 for a pull request changed meanwhile from one Data Center won’t merge, in its own words', () =>
     Effect.gen(function* () {
       const conflict = (message: string) => ({ status: 409, json: { errors: [{ context: null, message, exceptionName: null }] } })
@@ -1962,6 +2013,25 @@ describe('Bitbucket Data Center as a code host', () => {
       assert.lengthOf(
         sent.filter((request) => request.url.includes('permission=REPO_WRITE')),
         3,
+      )
+    }),
+  )
+
+  it.effect('says a time past what one can be is an answer it can’t read', () =>
+    Effect.gen(function* () {
+      const past = 1e17
+      const heard = (one: object) =>
+        center([['GET', `${PULL}/activities?limit=100&start=0`, { json: page([one]) }]]).host.activity(prj, 101, null)
+      const said = { id: 1, createdDate: 0, user: jane, action: 'COMMENTED', commentAction: 'ADDED' }
+      const failed = [
+        yield* Effect.flip(center([['GET', PULL, { json: pr({ updatedDate: past }) }]]).host.change(prj, 101)),
+        yield* Effect.flip(center([['GET', PULL, { json: pr({ closedDate: past }) }]]).host.change(prj, 101)),
+        yield* Effect.flip(heard({ ...said, createdDate: past, action: 'APPROVED' })),
+        yield* Effect.flip(heard({ ...said, comment: reply(1, jane, 0, [reply(2, tom, past)]) })),
+      ]
+      assert.deepStrictEqual(
+        failed.map((error) => [error.reason, error.message.split('\n')[0]]),
+        failed.map(() => ['invalid_response', 'Invalid time value']),
       )
     }),
   )
@@ -2203,8 +2273,10 @@ describe('Bitbucket listing pull requests', () => {
         2,
       )
       // Without words or drafts to keep to, it asks for no more than the limit.
-      const plain = center([['GET', /\/pull-requests\?/, { json: page([pr()]) }]])
+      const over = pr({ state: 'DECLINED', closedDate: 1359075920000 })
+      const plain = center([['GET', /\/pull-requests\?/, { json: page([over]) }]])
       const one = yield* plain.host.listChanges(prj, { state: 'closed', limit: 30 })
+      assert.strictEqual(one.changes[0]?.endedAt, new Date(1359075920000).toISOString())
       assert.deepInclude(Object.fromEntries(new URL(plain.sent[0]?.url ?? '').searchParams), { state: 'DECLINED', limit: '30' })
       assert.isFalse(one.more)
     }),
@@ -2794,6 +2866,211 @@ describe('Bitbucket Data Center’s repositories, for cloning one or making one'
       assert.deepInclude(
         yield* Effect.flip(host.createRepository({ owner: { id: 'GONE', name: 'Gone', kind: 'project' }, name: 'atlas', private: true })),
         { reason: 'forbidden', status: 404 },
+      )
+    }),
+  )
+})
+
+describe('Bitbucket Cloud, where it says little', () => {
+  const seen = { ...changeNumbered(552), headSha: null }
+  const QUEUES = `${ACE}/merge-queues?target_branch=master`
+
+  it.effect('has nothing of a pull request with no head, and no author where a commit names none', () =>
+    Effect.gen(function* () {
+      const { host } = cloud([['GET', `${ACE}/commit/abc`, { json: { author: {} } }]])
+      assert.isFalse(yield* host.contains!(ace, seen, 'abc'))
+      assert.isNull(yield* host.madeBy!(ace, 'abc'))
+    }),
+  )
+
+  it.effect('sends back only reviewers it can name, and no words where there are none', () =>
+    Effect.gen(function* () {
+      const { host, sent } = cloud([
+        [
+          'GET',
+          PR,
+          {
+            json: pull({
+              description: null,
+              reviewers: [{ display_name: 'Gone' }, mitch],
+              close_source_branch: undefined,
+              draft: undefined,
+            }),
+          },
+        ],
+        ['PUT', PR, { json: pull() }],
+      ])
+      yield* host.editChange(ace, seen, { title: 'Renamed' })
+      assert.deepStrictEqual(sent.at(-1)?.body, { title: 'Renamed', description: '', reviewers: [{ uuid: mitch.uuid }] })
+      yield* host.markReady(ace, seen)
+      assert.deepInclude(sent.at(-1)?.body as object, { description: '', reviewers: [{ uuid: mitch.uuid }], draft: false })
+    }),
+  )
+
+  it.effect('says a pull request is in no queue where its branch has none, and one that merged as it went in is out of it', () =>
+    Effect.gen(function* () {
+      const none = cloud([
+        ['GET', PR, { json: pull({ draft: false }) }],
+        ['GET', /diffstat/, { json: { values: [] } }],
+        ['GET', QUEUES, { json: { values: [] } }],
+      ])
+      assert.isFalse((yield* none.host.change(ace, 552, { queue: true })).queued)
+      let merged = false
+      const landed = cloud([
+        ['GET', PR, () => ({ json: pull({ draft: false, state: merged ? 'MERGED' : 'OPEN' }) })],
+        ['GET', QUEUES, { json: { values: [{ uuid: '{q1}', state: 'ACTIVE' }] } }],
+        ['GET', `${ACE}/refs/branches/master`, { json: { ...master, default_merge_strategy: null, merge_strategies: [] } }],
+        ['POST', `${PR}/merge`, () => ((merged = true), { status: 202 })],
+      ])
+      const after = yield* landed.host.enqueue!(ace, { ...seen, target: 'master' })
+      assert.strictEqual(after.state, 'merged')
+      assert.notProperty(after, 'queued')
+      assert.deepStrictEqual(landed.sent.find((one) => one.method === 'POST')?.body, {})
+    }),
+  )
+
+  it.effect('merges by the branch’s own way where it can’t by the one asked', () =>
+    Effect.gen(function* () {
+      const { host, sent } = cloud([
+        ['GET', PR, { json: pull({ draft: false }) }],
+        ['GET', `${ACE}/refs/branches/master`, { json: { ...master, merge_strategies: ['merge_commit'] } }],
+        ['POST', `${PR}/merge`, { json: {} }],
+      ])
+      yield* host.merge(ace, seen, { method: 'rebase' })
+      assert.deepStrictEqual(sent.find((one) => one.method === 'POST')?.body, { merge_strategy: 'merge_commit' })
+    }),
+  )
+
+  it.effect('reads one to review from a fork by someone it can’t name, and deletes a branch already gone', () =>
+    Effect.gen(function* () {
+      const source = { ...pull().source, repository: { full_name: 'dana/ace' } }
+      const { host, sent } = cloud([
+        [
+          'GET',
+          PR,
+          { json: pull({ source, author: { display_name: 'Dana' }, destination: { branch: { name: 'master' } }, state: 'DECLINED' }) },
+        ],
+        ['DELETE', /refs\/branches/, { status: 404 }],
+      ])
+      assert.deepInclude(yield* host.changeToReview(ace, 552), { fork: ['dana', 'ace'], baseSha: null, member: false })
+      yield* host.deleteBranch(ace, seen)
+      assert.include(sent.at(-1)?.url, '/repositories/dana/ace/refs/branches/')
+      const moved = cloud([['GET', PR, { json: pull() }]])
+      assert.strictEqual((yield* moved.host.updateBranch(ace, seen, { expectedHead: 'moved' })).outcome, 'moved')
+    }),
+  )
+})
+
+describe('Bitbucket Data Center, where it says little', () => {
+  const seen = { ...changeNumbered(101), headSha: null }
+
+  it.effect('has no merge queue, no commit of a pull request with no head, and no branch by a name like another’s', () =>
+    Effect.gen(function* () {
+      const { host, sent } = center([
+        ['GET', /\/branches\?filterText=main/, { json: page([{ displayId: 'maintenance', latestCommit: 'abc' }]) }],
+      ])
+      assert.include((yield* Effect.flip(host.enqueue!(prj, seen))).message, 'no merge queue')
+      assert.isFalse(yield* host.contains!(prj, seen, 'abc'))
+      assert.lengthOf(sent, 0)
+      const none = yield* Effect.flip(host.branchHead!(prj, 'main'))
+      assert.deepStrictEqual([none.reason, none.message], ['not_found', 'No branch main'])
+    }),
+  )
+
+  it.effect('says nothing of its version or auto-merge where the server doesn’t, and leaves none on', () =>
+    Effect.gen(function* () {
+      const unsaid = center([
+        ['GET', `${DC}/application-properties`, { status: 500 }],
+        ['GET', PULL, { json: pr() }],
+      ])
+      assert.deepStrictEqual(yield* unsaid.host.mergeWays(prj, 'master'), { queue: null, autoMerge: false, server: null })
+      assert.isFalse((yield* unsaid.host.leaveQueue!(prj, seen)).autoMerge)
+      // Read once: what it said, or that it didn't, is kept.
+      assert.lengthOf(unsaid.sent, 1)
+      const failing = center([whoami('jcitizen'), ['GET', PULL, { json: pr() }], ['GET', `${PULL}/auto-merge`, { status: 500 }]])
+      assert.notProperty(yield* failing.host.change(prj, 101, { queue: true }), 'autoMerge')
+      const late = center([
+        whoami('jcitizen'),
+        ['GET', `${PULL}/auto-merge`, { json: {} }],
+        ['DELETE', `${PULL}/auto-merge`, { status: 404 }],
+      ])
+      assert.isFalse((yield* late.host.leaveQueue!(prj, seen)).autoMerge)
+      assert.lengthOf(late.sent, 3)
+    }),
+  )
+
+  it.effect('turns auto-merge on with no way named where the repository allows none', () =>
+    Effect.gen(function* () {
+      const { host, sent } = center([
+        whoami('jcitizen'),
+        ['GET', PULL, { json: pr({ draft: false, fromRef: { ...ref('feature', 'x'), latestCommit: undefined } }) }],
+        ['GET', `${MY}/settings/pull-requests`, { json: {} }],
+        ['POST', `${PULL}/auto-merge`, { json: {} }],
+      ])
+      assert.deepInclude(yield* host.merge(prj, seen, { auto: true }), { autoMerge: true, headSha: null })
+      assert.deepStrictEqual(sent.at(-1)?.body, {})
+    }),
+  )
+
+  it.effect('sends back what little it has, and reads one to review from a fork by no one', () =>
+    Effect.gen(function* () {
+      const bare = pr({
+        description: undefined,
+        reviewers: undefined,
+        author: null,
+        draft: true,
+        fromRef: ref('feature', 'abc', '~DANA'),
+        toRef: { ...ref('master', 'def'), latestCommit: undefined },
+      })
+      const { host, sent } = center([
+        ['GET', PULL, { json: bare }],
+        ['PUT', PULL, { json: bare }],
+        ['GET', `${PULL}/merge`, { json: { canMerge: true } }],
+      ])
+      yield* host.markReady(prj, seen)
+      assert.deepStrictEqual(sent.at(-1)?.body, { version: 3, title: 'Talking Nerdy', description: '', reviewers: [], draft: false })
+      yield* host.editChange(prj, seen, {})
+      assert.deepStrictEqual(sent.at(-1)?.body, { version: 3, title: 'Talking Nerdy', description: '', reviewers: [], draft: true })
+      assert.deepInclude(yield* host.changeToReview(prj, 101), { fork: ['~DANA', 'my-repo'], baseSha: null, member: false })
+      assert.deepStrictEqual(yield* host.mergeRules!(prj, seen), { requiredChecks: null, needs: [] })
+      assert.strictEqual((yield* host.updateBranch(prj, seen, { expectedHead: 'moved' })).outcome, 'moved')
+    }),
+  )
+
+  it.effect('never deletes an open one’s branch, and takes one already gone as deleted', () =>
+    Effect.gen(function* () {
+      const open = center([['GET', PULL, { json: pr() }]])
+      assert.strictEqual((yield* Effect.flip(open.host.deleteBranch(prj, seen))).reason, 'rejected')
+      assert.lengthOf(open.sent, 1)
+      const gone = center([
+        ['GET', PULL, { json: pr({ state: 'DECLINED' }) }],
+        ['DELETE', /branch-utils/, { status: 404 }],
+      ])
+      yield* gone.host.deleteBranch(prj, seen)
+      assert.lengthOf(gone.sent, 2)
+    }),
+  )
+
+  it.effect('names the account by its user name, and its own project by it, where the users can’t be read', () =>
+    Effect.gen(function* () {
+      const { host } = center([
+        whoami('jcitizen'),
+        ['GET', /\/users\?filter=/, { status: 403 }],
+        ['GET', /\/projects\?/, { json: page([]) }],
+      ])
+      assert.deepStrictEqual(yield* host.owners(), [{ id: '~JCITIZEN', name: 'jcitizen', kind: 'user' }])
+      const nameless = center([whoami('jcitizen'), ['GET', /\/users\?filter=/, { json: page([{ ...jane, displayName: undefined }]) }]])
+      assert.deepInclude(yield* nameless.host.account, { login: 'jcitizen', name: null })
+    }),
+  )
+
+  it.effect('reads a list of pull requests no one was asked to review', () =>
+    Effect.gen(function* () {
+      const { host } = center([['GET', /\/pull-requests\?/, { json: page([pr({ reviewers: undefined })]) }]])
+      const { changes } = yield* host.listChanges(prj, { state: 'open', limit: 5 })
+      assert.deepStrictEqual(
+        changes.map((one) => one.reviewDecision),
+        [null],
       )
     }),
   )

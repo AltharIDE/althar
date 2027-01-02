@@ -2,9 +2,10 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect, Fiber } from 'effect'
 import { TestClock } from 'effect/testing'
 
-import { issueParamsOf, issueStatesOf, jobState, makeGitLab, mergesOf, readyTitle, verdictOf } from '../../../src/codeHosts/gitlab/gitlab'
+import { mergesOf } from '../../../src/codeHosts/gitlab/gitlab'
 import type { ChangeRequest, Issue, IssueQuery, Repository, StatusCategory } from '../../../src/model/model'
 import { type Route, stubFetch } from '../../stub'
+import { issueParamsOf, issueStatesOf, jobState, makeGitLab, readyTitle, verdictOf } from '../../held'
 
 const API = 'https://gitlab.com/api/v4'
 const PROJECT = `${API}/projects/34675721`
@@ -764,14 +765,17 @@ describe('GitLab as a code host', () => {
     Effect.gen(function* () {
       const base = (id: string) => ({ json: { id, short_id: id.slice(0, 8) } })
       const { host, sent } = gitlab([
-        ['GET', `${PROJECT}/repository/branches/release%2F1.0`, { json: { name: 'release/1.0', commit: { id: 'tip' } } }],
+        ['GET', `${PROJECT}/repository/branches/release%2F1.0`, { json: { name: 'release/1.0', commit: { id: 'tip' }, protected: true } }],
+        ['GET', `${PROJECT}/repository/branches/retry`, { json: { name: 'retry', commit: { id: 'tip' }, protected: false } }],
         ['GET', /merge_base\?refs\[\]=a4f0330b&refs\[\]=tip$/, base('tip')],
         ['GET', /merge_base\?refs\[\]=a4f0330b&refs\[\]=newer$/, base('older')],
       ])
       assert.strictEqual(yield* host.branchHead(repository, 'release/1.0'), 'tip')
       assert.isTrue(yield* host.contains(repository, change, 'tip'))
       assert.isFalse(yield* host.contains(repository, change, 'newer'))
-      assert.lengthOf(sent, 3)
+      assert.isTrue(yield* host.isProtected!(repository, 'release/1.0'))
+      assert.isFalse(yield* host.isProtected!(repository, 'retry'))
+      assert.lengthOf(sent, 5)
     }),
   )
 
@@ -2322,6 +2326,194 @@ describe('GitLab’s projects, for cloning one or making one', () => {
         reason: 'forbidden',
       })
       assert.isFalse(hidden.sent.some((request) => request.method === 'POST'))
+    }),
+  )
+})
+
+describe('GitLab, where it says little', () => {
+  const MR = `${PROJECT}/merge_requests/12`
+  const NONE = 'https://gitlab.com/api/graphql'
+
+  it.effect('says a merge train it doesn’t know the status of, one that didn’t answer, and one with no pipeline yet', () =>
+    Effect.gen(function* () {
+      const on = (train: Route[2]) =>
+        gitlab([
+          ['GET', MR, { json: request({ draft: false }) }],
+          ['GET', `${PROJECT}/merge_trains/merge_requests/12`, train],
+        ]).host.change(repository, 12, { queue: true })
+      assert.strictEqual((yield* on({ json: { status: 'resting' } })).queueError, 'GitLab reported an unknown merge-train status: resting')
+      assert.include((yield* on({ json: { state: 1 } })).queueError, "couldn't read the merge train (invalid_response")
+      assert.deepInclude(yield* on({ json: { status: 'idle' } }), { queued: true, leftQueue: null, queueSha: null })
+      const again = gitlab([
+        ['GET', MR, { json: request({ draft: false }) }],
+        ['GET', `${PROJECT}/merge_trains/merge_requests/12`, { status: 404 }],
+        [
+          'GET',
+          `${MR}/pipelines?per_page=100`,
+          {
+            json: [
+              { id: 7, sha: 'older', ref: 'refs/merge-requests/12/train', status: 'failed' },
+              { id: 9, sha: 'newer', ref: 'refs/merge-requests/12/train', status: 'success' },
+            ],
+          },
+        ],
+      ])
+      assert.deepInclude(yield* again.host.change(repository, 12, { queue: true }), { queued: false, leftQueue: null, queueSha: 'newer' })
+    }),
+  )
+
+  it.effect('reads a merge request with no author, no diff and a fork that is gone, and one that merged by no commit', () =>
+    Effect.gen(function* () {
+      const reading = (more: Record<string, unknown>) =>
+        gitlab([
+          ['GET', MR, { json: request(more) }],
+          ['DELETE', /branches/, { status: 404 }],
+        ])
+      const orphan = { author: null, source_project_id: null, target_project_id: 34675721 }
+      assert.deepInclude(yield* reading(orphan).host.changeToReview(repository, 12), {
+        fork: [],
+        baseSha: null,
+        member: false,
+        author: null,
+      })
+      const merged = yield* reading({ state: 'merged', sha: null, merge_commit_sha: null, squash_commit_sha: null }).host.change(
+        repository,
+        12,
+      )
+      assert.isNull(merged.mergeCommit)
+      // A fork that is gone took its branch along; one already deleted is as it was asked to be.
+      const gone = reading({ ...orphan, state: 'closed' })
+      yield* gone.host.deleteBranch(repository, change)
+      assert.isFalse(gone.sent.some((one) => one.method === 'DELETE'))
+      const deleted = reading({ state: 'closed' })
+      yield* deleted.host.deleteBranch(repository, change)
+      assert.isTrue(deleted.sent.some((one) => one.method === 'DELETE'))
+    }),
+  )
+
+  it.effect('has nothing of a merge request with no head, and puts one on a train without it', () =>
+    Effect.gen(function* () {
+      const { host, sent } = gitlab([
+        ['GET', MR, { json: request() }],
+        ['POST', `${PROJECT}/merge_trains/merge_requests/12`, { json: [] }],
+      ])
+      const headless = { ...change, headSha: null }
+      assert.isFalse(yield* host.contains!(repository, headless, 'abc'))
+      assert.lengthOf(sent, 0)
+      yield* host.enqueue!(repository, headless)
+      assert.notProperty(sent[0]?.body as object, 'sha')
+      // Moved since it was read: nothing is merged, in a copy or otherwise.
+      assert.strictEqual((yield* host.updateBranch(repository, change, { expectedHead: 'moved' })).outcome, 'moved')
+    }),
+  )
+
+  it.effect('keeps an older server’s draft a draft as it gives it another title', () =>
+    Effect.gen(function* () {
+      for (const [given, title] of [
+        [{ draft: undefined }, 'Draft: Renamed'],
+        [{ draft: undefined, work_in_progress: undefined }, 'Renamed'],
+      ] as const) {
+        const { host, sent } = gitlab([
+          ['GET', MR, { json: request(given) }],
+          ['PUT', MR, { json: request() }],
+        ])
+        yield* host.editChange(repository, change, { title: 'Renamed' })
+        assert.deepStrictEqual(sent.at(-1)?.body, { title })
+      }
+    }),
+  )
+
+  it.effect('needs what it can read of its rules, its approvals and reviewers left out where they can’t be', () =>
+    Effect.gen(function* () {
+      const { host } = gitlab([
+        ['GET', PROJECT, { json: {} }],
+        ['GET', `${MR}?include_diverged_commits_count=true`, { json: { detailed_merge_status: 'not_approved' } }],
+        ['GET', /\/(approvals|approval_state|reviewers)$/, { status: 403 }],
+      ])
+      assert.deepStrictEqual(yield* host.mergeRules!(repository, change), {
+        requiredChecks: null,
+        needs: [{ kind: 'approvals', state: 'unmet' }],
+      })
+    }),
+  )
+
+  it.effect('reads statuses page after page, one with no page of its own', () =>
+    Effect.gen(function* () {
+      const status = (id: number) => ({ id, name: `ci ${id}`, status: 'success', sha: 'abc' })
+      const { host } = gitlab([
+        [
+          'GET',
+          `${PROJECT}/repository/commits/abc/statuses?per_page=100&page=1`,
+          { json: Array.from({ length: 100 }, (_, n) => status(n)) },
+        ],
+        ['GET', `${PROJECT}/repository/commits/abc/statuses?per_page=100&page=2`, { json: [status(100)] }],
+        ['GET', /\/pipelines\?sha=/, { json: [] }],
+        ['GET', `${PROJECT}/repository/commits/abc/merge_requests`, { json: [] }],
+      ])
+      const checks = yield* host.checks(repository, 'abc')
+      assert.lengthOf(checks, 101)
+      assert.isNull(checks[100]?.url)
+    }),
+  )
+
+  it.effect('offers people by their user names, page after page, and finds the account’s own issues by number', () =>
+    Effect.gen(function* () {
+      const AT = `${API}/projects/meridian%2Fweb`
+      const people = (from: number, count: number) => Array.from({ length: count }, (_, n) => ({ id: from + n, username: `u${from + n}` }))
+      const issue = (iid: number, username: string) => ({
+        id: iid,
+        iid,
+        title: 'An issue',
+        description: null,
+        state: 'opened',
+        web_url: `https://gitlab.com/meridian/web/-/issues/${iid}`,
+        updated_at: '2026-10-07T16:41:00.548Z',
+        labels: [],
+        assignees: [user(iid, username)],
+      })
+      const { host } = gitlab([
+        ['GET', `${AT}/members/all?per_page=100&page=1`, { json: people(1, 100) }],
+        ['GET', `${AT}/members/all?per_page=100&page=2`, { json: people(101, 1) }],
+        ['GET', `${API}/user`, { json: user(1, 'you') }],
+        ['GET', `${AT}/issues/1`, { json: issue(1, 'you') }],
+        ['GET', `${AT}/issues/2`, { json: issue(2, 'ana') }],
+      ])
+      const choices = yield* host.choicesIn('meridian/web', 'assignee')
+      assert.lengthOf(choices, 101)
+      assert.deepStrictEqual(choices[100], { id: '101', name: 'u101', also: ['u101'] })
+      const found = yield* host.find({ state: 'open', mine: true, keys: ['meridian/web#1', 'meridian/web#2'], limit: 5 })
+      assert.deepStrictEqual(
+        found.issues.map((one) => [one.ref, one.createdAt, one.type]),
+        [['meridian/web#1', undefined, null]],
+      )
+    }),
+  )
+
+  it.effect('reads an issue again where a change has nothing in it, and says a group it couldn’t ask about', () =>
+    Effect.gen(function* () {
+      const AT = `${API}/projects/meridian%2Fweb`
+      const answer = {
+        id: 1,
+        iid: 1,
+        title: 'An issue',
+        description: null,
+        state: 'opened',
+        web_url: 'https://gitlab.com/meridian/web/-/issues/1',
+        updated_at: '2026-10-07T16:41:00.548Z',
+        labels: [],
+      }
+      const { host, sent } = gitlab([
+        ['GET', `${AT}/issues/1`, { json: answer }],
+        ['GET', `${API}/namespaces/meridian`, { status: 502, json: { message: 'Down' } }],
+        ['POST', NONE, { json: { data: { currentUser: null } } }],
+        ['GET', `${API}/user`, { json: { username: 'you' } }],
+      ])
+      const issue = yield* host.issue('meridian/web#1')
+      yield* host.update(issue, {})
+      assert.isTrue(sent.every((one) => one.method === 'GET'))
+      const group = { id: 'meridian', name: 'Meridian', kind: 'group' } as const
+      assert.strictEqual((yield* Effect.flip(host.createRepository({ owner: group, name: 'atlas', private: true }))).reason, 'unreachable')
+      assert.deepStrictEqual(yield* host.owners(), [{ id: 'you', name: 'you', kind: 'user' }])
     }),
   )
 })

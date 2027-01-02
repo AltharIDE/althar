@@ -354,7 +354,9 @@
   color: var(--t-3);
 }
 
+/* As tall as its two lines: stretched over its row, it shows the third after the ellipsis. */
 .ideaPrompt {
+  align-self: start;
   display: -webkit-box;
   overflow: hidden;
   -webkit-line-clamp: 2;

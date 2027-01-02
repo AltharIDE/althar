@@ -4,9 +4,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
-import { _electron as electron, expect, type Page, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
-import { displaySwitches, mainWindow, openFirstProject, say } from './support'
+import type { Win } from './driver/app'
+import { appKind, expect } from './driver/driver'
+import { openFirstProject, say } from './driver/flows'
+import { launchReal, pickModel, realAgent as agent } from './driver/realAgent'
 
 /*
  * How long a plain "hi" and a short question about the code take, in the
@@ -22,29 +25,22 @@ import { displaySwitches, mainWindow, openFirstProject, say } from './support'
  * the same remote, so fetches and copies cost what they cost the person.
  * Runs only by hand: ALTHAR_REAL_AGENT=claude-code; ALTHAR_REAL_MODEL picks
  * the model by its name ("Opus 5.5"), ALTHAR_REAL_EFFORT its effort
- * ("High"), ALTHAR_TIMINGS_APP another build of the app to time (a folder
- * with its package.json), and ALTHAR_TIMINGS_LABEL names what it writes:
+ * ("High"), ALTHAR_E2E_APP=native times the native app, ALTHAR_TIMINGS_APP
+ * another build of the app (Electron's folder with its package.json, or the
+ * native program), and ALTHAR_TIMINGS_LABEL names what it writes:
  * test-results/real-timings-<label>.json. ALTHAR_TEST_SCALE=3 gives a real
  * agent's turns their time.
  */
 
-const agent = process.env.ALTHAR_REAL_AGENT
-const names: Record<string, string> = { 'claude-code': 'Claude Code', codex: 'Codex' }
-const label = process.env.ALTHAR_TIMINGS_LABEL ?? 'now'
+const label = process.env.ALTHAR_TIMINGS_LABEL ?? (appKind() === 'native' ? 'native' : 'now')
 
 test.skip(agent === undefined, 'Set ALTHAR_REAL_AGENT to time a real agent')
 
 const QUESTION = 'Which file in this repository draws the pills over the coordinator’s conversation? Answer with its path only.'
 
 /** The agent's model in the picker `picker` names, as ALTHAR_REAL_MODEL says or its first, at ALTHAR_REAL_EFFORT where set. */
-const pick = async (page: Page, picker: RegExp, name: string) => {
-  await page.getByRole('button', { name: picker }).click()
-  await page.getByRole('button', { name: /All models/ }).click()
-  const models = page.getByRole('dialog')
-  await models.getByRole('radio', { name: new RegExp(`^${name}`) }).click()
-  const wanted = process.env.ALTHAR_REAL_MODEL
-  const choices = models.getByRole('button', { name: /^Use / })
-  await (wanted === undefined ? choices.first() : choices.filter({ hasText: new RegExp(wanted, 'i') }).first()).click()
+const pick = async (page: Win, picker: RegExp) => {
+  await pickModel(page, picker)
   const effort = process.env.ALTHAR_REAL_EFFORT
   if (effort === undefined) return
   await page.getByRole('button', { name: picker }).click()
@@ -183,7 +179,6 @@ const stages = (enter: number, taken: number | null, turn: ReturnType<typeof tur
 }
 
 test('a plain hi and a short code question, in the coordinator’s conversation and in an aside, timed by stage', async () => {
-  const name = names[agent ?? ''] ?? agent ?? ''
   const home = mkdtempSync(join(tmpdir(), 'althar-timings-'))
   const repo = join(home, 'althar')
   const source = join(import.meta.dirname, '../../..')
@@ -197,29 +192,15 @@ test('a plain hi and a short code question, in the coordinator’s conversation 
     execFileSync('git', ['-C', source, 'remote', 'get-url', 'origin']).toString().trim(),
   ])
   const store = join(home, 'profile', 'althar.sqlite')
-  const inherited = Object.fromEntries(
-    Object.entries(process.env).filter(
-      ([key]) => key !== 'ELECTRON_RUN_AS_NODE' && key !== 'ALTHAR_FAKE_AGENTS' && !key.startsWith('GIT_'),
-    ),
-  )
-  const app = await electron.launch({
-    args: [process.env.ALTHAR_TIMINGS_APP ?? join(import.meta.dirname, '..'), ...displaySwitches],
-    env: {
-      ...inherited,
-      ALTHAR_PROFILE: join(home, 'profile'),
-      ALTHAR_WORKTREES: join(home, 'worktrees'),
-      ALTHAR_CODE_HOME: home,
-      ALTHAR_QUIT_WITHOUT_ASKING: '1',
-    },
-  })
+  const app = await launchReal(home, {}, process.env.ALTHAR_TIMINGS_APP)
+  const { window: page } = app
   // When the person pressed Enter on each, by the window's clock: the store, which the app holds while it runs, is read after.
   const entered: Record<string, number> = {}
   try {
-    const page = await mainWindow(app)
-    await (await app.browserWindow(page)).evaluate((window) => window.setSize(1440, 960))
-    await openFirstProject(app, page, repo)
+    await page.setSize(1440, 960)
+    await openFirstProject(app, repo)
     await expect(page.getByRole('heading', { name: 'althar', level: 1 })).toBeVisible()
-    await pick(page, /^Coordinator:/, name)
+    await pick(page, /^Coordinator:/)
     const working = page.getByRole('button', { name: /^Interrupt/ }).filter({ visible: true })
     /** The agent at work on it, and then no longer. */
     const answered = async () => {
@@ -248,7 +229,7 @@ test('a plain hi and a short code question, in the coordinator’s conversation 
       await box.press('Enter')
       await expect(page.getByRole('tab', { name: words.slice(0, 40), selected: true })).toBeVisible()
       await answered()
-      if (key === 'asideHiCold') await page.screenshot({ path: `test-results/real-timings-${label}.png`, scale: 'css' })
+      if (key === 'asideHiCold') await page.screenshot({ path: `test-results/real-timings-${label}.png` })
       await coordinatorPill.click()
     }
 

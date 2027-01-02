@@ -428,6 +428,42 @@ describe('a task’s course', () => {
     }).pipe(Effect.provide(withQueries())),
   )
 
+  it.live('comes back with its plan or not at all, where it was abandoned before its plan started', () =>
+    Effect.gen(function* () {
+      const tasks = yield* Tasks
+      const sql = yield* SqlClient.SqlClient
+      const { task } = yield* planned('Think again')
+      yield* tasks.abandon({ envelope: yield* command('task.abandon'), taskId: task.taskId })
+      const reopen = Effect.flatMap(command('task.reopen'), (envelope) => tasks.reopen({ envelope, taskId: task.taskId }))
+      const stands = sql<{ state: string; plans: number }>`
+        SELECT state, (SELECT count(*) FROM task_plans p WHERE p.task_id = k.id AND p.state = 'proposed') AS plans
+        FROM tasks k WHERE id = ${task.taskId}`
+      yield* sql.unsafe(`CREATE TEMP TRIGGER no_plan BEFORE INSERT ON task_plans BEGIN SELECT RAISE(ABORT, 'full'); END`)
+      yield* Effect.exit(reopen)
+      assert.deepStrictEqual(yield* stands, [{ state: 'abandoned', plans: 0 }])
+      yield* sql.unsafe('DROP TRIGGER no_plan')
+      yield* reopen
+      assert.deepStrictEqual(yield* stands, [{ state: 'draft', plans: 1 }])
+    }).pipe(Effect.provide(withQueries())),
+  )
+
+  it.live('leaves with its project, though its step is held', () =>
+    Effect.gen(function* () {
+      const plans = yield* Plans
+      const sql = yield* SqlClient.SqlClient
+      const { project, task, planId, actor } = yield* planned('Nobody to do it', [implement('missing')])
+      yield* plans.start(planId, actor)
+      yield* standsAt(task.threadId, (now) => now.phase === 'waiting')
+      const steps = sql<{
+        state: string
+        holdReason: string | null
+      }>`SELECT state, hold_reason FROM node_attempts ORDER BY rowid DESC LIMIT 1`
+      yield* sql`UPDATE node_attempts SET state = 'held', hold_reason = 'usage_limit' WHERE id = (SELECT id FROM node_attempts ORDER BY rowid DESC LIMIT 1)`
+      yield* (yield* Projects).remove(project.projectId)
+      assert.deepStrictEqual(yield* steps, [{ state: 'cancelled', holdReason: null }])
+    }).pipe(Effect.provide(withQueries())),
+  )
+
   it.live('carries the lead’s own step on when it stopped between two steps', () =>
     Effect.gen(function* () {
       const plans = yield* Plans
@@ -658,6 +694,48 @@ describe('a task’s course', () => {
     }).pipe(Effect.provide(withQueries())),
   )
 
+  it.live('stops a task again while the lead that carries it on is being started, and carries it on after', () => {
+    // Its second session is held starting until the task has stopped.
+    let goOn = () => {}
+    const up = new Promise<void>((resolve) => (goOn = resolve))
+    let asked = 0
+    const beforeNewSession = () => (++asked === 2 ? up : Promise.resolve())
+    return Effect.gen(function* () {
+      const plans = yield* Plans
+      const tasks = yield* Tasks
+      const sessions = yield* Sessions
+      const { task, planId, actor } = yield* planned('Retry checkout [lead:wait]')
+      yield* plans.start(planId, actor)
+      yield* until(
+        Effect.map(sessions.running(task.threadId), (live) => (Option.isSome(live) && live.value.turnRunning ? [live] : [])),
+        (rows) => rows.length === 1,
+      )
+      yield* tasks.stop({ envelope: yield* command('task.stop'), taskId: task.taskId })
+      const resuming = yield* Effect.forkChild(tasks.resume({ envelope: yield* command('task.resume'), taskId: task.taskId }))
+      yield* until(
+        Effect.sync(() => [asked]),
+        ([now]) => now === 2,
+      )
+      const stopping = yield* Effect.forkChild(tasks.stop({ envelope: yield* command('task.stop'), taskId: task.taskId }))
+      // Its run stops though its lead isn't up, which is then stopped.
+      yield* until(
+        Effect.map(runOf(task.taskId), (run) => [run]),
+        ([run]) => run?.state === 'suspended',
+      )
+      goOn()
+      yield* Fiber.join(stopping)
+      yield* Fiber.join(resuming)
+      assert.isFalse(yield* onThread(task.threadId))
+      assert.deepStrictEqual(yield* callsOf(task.taskId), [])
+      assert.deepStrictEqual((yield* shown(task.threadId)).actions, ['resume', 'abandon'])
+      yield* tasks.resume({ envelope: yield* command('task.resume'), taskId: task.taskId })
+      assert.isTrue(yield* onThread(task.threadId))
+    }).pipe(
+      // Stopping waits out the grace its agent is given to end its turn: a second here, not ten.
+      Effect.provide(withQueries({ each: { 'claude-code': { beforeNewSession } }, stopGrace: Duration.seconds(1) })),
+    )
+  })
+
   it.live('says what publishing did when the task stopped as it published, ends nothing, and adopts it when resumed', () => {
     const { working, bare } = hosted()
     const github = makeFakeService({ pushUrl: () => bare })
@@ -686,7 +764,15 @@ describe('a task’s course', () => {
         (rows) => rows.length === 1,
       )
       yield* tasks.stop({ envelope: yield* command('task.stop'), taskId: task.taskId })
+      // Resumed while that is still under way, it waits for it, and a stop doesn't: the task stops again at once.
+      const resuming = yield* Effect.forkChild(tasks.resume({ envelope: yield* command('task.resume'), taskId: task.taskId }))
+      yield* until(
+        Effect.map(runOf(task.taskId), (run) => [run]),
+        ([run]) => run?.state === 'running',
+      )
+      yield* tasks.stop({ envelope: yield* command('task.stop'), taskId: task.taskId })
       yield* Deferred.succeed(gate, undefined)
+      yield* Fiber.join(resuming)
       // What it did on the host is said; the run waits, and nothing asks the person.
       yield* until(
         sql<{ summary: string }>`
@@ -694,7 +780,7 @@ describe('a task’s course', () => {
           WHERE thread_id = ${task.threadId} AND kind = 'step_result' AND json_extract(content, '$.step') = 'publish'`,
         (rows) => rows.length === 1,
       )
-      assert.deepStrictEqual(yield* runOf(task.taskId), { state: 'suspended', attempts: ['interrupted'] })
+      assert.deepStrictEqual(yield* runOf(task.taskId), { state: 'suspended', attempts: ['interrupted', 'interrupted'] })
       assert.deepStrictEqual((yield* attempts(task.taskId)).at(-1), ['publish', 0, 'cancelled', true])
       assert.deepStrictEqual(yield* callsOf(task.taskId), [])
       assert.strictEqual(github.changes.length, 1)

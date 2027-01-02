@@ -20,6 +20,7 @@ export const structure = {
     },
     { path: 'grpc', purpose: "The workspace's gRPC listener with mutual TLS: enrollment by certificate, the control and agent streams" },
     { path: 'relay', purpose: "The outbound relay: a route's path, the workspace's side, and the gateway that pairs two peers" },
+    { path: 'testing', purpose: "A worker's side of its agent stream, for a harness that plays one" },
     { path: 'gen', purpose: "The bindings buf generates from proto/, with buf's names" },
   ],
 }

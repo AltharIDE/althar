@@ -3,7 +3,6 @@ import { dirname, join, resolve } from 'node:path'
 
 import type { CheckoutAnswer, CheckoutAsk, OtherTask, WorksIn } from '@althar/contracts'
 import type { ActorId, ProjectId } from '@althar/domain'
-import { removeFully } from '@althar/provider-adapters'
 import { Effect, Option, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -17,26 +16,32 @@ import {
   type Midway,
   overwrittenBy,
   readCheckout,
+  switched,
   switchRefused,
   takeCheckout,
   untrackedOf,
 } from './checkouts'
 import { RuntimeConfig } from '../../store/instance/config'
 import { makeScratch } from './firstWrite'
+import { there } from '../../kit/files/there'
 import { makeKeyedLock } from '../../kit/background/keyedLock'
 import {
   branchExists,
   changedFiles,
   commitOf,
   currentBranch,
+  forgetGone,
   git,
+  gitExactly,
   gitOutcome,
   gitWith,
   gitWithInput,
+  madeByAlthar,
   uncommittedFiles,
   untrackedFiles,
 } from '../../kit/git/git'
 import { ALTHAR, committerIdentity } from '../../kit/git/commitIdentity'
+import { commitsInSubmodules, uncommittedWhole } from '../../kit/git/submodules'
 import { Instance } from '../../store/instance/instance'
 import { branchName, prepareWorktree, startCommitOf, towardHere } from '../projects/projects'
 import { startOf } from '../projects/startsFrom'
@@ -44,6 +49,7 @@ import { onRemote } from '../../kit/git/forks'
 import { change, fact, timestamp } from '../../store/records/records'
 import { addItem } from '../../store/threads/threads'
 import { blockersOf } from '../tasks/waits'
+import { whileItGoes } from '../launches/settingUp'
 import { tearDown } from '../launches/teardowns'
 import { removeWorktree } from './removal'
 
@@ -332,26 +338,75 @@ export const toWorktree = (spot: Spot) =>
     )
   })
 
+/** What a worktree holds that would go with its folder, as its thread says it; null where nothing would. */
+const heldIn = ({ path, baseCommit }: Pick<Spot, 'path' | 'baseCommit'>) =>
+  Effect.gen(function* () {
+    // Said outright, as a repository's config can have `status` leave new files and a submodule's changes out.
+    const changed = yield* gitExactly(
+      path,
+      'status',
+      '--porcelain',
+      '-z',
+      '--no-renames',
+      '--untracked-files=normal',
+      '--ignore-submodules=none',
+    )
+    const said = changed
+      .split('\0')
+      .filter((line) => line !== '')
+      .map((line) => line.slice(3))
+    // And what a submodule's own config, or its not being checked out, keeps git from saying.
+    const files = said.length > 0 ? said : yield* uncommittedWhole(path)
+    if (files.length > 0) return `${listed(files)} ${files.length === 1 ? 'has' : 'have'} uncommitted changes there`
+    // `--all` would count this worktree's own HEAD.
+    const commits = yield* git(path, 'rev-list', '--max-count=1', 'HEAD', '--not', '--glob=refs/*')
+    if (commits !== '') return 'It has commits on no branch'
+    // A worktree keeps its submodules' repositories for itself.
+    return (yield* commitsInSubmodules(path, baseCommit)) === 0 ? null : 'A submodule in it has commits pushed nowhere'
+  })
+
+/**
+ * Removes a task's worktree as the task works Local, where nothing in it
+ * would go with it: a draft's is taken to be unused by its branch alone, and
+ * one a running task moves from by what it held a moment before. One that
+ * holds anything stays where it is, on the disk and in git's list, as does
+ * one git won't remove: what its thread is told then, else null.
+ */
+const letGo = (spot: Spot) =>
+  Effect.gen(function* () {
+    if (!there(spot.path)) return null
+    const unknown = 'Git couldn’t remove it'
+    const held = yield* heldIn(spot).pipe(Effect.orElseSucceed(() => unknown))
+    const why =
+      held ??
+      (yield* removeWorktree(spot.repository, spot.path).pipe(
+        Effect.as(null),
+        Effect.catch((failed) => Effect.as(Effect.logWarning('Could not remove a task’s worktree as it works Local', failed), unknown)),
+      ))
+    if (why === null) return null
+    return { title: `${spot.name}: its worktree stays`, description: `${why}. It is at ${spot.path}, for you to look through and remove.` }
+  })
+
 /**
  * A worktree made with a draft that starts Local goes, unused: its folder,
  * and its branch where nothing was committed on it. The folder is the
- * checkout from now on, waiting to be taken.
+ * checkout from now on, waiting to be taken. One that holds anything stays
+ * as it is, with its branch, and the task's thread says where.
  */
-export const toCheckout = (spot: Spot) =>
+export const toCheckout = (spot: Spot) => whileItGoes(spot.id, goesUnused(spot))
+
+const goesUnused = (spot: Spot) =>
   Effect.gen(function* () {
     if (existsSync(spot.path)) yield* tearDown(spot.id)
-    if (existsSync(spot.path))
-      yield* git(spot.repository, 'worktree', 'remove', '--force', '--force', spot.path).pipe(
-        Effect.catch(() => removeFully(spot.path)),
-        Effect.ignore,
-      )
-    if (spot.branched === 1 && spot.baseCommit !== null && (yield* branchExists(spot.repository, spot.branch))) {
+    const stays = yield* letGo(spot)
+    if (stays === null && spot.branched === 1 && spot.baseCommit !== null && (yield* branchExists(spot.repository, spot.branch))) {
       const tip = yield* commitOf(spot.repository, spot.branch).pipe(Effect.option)
       if (Option.isSome(tip) && tip.value === spot.baseCommit) yield* git(spot.repository, 'branch', '-D', spot.branch).pipe(Effect.ignore)
     }
     yield* record(spot, { kind: 'checkout', state: 'preparing', path: spot.repository, setup: null }, 'folder.planned', {
       worksIn: 'checkout',
     })
+    if (stays !== null) yield* say(spot, stays.title, stays.description)
   })
 
 /**
@@ -473,7 +528,9 @@ const onOf = (checkout: Checkout) => checkout.branch ?? checkout.head.slice(0, 7
 
 /**
  * Places a task where its plan says, as its first step begins (ADR-091).
- * A worktree: a planned Local folder becomes one now. Local: a worktree
+ * A worktree: a planned Local folder becomes one now, and a checkout it took
+ * already, moved to a worktree while it waited to start, is left for one, or
+ * waited for where git won't switch it. Local: a worktree
  * made with its draft goes, and it takes each of its repositories' checkouts,
  * unless another task holds one (`taken`; a settled one only until all of it
  * has stopped, `atWork`), or one has changes not committed or is on a branch
@@ -505,15 +562,17 @@ const placing = (
   atWork: AtWork,
 ) =>
   Effect.gen(function* () {
-    const spots = yield* spotsOf(taskId)
     if (worksIn === 'worktree') {
-      for (const spot of spots)
+      const waits = yield* leaving(taskId)
+      if (waits !== null) return waits
+      for (const spot of yield* spotsOf(taskId))
         if (spot.kind === 'checkout' && spot.state === 'preparing') yield* toWorktree(spot)
         else if (spot.kind === null && spot.state === 'ready' && !(yield* begun(spot))) yield* retarget(spot)
       return { kind: 'ready' } as Placed
     }
-    for (const spot of spots)
+    for (const spot of yield* spotsOf(taskId))
       if (spot.kind === null && spot.state === 'ready' && spot.returnedAt === null && !(yield* begun(spot))) yield* toCheckout(spot)
+      else if (spot.kind === 'checkout' && spot.state === 'ready') yield* heldStill(spot)
     const waiting = (yield* spotsOf(taskId)).filter((spot) => spot.kind === 'checkout' && spot.state === 'preparing')
     // First, whether each can be taken, changing nothing.
     const taking: Array<{
@@ -588,6 +647,70 @@ const placing = (
     return { kind: 'ready' } as Placed
   })
 
+/**
+ * A checkout a task took, looked at before its first step starts in it: it is the task's only while it is on the task's branch.
+ * One given back, as a move out of it that was cut short did, or that the person switched, is taken again as any other, its
+ * branch made anew where nothing is on it; with work on it, the task carries on in a worktree on that branch.
+ */
+const heldStill = (spot: Spot) =>
+  Effect.gen(function* () {
+    if ((yield* currentBranch(spot.repository)) === spot.branch) {
+      if (spot.returnedAt !== null) yield* resettled(spot)
+      return
+    }
+    const tip = yield* commitOf(spot.repository, spot.branch).pipe(Effect.option)
+    if (Option.isSome(tip) && tip.value !== spot.baseCommit) return yield* ontoBranch(spot)
+    if (Option.isSome(tip)) yield* git(spot.repository, 'branch', '-D', spot.branch).pipe(Effect.ignore)
+    yield* record(spot, { state: 'preparing', returnsTo: null, returnedAt: null, movingTo: null, setup: null }, 'folder.planned', {
+      worksIn: 'checkout',
+    })
+  })
+
+/**
+ * A task that took its checkouts and was moved to a worktree before its first step began leaves them, each back on what it was
+ * on: what it waits for where one can't be left, as changes not committed there are the person's. Where nothing of the task has
+ * run there, files git doesn't track are the person's too, and stay; what its lead made in an earlier turn goes with it.
+ */
+const leaving = (taskId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const [worked] = yield* sql<{ one: number }>`
+      SELECT 1 AS one FROM turn_deliveries d JOIN threads t ON t.id = d.thread_id
+      WHERE t.task_id = ${taskId} AND t.kind = 'task' AND d.delivered_at IS NOT NULL LIMIT 1`
+    for (const spot of yield* spotsOf(taskId)) if (givenBack(spot)) yield* resettled(spot)
+    for (const spot of (yield* spotsOf(taskId)).filter(holdsCheckout)) {
+      const { branch, midway, uncommitted } = yield* readCheckout(spot.repository)
+      const made =
+        worked !== undefined && branch === spot.branch && uncommitted.length === 0 ? yield* madeHere(spot.id, spot.repository) : []
+      if (made.length > 0) yield* commitMade(spot, made)
+      const stays = yield* outOfCheckout(spot, made)
+      if (stays?.kind === 'overwrites') return { kind: 'overwrites', repository: spot.name, files: stays.files } as Placed
+      if (stays !== null) return { kind: 'changes', repository: spot.name, ...(midway === null ? {} : { midway }) } as Placed
+    }
+    return null
+  })
+
+/**
+ * The checkouts a task took and no longer wants, given back as its plan changes, while its first step still waits (`waits`,
+ * read once they are held, as the step may begin meanwhile): one that can't be yet is looked at again, and as it starts.
+ */
+export const leaveCheckouts = <E, R>(taskId: string, waits: Effect.Effect<boolean, E, R>) =>
+  Effect.flatMap(spotsOf(taskId), (spots) =>
+    lockingFor(
+      taskId,
+      spots.map((spot) => spot.repository),
+      Effect.gen(function* () {
+        if (yield* waits) yield* leaving(taskId)
+      }),
+    ),
+  )
+
+/** The person's checkout, taken: the task's still, or given back. */
+const wasCheckout = (spot: Spot) => spot.kind === 'checkout' && spot.state === 'ready'
+
+/** The person's checkout, taken and not given back. */
+const holdsCheckout = (spot: Spot) => wasCheckout(spot) && spot.returnedAt === null
+
 /** The files git didn't track in a checkout as a task took it, as its take kept them; null where it kept none, as before DEV-322. */
 const untrackedAtTake = (folderId: string) =>
   Effect.gen(function* () {
@@ -646,6 +769,16 @@ export const checkoutsHeld = Effect.gen(function* () {
   return one !== undefined
 })
 
+/** The tasks here that hold a checkout, taken and not given back. */
+export const tasksHolding = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient
+  const instance = yield* Instance
+  const rows = yield* sql<{ taskId: string }>`
+    SELECT DISTINCT task_id FROM folders
+    WHERE device_id = ${instance.deviceId} AND kind = 'checkout' AND state = 'ready' AND returned_at IS NULL`
+  return rows.map((row) => row.taskId)
+})
+
 /** Checkouts settled tasks still hold, a removed project's tasks too, to give back: as they settle, or whose changes kept them on their task's branch. */
 export const settledHolding = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient
@@ -662,22 +795,40 @@ export const settledHolding = Effect.gen(function* () {
  * there. `when` says when it went back, as its thread is told.
  */
 export const reopenedSpot = (spot: Spot, when = 'when it was settled') =>
+  spot.kind !== 'checkout' || spot.returnedAt === null ? Effect.void : ontoBranch(spot, when)
+
+/** A worktree on a task's branch, its checkout given back already: its folder from here on. */
+const ontoBranch = (spot: Spot, when = 'when it moved') =>
   Effect.gen(function* () {
-    if (spot.kind !== 'checkout' || spot.returnedAt === null) return
     const folder = yield* taskFolderOf(spot)
     let worktree = join(folder, spot.bindingSlug)
     for (let n = 2; existsSync(worktree); n += 1) worktree = `${join(folder, spot.bindingSlug)}-${n}`
-    yield* git(spot.repository, 'worktree', 'prune')
+    yield* forgetGone(spot.repository, worktree, spot.branch)
     yield* git(spot.repository, 'worktree', 'add', worktree, spot.branch)
-    yield* record(spot, { kind: null, path: worktree, returnsTo: null, returnedAt: null, setup: null }, 'folder.restored', {
+    yield* record(spot, { kind: null, path: worktree, returnsTo: null, returnedAt: null, movingTo: null, setup: null }, 'folder.restored', {
       worksIn: 'worktree',
     })
     yield* say(spot, `${spot.name}: carries on in a worktree`, `On ${spot.branch}, as your checkout went back ${when}.`)
   })
 
+/** The person's checkout, given back while its task goes on: as its project was removed, or as a move out of it was cut short. */
+const givenBack = (spot: Spot) => wasCheckout(spot) && spot.returnedAt !== null && !overHere(spot)
+
+/** A checkout given back while its task goes on: still on the task's branch, it is the task's again; else a worktree on it. Whether that. */
+const resettled = (spot: Spot, when?: string) =>
+  Effect.gen(function* () {
+    if ((yield* currentBranch(spot.repository)) !== spot.branch) {
+      yield* ontoBranch(spot, spot.movingTo === null ? when : undefined)
+      return true
+    }
+    yield* record(spot, { returnedAt: null, movingTo: null }, 'folder.taken', { branch: spot.branch, broughtBack: true })
+    return false
+  })
+
 /**
  * A Local task of a project brought back (DEV-108), whose checkout went back
- * as the project was removed, or was let go as it was: placed again before
+ * as the project was removed, or was let go as it was, or one whose move out
+ * of its checkout was cut short once that had gone back: placed again before
  * its lead starts, so it never starts in the checkout as it is now, on
  * another branch, or another task's. A checkout still on the task's branch,
  * as one let go with changes is, is the task's again; else the task carries
@@ -686,8 +837,7 @@ export const reopenedSpot = (spot: Spot, when = 'when it was settled') =>
  */
 export const placeBroughtBack = (taskId: string) =>
   Effect.gen(function* () {
-    const back = (spot: Spot) => spot.kind === 'checkout' && spot.returnedAt !== null && !overHere(spot)
-    const spots = (yield* spotsOf(taskId)).filter(back)
+    const spots = (yield* spotsOf(taskId)).filter(givenBack)
     if (spots.length === 0) return false
     return yield* lockingFor(
       taskId,
@@ -697,13 +847,8 @@ export const placeBroughtBack = (taskId: string) =>
         for (const was of spots) {
           // Read again under the lock: placed meanwhile, by another lead starting at once, it is as it is now.
           const spot = yield* spotById(was.id)
-          if (spot === null || !back(spot)) continue
-          if ((yield* currentBranch(spot.repository)) === spot.branch) {
-            yield* record(spot, { returnedAt: null }, 'folder.taken', { branch: spot.branch, broughtBack: true })
-            continue
-          }
-          yield* reopenedSpot(spot, 'when the project was removed')
-          moved = true
+          if (spot === null || !givenBack(spot)) continue
+          if (yield* resettled(spot, 'when the project was removed')) moved = true
         }
         return moved
       }),
@@ -771,7 +916,7 @@ const holdMove = (spot: Spot, to: 'worktree' | 'checkout' | null, why?: string, 
     }
     yield* record(
       spot,
-      { movingTo: to },
+      { movingTo: to, ...(to === null && spot.kind === null ? { returnsTo: null } : {}) },
       to === null ? 'folder.move_dropped' : 'folder.move_waits',
       to === null ? {} : { to, why, ...(seen === undefined ? {} : { seen }) },
     )
@@ -783,12 +928,15 @@ const commitLeft = (spot: Spot) =>
   Effect.gen(function* () {
     if ((yield* uncommittedFiles(spot.path)).length === 0) return
     yield* git(spot.path, 'add', '-A')
+    // What a submodule hasn't committed isn't the project's to commit: it stays where it is, and the worktree with it.
+    if ((yield* git(spot.path, 'diff', '--cached', '--name-only', '--ignore-submodules=dirty', 'HEAD')) === '') return
     const message = 'Work in progress, as the task moved to Local'
     const { as, warning } = yield* committerIdentity(spot.path)
     if (warning !== null) yield* say(spot, warning)
     yield* gitWith(as, spot.path, 'commit', '-q', '-m', message).pipe(
       Effect.catch(() => gitWith(ALTHAR, spot.path, 'commit', '-q', '-m', message)),
     )
+    yield* madeByAlthar(spot.path)
   })
 
 /** Commits the files a task made in its checkout on its branch, there, before it moves to a worktree: nothing of its is left behind. */
@@ -809,11 +957,111 @@ const commitMade = (spot: Spot, made: ReadonlyArray<string>) =>
     yield* gitWith(as, spot.repository, 'commit', '-q', '-m', message).pipe(
       Effect.catch(() => gitWith(ALTHAR, spot.repository, 'commit', '-q', '-m', message)),
     )
+    yield* madeByAlthar(spot.repository)
   })
 
 /** Switches a checkout back to what it was on: its branch, or the commit it was detached at. */
-const switchTo = (path: string, was: Checkout) =>
-  was.branch !== null ? git(path, 'switch', '--quiet', was.branch) : git(path, 'switch', '--quiet', '--detach', was.head)
+const switchTo = (path: string, was: Checkout) => (was.branch !== null ? switched(path, was.branch) : switched(path, '--detach', was.head))
+
+/** A worktree that moves, and the checkout it moves to, as it is. */
+interface Taking {
+  readonly spot: Spot
+  readonly was: Checkout
+}
+
+/** The branch a task's checkout goes back to where none is kept: the one its work goes into. */
+const baseOf = (spot: Spot) => spot.toward ?? spot.base ?? 'main'
+
+/**
+ * What a checkout goes back to once the task it moves to is done with it: what it is on; or, on the task's branch already, as
+ * a move cut short left it, what it was on then.
+ */
+const goesBackTo = ({ spot, was }: Taking) => (was.branch === spot.branch ? (spot.returnsTo ?? baseOf(spot)) : (was.branch ?? was.head))
+
+/** Whether each checkout can be taken, changing nothing: a task never takes one while it waits for another. Else what holds the move. */
+const takeable = (moving: ReadonlyArray<Spot>, taskId: string, consent: MoveConsent | undefined) =>
+  Effect.gen(function* () {
+    const taking: Array<Taking> = []
+    for (const spot of moving) {
+      const waits = (why: string) => Effect.as(holdMove(spot, 'checkout', why), { kind: 'waits', why } as const)
+      const holder = yield* holderOf(spot.repository, taskId)
+      if (holder !== null) return yield* waits(`Moves to Local once “${holder.title}” is done with ${spot.name}’s checkout.`)
+      const was = yield* readCheckout(spot.repository)
+      if (!isClean(was))
+        return yield* waits(
+          `Moves to Local once ${listed(was.uncommitted)} ${was.uncommitted.length === 1 ? 'is' : 'are'} committed in ${spot.name}’s checkout.`,
+        )
+      const base = baseOf(spot)
+      const own = was.branch !== null && was.branch !== base && was.branch !== spot.base && was.branch !== spot.branch
+      if (own && !(consent !== undefined && consent.branch === was.branch && consent.head === was.head)) {
+        // Kept, so the task's header asks too: switch it, or stay in the worktree.
+        const seen = { branch: was.branch, head: was.head }
+        yield* holdMove(
+          spot,
+          'checkout',
+          `${spot.name}’s checkout is on ${was.branch ?? ''}, a branch of yours: switch it to ${spot.branch}, or stay in the worktree?`,
+          seen,
+        )
+        const ask: CheckoutAsk = { repository: spot.name, holdup: 'branch', files: [], branch: was.branch ?? '', base }
+        return { kind: 'asks', ask, seen } as const
+      }
+      taking.push({ spot, was })
+    }
+    return taking
+  })
+
+/** Why a move waits over files git doesn't track in a checkout, which it won't switch over. */
+const overWords = (spot: Spot, over: ReadonlyArray<string>) =>
+  `Moves to Local once ${listed(over)}, which git doesn’t track in ${spot.name}’s checkout, ${over.length === 1 ? 'is' : 'are'} moved or removed.`
+
+/**
+ * Keeps on a worktree's folder that it moves, and what its checkout goes back to, before anything of either changes: cut
+ * short, as Althar quits, the move is carried on by the next launch, from where it was.
+ */
+const keepMoving = (one: Taking) => {
+  const { spot } = one
+  const why = `Moves to Local as ${spot.name}’s checkout switches to ${spot.branch}.`
+  return record(spot, { movingTo: 'checkout', returnsTo: goesBackTo(one) }, 'folder.move_waits', { to: 'checkout', why })
+}
+
+/**
+ * Puts a worktree a move cut short left detached back on its branch, unless its checkout has the branch already: its lead
+ * works on there until it moves. One detached at another commit is as its lead left it.
+ */
+const backOnBranch = (spot: Spot) =>
+  Effect.gen(function* () {
+    if (spot.movingTo !== 'checkout' || (yield* currentBranch(spot.path)) !== undefined) return
+    if ((yield* currentBranch(spot.repository)) === spot.branch) return
+    if ((yield* commitOf(spot.path, 'HEAD')) === (yield* commitOf(spot.path, spot.branch))) yield* switched(spot.path, spot.branch)
+  })
+
+/**
+ * Switches each checkout to its task's branch, which its worktree lets go of first, detached where it is. Untracked files
+ * hold nothing back, but git won't switch over one the branch has: refused, each goes back as it was, the move waits, and no
+ * worktree has gone. What holds it, else null.
+ */
+const switchAll = (taking: ReadonlyArray<Taking>) =>
+  Effect.gen(function* () {
+    const taken: Array<Taking> = []
+    for (const one of taking) {
+      yield* switched(one.spot.path, '--detach')
+      const tried = yield* Effect.result(switched(one.spot.repository, one.spot.branch))
+      if (tried._tag === 'Success') {
+        taken.push(one)
+        continue
+      }
+      for (const back of [one, ...taken.toReversed()]) {
+        if (back !== one) yield* switchTo(back.spot.repository, back.was)
+        yield* switched(back.spot.path, back.spot.branch)
+      }
+      const over = overwrittenBy(tried.failure)
+      if (over.length === 0) return yield* tried.failure
+      const why = overWords(one.spot, over)
+      yield* holdMove(one.spot, 'checkout', why)
+      return { kind: 'waits', why } as const
+    }
+    return null
+  })
 
 /**
  * Moves a running change from its worktree to Local: what the worktree hasn't
@@ -821,6 +1069,11 @@ const switchTo = (path: string, was: Checkout) =>
  * clean, it switches to the task's branch, remembering where it was, and the
  * worktree folder goes. On a branch of the person's own, it asks first, and
  * their word holds while the checkout is as it was when they were asked.
+ *
+ * What takes long, undoing what the worktree's setup started, comes before the
+ * checkout switches, and what the folder is now is kept as soon as it has: a
+ * launch after one that quit meanwhile finds the checkout as it was, or
+ * the task's, with what it goes back to.
  */
 export const moveToLocal = (taskId: string, change: string | null = null, consent?: MoveConsent) =>
   Effect.flatMap(changeSpots(taskId, change), (before) =>
@@ -828,83 +1081,67 @@ export const moveToLocal = (taskId: string, change: string | null = null, consen
       taskId,
       before.map((spot) => spot.repository),
       Effect.gen(function* () {
+        // One given back as a move out of it was cut short is in the checkout still, or in the worktree it was to have.
+        for (const spot of yield* changeSpots(taskId, change)) if (givenBack(spot)) yield* resettled(spot)
         // Read again once the checkouts are held: a move that waited may have gone through since, from the loop that retries it.
         const spots = yield* changeSpots(taskId, change)
         const others = (yield* spotsOf(taskId)).filter((one) => one.kind === 'checkout' && (one.change ?? null) !== change)
         if (others.length > 0) return { kind: 'waits', why: 'Another change of this task works Local: one change at a time can.' } as Moved
         const moving = spots.filter((spot) => spot.kind === null && spot.state === 'ready')
         if (moving.length === 0) return { kind: 'moved' } as Moved
+        for (const spot of moving) yield* backOnBranch(spot)
         for (const spot of moving) yield* commitLeft(spot)
-        // First, whether each checkout can be taken, changing nothing: a task never takes one while it waits for another.
-        const taking: Array<{ readonly spot: Spot; readonly was: Checkout }> = []
-        for (const spot of moving) {
-          const holder = yield* holderOf(spot.repository, taskId)
-          if (holder !== null) {
-            const why = `Moves to Local once “${holder.title}” is done with ${spot.name}’s checkout.`
-            yield* holdMove(spot, 'checkout', why)
-            return { kind: 'waits', why } as Moved
-          }
-          const was = yield* readCheckout(spot.repository)
-          if (!isClean(was)) {
-            const why = `Moves to Local once ${listed(was.uncommitted)} ${was.uncommitted.length === 1 ? 'is' : 'are'} committed in ${spot.name}’s checkout.`
-            yield* holdMove(spot, 'checkout', why)
-            return { kind: 'waits', why } as Moved
-          }
-          const base = spot.toward ?? spot.base ?? 'main'
-          const own = was.branch !== null && was.branch !== base && was.branch !== spot.base && was.branch !== spot.branch
-          if (own && !(consent !== undefined && consent.branch === was.branch && consent.head === was.head)) {
-            // Kept, so the task's header asks too: switch it, or stay in the worktree.
-            const seen = { branch: was.branch, head: was.head }
-            yield* holdMove(
-              spot,
-              'checkout',
-              `${spot.name}’s checkout is on ${was.branch ?? ''}, a branch of yours: switch it to ${spot.branch}, or stay in the worktree?`,
-              seen,
-            )
-            return {
-              kind: 'asks',
-              ask: { repository: spot.name, holdup: 'branch', files: [], branch: was.branch ?? '', base },
-              seen,
-            } as Moved
-          }
-          taking.push({ spot, was })
-        }
-        // Then each switches: its worktree lets go of the branch, detached where it is, and the checkout takes it. Untracked
-        // files hold nothing back, but git won't switch over one the branch has: refused, each goes back as it was, the move
-        // waits, and no worktree has gone.
-        const switched: Array<{ readonly spot: Spot; readonly was: Checkout }> = []
-        for (const one of taking) {
-          yield* git(one.spot.path, 'switch', '--quiet', '--detach')
-          const tried = yield* Effect.result(git(one.spot.repository, 'switch', '--quiet', one.spot.branch))
-          if (tried._tag === 'Success') {
-            switched.push(one)
-            continue
-          }
-          for (const back of [one, ...switched.toReversed()]) {
-            if (back !== one) yield* switchTo(back.spot.repository, back.was)
-            yield* git(back.spot.path, 'switch', '--quiet', back.spot.branch)
-          }
-          const over = overwrittenBy(tried.failure)
-          if (over.length === 0) return yield* tried.failure
-          const why = `Moves to Local once ${listed(over)}, which git doesn’t track in ${one.spot.name}’s checkout, ${over.length === 1 ? 'is' : 'are'} moved or removed.`
-          yield* holdMove(one.spot, 'checkout', why)
+        const first = yield* takeable(moving, taskId, consent)
+        if (!Array.isArray(first)) return first as Moved
+        // Asked of git before anything is torn down for nothing; asked again as each switches.
+        for (const { spot } of first) {
+          const over = yield* switchRefused(spot.repository, spot.branch)
+          if (over.length === 0) continue
+          const why = overWords(spot, over)
+          yield* holdMove(spot, 'checkout', why)
           return { kind: 'waits', why } as Moved
         }
-        // Then each worktree goes, its branch in the checkout now, what its setup started outside it undone first.
-        for (const { spot, was } of switched) {
-          yield* tearDown(spot.id)
-          yield* removeWorktree(spot.repository, spot.path)
-          const returnsTo = was.branch ?? was.head
-          yield* record(
-            spot,
-            { kind: 'checkout', path: spot.repository, returnsTo, returnedAt: null, movingTo: null, setup: null },
-            'folder.moved',
-            // What git didn't track there as it was taken: the person's (`madeHere`).
-            { to: 'checkout', from: spot.path, returnsTo, untracked: was.untracked },
-          )
-          yield* say(spot, `${spot.name}: checked out ${spot.branch}`, `It was on ${onOf(was)}, and goes back when you settle this task.`)
-        }
-        return { kind: 'moved' } as Moved
+        const moves = Effect.gen(function* () {
+          for (const one of first) yield* keepMoving(one)
+          let taking = first
+          // What each worktree's setup started outside it is undone, in it, before it goes. That has minutes: the person may
+          // have used their checkout since, or called the move off.
+          const torn = yield* Effect.forEach(first, ({ spot }) => tearDown(spot.id))
+          if (torn.includes(true)) {
+            const now = (yield* changeSpots(taskId, change)).filter((spot) => first.some((one) => one.spot.id === spot.id))
+            if (now.some((spot) => spot.movingTo !== 'checkout')) return { kind: 'waits', why: 'Stays in its worktree.' } as Moved
+            const again = yield* takeable(now, taskId, consent)
+            if (!Array.isArray(again)) return again as Moved
+            taking = again
+            for (const one of taking) if (goesBackTo(one) !== one.spot.returnsTo) yield* keepMoving(one)
+          }
+          const waits = yield* switchAll(taking)
+          if (waits !== null) return waits as Moved
+          for (const one of taking) {
+            const { spot, was } = one
+            const returnsTo = goesBackTo(one)
+            yield* record(
+              spot,
+              { kind: 'checkout', path: spot.repository, returnsTo, returnedAt: null, movingTo: null, setup: null },
+              'folder.moved',
+              // What git didn't track there as it was taken: the person's (`madeHere`).
+              { to: 'checkout', from: spot.path, returnsTo, untracked: was.untracked },
+            )
+            yield* say(
+              spot,
+              `${spot.name}: checked out ${spot.branch}`,
+              `It was on ${shortRef(returnsTo)}, and goes back when you settle this task.`,
+            )
+          }
+          // Then each worktree goes, its branch in the checkout now.
+          for (const { spot } of taking) {
+            const stays = yield* letGo(spot)
+            if (stays !== null) yield* say(spot, stays.title, stays.description)
+          }
+          return { kind: 'moved' } as Moved
+        })
+        // Each one's setup is stopped first, so nothing it starts comes up once it is torn down.
+        return yield* first.reduce((inner, { spot }) => whileItGoes(spot.id, inner), moves)
       }),
     ),
   )
@@ -924,7 +1161,9 @@ export const moveToWorktree = (taskId: string, change: string | null = null) =>
       Effect.gen(function* () {
         // Read again once the checkouts are held, as a move to Local is.
         const spots = yield* changeSpots(taskId, change)
-        const moving = spots.filter((spot) => spot.kind === 'checkout' && spot.state === 'ready' && spot.returnedAt === null)
+        // One cut short as its checkout had gone back already: the worktree it was to have.
+        for (const spot of spots) if (givenBack(spot)) yield* resettled(spot)
+        const moving = spots.filter(holdsCheckout)
         const onIt = new Set<string>()
         for (const spot of moving) {
           const now = yield* readCheckout(spot.repository)
@@ -936,50 +1175,59 @@ export const moveToWorktree = (taskId: string, change: string | null = null) =>
           }
         }
         for (const spot of moving) {
-          const returnsTo = yield* returnsToOf(spot)
           // What the task made in the checkout and didn't commit goes with it, committed on its branch, as a move to Local
           // commits what its worktree left: untracked files never hold a move, and the task's own aren't left behind.
           const made = onIt.has(spot.id) ? yield* madeHere(spot.id, spot.repository) : []
           if (made.length > 0) yield* commitMade(spot, made)
-          // Changed since it was read, as by an agent still writing there: git refuses the switch, and the move waits.
-          const gave = yield* giveBack(spot.repository, spot.branch, returnsTo).pipe(
-            Effect.catchTag('GitFailed', () => Effect.succeed({ kind: 'changes', files: [] } as const)),
-          )
-          if (gave.kind === 'changes') {
-            const why = 'Moves to a worktree once the checkout’s changes are committed.'
-            yield* holdMove(spot, 'worktree', why)
-            return { kind: 'waits', why } as Moved
-          }
-          if (gave.kind === 'overwrites') {
-            const why = `Moves to a worktree once ${listed(gave.files)}, which git doesn’t track, ${gave.files.length === 1 ? 'is' : 'are'} moved or removed.`
-            yield* holdMove(spot, 'worktree', why)
-            return { kind: 'waits', why } as Moved
-          }
-          const root = join(yield* taskFolderOf(spot), spot.bindingSlug)
-          let worktree = spot.change === null ? root : `${root}-${spot.branch.replaceAll('/', '-')}`
-          for (let n = 2; existsSync(worktree); n += 1) worktree = `${root}-${n}`
-          yield* git(spot.repository, 'worktree', 'prune')
-          yield* git(spot.repository, 'worktree', 'add', worktree, spot.branch)
-          yield* record(
-            spot,
-            { kind: null, path: worktree, returnsTo: null, returnedAt: null, movingTo: null, setup: null },
-            'folder.moved',
-            { to: 'worktree', path: worktree, gave: gave.kind },
-          )
-          const came =
-            made.length === 0
-              ? ''
-              : ` ${listed(made)}, which it made in your checkout and hadn’t committed, ${made.length === 1 ? 'is' : 'are'} committed on ${spot.branch} and came with it.`
-          yield* say(
-            spot,
-            `${spot.name}: carries on in a worktree`,
-            `${gave.kind === 'back' ? `On ${spot.branch}; your checkout is back on ${shortRef(returnsTo)}.` : `On ${spot.branch}.`}${came}`,
-          )
+          const stays = yield* outOfCheckout(spot, made, 'worktree')
+          if (stays === null) continue
+          const why =
+            stays.kind === 'changes'
+              ? 'Moves to a worktree once the checkout’s changes are committed.'
+              : `Moves to a worktree once ${listed(stays.files)}, which git doesn’t track, ${stays.files.length === 1 ? 'is' : 'are'} moved or removed.`
+          yield* holdMove(spot, 'worktree', why)
+          return { kind: 'waits', why } as Moved
         }
         return { kind: 'moved' } as Moved
       }),
     ),
   )
+
+/**
+ * Moves one folder out of its checkout, which goes back to what it was on, to a worktree on the task's branch, with what it
+ * `made`, committed there by now; or what keeps it in the checkout, nothing changed.
+ */
+const outOfCheckout = (spot: Spot, made: ReadonlyArray<string>, movingTo: 'worktree' | null = null) =>
+  Effect.gen(function* () {
+    const returnsTo = yield* returnsToOf(spot)
+    // Changed since it was read, as by an agent still writing there: git refuses the switch, and the move waits.
+    const gave = yield* giveBack(spot.repository, spot.branch, returnsTo).pipe(
+      Effect.catchTag('GitFailed', () => Effect.succeed({ kind: 'changes', files: [] } as const)),
+    )
+    if (gave.kind === 'changes' || gave.kind === 'overwrites') return gave
+    // Kept before the worktree is made: cut short here, the checkout is the person's, never taken for the task's still.
+    yield* record(spot, { returnedAt: yield* timestamp, movingTo }, 'folder.returned', { to: returnsTo, moved: gave.kind === 'moved' })
+    const root = join(yield* taskFolderOf(spot), spot.bindingSlug)
+    let worktree = spot.change === null ? root : `${root}-${spot.branch.replaceAll('/', '-')}`
+    for (let n = 2; existsSync(worktree); n += 1) worktree = `${root}-${n}`
+    yield* forgetGone(spot.repository, worktree, spot.branch)
+    yield* git(spot.repository, 'worktree', 'add', worktree, spot.branch)
+    yield* record(spot, { kind: null, path: worktree, returnsTo: null, returnedAt: null, movingTo: null, setup: null }, 'folder.moved', {
+      to: 'worktree',
+      path: worktree,
+      gave: gave.kind,
+    })
+    const came =
+      made.length === 0
+        ? ''
+        : ` ${listed(made)}, which it made in your checkout and hadn’t committed, ${made.length === 1 ? 'is' : 'are'} committed on ${spot.branch} and came with it.`
+    yield* say(
+      spot,
+      `${spot.name}: carries on in a worktree`,
+      `${gave.kind === 'back' ? `On ${spot.branch}; your checkout is back on ${shortRef(returnsTo)}.` : `On ${spot.branch}.`}${came}`,
+    )
+    return null
+  })
 
 /** Keeps a move that waits for something other than the checkout, such as the lead's turn, said once. */
 export const waitMove = (taskId: string, change: string | null, to: 'worktree' | 'checkout', why: string) =>

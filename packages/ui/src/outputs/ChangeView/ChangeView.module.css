@@ -196,8 +196,10 @@ div.made {
   font-size: 12px;
   color: var(--t-2);
 }
-.diff {
+/* as wide as its lines, which the pane scrolls, not the diff: cut, not a scroller of its own, so a note under a line stays */
+.code .diff {
   min-width: min-content;
+  overflow: clip;
 }
 .quiet {
   display: flex;

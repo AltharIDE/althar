@@ -106,6 +106,18 @@ const results = (threadId: string) =>
   })
 
 describe('the coordinator loop', () => {
+  it.live('reads its head alone with the times of its newest turns, for the items the window holds', () =>
+    Effect.gen(function* () {
+      const { projectId, threadId } = yield* opened
+      const queries = yield* Queries
+      yield* say(threadId, 'Hello.')
+      const whole = yield* until(Effect.orDie(queries.coordinator(projectId)), (read) => (read.turns ?? []).length === 1)
+      const head = yield* Effect.orDie(queries.coordinator(projectId, { limit: 0 }))
+      assert.deepStrictEqual(head.items, [])
+      assert.deepStrictEqual(head.turns, whole.turns)
+    }).pipe(Effect.provide(withQueries())),
+  )
+
   it.live('plans a task that runs Implement, then Review, settling and checking the fixes until they pass', () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
@@ -1290,6 +1302,9 @@ describe('a step that needs the person', () => {
       // Started again once only: two sessions, the second gone too.
       const sessions = yield* sql<{ id: string }>`SELECT id FROM provider_sessions WHERE thread_id = ${task.threadId}`
       assert.lengthOf(sessions, 2)
+      // Gone, it owes no report: neither turn is reminded of one, which would be its one reminder spent.
+      const reminded = yield* sql`SELECT id FROM user_inputs WHERE thread_id = ${task.threadId} AND body LIKE ${"Your step isn't done%"}`
+      assert.lengthOf(reminded, 0)
     }).pipe(Effect.provide(withQueries())),
   )
 

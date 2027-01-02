@@ -116,7 +116,7 @@ export const OneAtATime: Story = {
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
     await expect(c.getByRole('tablist', { name: 'Agents' })).toBeInTheDocument()
-    await expect(c.getByRole('tab', { name: 'Codex, needs you' })).toHaveAttribute('aria-selected', 'true')
+    await expect(c.getByRole('tab', { name: /^Codex ?, needs you$/ })).toHaveAttribute('aria-selected', 'true')
     await expect(c.getByRole('heading', { name: 'Codex', level: 3 })).toBeInTheDocument()
     await expect(c.getByText('OpenAI · 0.159.3')).toBeInTheDocument()
     await expect(c.getByRole('group', { name: 'Codex models' })).toBeInTheDocument()
@@ -125,7 +125,7 @@ export const OneAtATime: Story = {
     await expect(c.getByRole('tab', { name: 'Claude Code' })).toHaveFocus()
     await expect(c.getByRole('heading', { name: 'Claude Code', level: 3 })).toBeInTheDocument()
     await userEvent.keyboard('{ArrowRight}')
-    await expect(c.getByRole('tab', { name: 'Codex, needs you' })).toHaveFocus()
+    await expect(c.getByRole('tab', { name: /^Codex ?, needs you$/ })).toHaveFocus()
     await expect(onValueChange).toHaveBeenLastCalledWith('codex')
   },
 }
@@ -148,7 +148,7 @@ export const TurnedOff: Story = {
   render: () => <Agents value="opencode" off={['opencode']} />,
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
-    await expect(c.getByRole('tab', { name: 'OpenCode, off' })).toHaveAttribute('aria-selected', 'true')
+    await expect(c.getByRole('tab', { name: /^OpenCode ?, off$/ })).toHaveAttribute('aria-selected', 'true')
     const use = c.getByRole('switch', { name: 'Use OpenCode' })
     await expect(use).toHaveAttribute('aria-checked', 'false')
     await expect(c.getByText(/^No work goes to OpenCode/)).toBeVisible()
@@ -218,7 +218,7 @@ export const ManyAgents: Story = {
     const c = within(canvasElement)
     await expect(c.getAllByRole('tab')).toHaveLength(10)
     // Those not on this Mac come after the rest, and say so to a screen reader.
-    await expect(c.getByRole('tab', { name: 'Junie, not on this Mac' })).toBeInTheDocument()
+    await expect(c.getByRole('tab', { name: /^Junie ?, not on this Mac$/ })).toBeInTheDocument()
     await expect(c.getByRole('tab', { name: 'OpenCode' })).toBeInTheDocument()
     await expect(c.getByRole('heading', { name: 'Google Antigravity', level: 3 })).toBeInTheDocument()
     await expect(c.getByText('Google')).toBeInTheDocument()

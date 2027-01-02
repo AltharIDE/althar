@@ -3,7 +3,8 @@
  * window for as long as they liked, whether a program is broken, a file isn't text or somebody means it. Asked for two
  * thousand million of something, xterm.js does it that many times: a letter repeated (REP, `CSI n b`), lines put in or taken
  * out (`L`, `M`), the screen scrolled (`S`, `T`), tabs gone on or back by (`I`, `Z`). Each is asked for as often as there is
- * room for, which looks the same. Marks over one letter without end it copies whole for each, so a letter has a few.
+ * room for, which looks the same. Marks over one letter without end it copies whole for each, so a letter has a few. The
+ * native app keeps to the same (terminal/src/emulator.rs).
  */
 
 /** What a control does within a sequence it does at once, and the sequence goes on. */

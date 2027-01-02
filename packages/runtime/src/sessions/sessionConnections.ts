@@ -25,6 +25,7 @@ import { SqlClient, type SqlError } from 'effect/sql'
 import type { Account, Accounts } from '../agents/accounts/accounts'
 import { heldSkillsFor, serversFor } from '../agents/tools/agentTools'
 import { touchCard } from '../store/threads/cards'
+import { contentOf } from '../store/threads/itemContent'
 import { type AgentEntry, RuntimeConfig, type RuntimeOptions, SIGNED_OUT_GIT_CONFIG } from '../store/instance/config'
 import { redact } from '../store/artifacts/diagnostics'
 import { SessionFailed } from '../kit/errors/errors'
@@ -33,11 +34,13 @@ import type { FollowUps, Owed, SessionEnd } from '../store/records/followUps'
 import type { InstanceInfo } from '../store/instance/instance'
 import { type LeftRunning, stillBusy } from '../workspace/launches/leftRunning'
 import type { Limits } from '../agents/accounts/limits'
-import type { Live } from '../store/instance/live'
+import type { Live, SessionStop, TurnStopper } from '../store/instance/live'
 import { composeEnvOf, WORK, workOf } from '../kit/machine/machine'
 import { type Permissions, type RequestContext, moveSession } from '../policy/permissions/permissions'
 import type { Policies } from '../policy/policies'
-import { processes, treeOf } from '../kit/machine/ports'
+import { listProcesses } from '../kit/machine/machine'
+import { treeOf } from '../kit/machine/ports'
+import { type Seen, seenIn } from '../kit/machine/stopping'
 import { guardEnv, guardHolds } from '../policy/rules/pushGuard'
 import type { Questions } from '../policy/permissions/questions'
 import type { Setups } from '../workspace/launches/setups'
@@ -141,11 +144,15 @@ export interface SessionConnectionsDependencies {
   /** Whether the account's usage was last read as needing its sign-in again (PlanUsage). */
   readonly signInFault: (accountId: string) => Effect.Effect<boolean>
   readonly skillsConfig: RuntimeOptions['skills']
+  /** Starts an agent again on what the person said as the last one stopped, where they haven't stopped the thread `since`. */
+  readonly startOnWhatWasSaid: (threadId: string, since: number) => Effect.Effect<void>
   readonly stopGrace: Duration.Duration
-  readonly stopTrees: (running: Running, trees: ReadonlyArray<ReadonlyArray<number>>) => Effect.Effect<void>
+  /** Who stopped a thread last (`Sessions.stop`), for a start its stop called off. */
+  readonly stopperOf: (threadId: string) => TurnStopper | undefined
+  readonly stopTree: (running: Running, tree: ReadonlyArray<Seen>) => Effect.Effect<boolean>
   readonly threads: Map<string, Running>
   readonly toolServer: ToolServer['Service']
-  readonly treeOfLeft: (running: Running, left: LeftRunning) => Effect.Effect<readonly number[]>
+  readonly treeOfLeft: (running: Running, left: LeftRunning) => Effect.Effect<ReadonlyArray<Seen> | null>
   readonly wakeFor: Duration.Duration
 }
 
@@ -206,6 +213,9 @@ const PROGRAM_WAIT = { every: Duration.seconds(3), within: Duration.minutes(1) }
 /** How much of what an exited agent wrote goes with why it didn't start. */
 const STDERR_KEPT = 2_000
 
+/** How long the turn of an agent that went by itself has to read what it said last. */
+const LAST_WORDS_WITHIN = Duration.seconds(3)
+
 /** The agent's whole answer to the request that failed its start, with any credential in it taken out, for the log and the record. */
 const answerOf = (cause: Cause.Cause<unknown>): string | undefined => {
   const found = Cause.findErrorOption(cause)
@@ -251,7 +261,8 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
     signInFault,
     skillsConfig,
     stopGrace,
-    stopTrees,
+    stopperOf,
+    stopTree,
     threads,
     toolServer,
     treeOfLeft,
@@ -294,6 +305,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
     let owed: Owed | undefined
     let recorded = false
     let closing = false
+    let why: Extract<StopRequest, { readonly state: 'completed' }> | undefined
     return Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const outcome = yield* Effect.raceFirst(
@@ -301,13 +313,17 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
         Deferred.await(running.stopRequest),
       )
       ended = outcome === undefined ? 'lost' : outcome.state
-      closing = outcome?.state === 'completed' && outcome.reason === 'shutdown'
+      why = outcome?.state === 'completed' ? outcome : undefined
+      closing = why?.reason === 'shutdown'
       running.stopping = true
       if (threads.get(running.thread.threadId) === running) threads.delete(running.thread.threadId)
       yield* running.revokeTools
       yield* permissions.withdrawAll(running.sessionId)
       // What it asked the person stays for them: the answer goes to the agent on the thread next.
       yield* questions.release(running.sessionId)
+      // Gone by itself, what it said last is still being read: its turn reads to its end first, for as long as that takes one
+      // whose output something it started holds open.
+      if (outcome === undefined) yield* running.delivering.withPermits(1)(Effect.void).pipe(Effect.timeoutOption(LAST_WORDS_WITHIN))
       yield* Scope.close(running.scope, Exit.void)
       const stop: StopReport | undefined = running.connection.process === undefined ? undefined : yield* running.connection.process.stopped
       const exit = yield* running.connection.closed.pipe(Effect.timeoutOption(Duration.seconds(3)))
@@ -376,7 +392,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           })
           if (state === 'lost' && running.thread.role === 'task' && running.thread.helper === undefined)
             yield* blockGoalAfterDisconnect(running.thread.threadId, running.sessionId)
-          if (!closing) owed = yield* followUps.owe(running.thread.projectId, endOf(running, state))
+          if (!closing) owed = yield* followUps.owe(running.thread.projectId, endOf(running, state, why))
         }),
       )
       recorded = true
@@ -406,6 +422,9 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           ...(Option.isSome(exit) ? { exitCode: exit.value.code ?? 'none', signal: exit.value.signal ?? 'none' } : {}),
         }),
       )
+      // What the person said as it stopped is for an agent all the same, where they haven't stopped the thread since.
+      if (outcome?.state === 'completed' && outcome.reason === 'stopped' && running.saidAt !== undefined)
+        yield* dependencies.startOnWhatWasSaid(running.thread.threadId, running.saidAt)
       // One that went on its own is reported (ADR-047), by its agent and how its process ended: never what it wrote.
       if (state === 'lost' && interrupted)
         yield* failures.report(Cause.die(agentLost(running.entry.definition.id, exit)), 'agent', running.entry.definition.id)
@@ -419,7 +438,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
               ? followUps.release(owing)
               : Effect.andThen(
                   owing === undefined ? Effect.void : followUps.drop(owing),
-                  ended === undefined || closing ? Effect.void : followUps.unowed(endOf(running, ended)),
+                  ended === undefined || closing ? Effect.void : followUps.unowed(endOf(running, ended, why)),
                 )
           return Effect.andThen(
             Effect.andThen(
@@ -428,7 +447,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
                 ? given
                 : Effect.andThen(
                     // Given as Live says it, in one step: nothing interrupts what ensures it.
-                    Effect.andThen(given, live.publish(endOf(running, ended))),
+                    Effect.andThen(given, live.publish(endOf(running, ended, why))),
                     // Its task is between agents a moment (`betweenAgents`), under way: once that is over, its card is read again.
                     running.thread.role === 'coordinator'
                       ? Effect.void
@@ -443,12 +462,36 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
   }
 
   /** A session's end, as Live says it and what follows from it is given it. */
-  const endOf = (running: Running, state: string): SessionEnd => ({
+  const endOf = (
+    running: Running,
+    state: string,
+    why: { readonly reason: SessionStop; readonly stoppedBy?: TurnStopper | undefined } | undefined,
+  ): SessionEnd => ({
     _tag: 'SessionEnded',
     threadId: running.thread.threadId,
     sessionId: running.sessionId,
     state,
+    ...(why === undefined ? {} : { reason: why.reason }),
+    ...(why?.stoppedBy === undefined ? {} : { stoppedBy: why.stoppedBy }),
   })
+
+  /**
+   * Whether the thread says already that its lead couldn't start, in just these words, in the wait under way: a step held for
+   * its agent's reset that Althar tries again by itself, every while, until it starts. Said once, unless what is said differs.
+   */
+  const saidInThisWait = (thread: ThreadContext, notice: { readonly title: string; readonly description?: string }) =>
+    Effect.gen(function* () {
+      if (thread.role === 'coordinator') return false
+      const sql = yield* SqlClient.SqlClient
+      const since = yield* sql<{ content: string }>`
+        SELECT i.content FROM thread_items i WHERE i.thread_id = ${thread.threadId} AND i.kind = 'notice'
+          AND NOT EXISTS (SELECT 1 FROM turn_deliveries d WHERE d.thread_id = i.thread_id AND d.requested_at > i.created_at)
+          AND EXISTS (SELECT 1 FROM node_attempts a JOIN nodes n ON n.id = a.node_id JOIN workflow_executions e ON e.id = n.execution_id
+            JOIN runs r ON r.id = e.run_id WHERE r.task_id = ${thread.taskId} AND r.state = 'running' AND a.state = 'held')
+        ORDER BY i.sequence DESC`
+      const last = since.map(({ content }) => contentOf('notice', content)).find((said) => said?.startFailed !== undefined)
+      return last !== undefined && last.title === notice.title && last.description === notice.description
+    })
 
   /**
    * Starts the agent and its session, in the mode that asks, and records
@@ -657,7 +700,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           providerSessionId: sessionId,
           purpose: 'agent',
           executable: transport.spec.command,
-          argsRedacted: JSON.stringify(transport.spec.args),
+          argsRedacted: JSON.stringify(transport.spec.args.map(redact)),
           controllerGeneration: 1,
           state: 'launching',
           launchedAt: yield* timestamp,
@@ -1138,14 +1181,16 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           }),
         )
         // The thread says why nothing happened, as well as the call that asked.
-        yield* addItem({ projectId: thread.projectId, threadId: thread.threadId, sessionId }, 'notice', {
+        const unstarted = {
           source: 'runtime',
           severity: 'error',
           title: `${definition.name} couldn't start.`,
           ...(summary === '' ? {} : { description: summary }),
           // What it was started on: what waits for it is unsent, and Try again starts it so again (read/queries/queries.ts, sessions.ts).
           startFailed: { agentId: definition.id, model: model ?? null, effort: effort ?? null },
-        })
+        } as const
+        if (!(yield* saidInThisWait(thread, unstarted)))
+          yield* addItem({ projectId: thread.projectId, threadId: thread.threadId, sessionId }, 'notice', unstarted)
         return yield* new SessionFailed({
           agentId: definition.id,
           reason,
@@ -1155,89 +1200,102 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           ...(model !== undefined && !signInEnded && modelRefused(started.cause, entry.definition) ? { modelRefused: model } : {}),
         })
       }
-      const { connection, agent, unavailableMcp } = started.value
-      yield* Effect.logInfo('Agent started').pipe(
-        Effect.annotateLogs({
-          agent: definition.id,
-          session: sessionId,
-          thread: thread.threadId,
-          ...(connection.process === undefined ? {} : { pid: connection.process.pid }),
-          adapter: `${connection.info.name} ${connection.info.version ?? ''}`.trim(),
-        }),
-      )
-      if (processId !== undefined && connection.process !== undefined) {
-        yield* change('processes', processId, {
-          pid: connection.process.pid,
-          processGroupId: connection.process.pid,
-          osStartedAt: connection.process.osStartedAt ?? null,
-          environmentDigest: connection.process.environmentDigest,
-          state: 'running',
-        })
-      }
-      // What went to the worker, and how much: only what's new to the history it keeps, or the history too.
-      const sent = remote?.sent
-      if (selectedWorker !== null && sent !== undefined) {
-        yield* addItem({ projectId: thread.projectId, threadId: thread.threadId, sessionId }, 'notice', {
-          source: 'runtime',
-          severity: 'info',
-          title: sentWords(sent, placedOn === undefined ? workerNameOf(selectedWorker) : workerName(placedOn)),
-        })
-      }
-      // Servers the worker lacks are said as a quiet line, each with why, once: again only where the worker, the set or a why
-      // changes.
-      yield* sayMissingMcp(
-        { projectId: thread.projectId, threadId: thread.threadId, sessionId },
-        selectedWorker,
-        selectedWorker === null ? '' : placedOn === undefined ? workerNameOf(selectedWorker) : workerName(placedOn),
-        unavailableMcp,
-      )
-      const skillsUnable = selectedWorker !== null && !workerCanLoadSkills && (skills?.given.length ?? 0) > 0
-      if (setUp.failed !== undefined || skillsUnable) {
-        yield* addItem({ projectId: thread.projectId, threadId: thread.threadId, sessionId }, 'notice', {
-          source: 'runtime',
-          severity: 'warning',
-          title: `${definition.name} started without its skills.`,
-          // On a worker, an agent that takes its skills from an environment variable has none, whatever the worker's version.
-          description:
-            setUp.failed ?? 'It can’t load skills on a worker. To give it its skills, run it on the workspace, or choose another lead.',
-        })
-      }
-      // A skill this agent can't use is shown as a difference from the others, not hidden.
-      if (skills !== undefined && skills.omitted.length > 0) {
-        yield* addItem({ projectId: thread.projectId, threadId: thread.threadId, sessionId }, 'notice', {
-          source: 'runtime',
-          severity: 'info',
-          title: `${definition.name} wasn't given ${skills.omitted.length === 1 ? 'a skill' : `${skills.omitted.length} skills`} it can't use.`,
-          description: skills.omitted.map(({ id, missing }) => `${id} needs ${missing.join(', ')}`).join('; '),
-        })
-      }
-      // Where its launch made it a temp folder of its own, the rules read `$TMPDIR` in its commands as that.
-      const temp = connection.process?.temp
-      if (temp !== undefined && held.rules.role === 'task')
-        held = { ...held, rules: { ...held.rules, context: { ...held.rules.context, temp } } }
-      // Where its agent records where its shell is, the rules read a relative path from there, not from where it started.
-      if (definition.shellFolder !== undefined && held.rules.role === 'task')
-        held = {
-          ...held,
-          shell: definition.shellFolder(
-            accounts.env(account)[definition.home.variable] ?? definition.home.usual(process.env, homedir()),
-            cwdOf(thread),
-            agent.sessionId,
-          ),
+      // Started, it runs until something holds it: where what comes of it can't be recorded, nothing would, so it is stopped.
+      return yield* Effect.gen(function* () {
+        const { connection, agent, unavailableMcp } = started.value
+        yield* Effect.logInfo('Agent started').pipe(
+          Effect.annotateLogs({
+            agent: definition.id,
+            session: sessionId,
+            thread: thread.threadId,
+            ...(connection.process === undefined ? {} : { pid: connection.process.pid }),
+            adapter: `${connection.info.name} ${connection.info.version ?? ''}`.trim(),
+          }),
+        )
+        if (processId !== undefined && connection.process !== undefined) {
+          yield* change('processes', processId, {
+            pid: connection.process.pid,
+            processGroupId: connection.process.pid,
+            osStartedAt: connection.process.osStartedAt ?? null,
+            environmentDigest: connection.process.environmentDigest,
+            state: 'running',
+          })
         }
-      return {
-        sessionId,
-        entry,
-        account,
-        thread,
-        connection,
-        agent,
-        scope,
-        revokeTools: tools.revoke,
-        requestContext: held,
-        skills: skillsUnable ? undefined : skills,
-        upFront,
-      }
+        // What went to the worker, and how much: only what's new to the history it keeps, or the history too.
+        const sent = remote?.sent
+        if (selectedWorker !== null && sent !== undefined) {
+          yield* addItem({ projectId: thread.projectId, threadId: thread.threadId, sessionId }, 'notice', {
+            source: 'runtime',
+            severity: 'info',
+            title: sentWords(sent, placedOn === undefined ? workerNameOf(selectedWorker) : workerName(placedOn)),
+          })
+        }
+        // Servers the worker lacks are said as a quiet line, each with why, once: again only where the worker, the set or a why
+        // changes.
+        yield* sayMissingMcp(
+          { projectId: thread.projectId, threadId: thread.threadId, sessionId },
+          selectedWorker,
+          selectedWorker === null ? '' : placedOn === undefined ? workerNameOf(selectedWorker) : workerName(placedOn),
+          unavailableMcp,
+        )
+        const skillsUnable = selectedWorker !== null && !workerCanLoadSkills && (skills?.given.length ?? 0) > 0
+        if (setUp.failed !== undefined || skillsUnable) {
+          yield* addItem({ projectId: thread.projectId, threadId: thread.threadId, sessionId }, 'notice', {
+            source: 'runtime',
+            severity: 'warning',
+            title: `${definition.name} started without its skills.`,
+            // On a worker, an agent that takes its skills from an environment variable has none, whatever the worker's version.
+            description:
+              setUp.failed ?? 'It can’t load skills on a worker. To give it its skills, run it on the workspace, or choose another lead.',
+          })
+        }
+        // A skill this agent can't use is shown as a difference from the others, not hidden.
+        if (skills !== undefined && skills.omitted.length > 0) {
+          yield* addItem({ projectId: thread.projectId, threadId: thread.threadId, sessionId }, 'notice', {
+            source: 'runtime',
+            severity: 'info',
+            title: `${definition.name} wasn't given ${skills.omitted.length === 1 ? 'a skill' : `${skills.omitted.length} skills`} it can't use.`,
+            description: skills.omitted.map(({ id, missing }) => `${id} needs ${missing.join(', ')}`).join('; '),
+          })
+        }
+        // Where its launch made it a temp folder of its own, the rules read `$TMPDIR` in its commands as that.
+        const temp = connection.process?.temp
+        if (temp !== undefined && held.rules.role === 'task')
+          held = { ...held, rules: { ...held.rules, context: { ...held.rules.context, temp } } }
+        // Where its agent records where its shell is, the rules read a relative path from there, not from where it started.
+        if (definition.shellFolder !== undefined && held.rules.role === 'task')
+          held = {
+            ...held,
+            shell: definition.shellFolder(
+              accounts.env(account)[definition.home.variable] ?? definition.home.usual(process.env, homedir()),
+              cwdOf(thread),
+              agent.sessionId,
+            ),
+          }
+        return {
+          sessionId,
+          entry,
+          account,
+          thread,
+          connection,
+          onWorker: selectedWorker !== null,
+          agent,
+          scope,
+          revokeTools: tools.revoke,
+          requestContext: held,
+          skills: skillsUnable ? undefined : skills,
+          upFront,
+        }
+      }).pipe(
+        Effect.onError(() =>
+          Effect.gen(function* () {
+            yield* Scope.close(scope, Exit.void)
+            yield* tools.revoke
+            if (processId !== undefined)
+              yield* Effect.ignore(Effect.flatMap(timestamp, (endedAt) => change('processes', processId, { state: 'unknown', endedAt })))
+          }),
+        ),
+      )
     })
 
   /**
@@ -1524,7 +1582,8 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
     const stoppedFirst = stoppedStart(connected.entry.definition.id)
     return Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
-      const { sessionId, entry, account, thread, connection, agent, scope, revokeTools, requestContext, skills, upFront } = connected
+      const { sessionId, entry, account, thread, connection, onWorker, agent, scope, revokeTools, requestContext, skills, upFront } =
+        connected
       // How long it took to start, from its row to now: what its first turn counts as starting or handing over.
       const [made] = yield* sql<{ startedAt: string }>`SELECT started_at FROM provider_sessions WHERE id = ${sessionId}`
       const opened = made === undefined ? 0 : Math.max(0, (yield* Clock.currentTimeMillis) - Date.parse(made.startedAt))
@@ -1564,6 +1623,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
         thread,
         agent,
         connection,
+        onWorker,
         scope,
         wake: yield* Queue.sliding<void>(1),
         delivering: yield* Semaphore.make(1),
@@ -1611,11 +1671,18 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
         Effect.gen(function* () {
           const pid = running.connection.process?.pid
           if (pid !== undefined && process.platform !== 'win32') {
-            const descendants = [...treeOf(yield* processes(), [pid])].filter((child) => child !== pid)
-            return yield* stopTrees(running, [descendants])
+            const listing = yield* listProcesses()
+            const parents = new Map([...(listing ?? [])].map(([own, one]) => [own, one.parent]))
+            const descendants = [...treeOf(parents, [pid])].filter((child) => child !== pid)
+            yield* stopTree(running, seenIn(listing, descendants))
+            return
           }
           const open = [...running.background.values()].filter((left) => left.ended === null)
-          yield* stopTrees(running, yield* Effect.forEach(open, (left) => treeOfLeft(running, left), { concurrency: 'unbounded' }))
+          const trees = yield* Effect.forEach(open, (left) => treeOfLeft(running, left), { concurrency: 'unbounded' })
+          yield* stopTree(
+            running,
+            trees.flatMap((tree) => tree ?? []),
+          )
         }).pipe(Effect.timeout(LEFT_STOPS_WITHIN), Effect.ignore),
       )
       yield* Effect.forkIn(run(deliveries(running)), scope)
@@ -1682,7 +1749,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
         ...(model === null ? {} : { model }),
       })
       if (calledOff()) {
-        yield* stopRunning(running, { state: 'completed', reason: 'stopped' })
+        yield* stopRunning(running, { state: 'completed', reason: 'stopped', stoppedBy: stopperOf(thread.threadId) })
         return yield* stoppedFirst
       }
       call?.done()

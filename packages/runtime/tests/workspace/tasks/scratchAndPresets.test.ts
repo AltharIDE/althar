@@ -12,11 +12,13 @@ import { Plans } from '../../../src/workflow/plans/plans'
 import { Policies } from '../../../src/policy/policies'
 import { partsOfTask, presetsIn, savePreset } from '../../../src/agents/models/presets'
 import { Projects } from '../../../src/workspace/projects/projects'
+import { touchCard } from '../../../src/store/threads/cards'
 import { Queries } from '../../../src/read/queries/queries'
 import * as Runtime from '../../../src/runtime'
 import { shelve } from '../../../src/workspace/tasks/scratch'
 import { Sessions } from '../../../src/sessions/sessions'
 import { ToolServer, type ToolAccess } from '../../../src/agents/tools/toolServer'
+import { setUpOf } from '../../../src/workspace/launches/setups'
 import { callTool, fakeConnectors, HOST, hosted, items, runtime, until } from '../../support/support'
 import { knownModels } from '../../support/knownModels'
 
@@ -180,7 +182,7 @@ describe('a chat’s copy', () => {
       // Made a task, it is work: its copy is set up before its next turn.
       yield* shelve(chat?.taskId ?? '', null, (yield* Instance).personId)
       yield* say('Build it. [lead:finish]')
-      yield* until(setupOf, (rows) => rows[0]?.setup != null)
+      yield* until(setupOf, (rows) => setUpOf(rows[0]?.setup ?? null) !== null)
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 })
@@ -226,6 +228,15 @@ describe('presets', () => {
       assert.isTrue(both.every((one) => one.presetOffer === undefined))
       const offered = yield* sql<{ id: string }>`SELECT id FROM record_events WHERE type = 'project.preset_offered'`
       assert.deepStrictEqual(offered, [])
+      // One that stays in its copy, ending where the person chose, with nothing more said of it: its preset still names it.
+      const personal = { projectId: null, fromTaskId: null, actorId: instance.personId }
+      yield* savePreset({ name: 'Stays here', parts: { ...parts, folder: 'copy', end: 'here', lead: null }, ...personal })
+      const here = JSON.stringify({ here: true, endChosen: true, preset: 'Stays here' })
+      const taskId = first?.taskId ?? ''
+      yield* sql`UPDATE task_plans SET parameters = json_remove(json_patch(parameters, ${here}), '$.end') WHERE task_id = ${taskId}`
+      yield* touchCard(taskId)
+      const named = Effect.map(cards(projectId), (all) => all.find((one) => one.taskId === taskId)?.plan?.preset)
+      assert.strictEqual(yield* named, 'Stays here')
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 

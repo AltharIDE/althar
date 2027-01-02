@@ -13,8 +13,8 @@ import { Models } from '../../agents/models/models'
 import { afterMergeNow, bringsBack, TASK_AFTER_MERGE_SET, type TaskAfterMerge } from './afterMergeReview'
 import { touchTask } from '../../store/threads/cards'
 import { envelope } from '../../store/records/envelope'
-import { FollowUps, type TurnEnd } from '../../store/records/followUps'
-import { git } from '../../kit/git/git'
+import { FollowUps, type SessionEnd, type TurnEnd } from '../../store/records/followUps'
+import { forgetGone, git } from '../../kit/git/git'
 import { Instance } from '../../store/instance/instance'
 import { makeKeyedLock } from '../../kit/background/keyedLock'
 import { Live } from '../../store/instance/live'
@@ -593,7 +593,7 @@ export class MergeReviews extends Context.Service<
             yield* git(copy, 'checkout', '--detach', '--force', head)
             yield* git(copy, 'clean', '-fdq')
           } else {
-            yield* Effect.ignore(git(dir, 'worktree', 'prune'))
+            yield* Effect.ignore(forgetGone(dir, copy))
             yield* git(dir, 'worktree', 'add', '--detach', copy, head)
           }
           return copy
@@ -852,13 +852,12 @@ export class MergeReviews extends Context.Service<
           if (threadId === undefined) return yield* MergeReviewRefused.of('no_lead')
           yield* setState(row.url, { state: 'fixing' })
           const body = fixBrief(wordsOf(row), listed(findings))
-          yield* sessions.send({
-            envelope: yield* envelope('thread.send', { threadId, afterMerge: row.url }),
-            threadId,
-            body,
-            sender: { kind: 'window' },
-            disposition: 'after_current',
-          })
+          yield* Effect.flatMap(envelope('thread.send', { threadId, afterMerge: row.url }), (said) =>
+            sessions.send({ envelope: said, threadId, body, sender: { kind: 'window' }, disposition: 'after_current' }),
+          ).pipe(
+            // What its lead never had still waits on the person.
+            Effect.onError(() => Effect.ignore(setState(row.url, { state: 'found' }))),
+          )
           // A settled task's lead has gone: it starts again for this, as it would for anything the person says.
           if (Option.isNone(yield* sessions.running(threadId))) yield* Effect.ignore(sessions.startLast(threadId))
           const sql = yield* SqlClient.SqlClient
@@ -880,15 +879,21 @@ export class MergeReviews extends Context.Service<
         Effect.gen(function* () {
           const row = yield* waitingOf(taskId, url)
           const findings = Option.getOrElse(decodeFindings(row.findings), (): ReadonlyArray<Found> => [])
-          yield* setState(row.url, { state: 'left' })
           const threadId = yield* taskThreadOf(taskId)
-          if (threadId !== undefined)
-            yield* addItem({ projectId: row.projectId, threadId }, 'notice', {
-              source: 'runtime',
-              severity: 'info',
-              title: `Left the ${countOf(findings.length, 'finding')} after ${wordsOf(row)} merged.`,
-              description: null,
-            })
+          // With its line: closed without it, pressed again there would be none waiting.
+          const sql = yield* SqlClient.SqlClient
+          yield* sql.withTransaction(
+            Effect.gen(function* () {
+              yield* setState(row.url, { state: 'left' })
+              if (threadId !== undefined)
+                yield* addItem({ projectId: row.projectId, threadId }, 'notice', {
+                  source: 'runtime',
+                  severity: 'info',
+                  title: `Left the ${countOf(findings.length, 'finding')} after ${wordsOf(row)} merged.`,
+                  description: null,
+                })
+            }),
+          )
           yield* touchTask(taskId)
         })
 
@@ -962,18 +967,23 @@ export class MergeReviews extends Context.Service<
           yield* reconcileMerged(taskId)
           if ((yield* rowsOf(taskId)).some((row) => row.head === null && (row.state === 'owed' || row.state === 'running')))
             return yield* MergeReviewRefused.of('saved_waiting')
-          if (prepare !== undefined) yield* prepare
-          const was = yield* afterMergeNow(taskId)
-          if (was.task !== review)
-            yield* fact({
-              projectId: task.projectId,
-              aggregateType: 'task',
-              aggregateId: taskId,
-              revision: task.revision,
-              type: TASK_AFTER_MERGE_SET,
-              payload: { review },
-              actorId,
-            })
+          // The plan's timing and the choice together: a plan is never left reviewed after its merge by a choice that wasn't kept.
+          yield* sql.withTransaction(
+            Effect.gen(function* () {
+              if (prepare !== undefined) yield* prepare
+              const was = yield* afterMergeNow(taskId)
+              if (was.task !== review)
+                yield* fact({
+                  projectId: task.projectId,
+                  aggregateType: 'task',
+                  aggregateId: taskId,
+                  revision: task.revision,
+                  type: TASK_AFTER_MERGE_SET,
+                  payload: { review },
+                  actorId,
+                })
+            }),
+          )
           yield* touchTask(taskId)
           return yield* afterMergeNow(taskId)
         })
@@ -981,34 +991,54 @@ export class MergeReviews extends Context.Service<
       /*
        * A reviewer whose turn ended without its report is told once more to
        * make it; ending again without one, its review stops, said in the
-       * task's thread with Try again.
+       * task's thread with Try again. One whose turn failed, or whose agent
+       * went by itself, is owed again.
        */
       const reminded = new Set<string>()
-      const watched = (event: TurnEnd) =>
+      const owedAgain = (row: Row, why: string) =>
         Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          yield* sql`
+            UPDATE merge_reviews SET state = 'owed', attempts = attempts + 1, message = ${`Its reviewer’s turn failed (${why}).`},
+              updated_at = ${yield* timestamp}
+            WHERE url = ${row.url}`
+        })
+      const watched = (event: TurnEnd | SessionEnd) =>
+        Effect.gen(function* () {
+          // Its agent gone by itself: what follows is its session's end's to say, its turn's with it. Started again already, it
+          // is that session that counts; and one stopped was stopped by who knows what comes next.
+          const gone = event._tag === 'SessionEnded'
+          if (gone && (event.state !== 'lost' || Option.isSome(yield* sessions.running(event.threadId)))) return
           const row = yield* runningOn(event.threadId)
           if (row === undefined) return
           const key = `${row.url}`
+          if (gone) {
+            reminded.delete(key)
+            return yield* owedAgain(row, 'agent_exited')
+          }
           if (event.state !== 'completed' || event.errorClass !== undefined) {
             // A turn that failed (out of usage, out of reach) is tried again by the retry, from the start: after a longer wait each
             // time, as each try is a session starting on the task.
-            if (event.errorClass !== undefined && event.errorClass !== 'turn_in_progress') {
-              const sql = yield* SqlClient.SqlClient
-              yield* sql`
-                UPDATE merge_reviews SET state = 'owed', attempts = attempts + 1, message = ${`Its reviewer’s turn failed (${event.errorClass}).`},
-                  updated_at = ${yield* timestamp}
-                WHERE url = ${row.url}`
-            }
+            if (event.errorClass !== undefined && event.errorClass !== 'turn_in_progress') yield* owedAgain(row, event.errorClass)
             return
           }
           if (!reminded.has(key)) {
             reminded.add(key)
-            return yield* sessions.send({
-              envelope: yield* envelope('thread.send', { threadId: event.threadId, remind: row.url }, undefined, instance.systemId),
-              threadId: event.threadId,
-              body: "Your review isn't done until you call Althar's report_review tool. Call it now with your verdict, a summary and your findings.",
-              quiet: true,
-            })
+            const reminding = yield* envelope('thread.send', { threadId: event.threadId, remind: row.url }, undefined, instance.systemId)
+            return yield* sessions
+              .send({
+                envelope: reminding,
+                threadId: event.threadId,
+                body: "Your review isn't done until you call Althar's report_review tool. Call it now with your verdict, a summary and your findings.",
+                quiet: true,
+              })
+              .pipe(
+                // Never reminded, it would be waited on with nobody at it: owed again, it is tried from the start.
+                Effect.tapCause(() => {
+                  reminded.delete(key)
+                  return Effect.ignore(owedAgain(row, 'not_reminded'))
+                }),
+              )
           }
           reminded.delete(key)
           yield* setState(row.url, { state: 'stopped', message: 'Its reviewer ended without saying what it found.' })
@@ -1029,10 +1059,10 @@ export class MergeReviews extends Context.Service<
           const sessionId = turn?.providerSessionId ?? (Option.isSome(running) ? running.value.sessionId : undefined)
           yield* background.fork('MergeReviews.done', provide(doneWith(row, { threadId: event.threadId, sessionId })), scope)
         })
-      // As what follows from a turn's end (store/records/followUps.ts). After a restart, a review cut short starts again (`retry`), so of a
+      // As what follows from a turn's end, and a session's (store/records/followUps.ts). After a restart, a review cut short starts again (`retry`), so of a
       // turn's end an earlier launch didn't follow nothing is done twice.
-      yield* followUps.after('MergeReviews.watched', ['TurnEnded'], (turn, { afterRestart }) =>
-        afterRestart ? Effect.void : provide(watched(turn)),
+      yield* followUps.after('MergeReviews.watched', ['TurnEnded', 'SessionEnded'], (ended, { afterRestart }) =>
+        afterRestart ? Effect.void : provide(watched(ended)),
       )
 
       return MergeReviews.of({

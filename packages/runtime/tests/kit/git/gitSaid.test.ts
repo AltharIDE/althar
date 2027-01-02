@@ -169,6 +169,11 @@ describe('what is shown or logged of a git failure keeps no secret', () => {
     )
   })
 
+  it('blanks a credential with an @ in it whole, up to the last before the host', () => {
+    assert.strictEqual(redacted("fatal: 'https://me:p@ss@w@host.test/x.git/' said"), "fatal: 'https://[redacted]@host.test/x.git/' said")
+    assert.strictEqual(redacted('from https://me@corp.test:pw@host.test/a@b'), 'from https://[redacted]@host.test/a@b')
+  })
+
   it('blanks anything shaped like a token', () => {
     for (const secret of [
       token,

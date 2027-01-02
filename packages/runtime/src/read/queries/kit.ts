@@ -84,6 +84,11 @@ export const WorktreeDetails = Context.Reference<boolean>('@althar/runtime/Queri
 export interface Shown {
   readonly read: ReadonlyArray<BoardSnapshot['tasks'][number]>
   readonly json: string
+  /**
+   * When the clock alone moves the card next, as this one was worked out (kit/git/standsOn.ts): with the card, as what is kept
+   * of it may be another's by when it is asked, or no one's. Null where nothing it read turns on the time, or it isn't kept.
+   */
+  readonly turnsAt: number | null
 }
 
 /** The places as cards read them, with the workspace's worker each holder runs on, by its place in `holders`; none for here. */
@@ -497,6 +502,9 @@ export const queriesKit = Effect.gen(function* () {
                       ORDER BY c.updated_at DESC LIMIT 1) AS head_commit, coalesce(w.toward, b.default_base_ref, w.base_ref) AS base
                   FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
                   WHERE w.task_id = ${taskId} AND w.device_id = ${instance.deviceId} AND w.state = 'ready'
+                    -- Switched to another change's branch, its folder says nothing of this one.
+                    AND NOT EXISTS (SELECT 1 FROM folders a WHERE a.state = 'away'
+                      AND a.id = (SELECT c.folder_id FROM repository_changes c WHERE c.pull_request_url = ${change.url} LIMIT 1))
                   ORDER BY w.id = (SELECT c.folder_id FROM repository_changes c WHERE c.pull_request_url = ${change.url} LIMIT 1) DESC,
                     b.created_at, b.rowid
                   LIMIT 1`

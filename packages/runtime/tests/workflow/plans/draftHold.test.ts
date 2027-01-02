@@ -80,13 +80,17 @@ describe('a task held while it was drafted', () => {
       assert.isTrue(told.drafts.find((draft) => draft.key === key)?.held)
 
       yield* callTool(coordinator, 'draft_task', { title: 'Fix the Run menu', description: 'It says Strat. [lead:finish]' })
-      yield* callTool(coordinator, 'propose_plan', {
+      const plan = {
         task: 'fix-the-run-menu',
         lead: { agent: 'claude-code', reason: 'A one-word typo.' },
         review: null,
         small_change: true,
-      })
-      // Proposed with no countdown: it waits for the person, rather than starting at once as a small change does.
+      }
+      // Proposed with no countdown: it waits for the person, rather than starting at once as a small change does, and says so.
+      const said = yield* callTool(coordinator, 'propose_plan', plan)
+      assert.include(said, 'it starts when they start it from its card')
+      assert.notInclude(said, 'starts at once')
+      assert.include(yield* callTool(coordinator, 'propose_plan', plan), 'It is held, and starts when the person starts it from its card.')
       yield* Effect.sleep('300 millis')
       assert.deepStrictEqual(yield* planOf('fix-the-run-menu'), { state: 'proposed', startsAt: null })
     }).pipe(Effect.scoped, Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime())))),

@@ -266,7 +266,7 @@ describe('keeping a task’s changes together', () => {
       const docs = yield* changeOf(task.taskId, 'Docs')
       commit(docs.path, 'docs.md', 'how lanes look', 'Docs')
       commit(docs.path, 'more.md', 'and why', 'More docs')
-      // A missing common-directory lookup falls back to the destination repository; busy removal still retries.
+      // A missing common-directory lookup falls back to the destination repository; git never deletes a folder where it is.
       const spawn = spawner.startApart
       let refusals = 0
       let missingRoot = 0
@@ -286,7 +286,8 @@ describe('keeping a task’s changes together', () => {
             stop: () => undefined,
           }
         }
-        if (command.command === 'git' && command.args.includes('remove') && command.args.includes(docs.path)) {
+        // Git would delete what it can and forget the rest: asked only once the folder is gone from its place.
+        if (command.command === 'git' && command.args.includes('remove') && command.args.includes(docs.path) && existsSync(docs.path)) {
           refusals++
           return {
             result: Promise.resolve({ code: 128, signal: null, error: null, over: false, stdout: '', stderr: 'Permission denied' }),
@@ -299,7 +300,7 @@ describe('keeping a task’s changes together', () => {
         Effect.ensuring(Effect.sync(() => refusing.mockRestore())),
       )
       assert.include(joined, 'Kept “Docs” together with “Lane colours”')
-      assert.strictEqual(refusals, 2)
+      assert.strictEqual(refusals, 0)
       assert.strictEqual(missingRoot, 1)
       assert.notInclude(git(working, 'worktree', 'list', '--porcelain'), slashPath(docs.path))
       assert.strictEqual(git(colours.path, 'log', '-2', '--format=%s'), 'More docs\nDocs')
@@ -315,6 +316,76 @@ describe('keeping a task’s changes together', () => {
 })
 
 describe('dropping one of a task’s changes', () => {
+  it.live('carries a change’s own commits alone, not main’s it merged in, and none where a merge was settled by hand', () => {
+    const { working, github } = onGitHub()
+    return Effect.gen(function* () {
+      const task = yield* opened(working)
+      yield* callTool(task.lead, 'start_change', { name: 'Lane colours' })
+      yield* callTool(task.lead, 'start_change', { name: 'Docs' })
+      const colours = yield* changeOf(task.taskId, 'Lane colours')
+      const docs = yield* changeOf(task.taskId, 'Docs')
+      commit(docs.path, 'docs.md', 'how lanes look', 'Docs')
+      git(working, 'switch', '-q', 'main')
+      commit(working, 'main.txt', 'main went on', 'Main went on')
+      git(docs.path, ...as, 'merge', '-q', '--no-edit', 'main')
+      const merged = git(docs.path, 'rev-parse', 'HEAD')
+      const before = git(colours.path, 'rev-parse', 'HEAD')
+      writeFileSync(join(docs.path, 'main.txt'), 'put another way\n')
+      git(docs.path, ...as, 'commit', '-q', '-a', '--amend', '--no-edit')
+      assert.strictEqual(
+        yield* callTool(task.lead, 'join_changes', { change: 'Docs', into: 'Lane colours' }),
+        "A merge in “Docs” was settled by hand in main.txt, which its commits alone don't have: both stay as they were.",
+      )
+      assert.isTrue(existsSync(docs.path))
+      assert.strictEqual(git(colours.path, 'rev-parse', 'HEAD'), before)
+
+      git(docs.path, 'reset', '-q', '--hard', merged)
+      assert.include(yield* callTool(task.lead, 'join_changes', { change: 'Docs', into: 'Lane colours' }), 'Kept “Docs” together')
+      assert.strictEqual(git(colours.path, 'log', '--format=%s', `${before}..HEAD`), 'Docs')
+      assert.include(yield* notices(task.threadId), "Kept together: Docs's 1 commit is on althar/lane-colours now.")
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
+  it.live('keeps the folder of one on no branch, whose commits there are on none, dropped or kept together with another', () => {
+    const { working, github } = onGitHub()
+    return Effect.gen(function* () {
+      const task = yield* opened(working)
+      yield* callTool(task.lead, 'start_change', { name: 'Lane colours' })
+      yield* callTool(task.lead, 'start_change', { name: 'Docs' })
+      const docs = yield* changeOf(task.taskId, 'Docs')
+      git(docs.path, 'switch', '-q', '--detach')
+      commit(docs.path, 'docs.md', 'how lanes look', 'Docs')
+      const refused = "“Docs”'s folder is on no branch, not on its branch, althar/docs: put it back there first."
+      assert.strictEqual(yield* callTool(task.lead, 'join_changes', { change: 'Docs', into: 'Lane colours' }), refused)
+      assert.strictEqual(yield* callTool(task.lead, 'remove_part', { part: 'folder', name: 'Docs', why: 'Not needed.' }), refused)
+      assert.isTrue(existsSync(join(docs.path, 'docs.md')))
+      assert.strictEqual((yield* changeOf(task.taskId, 'Docs')).state, 'ready')
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
+  it.live('drops a copy with no branch yet, but not with work in it that no branch keeps', () => {
+    const { working, github } = onGitHub()
+    return Effect.gen(function* () {
+      const task = yield* opened(working)
+      yield* callTool(task.lead, 'start_change', { name: 'Docs' })
+      const docs = yield* changeOf(task.taskId, 'Docs')
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`UPDATE folders SET branched_at = NULL WHERE path = ${docs.path}`
+      git(docs.path, 'switch', '-q', '--detach')
+      const drop = callTool(task.lead, 'remove_part', { part: 'folder', name: 'Docs', why: 'Not needed.' })
+      commit(docs.path, 'docs.md', 'how lanes look', 'Docs')
+      assert.strictEqual(
+        yield* drop,
+        '“Docs” has work of its own and no branch for it yet: it takes one as its lead’s turn ends, and then it goes.',
+      )
+      assert.isTrue(existsSync(join(docs.path, 'docs.md')))
+      git(docs.path, 'reset', '-q', '--hard', 'HEAD~1')
+      assert.include(yield* drop, 'Dropped “Docs”')
+      assert.isFalse(existsSync(docs.path))
+      assert.include(yield* notices(task.threadId), 'Dropped Docs: its folder went.')
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
   it.live('leaves folders and rows alone when git refuses cleanup for an unrelated reason', () => {
     const { working, github } = onGitHub()
     return Effect.gen(function* () {
@@ -322,11 +393,13 @@ describe('dropping one of a task’s changes', () => {
       yield* callTool(task.lead, 'start_change', { name: 'Kept docs' })
       yield* callTool(task.lead, 'start_change', { name: 'Refused docs' })
       const docs = yield* changeOf(task.taskId, 'Refused docs')
+      // Locked, it is git's to refuse.
+      git(working, 'worktree', 'lock', docs.path)
       const spawn = spawner.startApart
       let refusals = 0
       const refusing = vi.spyOn(spawner, 'startApart').mockImplementation((...args) => {
         const [command] = args
-        if (command.command === 'git' && command.args.includes('remove') && command.args.includes(docs.path)) {
+        if (command.command === 'git' && command.args.includes('remove') && command.args.includes(docs.path) && existsSync(docs.path)) {
           refusals++
           return {
             result: Promise.resolve({
@@ -356,7 +429,7 @@ describe('dropping one of a task’s changes', () => {
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 
-  it.live('removes a busy dropped worktree while keeping its uncommitted work on its branch', () => {
+  it.live('removes a dropped worktree whole where git would leave half of it, keeping its uncommitted work on its branch', () => {
     const { working, github } = onGitHub()
     return Effect.gen(function* () {
       const task = yield* opened(working)
@@ -367,7 +440,7 @@ describe('dropping one of a task’s changes', () => {
       let refusals = 0
       const refusing = vi.spyOn(spawner, 'startApart').mockImplementation((...args) => {
         const [command] = args
-        if (command.command === 'git' && command.args.includes('remove') && command.args.includes(docs.path)) {
+        if (command.command === 'git' && command.args.includes('remove') && command.args.includes(docs.path) && existsSync(docs.path)) {
           refusals++
           return {
             result: Promise.resolve({ code: 128, signal: null, error: null, over: false, stdout: '', stderr: 'Directory not empty' }),
@@ -380,7 +453,7 @@ describe('dropping one of a task’s changes', () => {
         Effect.ensuring(Effect.sync(() => refusing.mockRestore())),
       )
       assert.include(dropped, 'Dropped “Busy docs”')
-      assert.strictEqual(refusals, 2)
+      assert.strictEqual(refusals, 0)
       assert.isFalse(existsSync(docs.path))
       assert.strictEqual((yield* changeOf(task.taskId, 'Busy docs')).state, 'cleaned')
       assert.notInclude(git(working, 'worktree', 'list', '--porcelain'), slashPath(docs.path))
@@ -494,6 +567,22 @@ describe('removing a task’s worktree', () => {
       })
       const refused = yield* Effect.flip((yield* Changes).leaveWorktree(other.taskId, (yield* Instance).personId))
       assert.strictEqual((refused as { message?: string }).message, 'The task has no worktree here to remove.')
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
+  it.live('keeps a worktree on no branch, whose commits there are on none', () => {
+    const { working, github } = onGitHub()
+    return Effect.gen(function* () {
+      const task = yield* opened(working)
+      git(task.path, 'switch', '-q', '--detach')
+      commit(task.path, 'spike.txt', 'try it', 'Spike')
+      writeFileSync(join(task.path, 'notes.txt'), 'half done\n')
+      assert.strictEqual(
+        yield* callTool(task.lead, 'remove_part', { part: 'folder', why: 'Only reading now.' }),
+        "the task’s first change's folder is on no branch, not on its branch, althar/add-a-retry: put it back there first.",
+      )
+      assert.strictEqual(git(task.path, 'log', '-1', '--format=%s'), 'Spike')
+      assert.isTrue(existsSync(join(task.path, 'notes.txt')))
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 
@@ -667,7 +756,9 @@ describe('a stack of changes', () => {
       yield* until(changeOf(task.taskId, 'Lane heights'), (one) => one.toward === null)
       assert.isFalse((yield* notices(task.threadId)).some((title) => title.includes('goes into main now')))
       // Merged already, Merge as it stands does nothing more.
-      yield* (yield* Changes).mergeAsItStands(task.taskId, github.changes[0]?.url ?? '')
+      yield* (yield* Changes).mergeAsItStands(task.taskId, github.changes[0]?.url ?? '', {
+        [github.changes[0]?.url ?? '']: github.changes[0]?.headSha ?? '',
+      })
       assert.lengthOf(github.merged, 0)
     }).pipe(Effect.provide(runtimeWith(github)))
   })

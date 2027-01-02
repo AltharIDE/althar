@@ -13,12 +13,12 @@ export function CardTitle({ onOpen, className, children }: { onOpen?: () => void
   const whole = typeof children === 'string' ? children : undefined
   if (!onOpen)
     return (
-      <span className={cx(s.cardTitle, className)} title={whole}>
+      <span dir="auto" className={cx(s.cardTitle, className)} title={whole}>
         {children}
       </span>
     )
   return (
-    <button type="button" className={cx(s.cardTitle, s.open, className)} title={whole} onClick={onOpen}>
+    <button type="button" dir="auto" className={cx(s.cardTitle, s.open, className)} title={whole} onClick={onOpen}>
       {children}
     </button>
   )

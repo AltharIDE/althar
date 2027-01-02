@@ -244,6 +244,57 @@ describe('the lead and coordinator’s integrations over MCP', () => {
     }).pipe(Effect.provide(h.layer))
   })
 
+  it.live('sends what an agent wrote without its credit lines or what looks like a credential, and what was there before as it was', () => {
+    const credit = 'Co-Authored-By: Claude <noreply@anthropic.com>'
+    const secret = 'Authorization: Basic made-up-for-a-test'
+    const footer = '🤖 Generated with [Claude Code](https://claude.com/claude-code)'
+    const h = harness((call) =>
+      String(call.body['query']).includes('mutation')
+        ? { data: { result: { success: true, id: 'saved' } } }
+        : {
+            data: {
+              viewer: { id: 'me' },
+              comment: { id: 'c', issue: { id: 'issue-1' }, parent: null },
+              result: { id: 'doc', title: 'Plan', content: `Old.\n\n${footer}\n\n${secret}` },
+            },
+          },
+    )
+    const sent = () => h.sent.filter((one) => String(one.body['query']).includes('mutation')).at(-1)?.body
+    return Effect.gen(function* () {
+      const { access, turn } = yield* coordinator
+      const message = yield* turn('Write it all up')
+      const input = () => (sent()?.['variables'] as { readonly input: Readonly<Record<string, unknown>> } | undefined)?.input
+      for (const [tool, comment] of [
+        ['edit_issue_comment', 'c'],
+        ['reply_to_issue_comment', 'root'],
+      ] as const) {
+        yield* callTool(access, tool, { issue: 'MER-1', comment, body: `See ${secret}\n\n${credit}`, message })
+        assert.strictEqual(input()?.['body'], 'See Authorization: Basic [REDACTED]', tool)
+      }
+      const save = (data: Record<string, unknown>, id?: string) =>
+        callTool(access, 'save_linear_resource', { entity: 'document', ...(id === undefined ? {} : { id }), data, message })
+      yield* save({ title: 'Plan', content: `New: ${secret}\n\n${credit}` })
+      assert.deepStrictEqual(input(), { title: 'Plan', content: 'New: Authorization: Basic [REDACTED]' })
+      // Set in place of what a teammate wrote, their footer and their words stay theirs.
+      yield* save({ content: `New.\n\n${footer}\n\n${secret}` }, 'doc')
+      assert.deepStrictEqual(input(), { content: `New.\n\n${footer}\n\n${secret}` })
+      // A raw call goes as it was made, its texts without the credential alone.
+      yield* callTool(access, 'tracker_api', {
+        connection: 'linear',
+        query: `mutation { # "one"\n  commentCreate(input: { issueId: "issue-1", body: "Say \\"${secret}\\"" }) { success } }`,
+        variables: { list: [{ body: `${secret}\n\n${credit}` }, 7, null] },
+        message,
+      })
+      assert.deepStrictEqual(sent(), {
+        query:
+          'mutation { # "one"\n  commentCreate(input: { issueId: "issue-1", body: "Say \\"Authorization: Basic [REDACTED]\\"" }) { success } }',
+        variables: { list: [{ body: `Authorization: Basic [REDACTED]\n\n${credit}` }, 7, null] },
+      })
+      const kept = yield* (yield* SqlClient.SqlClient)<{ request: string }>`SELECT request FROM mutation_receipts`
+      assert.notInclude(kept.map((one) => one.request).join('\n'), `See ${secret}`)
+    }).pipe(Effect.provide(h.layer))
+  })
+
   it.live('finds PRs beyond a project and explicitly pages or partitions the search window', () => {
     const h = harness(() => ({
       total_count: 1500,
@@ -434,6 +485,11 @@ describe('the lead and coordinator’s integrations over MCP', () => {
         assert.include(yield* callTool(access, 'save_linear_resource', { entity: 'document', data, message }), 'Give data')
       for (const asked of [{}, { related: 'MER-2' }, { type: 'blocks' }])
         assert.include(yield* callTool(access, 'change_issue_relation', { issue: 'MER-1', message, ...asked }), 'Give related and type')
+      // An issue no tracker has is said so, by the name it was asked by.
+      assert.strictEqual(
+        yield* callTool(access, 'read_issue_comments', { issue: 'MER-99' }),
+        'Althar can’t read MER-99: no connected tracker has it.',
+      )
       assert.include(yield* callTool(access, 'tracker_api', { connection: 'nowhere', path: '/x' }), 'Name one connected tracker')
       // GitHub and Linear are both here: one of the two has to be named.
       assert.include(yield* callTool(access, 'tracker_api', { path: '/x' }), 'Name one connected tracker')

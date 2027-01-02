@@ -2,10 +2,11 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { chooseFolder, launch, openFirstProject, still } from './support'
+import { expect, launch } from './driver/driver'
+import { openFirstProject } from './driver/flows'
 
 /*
  * Dictating from anywhere, in the built app: on the home, with no composer on
@@ -20,10 +21,11 @@ test('starts away from any composer, and is placed in another project', async ()
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const kestrel = repository(home, 'kestrel')
   const halyard = repository(home, 'halyard')
-  const { electronApp, page } = await launch(home, { ALTHAR_FAKE_SPEECH: '1' })
+  const app = await launch(home, { ALTHAR_FAKE_SPEECH: '1' })
+  const page = app.window
   const tabs = page.getByRole('navigation', { name: 'Projects' })
   try {
-    await openFirstProject(electronApp, page, kestrel)
+    await openFirstProject(app, kestrel)
     await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     // Another project, in a tab of its own.
     await page.keyboard.press('ControlOrMeta+n')
@@ -32,7 +34,7 @@ test('starts away from any composer, and is placed in another project', async ()
       .getByRole('radiogroup', { name: 'Where its code comes from' })
       .getByRole('radio', { name: /^A folder/ })
       .click()
-    await chooseFolder(electronApp, halyard)
+    await app.chooseFolder(halyard)
     await page.getByRole('button', { name: 'Choose a folder…' }).click()
     await expect(page.getByRole('region', { name: 'Its folders' }).getByText('halyard', { exact: true })).toBeVisible()
     await page.getByRole('button', { name: /^Create halyard/ }).click()
@@ -51,21 +53,21 @@ test('starts away from any composer, and is placed in another project', async ()
     await expect(listening).toBeVisible()
     await expect(tray).toBeHidden()
     await expect(listening).toContainText('Also check the webhook retry path')
-    await page.screenshot({ path: 'test-results/loose-dictation-listening.png', animations: 'disabled', scale: 'css' })
+    await page.screenshot({ path: 'test-results/loose-dictation-listening.png', animations: 'disabled' })
     await page.keyboard.press('ControlOrMeta+Shift+KeyD')
 
     // Written down, and chosen where it goes: halyard, not the project it was said near.
     const written = page.getByRole('region', { name: 'Not placed yet' })
     await expect(written.getByRole('textbox', { name: 'What you said' })).toHaveValue('Also check the webhook retry path.')
-    await still(page)
-    await page.screenshot({ path: 'test-results/loose-dictation-written.png', animations: 'disabled', scale: 'css' })
+    await page.still()
+    await page.screenshot({ path: 'test-results/loose-dictation-written.png', animations: 'disabled' })
     await written.getByRole('button', { name: 'Place it in…' }).click()
     const search = page.getByRole('dialog', { name: 'Search' })
     // The projects to choose from, and nothing to ask or start.
     await expect(search.getByRole('option', { name: /^halyard/ })).toBeVisible()
     await expect(search.getByRole('option', { name: /^kestrel/ })).toBeVisible()
-    await still(page)
-    await page.screenshot({ path: 'test-results/loose-dictation-place.png', animations: 'disabled', scale: 'css' })
+    await page.still()
+    await page.screenshot({ path: 'test-results/loose-dictation-place.png', animations: 'disabled' })
     await search.getByRole('combobox').fill('halyard')
     await expect(search.getByRole('option', { name: /^halyard/ }).first()).toBeVisible()
     await expect(search.getByRole('option', { name: /^Ask the coordinator/ })).toHaveCount(0)
@@ -76,8 +78,8 @@ test('starts away from any composer, and is placed in another project', async ()
     const box = page.getByRole('textbox', { name: /^Tell .* something/ })
     await expect(box).toHaveValue('Also check the webhook retry path.')
     await expect(page.getByRole('region', { name: 'Not placed yet' })).toHaveCount(0)
-    await still(page)
-    await page.screenshot({ path: 'test-results/loose-dictation-placed.png', animations: 'disabled', scale: 'css' })
+    await page.still()
+    await page.screenshot({ path: 'test-results/loose-dictation-placed.png', animations: 'disabled' })
 
     // The composer's microphone says the same shortcut.
     await page.getByRole('button', { name: 'Dictate', exact: true }).hover()
@@ -86,10 +88,9 @@ test('starts away from any composer, and is placed in another project', async ()
     await page.screenshot({
       path: 'test-results/loose-dictation-tooltip.png',
       animations: 'disabled',
-      scale: 'css',
       clip: { x: 640, y: 680, width: 330, height: 160 },
     })
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

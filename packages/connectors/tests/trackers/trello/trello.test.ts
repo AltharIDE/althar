@@ -3,8 +3,9 @@ import { Effect } from 'effect'
 
 import { ConnectorFailed } from '../../../src/http/errors'
 import type { Issue, IssuePage } from '../../../src/model/model'
-import { categoryOf, classified, madeAt, makeTrello, searchQuery } from '../../../src/trackers/trello/trello'
+import { categoryOf, classified } from '../../../src/trackers/trello/trello'
 import { type Route, stubFetch } from '../../stub'
+import { madeAt, makeTrello, searchQuery } from '../../held'
 
 /*
  * Trello against its own answers: those for public cards and a public member,
@@ -239,6 +240,19 @@ describe('Trello', () => {
       assert.notMatch(sent[0]?.url ?? '', /key=|token=/)
       const nameless = trello([['GET', /\/members\/me\?/, { json: { id: 'm1', username: 'you', fullName: null } }]])
       assert.isNull((yield* nameless.tracker.account).name)
+    }),
+  )
+
+  it.effect('reads the day a card is due in UTC, and none from what is no day', () =>
+    Effect.gen(function* () {
+      for (const [said, due] of [
+        ['2026-10-01T23:30:00.000-02:00', '2026-10-02'],
+        ['soon', null],
+        ['+012026-01-05T12:00:00.000Z', null],
+      ] as const) {
+        const { tracker } = trello([['GET', /\/cards\/dRlAmgAi\?/, { json: card({ due: said }) }]])
+        assert.strictEqual((yield* tracker.issue('dRlAmgAi')).due, due)
+      }
     }),
   )
 
@@ -1294,6 +1308,21 @@ describe('Trello', () => {
       ])
       assert.deepStrictEqual(yield* tracker.comments(found, 0), [])
       assert.lengthOf(sent, 1)
+    }),
+  )
+
+  it.effect('reads a comment with no words, by a member with no name of their own', () =>
+    Effect.gen(function* () {
+      const { tracker } = trello([
+        [
+          'GET',
+          /\/actions\?filter=commentCard/,
+          { json: [{ id: 'a', date: '2026-10-11T09:00:00.000Z', data: {}, memberCreator: { id: 'mem1', username: 'taco' } }] },
+        ],
+      ])
+      assert.deepStrictEqual(yield* tracker.comments(found, 5), [
+        { author: { id: 'mem1', login: 'taco', name: null, bot: false }, body: '', at: '2026-10-11T09:00:00.000Z' },
+      ])
     }),
   )
 })

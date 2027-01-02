@@ -1,0 +1,53 @@
+# The runtime's API layer (docs/plans/native/runtime.md, 1.2): each area's calls answered from the layers below, as
+# packages/runtime/src/api answers them; the one place a failure becomes the contract's ApiError; and the calls this
+# runtime doesn't serve yet, each refused the same way and kept in apps/runtime/owed.json.
+[package]
+name = "althar-rt-api"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+althar-domain = { path = "../domain" }
+althar-agents = { path = "../agents" }
+althar-connectors = { path = "../connectors" }
+althar-git = { path = "../git" }
+althar-kit = { path = "../kit" }
+althar-protocol = { path = "../protocol" }
+althar-record = { path = "../record" }
+althar-rt-place = { path = "../place" }
+althar-rt-reach = { path = "../reach" }
+althar-rt-read = { path = "../read" }
+althar-rt-sessions = { path = "../sessions" }
+althar-rt-store = { path = "../store" }
+althar-rt-workers = { path = "../workers" }
+althar-rt-workflow = { path = "../workflow" }
+althar-rules = { path = "../rules" }
+althar-rt-coordinator = { path = "../coordinator" }
+althar-skills = { path = "../skills" }
+althar-web = { path = "../web" }
+althar-wire = { path = "../../../../packages/contracts/rust" }
+# What a refusal says for a client already released, which shows its message: the native app's words, generated from the
+# same `@althar/words`.
+althar-words = { path = "../../../native/crates/words" }
+base64.workspace = true
+futures-util = { workspace = true, features = ["std"] }
+getrandom.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "sync", "time"] }
+tracing.workspace = true
+
+[dev-dependencies]
+regex.workspace = true
+reqwest.workspace = true
+ring.workspace = true
+rustls = { workspace = true, features = ["ring", "std"] }
+tempfile.workspace = true
+tracing-subscriber = { workspace = true, features = ["ansi", "fmt", "std"] }
+tokio = { workspace = true, features = ["io-util", "macros", "rt-multi-thread", "test-util"] }

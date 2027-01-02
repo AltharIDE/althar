@@ -7,7 +7,8 @@ import { unreadJobs } from '../../connections/codeHosts/checkLogs'
 import { COMPACT } from './compact'
 import { Agents } from '../../store/instance/config'
 import { Instance } from '../../store/instance/instance'
-import { changeWords, type Said } from '../../store/threads/issueChangeWords'
+import { changeWords } from '../../store/threads/issueChangeWords'
+import { type Sent, stillThere } from '../../store/threads/issueChangesSent'
 import { Models } from '../../agents/models/models'
 import { PlanParameters, type PlanStep, type TaskEnd } from '../../store/plans/parameters'
 
@@ -317,12 +318,15 @@ const changeNews = (projectId: string, since: number) =>
       if (card === undefined) continue
       // What it did itself, it heard from its tool.
       if (mine.every((event) => event.actorId === instance.coordinatorId)) continue
-      const said = changeWords(JSON.parse(card.changes) as ReadonlyArray<Said>)
+      const entries = JSON.parse(card.changes) as ReadonlyArray<Sent>
+      const said = changeWords(entries)
       const whose = card.proposedBy === 'althar' ? `Althar's change${card.note === null ? '' : ` (${card.note})`}` : 'your change'
       const Whose = `${whose.charAt(0).toUpperCase()}${whose.slice(1)}`
       if (card.state === 'applied') lines.push(`- ${Whose} to issues is applied: ${said}.`)
-      else if (card.state === 'discarded') lines.push(`- The person discarded ${whose} to issues: ${said}. Nothing changed.`)
-      else if (card.state === 'failed')
+      else if (card.state === 'discarded') {
+        const there = yield* stillThere({ id: changesId, projectId, entries })
+        lines.push(`- The person discarded ${whose} to issues: ${said}.${there === '' ? ' Nothing changed.' : there}`)
+      } else if (card.state === 'failed')
         lines.push(`- ${Whose} to issues didn't all apply: ${card.error ?? ''} The person can apply it again from its card.`)
       else if (card.proposedBy === 'althar')
         lines.push(

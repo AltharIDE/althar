@@ -304,6 +304,9 @@ export interface WorkerBranchPush {
 export const BRANCH_PUSH_MS = 11 * 60_000
 /** The most a worker's words for a push that didn't go may be. */
 const MAX_PUSH_PROBLEM = 512
+/** What was asked of a worker wasn't answered only because its connection went, or there is none: one to ask again once there is. */
+export class WorkerGone extends Error {}
+
 /** A task folder a worker keeps, by its project and the task's folder (its first repository's). */
 export interface WorkerTaskFolder {
   readonly projectId: string
@@ -1348,7 +1351,7 @@ export const makeAgentWorkerPool = (
       for (const check of checks.values()) check.reject(new Error('The worker’s connection ended before its check answered.'))
       checks.clear()
       for (const keep of keeps.values())
-        keep.answer.reject(new Error('The worker’s connection ended before it said which task folders it let go.'))
+        keep.answer.reject(new WorkerGone('The worker’s connection ended before it said which task folders it let go.'))
       keeps.clear()
       if (connection !== undefined) leaveConnection(connection, end)
       frames.close()
@@ -2274,7 +2277,7 @@ export const makeAgentWorkerPool = (
               return answer.promise
             },
             keepFolders: (projectIds, folders) => {
-              if (closed) return Promise.reject(new Error('The worker’s connection ended.'))
+              if (closed) return Promise.reject(new WorkerGone('The worker’s connection ended.'))
               if (!hello.keepsTaskFolders) return Promise.resolve({ dropped: [], torn: [] })
               if (
                 projectIds.some((one) => !validWorkerProtocolId(one, 'proj_')) ||
@@ -2823,8 +2826,8 @@ export const makeAgentWorkerPool = (
           return
         }
         // Asked to take up one it no longer holds, its folder kept: reconciled on its next stream (`unheld`).
-        if (speaks >= 2 && exit.outcome === AgentRunOutcome.UNCONFIRMED && current.resumed && current.phase === 'starting')
-          unheld.add(exit.runId)
+        const gone = speaks >= 2 && exit.outcome === AgentRunOutcome.UNCONFIRMED && current.resumed && current.phase === 'starting'
+        if (gone) unheld.add(exit.runId)
         if (exit.outcome !== AgentRunOutcome.UNCONFIRMED && !frames.before(() => ledger.finish(workerId, exit)))
           return fail(status.FAILED_PRECONDITION, 'The agent run is no longer current.')
         clearTimeout(current.starting)
@@ -2849,7 +2852,7 @@ export const makeAgentWorkerPool = (
         const keptRun = current.kept
         if (keptRun !== undefined) {
           if (keptRuns.get(keptRun.assignment.runId) === keptRun) keptRuns.delete(keptRun.assignment.runId)
-          settleKeptRun(keptRun, { exit: payload.value })
+          settleKeptRun(keptRun, { exit: payload.value, gone })
         }
         run = undefined
         resuming = undefined
@@ -3051,7 +3054,7 @@ export const makeAgentWorkerPool = (
     keepFolders: (workerId: string, projectIds: ReadonlyArray<string>, folders: ReadonlyArray<WorkerTaskFolder>): Promise<WorkerLetGo> => {
       const streams = streamsOf(workerId)
       const slot = streams.find((one) => one.idle()) ?? streams.at(-1)
-      if (slot === undefined) return Promise.reject(new Error('The worker isn’t connected.'))
+      if (slot === undefined) return Promise.reject(new WorkerGone('The worker isn’t connected.'))
       return slot.keepFolders(projectIds, folders)
     },
     stopRun: (workerId: string): boolean => {

@@ -1103,11 +1103,30 @@ describe('reviewing someone else’s pull request', () => {
       )
       assert.lengthOf(github.reviewsPosted, 0)
       assert.strictEqual((yield* reviewTask(projectId)).task?.state, 'open')
-      // Discarded, the next draft is a card of its own.
-      yield* callTool(access, 'draft_review', { verdict: 'comment', summary: 'Third look.' })
+      // Discarded, the next draft is a card of its own, without what looks like a credential.
+      const made = 'words-4-'.repeat(3)
+      yield* callTool(access, 'draft_review', {
+        verdict: 'comment',
+        summary: `Third look, at sk-${made}.`,
+        comments: [
+          { path: 'send.ts', line: 1, body: `Not sk-${made}.` },
+          { path: 'send.ts', line: 1, body: 'Here.' },
+        ],
+      })
+      const [discarded, third] = yield* cardsIn(threadId)
+      assert.deepStrictEqual([discarded?.state, third?.state], ['discarded', 'pending'])
+      assert.strictEqual(third?.summary, 'Third look, at [REDACTED].')
+      assert.strictEqual(third?.comments[0]?.body, 'Not [REDACTED].')
+      // What the person types in it is posted as they typed it.
+      const typed = `Send \`Bearer ${made}\` here.`
+      const second = { id: third?.comments[1]?.id ?? '', body: typed }
+      yield* reviews.change(third?.draftId ?? '', { comments: [second] }, instance.personId)
+      yield* reviews.post(third?.draftId ?? '', instance.personId)
+      const review = github.reviewsPosted[0]?.review
+      assert.include(review?.body, 'Third look, at [REDACTED].')
       assert.deepStrictEqual(
-        (yield* cardsIn(threadId)).map((card) => card.state),
-        ['discarded', 'pending'],
+        review?.comments.map((comment) => comment.body),
+        ['Not [REDACTED].', typed],
       )
     }).pipe(Effect.provide(withQueries(github)))
   })
@@ -1312,6 +1331,38 @@ describe('reviewing someone else’s pull request', () => {
         'The project’s repository isn’t on a host Althar is connected to',
       )
     }).pipe(Effect.provide(withQueries(github)))
+  })
+
+  it.live('left being posted when Althar closed are each settled, though one can’t be', () => {
+    const at = hosted()
+    const github = makeFakeService({ pushUrl: () => at.bare })
+    github.addRepository(['meridian', 'api'])
+    const pulls = [pullRequest(at, github).pull, pullRequest(at, github).pull]
+    const database = join(mkdtempSync(join(tmpdir(), 'althar-reviews-')), 'althar.sqlite')
+    return Effect.gen(function* () {
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const { projectId, coordinator } = yield* project(at.working)
+        for (const [n, pull] of pulls.entries()) {
+          yield* callTool(coordinator, 'review_pull_request', { pull_request: linkTo(pull.number), lead: { agent: 'claude-code' } })
+          const [task] = yield* sql<{ id: string; threadId: string }>`
+            SELECT k.id, t.id AS thread_id FROM tasks k JOIN threads t ON t.task_id = k.id AND t.kind = 'task' ORDER BY k.rowid DESC LIMIT 1`
+          const summary = n === 0 ? 'First.' : 'Second.'
+          yield* callTool(lead(projectId, task?.threadId ?? '', task?.id ?? ''), 'draft_review', { verdict: 'comment', summary })
+        }
+        yield* sql`UPDATE review_drafts SET state = 'posting'`
+        yield* sql.unsafe(
+          `CREATE TRIGGER held BEFORE UPDATE ON review_drafts WHEN OLD.summary = 'First.' BEGIN SELECT RAISE(ABORT, 'held'); END`,
+        )
+      }).pipe(Effect.provide(withQueries(github, database)))
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        assert.deepStrictEqual(yield* sql`SELECT summary, state FROM review_drafts ORDER BY rowid`, [
+          { summary: 'First.', state: 'posting' },
+          { summary: 'Second.', state: 'uncertain' },
+        ])
+      }).pipe(Effect.provide(withQueries(github, database)))
+    })
   })
 
   it.live('left being posted when Althar closed is said to be perhaps posted, and never posted again unasked', () => {

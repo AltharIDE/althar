@@ -22,6 +22,15 @@ const RICH = `- [x] Wrap the refund route
 
 See [the spec](https://docs.example.com/rate-limits) and ~~the old note~~.`
 
+const LONG_WORD = `The setting is REFUNDS_PARTNER_BUDGET_PER_WINDOW_BEFORE_THE_IDEMPOTENCY_KEY_IS_CHECKED_AND_A_REPEATED_REQUEST_IS_ANSWERED_409_CONFLICT, read at the start.
+
+---
+
+| Setting | Read |
+| :-- | :-- |
+| \`REFUNDS_PARTNER_BUDGET_PER_WINDOW\` | at the start |
+| \`REFUNDS_RETRY_AFTER\` | on each request |`
+
 /* Tables as agents write them in a message. */
 const LIMITS = `Limits as they now apply:
 
@@ -50,6 +59,9 @@ const UNSAFE = `A [link that runs script](javascript:alert(1)) stays text. <b on
 type Story = StoryObj<typeof meta>
 
 export const InTheThread: Story = {}
+/** A name with nowhere to break, longer than its line: it breaks at the edge, and a table's column keeps its own. Under it, a rule. */
+export const LongWord: Story = { args: { source: LONG_WORD } }
+
 /** A size up, in the side panel. */
 export const InThePanel: Story = { args: { size: 'panel' } }
 
@@ -122,6 +134,15 @@ export const Flowchart: Story = { args: { source: diagramMessage }, play: drawn 
 export const SequenceDiagram: Story = { args: { source: sequence }, play: drawn }
 /** Wider than the thread: it scrolls sideways, rather than shrinking until its words can't be read, and opens bigger. */
 export const WideDiagram: Story = { args: { source: wide }, play: drawn }
+/** Opened bigger: over the window, at twice its size or what the window has room for. */
+export const DiagramBigger: Story = {
+  args: { source: flowchart },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await userEvent.click(await c.findByRole('button', { name: 'Open bigger' }))
+    await expect(await within(canvasElement.ownerDocument.body).findByRole('dialog')).toBeVisible()
+  },
+}
 /** One mermaid can't read: its source, with mermaid's error under it. */
 export const BrokenDiagram: Story = {
   args: { source: broken },
@@ -154,5 +175,17 @@ export const DiagramSource: Story = {
     await c.findByRole('img', { name: 'Diagram' })
     await userEvent.click(c.getByRole('button', { name: 'Source' }))
     await expect(c.getByRole('button', { name: 'Diagram' })).toBeInTheDocument()
+  },
+}
+
+/** Words that read from the right: each paragraph starts at its own side, with its bold words, code and names in their place. */
+export const FromTheRight: Story = {
+  args: {
+    source: [
+      '## תיקון ההתחברות',
+      'הבדיקות **עברו כולן** אחרי ששיניתי את `login.ts` (שורה 42), ועכשיו השגיאה של Safari לא חוזרת יותר. נשאר לבדוק את הדפדפן הישן.',
+      '- להריץ `bun run check`\n- לפתוח PR חדש',
+      'The next paragraph starts at the left, though it says שלום in the middle.',
+    ].join('\n\n'),
   },
 }

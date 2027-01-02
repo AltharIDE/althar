@@ -48,6 +48,8 @@ const pushing = () => {
   let checkout: string | undefined
   // Until it is cleared, as a worker signed out or away stays so: a push the task's turn ending asks meanwhile fails too.
   let failing: WorkerPushFailed | undefined
+  // What happens on this computer as the worker sends, once.
+  let meanwhile: (() => void) | undefined
   const asked: Array<{ readonly projectId: string; readonly worktree: string }> = []
   const platform: WorkerExecutionPlatform = {
     list: () => [hermes],
@@ -56,6 +58,9 @@ const pushing = () => {
       Effect.suspend((): WorkerPush => {
         asked.push({ projectId: input.projectId, worktree: input.worktree })
         if (failing !== undefined) return Effect.fail(failing)
+        const happens = meanwhile
+        meanwhile = undefined
+        happens?.()
         return checkout === undefined ? Effect.succeed('here' as const) : pushedFrom(checkout, input)
       }),
   }
@@ -64,6 +69,7 @@ const pushing = () => {
     asked,
     fails: (why: WorkerPushFailed['why'], said: string) => void (failing = new WorkerPushFailed({ why, said })),
     clears: () => void (failing = undefined),
+    asItSends: (happens: () => void) => void (meanwhile = happens),
     checkoutOf: (worktree: string) => (checkout ??= checkoutThere(worktree)),
   }
 }
@@ -113,6 +119,18 @@ const onWorkerWith = (working: string) =>
 
 /** A task with its pull request open, placed on the worker. */
 const onWorker = (working: string) => Effect.map(onWorkerWith(working), ({ projectId, taskId, path }) => ({ projectId, taskId, path }))
+
+/** A commit the person makes by hand in the workspace's copy, dated outside every turn of its lead's, as that says whose it is. */
+const byHand = (path: string, file: string) => {
+  writeFileSync(join(path, file), 'by hand\n')
+  git(path, 'add', file)
+  const at = '2020-01-01T00:00:00Z'
+  execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@t.test', 'commit', '-q', '-m', 'By hand'], {
+    cwd: path,
+    env: { ...process.env, GIT_AUTHOR_DATE: at, GIT_COMMITTER_DATE: at },
+  })
+  return git(path, 'rev-parse', 'HEAD')
+}
 
 const has = (cwd: string, ref: string) => {
   try {
@@ -267,7 +285,7 @@ describe('a task’s work pushed from its worker', () => {
         commitThere(there, 'load.txt', 'its load\nread honestly\n', 'A worker’s load reads honestly')
         assert.isNull(yield* fromWorker(taskId))
         yield* until(cards(projectId), (all) => all[0]?.unshipped != null)
-        yield* (yield* Runs).publish(taskId)
+        yield* (yield* Runs).publish(taskId, 'person')
         yield* until(
           Effect.sync(() => github.changes),
           (all) => all.length === 2,
@@ -305,7 +323,25 @@ describe('a task’s work pushed from its worker', () => {
         )
         // And it goes up plainly, onto the pull request's head.
         yield* (yield* Changes).push(taskId, git(path, 'rev-parse', 'HEAD'))
-        assert.strictEqual(has(bare, `refs/heads/${next}`), git(path, 'rev-parse', 'HEAD'))
+        const up = git(path, 'rev-parse', 'HEAD')
+        assert.strictEqual(has(bare, `refs/heads/${next}`), up)
+        // By itself too, but not on top of what the person commits here by hand as the worker sends: both wait, for Ship.
+        commitThere(there, 'later.txt', 'later\n', 'A worker sends later')
+        let mine: string | undefined
+        worker.asItSends(() => void (mine = byHand(path, 'mine.txt')))
+        const changes = yield* Changes
+        yield* changes.pushNow({ projectId })
+        yield* until(
+          Effect.sync(() => git(path, 'log', '-1', '--format=%s')),
+          (subject) => subject === 'A worker sends later',
+        )
+        yield* changes.exclusive(taskId, Effect.void)
+        assert.strictEqual(git(path, 'rev-parse', 'HEAD~1'), mine)
+        assert.strictEqual(has(bare, `refs/heads/${next}`), up)
+        yield* changes.pushNow({ projectId })
+        yield* until(changes.holds(taskId), (held) => held.length === 1)
+        yield* changes.exclusive(taskId, Effect.void)
+        assert.strictEqual(has(bare, `refs/heads/${next}`), up)
       }).pipe(Effect.provide(onRuntime(worker.platform, github)))
     },
   )
@@ -357,6 +393,31 @@ describe('a task’s work pushed from its worker', () => {
       )
       assert.strictEqual(git(path, 'rev-parse', 'HEAD'), retry)
       assert.isNull(yield* fromWorker(taskId))
+    }).pipe(Effect.provide(onRuntime(worker.platform, github)))
+  })
+
+  it.live('pushes by itself what the worker sent, and nothing the person commits here by hand while it sends', () => {
+    const { working, bare } = hosted()
+    const github = hostOf(bare, () => PASSED)
+    const worker = pushing()
+    return Effect.gen(function* () {
+      const { projectId, taskId, path } = yield* onWorker(working)
+      const branch = taskBranch(bare) ?? ''
+      const retry = commitThere(worker.checkoutOf(path), 'retry.txt', 'twice\n', 'Retry twice')
+      let mine: string | undefined
+      worker.asItSends(() => void (mine = byHand(path, 'mine.txt')))
+      const changes = yield* Changes
+      yield* changes.pushNow({ projectId })
+      yield* until(
+        Effect.sync(() => git(bare, 'rev-parse', `refs/heads/${branch}`)),
+        (head) => head === retry,
+      )
+      // Theirs is kept here, as anything the worker's copy doesn't have is.
+      assert.isDefined(mine)
+      assert.strictEqual(has(path, `refs/althar/left/${branch}/commits`), mine)
+      // Nothing waits for the lead's next look: its card has nothing left to send.
+      yield* changes.exclusive(taskId, Effect.void)
+      yield* until(cards(projectId), (all) => (all[0]?.change?.unpushed ?? 0) === 0)
     }).pipe(Effect.provide(onRuntime(worker.platform, github)))
   })
 

@@ -1,0 +1,65 @@
+navigation "projects"
+list
+listitem
+button "home , 0 call waits on you"
+button "close home"
+listitem
+button "althar"
+button "close althar"
+list
+listitem
+button "kestrel , 0 call waits on you"
+button "close kestrel"
+button "new project"
+button "computers" expanded=false opens=menu
+button "cpu 0%, mem 0%" expanded=false opens=dialog
+button "althar settings" expanded=false opens=dialog
+button "minimize the window"
+button "maximize the window"
+button "close the window"
+heading "kestrel" level=1
+button "kestrel"
+banner "kestrel"
+button "0 needs you" expanded=false
+radiogroup "view"
+radio "tasks" on=true
+radio "artifacts" on=false
+radio "automations" on=false
+radio "settings" on=false
+button "main" expanded=false opens=dialog
+button "run" expanded=false opens=dialog
+button "more" expanded=false opens=menu focused
+region "the project’s work"
+region "up next"
+heading "up next" level=2
+button "collapse up next" expanded=true
+text "nothing queued tell the coordinator what you want done the tasks it plans line up here"
+button "talk to the coordinator"
+region "running"
+heading "running" level=2
+button "collapse running" expanded=true
+text "nothing running a task shows here while an agent works on it"
+region "needs you"
+heading "needs you" level=2
+text "0"
+button "needs you stays open while something waits on you" expanded=true disabled
+article
+text "nothing built"
+button "add a retry to the checkout call"
+text "did the task"
+button "keep for later"
+button "done"
+region "settled"
+heading "settled" level=2
+button "collapse settled" expanded=true
+text "nothing settled yet merged and finished tasks are kept here"
+textbox "tell the coordinator something"
+button "coordinator: claude small medium" expanded=false opens=dialog
+text "via code"
+button "add files"
+button "dictate" expanded=false
+button "choose the microphone" expanded=false opens=menu
+contentinfo "runs and terminals"
+list
+button "new terminal ctrl `"
+tooltip "more"

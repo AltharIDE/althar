@@ -1,0 +1,28 @@
+# The runtime's protocol (docs/plans/native/runtime.md, 1.2): Effect's RPC server over length-prefixed frames of the
+# wire's JSON, as the TypeScript runtime serves the contract (packages/contracts), with the rules each call is held to
+# before its handler runs (who may make it, which API version it speaks, which lane it runs in). No work logic: the
+# runtime answers the calls (althar-wire's area traits), and the cloud's sync service may serve the same way.
+[package]
+name = "althar-protocol"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# What a connection the conformance harness opens says of whom it is served as. No build for people has it.
+testing = []
+
+[dependencies]
+althar-wire = { path = "../../../../packages/contracts/rust" }
+futures-core.workspace = true
+serde_json = { workspace = true, features = ["unbounded_depth"] }
+tokio = { workspace = true, features = ["io-util", "macros", "rt", "sync", "time"] }
+tokio-util = { workspace = true, features = ["rt"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "test-util", "time"] }

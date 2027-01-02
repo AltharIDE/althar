@@ -1,7 +1,7 @@
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { copyFile, mkdtemp, readFile, stat, utimes } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
-import { dirname, join, posix, resolve, sep } from 'node:path'
+import { basename, dirname, join, posix, resolve, sep } from 'node:path'
 
 import type { ChangeTarget } from '@althar/domain'
 import { cleanUp } from '@althar/provider-adapters'
@@ -9,6 +9,7 @@ import { Cause, Context, Deferred, Duration, Effect } from 'effect'
 
 import { afterOpen, startup } from '../background/startup'
 import { GitFailed } from '../errors/errors'
+import { there } from '../files/there'
 import { refStamp, historyWhole } from './refStamps'
 import { noteLook, noteUnsure, timeAside, unnoted } from './standsOn'
 import { Foreground, reachesRemote, startApart } from '../machine/spawner'
@@ -48,8 +49,19 @@ export const gitIn = (cwd: string, args: ReadonlyArray<string>): { readonly args
 /** What marks a copy made to read someone else's code, in its git folder (`addReadCopy`). */
 const READ_COPY = 'althar-read-copy'
 
-/** Whether a folder is a copy Althar made to read someone else's code: its git folder says so. */
-export const isReadCopy = (cwd: string) => existsSync(join(cwd, '.git', READ_COPY))
+/**
+ * Whether a folder is a copy Althar made to read someone else's code, or in one: its git folder says so, or that of a folder
+ * above it. It is looked for all the way up, a few looks at the disk for each command, never only to the nearest `.git`: git
+ * itself goes on past one that is no repository, up to the copy's.
+ */
+export const isReadCopy = (cwd: string) => {
+  for (let at = resolve(cwd); ;) {
+    if (existsSync(join(at, '.git', READ_COPY))) return true
+    const up = dirname(at)
+    if (up === at) return false
+    at = up
+  }
+}
 
 /** Where the Flatpak keeps the bridge that runs Althar's own ssh on the device (flatpak/host-ssh.sh). */
 export const HOST_SSH = '/app/bin/althar-host-ssh'
@@ -215,6 +227,9 @@ export const gitOutcome = (
       stdout: stdout.trim(),
     })),
   )
+
+/** The files git names with `-z`, which writes each name as it is: without it, one with an accent comes quoted, and is found nowhere. */
+export const namesOf = (said: string) => said.split('\0').filter((name) => name !== '')
 
 /** A git command run with `env` over Althar's own: a commit written as someone (commitIdentity.ts). */
 export const gitWith = (
@@ -433,11 +448,16 @@ const runProcess = (
 /**
  * Of `paths`, those git leaves out of a worktree for its ignore rules (its own .gitignore files, its info/exclude, the
  * person's global ignores): a file it doesn't track that one of them matches. Asked on its input, never in its arguments.
+ * `env` is over Althar's own, as for another index and worktree than the folder's.
  */
-export const ignoredAmong = (cwd: string, paths: ReadonlyArray<string>): Effect.Effect<ReadonlyArray<string>, GitFailed> => {
+export const ignoredAmong = (
+  cwd: string,
+  paths: ReadonlyArray<string>,
+  env: Readonly<Record<string, string>> = {},
+): Effect.Effect<ReadonlyArray<string>, GitFailed> => {
   if (paths.length === 0) return Effect.succeed([])
   const args = ['check-ignore', '-z', '--stdin']
-  return Effect.flatMap(runProcess(60_000, cwd, args, {}, paths.map((path) => path + '\0').join('')), (result) => {
+  return Effect.flatMap(runProcess(60_000, cwd, args, env, paths.map((path) => path + '\0').join('')), (result) => {
     const code = result.error === null ? 0 : typeof result.error.code === 'number' ? result.error.code : 128
     // 1: none of them is ignored.
     if (code === 1) return Effect.succeed([])
@@ -503,13 +523,20 @@ export const untouched = <A, E, R>(cwd: string, effect: Effect.Effect<A, E, R>):
 /**
  * What a worktree holds, as a tree id: tracked and untracked files alike,
  * ignored ones aside, so any edit changes it. It stages into a copy of the
- * index, leaving the agent's own staging as it was.
+ * index, leaving the agent's own staging as it was. Files at `paths` are in it
+ * though they are ignored: each a file, or nothing there.
  */
-export const treeOf = (cwd: string): Effect.Effect<string, GitFailed> =>
+export const treeOf = (cwd: string, paths: ReadonlyArray<string> = []): Effect.Effect<string, GitFailed> =>
   Effect.acquireUseRelease(
     indexCopy(cwd, ['add', '-A']),
     (copy) =>
-      Effect.andThen(run(60_000, cwd, ['add', '-A'], { GIT_INDEX_FILE: copy }), run(60_000, cwd, ['write-tree'], { GIT_INDEX_FILE: copy })),
+      Effect.gen(function* () {
+        const env = { GIT_INDEX_FILE: copy }
+        yield* run(60_000, cwd, ['add', '-A'], env)
+        const asked = paths.map((path) => path + '\0').join('')
+        if (asked !== '') yield* run(60_000, cwd, ['update-index', '--add', '--remove', '-z', '--stdin'], env, false, asked)
+        return yield* run(60_000, cwd, ['write-tree'], env)
+      }),
     // The index's copy goes as best it can: a folder git still holds a moment after it exits leaves the tree as it was read.
     (copy) => cleanUp(dirname(copy), "where a worktree's tree was read"),
   )
@@ -555,12 +582,15 @@ export const sameWork = (cwd: string, one: string, other: string): Effect.Effect
     return (yield* workOf(cwd, one)) === (yield* workOf(cwd, other))
   }).pipe(Effect.orElseSucceed(() => false))
 
+/** The address Althar commits with, where it does as itself: no person's. */
+export const ALTHAR_EMAIL = 'althar@localhost'
+
 /** Who Althar commits as: its snapshots, and a new repository's first commit where git doesn't know who the person is. */
 const ALTHAR_IDENTITY = {
   GIT_AUTHOR_NAME: 'Althar',
-  GIT_AUTHOR_EMAIL: 'althar@localhost',
+  GIT_AUTHOR_EMAIL: ALTHAR_EMAIL,
   GIT_COMMITTER_NAME: 'Althar',
-  GIT_COMMITTER_EMAIL: 'althar@localhost',
+  GIT_COMMITTER_EMAIL: ALTHAR_EMAIL,
 }
 
 /** Commits a tree on top of a parent without touching any branch, as Althar: a snapshot a worktree can check out. */
@@ -682,8 +712,17 @@ export const remoteTip = (cwd: string, target: { readonly url: string; readonly 
 /** As remoteTip, but a remote that doesn't answer fails, rather than looking as if it hasn't the branch. */
 export const askedRemoteTip = (cwd: string, target: { readonly url: string; readonly header: string | null }, branch: string) =>
   run(60_000, cwd, ['ls-remote', '--heads', target.url, `refs/heads/${branch}`], signedIn(target)).pipe(
-    Effect.map((listed) => /^[0-9a-f]{40,64}/.exec(listed)?.[0] ?? null),
+    Effect.map((listed) => branchIn(listed, branch)),
   )
+
+/**
+ * The commit a branch is on, by what `git ls-remote --heads` listed: of that very branch, as git lists each whose name ends
+ * in the one asked for (`refs/heads/refs/heads/x` for `refs/heads/x`). Null where it isn't among them.
+ */
+const branchIn = (listed: string, branch: string) => {
+  const line = listed.split('\n').find((one) => one.endsWith(`\trefs/heads/${branch}`))
+  return line === undefined ? null : (/^[0-9a-f]{40,64}/.exec(line)?.[0] ?? null)
+}
 
 /**
  * Whether a remote, by URL, advertises any ref at all, a branch, a tag or any other: a repository just made on its host,
@@ -693,16 +732,17 @@ export const remoteHasRefs = (cwd: string, target: { readonly url: string; reado
   run(60_000, cwd, ['ls-remote', target.url], signedIn(target)).pipe(Effect.map((listed) => listed.trim() !== ''))
 
 /**
+ * Said with every fetch: what is named comes, and nothing else. A submodule that moved isn't fetched from its own remote after
+ * it, as git does where one is checked out: that remote not answering would fail, or hold up, the whole fetch.
+ */
+const FETCH_ALONE = ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--recurse-submodules=no'] as const
+
+/**
  * Fetches a remote's branch by URL into a ref here, as a push is signed in:
  * the commit it is at, or git's failure where it can't be fetched.
  */
 export const fetchedInto = (cwd: string, target: { readonly url: string; readonly header: string | null }, branch: string, ref: string) =>
-  run(
-    120_000,
-    cwd,
-    ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', target.url, `+refs/heads/${branch}:${ref}`],
-    signedIn(target),
-  ).pipe(Effect.andThen(commitOf(cwd, ref)))
+  run(120_000, cwd, [...FETCH_ALONE, target.url, `+refs/heads/${branch}:${ref}`], signedIn(target)).pipe(Effect.andThen(commitOf(cwd, ref)))
 
 /**
  * A fetch that failed, kept in the debug log with all git said (its fields,
@@ -729,13 +769,7 @@ export const fetchedRefs = (
   cwd: string,
   target: { readonly url: string; readonly header: string | null },
   refs: ReadonlyArray<{ readonly from: string; readonly into: string }>,
-) =>
-  run(
-    120_000,
-    cwd,
-    ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', target.url, ...refs.map((ref) => `+${ref.from}:${ref.into}`)],
-    signedIn(target),
-  ).pipe(Effect.asVoid)
+) => run(120_000, cwd, [...FETCH_ALONE, target.url, ...refs.map((ref) => `+${ref.from}:${ref.into}`)], signedIn(target)).pipe(Effect.asVoid)
 
 /**
  * Where git fetches from: a URL with the header that signs Althar in, or a
@@ -764,10 +798,7 @@ export const remoteHeads = (cwd: string, source: FetchSource) =>
  */
 export const branchOn = (cwd: string, source: FetchSource, branch: string) =>
   run(15_000, cwd, ['ls-remote', '--heads', source.url, `refs/heads/${branch}`], signedIn(source)).pipe(
-    Effect.map((listed): string | null | undefined => {
-      const line = listed.split('\n').find((one) => one.endsWith(`\trefs/heads/${branch}`))
-      return line === undefined ? null : (/^[0-9a-f]{40,64}/.exec(line)?.[0] ?? null)
-    }),
+    Effect.map((listed): string | null | undefined => branchIn(listed, branch)),
     Effect.orElseSucceed(() => undefined),
   )
 
@@ -777,7 +808,7 @@ export const branchOn = (cwd: string, source: FetchSource, branch: string) =>
  * nothing is written to FETCH_HEAD.
  */
 export const fetchSpecs = (cwd: string, source: FetchSource, refspecs: ReadonlyArray<string>) =>
-  run(120_000, cwd, ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', source.url, ...refspecs], signedIn(source)).pipe(
+  run(120_000, cwd, [...FETCH_ALONE, source.url, ...refspecs], signedIn(source)).pipe(
     Effect.as(true),
     Effect.orElseSucceed(() => false),
   )
@@ -964,8 +995,8 @@ const COMMON_DEFAULTS = ['main', 'master', 'trunk', 'develop']
  * open, and a project made at startup would wait for it forever.
  */
 export const defaultBranch = (cwd: string, remote = 'origin') =>
-  git(cwd, 'symbolic-ref', '--quiet', '--short', `refs/remotes/${remote}/HEAD`).pipe(
-    Effect.map((ref) => ref.slice(remote.length + 1)),
+  git(cwd, 'symbolic-ref', '--quiet', `refs/remotes/${remote}/HEAD`).pipe(
+    Effect.map((ref) => ref.slice(`refs/remotes/${remote}/`.length)),
     Effect.catch(() =>
       Effect.flatMap(git(cwd, 'remote'), (remotes) =>
         remotes.split('\n').includes(remote)
@@ -995,23 +1026,14 @@ export const defaultBranch = (cwd: string, remote = 'origin') =>
  * as these run in the person's own repository too, where theirs is.
  */
 export const fetchBranch = (cwd: string, branch: string, remote = 'origin') =>
-  gitWithin(
-    60_000,
-    cwd,
-    'fetch',
-    '--quiet',
-    '--no-tags',
-    '--no-write-fetch-head',
-    remote,
-    `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`,
-  ).pipe(
+  gitWithin(60_000, cwd, ...FETCH_ALONE, remote, `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`).pipe(
     Effect.as(true),
     Effect.orElseSucceed(() => false),
   )
 
 /** Fetches every branch of a remote, quietly: false where it couldn't be reached. FETCH_HEAD is left as it was (`fetchBranch`). */
 export const fetchRemote = (cwd: string, remote: string) =>
-  gitWithin(60_000, cwd, 'fetch', '--quiet', '--no-tags', '--no-write-fetch-head', remote).pipe(
+  gitWithin(60_000, cwd, ...FETCH_ALONE, remote).pipe(
     Effect.as(true),
     Effect.orElseSucceed(() => false),
   )
@@ -1020,15 +1042,18 @@ export const fetchRemote = (cwd: string, remote: string) =>
  * A remote URL without the credentials it may carry: `https://user:token@host/…`
  * becomes `https://host/…`. The record never holds a secret (docs/architecture/07).
  */
-export const redactUrl = (url: string) => url.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/@]*@/i, '$1')
+export const redactUrl = (url: string) => url.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/]*@/i, '$1')
 
 /** The host a remote URL names, as `gitlab.example.com`: of `https://…`, `ssh://git@…` or `git@host:path`; null where it names none (a local path). */
 export const hostNameOf = (url: string) => {
-  const found = /^[a-z][a-z0-9+.-]*:\/\/(?:[^/@]*@)?(\[[^\]]+\]|[^/:]+)/i.exec(url) ?? /^(?:[^/@:\s]+@)?([^/@:\s]+):(?!\/\/)/.exec(url)
+  const found = /^[a-z][a-z0-9+.-]*:\/\/(?:[^/]*@)?(\[[^\]]+\]|[^/:]+)/i.exec(url) ?? /^(?:[^/@:\s]+@)?([^/@:\s]+):(?!\/\/)/.exec(url)
   const name = found?.[1]?.toLowerCase()
   // A single letter is a Windows drive (`C:\\code`), not a host.
   return name === undefined || name.length < 2 ? null : name
 }
+
+/** Whether a line of `git remote -v` is a remote's URL to fetch from, or to push to. A partial clone's to fetch from ends in its filter: `(fetch) [blob:none]`. */
+const listedFor = (which: 'fetch' | 'push', line: string) => (which === 'fetch' ? /\(fetch\)(?: \[.*\])?$/ : /\(push\)$/).test(line)
 
 /** Every remote's fetch URL, without credentials. */
 export const remoteUrls = (cwd: string) =>
@@ -1036,7 +1061,7 @@ export const remoteUrls = (cwd: string) =>
     ...new Set(
       output
         .split('\n')
-        .filter((line) => line.endsWith('(fetch)'))
+        .filter((line) => listedFor('fetch', line))
         .map((line) => redactUrl(line.split(/\s+/)[1] ?? ''))
         .filter((url) => url !== ''),
     ),
@@ -1064,7 +1089,7 @@ export const namedRemotes = (cwd: string, which: 'fetch' | 'push' = 'fetch') =>
   Effect.map(git(cwd, 'remote', '-v'), (output) =>
     output
       .split('\n')
-      .filter((line) => line.endsWith(`(${which})`))
+      .filter((line) => listedFor(which, line))
       .map((line) => {
         const [name = '', url = ''] = line.split(/\s+/)
         return { name, url: redactUrl(url) }
@@ -1080,9 +1105,60 @@ export const addWorktree = (repository: string, path: string, branch: string, ba
 export const addDetachedWorktree = (repository: string, path: string, commit: string) =>
   git(repository, 'worktree', 'add', '--detach', path, commit)
 
+/** Where a path is on the disk, whether or not its own folder, or those it is in, are there still. */
+const placeOf = (path: string): string => {
+  const [around, name] = [dirname(path), basename(path)]
+  if (around === path) return path
+  try {
+    return join(realpathSync(around), name)
+  } catch {
+    return join(placeOf(around), name)
+  }
+}
+
+/**
+ * Has git forget the worktree at `path`, and the one on `branch` where one is named, where their folders are gone: their
+ * records alone, never what is on the disk. `git worktree prune` would forget every worktree whose folder isn't there now,
+ * one of the person's on a disk that isn't plugged in too, and with its record what only that holds: a detached head's
+ * commits, and what was staged. One that is locked stays, and git says so as a worktree is added in its place.
+ */
+export const forgetGone = (repository: string, path: string, branch: string | null = null) =>
+  Effect.flatMap(git(repository, 'worktree', 'list', '--porcelain'), (listed) => {
+    const at = placeOf(path)
+    // The first is the repository's own checkout.
+    const inTheWay = listed
+      .split('\n\n')
+      .slice(1)
+      .flatMap((entry) => {
+        const lines = entry.split('\n')
+        const place = lines.find((line) => line.startsWith('worktree '))?.slice('worktree '.length)
+        if (place === undefined) return []
+        const its = placeOf(place) === at || (branch !== null && lines.includes(`branch refs/heads/${branch}`))
+        return its && !there(place) ? [place] : []
+      })
+    // Without `--force`: should a folder come back meanwhile, git removes it only with nothing uncommitted in it.
+    return Effect.forEach(inTheWay, (place) => Effect.ignore(git(repository, 'worktree', 'remove', place)), { discard: true })
+  })
+
+/**
+ * The commit a worktree whose folder is gone was at, where it was on no branch: only git's record of the worktree has it,
+ * which `forgetGone` lets go of. Null where it was on one, whose branch stays, or git has no record of it.
+ */
+export const detachedGone = (repository: string, path: string) =>
+  Effect.map(git(repository, 'worktree', 'list', '--porcelain'), (listed) => {
+    const at = placeOf(path)
+    for (const entry of listed.split('\n\n').slice(1)) {
+      const lines = entry.split('\n')
+      const place = lines.find((line) => line.startsWith('worktree '))?.slice('worktree '.length)
+      if (place === undefined || placeOf(place) !== at || there(place) || !lines.includes('detached')) continue
+      return lines.find((line) => line.startsWith('HEAD '))?.slice('HEAD '.length) ?? null
+    }
+    return null
+  })
+
 /** Puts back a worktree whose folder is gone, on the branch it had: git forgets the missing one first. */
 export const restoreWorktree = (repository: string, path: string, branch: string) =>
-  Effect.andThen(git(repository, 'worktree', 'prune'), git(repository, 'worktree', 'add', path, branch))
+  Effect.andThen(forgetGone(repository, path, branch), git(repository, 'worktree', 'add', path, branch))
 
 /**
  * Changes not committed in a checkout, its own files only: a submodule's
@@ -1098,7 +1174,7 @@ export const trackedStatus = (cwd: string, submodules: 'all' | 'dirty' = 'all'):
 
 /** Puts back a worktree whose folder is gone that never had a branch, detached where it started. */
 export const restoreDetachedWorktree = (repository: string, path: string, commit: string) =>
-  Effect.andThen(git(repository, 'worktree', 'prune'), addDetachedWorktree(repository, path, commit))
+  Effect.andThen(forgetGone(repository, path), addDetachedWorktree(repository, path, commit))
 
 /**
  * Makes a copy to read someone else's code in a new folder, `path`, checked
@@ -1110,7 +1186,7 @@ export const restoreDetachedWorktree = (repository: string, path: string, commit
  * defined, so none that the code's `.gitattributes` chooses runs, as checking
  * it out, reading its status or its diff would otherwise run it, in the copy,
  * where a program it starts finds the code's own modules first. A copy git
- * couldn't finish is removed.
+ * couldn't finish, or was stopped in making, is removed.
  */
 export const addReadCopy = (repository: string, path: string, commit: string, refs: Readonly<Record<string, string>> = {}) =>
   Effect.gen(function* () {
@@ -1130,7 +1206,7 @@ export const addReadCopy = (repository: string, path: string, commit: string, re
       yield* write(join(path, '.git', 'objects', 'info', 'alternates'), `${objects}\n`)
       for (const [ref, at] of Object.entries(refs)) yield* git(path, 'update-ref', ref, at)
       yield* git(path, 'checkout', '--quiet', '--detach', commit)
-    }).pipe(Effect.tapError(() => cleanUp(path, 'a read copy that was never finished')))
+    }).pipe(Effect.onError(() => cleanUp(path, 'a read copy that was never finished')))
   })
 
 /** Paths as git lists them with `-z`: each as it is, never quoted, whatever characters it has. */
@@ -1255,6 +1331,24 @@ export const PUSHED = 'refs/althar/pushed/'
  */
 export const IN_TARGET = 'refs/althar/in-target/'
 
+/** Where Althar keeps, by worktree, the commit the person left out what came before (ADR-034): only what comes after counts. */
+export const LEFT_OUT = 'refs/althar/left-out/'
+
+/**
+ * Where Althar keeps, by its id, a commit it made itself of what was left in a folder, so it is known for one of its own:
+ * made as the person, and between turns, it would read as theirs by hand.
+ */
+export const OWN = 'refs/althar/own/'
+
+/** Keeps the commit a folder is on as one Althar made itself (`OWN`). */
+export const madeByAlthar = (cwd: string) =>
+  Effect.flatMap(git(cwd, 'rev-parse', 'HEAD'), (commit) => git(cwd, 'update-ref', `${OWN}${commit}`, commit)).pipe(
+    Effect.catch((error) => Effect.logWarning('Could not keep a commit as one Althar made', error)),
+  )
+
+/** Said with every push: what is named goes, and nothing the person's own config adds to theirs, their tags or their submodules' commits. */
+export const PUSH_ALONE = ['--no-follow-tags', '--recurse-submodules=no'] as const
+
 /**
  * Pushes HEAD to a branch of a remote by URL, never forced, unless `lease`
  * names the commit the branch must still be on there: then it replaces what
@@ -1281,6 +1375,7 @@ export const pushTo = (
       'push',
       '--quiet',
       '--no-verify',
+      ...PUSH_ALONE,
       ...(lease === undefined ? [] : [`--force-with-lease=refs/heads/${onto}:${lease}`]),
       target.url,
       `${commit}:refs/heads/${onto}`,

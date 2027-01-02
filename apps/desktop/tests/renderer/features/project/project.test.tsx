@@ -1660,7 +1660,7 @@ describe('the Talk room', () => {
     // While it works, its work folds too, under how long it has worked so far, with one line for what it is doing now.
     expect(screen.getByRole('button', { name: /^Working for / })).toBeTruthy()
     expect(screen.getByText('Reading checkout.ts')).toBeTruthy()
-    await userEvent.click(screen.getByRole('button', { name: /Interrupt/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Interrupt the coordinator' }))
     expect(client.interrupt).toHaveBeenCalledWith({ threadId: 'thc' })
     await userEvent.type(busy, 'Stop{Meta>}{Enter}{/Meta}')
     await waitFor(() => expect(client.send).toHaveBeenCalledWith({ threadId: 'thc', body: 'Stop', disposition: 'interrupt_and_continue' }))

@@ -15,7 +15,7 @@ import {
   type Memory,
   withoutAgentCredit,
 } from '../../../src/connections/codeHosts/credit'
-import { remoteTip } from '../../../src/kit/git/git'
+import { madeByAlthar, remoteTip } from '../../../src/kit/git/git'
 import { repository } from '../../support/support'
 import { identify, setConfig } from '@althar/testing'
 
@@ -154,9 +154,25 @@ const ours = () => {
   return path
 }
 
+/** When the person commits by hand in these tests, outside every turn of the task's agents. */
+const HAND = '2026-03-02T03:00:00Z'
+const inATurn = (at: number) => at !== Date.parse(HAND)
+
+/** A commit of the person's own, made outside every turn. */
+const byHand = (cwd: string, file: string, message: string) => {
+  process.env.GIT_AUTHOR_DATE = HAND
+  process.env.GIT_COMMITTER_DATE = HAND
+  try {
+    return commit(cwd, file, message)
+  } finally {
+    delete process.env.GIT_AUTHOR_DATE
+    delete process.env.GIT_COMMITTER_DATE
+  }
+}
+
 /** A task's branch off main, credited from `head` (its tip unless said), as Althar would before a send. */
 const credit = (path: string, options: Partial<CreditOptions> & { readonly coAuthor: boolean; readonly agents: ReadonlyArray<string> }) =>
-  creditBranch(path, 'task', { known: [], memory: forgetful, head: git(path, 'rev-parse', 'task'), ...options })
+  creditBranch(path, 'task', { known: [], inATurn, memory: forgetful, head: git(path, 'rev-parse', 'task'), ...options })
 
 /** A memory that keeps what it is told, as the profile does: each original, and each credited commit as done. */
 const remembering = (): Memory & { readonly kept: Map<string, string> } => {
@@ -452,6 +468,119 @@ describe('a branch', () => {
     }),
   )
 
+  it.effect('leaves a commit the person made by hand as it is, and credits an agent’s on top of it', () =>
+    Effect.gen(function* () {
+      const path = ours()
+      git(path, 'switch', '-q', '-c', 'task')
+      const hand = byHand(path, 'a.txt', 'By hand')
+      commit(path, 'b.txt', `An agent’s${claude}`)
+      const made = yield* credit(path, on)
+      yield* made.settle
+      assert.strictEqual(git(path, 'rev-parse', 'task'), made.head)
+      assert.strictEqual(git(path, 'rev-parse', 'task~1'), hand)
+      assert.strictEqual(git(path, 'log', '-1', '--format=%B', 'task'), `An agent’s\n\n${coAuthorLine}`)
+    }),
+  )
+
+  it.effect('leaves an agent’s commit under one by hand as it is too, rather than make the person’s again', () =>
+    Effect.gen(function* () {
+      const path = ours()
+      const memory = remembering()
+      git(path, 'switch', '-q', '-c', 'task')
+      const agents = commit(path, 'a.txt', `An agent’s${claude}`)
+      // A send made it again before, and never went.
+      yield* credit(path, { ...on, memory })
+      const hand = byHand(path, 'b.txt', 'By hand')
+      const seen = yield* credit(path, { ...on, memory, head: agents })
+      assert.strictEqual(seen.head, agents)
+      commit(path, 'c.txt', 'On top')
+      const made = yield* credit(path, { ...on, memory })
+      yield* made.settle
+      assert.strictEqual(git(path, 'rev-parse', 'task'), made.head)
+      assert.strictEqual(git(path, 'rev-parse', 'task~1'), hand)
+      assert.strictEqual(git(path, 'rev-parse', 'task~2'), agents)
+      assert.include(git(path, 'log', '-1', '--format=%B', 'task'), coAuthorLine)
+    }),
+  )
+
+  it.effect('credits what isn’t the person’s by hand, though it was written outside every turn', () =>
+    Effect.gen(function* () {
+      const path = ours()
+      git(path, 'switch', '-q', '-c', 'task')
+      commit(path, 'a.txt', `An agent’s${claude}`)
+      // Another tool's agent's, one Althar made of what was left, and one an agent picked or amended in its turn.
+      byHand(path, 'b.txt', `Brought in${claude}`)
+      byHand(path, 'c.txt', 'Left in the folder')
+      yield* madeByAlthar(path)
+      process.env.GIT_AUTHOR_DATE = HAND
+      try {
+        commit(path, 'd.txt', 'Picked')
+      } finally {
+        delete process.env.GIT_AUTHOR_DATE
+      }
+      const made = yield* credit(path, on)
+      yield* made.settle
+      assert.deepStrictEqual(
+        messages(path, 'main..task'),
+        ['Picked', 'Left in the folder', 'Brought in', 'An agent’s'].map((said) => `${said}\n\n${coAuthorLine}`),
+      )
+    }),
+  )
+
+  it.effect('sends a commit by hand made while the one under it went on what was sent, and moves the branch onto its copy', () =>
+    Effect.gen(function* () {
+      const path = ours()
+      const memory = remembering()
+      git(path, 'switch', '-q', '-c', 'task')
+      commit(path, 'a.txt', `An agent’s${claude}`)
+      const remote = repository()
+      const sent = yield* credit(path, { ...on, memory })
+      git(path, 'push', '-q', remote, `${sent.head}:refs/heads/task`)
+      const hand = byHand(path, 'b.txt', 'By hand')
+      // Another address of the person's, and Althar's own merge of what was merged meanwhile.
+      git(path, '-c', 'user.email=ada@home.example', 'commit', '-q', '--allow-empty', '-m', 'From home')
+      git(path, 'switch', '-q', '-c', 'theirs', 'main')
+      const theirs = commit(path, 'theirs.txt', 'Theirs')
+      git(path, 'switch', '-q', 'task')
+      git(path, '-c', 'user.name=Althar', '-c', 'user.email=althar@localhost', 'merge', '-q', '--no-edit', 'theirs')
+      const said = git(path, 'log', '--format=%an %ae %ad %cn %cd %s', 'main..task')
+
+      const next = yield* credit(path, { ...on, memory, known: [sent.head] })
+      git(path, 'push', '-q', remote, `${next.head}:refs/heads/task`)
+      // Nothing moves until it went; then the same files, people, dates and words, on what was sent before.
+      assert.strictEqual(git(path, 'rev-parse', 'task~2'), hand)
+      yield* next.settle
+      assert.strictEqual(git(path, 'rev-parse', 'task'), next.head)
+      assert.strictEqual(git(path, 'rev-parse', 'task~3'), sent.head)
+      assert.strictEqual(git(path, 'rev-parse', 'task^2'), theirs)
+      assert.strictEqual(git(path, 'log', '--format=%an %ae %ad %cn %cd %s', 'main..task'), said)
+      assert.strictEqual(git(path, 'log', '-1', '--format=%B', 'task~2'), 'By hand')
+      assert.strictEqual(git(path, 'status', '--porcelain'), '')
+
+      // The person's own push of what they commit next goes through.
+      byHand(path, 'c.txt', 'By hand again')
+      git(path, 'push', '-q', remote, 'task')
+      assert.strictEqual(git(remote, 'rev-parse', 'task'), git(path, 'rev-parse', 'task'))
+    }),
+  )
+
+  it.effect('makes an agent’s commit under a merge of Althar’s again, the merge as Althar made it', () =>
+    Effect.gen(function* () {
+      const path = ours()
+      git(path, 'switch', '-q', '-c', 'task')
+      commit(path, 'a.txt', `An agent’s${claude}`)
+      git(path, 'switch', '-q', '-c', 'theirs', 'main')
+      commit(path, 'theirs.txt', 'Theirs')
+      git(path, 'switch', '-q', 'task')
+      git(path, '-c', 'user.name=Althar', '-c', 'user.email=althar@localhost', 'merge', '-q', '--no-edit', 'theirs')
+      const said = git(path, 'log', '-1', '--format=%B')
+      const made = yield* credit(path, on)
+      yield* made.settle
+      assert.strictEqual(git(path, 'log', '-1', '--format=%B', 'task'), said)
+      assert.strictEqual(git(path, 'log', '-1', '--format=%B', 'task~1'), `An agent’s\n\n${coAuthorLine}`)
+    }),
+  )
+
   it.effect('leaves a branch that isn’t there, or needs nothing, as it is', () =>
     Effect.gen(function* () {
       const path = ours()
@@ -461,7 +590,7 @@ describe('a branch', () => {
       yield* plain.settle
       assert.strictEqual(plain.head, head)
       assert.strictEqual(git(path, 'rev-parse', 'task'), head)
-      const gone = yield* creditBranch(path, 'renamed', { ...on, known: [], memory: forgetful, head })
+      const gone = yield* creditBranch(path, 'renamed', { ...on, known: [], inATurn, memory: forgetful, head })
       assert.strictEqual(gone.head, head)
     }),
   )

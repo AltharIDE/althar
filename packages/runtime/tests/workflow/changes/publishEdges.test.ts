@@ -7,7 +7,7 @@ import { ConnectorFailed } from '@althar/connectors'
 import { type FakeService, makeFakeService } from '@althar/connectors/testing'
 import type { ProjectId } from '@althar/domain'
 import { assert, describe, it } from '@effect/vitest'
-import { Deferred, Duration, Effect, Fiber, Layer } from 'effect'
+import { Deferred, Duration, Effect, Fiber, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Changes } from '../../../src/workflow/changes/changes'
@@ -21,7 +21,7 @@ import { Runs } from '../../../src/workflow/runs/runs'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
 import { Tasks } from '../../../src/workflow/tasks/tasks'
-import { fakeConnectors, HOST, hosted, items, runtime, until } from '../../support/support'
+import { fakeConnectors, HOST, hosted, items, leadRests, runtime, until } from '../../support/support'
 import { identify } from '@althar/testing'
 
 /*
@@ -183,6 +183,7 @@ describe('opening a task’s pull request', () => {
       assert.deepStrictEqual([call.step, call.why], ['publish', 'failed_to_start'])
       assert.include(call.detail, 'The fake openChange failed (rejected)')
       assert.lengthOf(github.changes, 0)
+      yield* leadRests(task.threadId)
       yield* runs.answerStuck({
         envelope: yield* Runtime.envelope('attention.answer_stuck', {}),
         attentionId: call.id,
@@ -191,6 +192,133 @@ describe('opening a task’s pull request', () => {
       assert.deepStrictEqual(yield* published(task.threadId), ['Opened draft pull request #1.'])
       assert.lengthOf(github.changes, 1)
       assert.deepStrictEqual(yield* runsOf(task.taskId), [{ state: 'succeeded' }])
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
+  it.live('tried again, sends what its step was to and holds what came since for Ship, never while its lead is at work', () => {
+    const { working, bare, github } = onGitHub()
+    github.failNext('openChange', 'rejected', undefined, 422)
+    return Effect.gen(function* () {
+      const runs = yield* Runs
+      const sessions = yield* Sessions
+      const sql = yield* SqlClient.SqlClient
+      const task = yield* publishing(working)
+      const call = yield* stuckCall(task.taskId)
+      const folder = sql<{ path: string; branch: string; heldAt: string | null }>`
+        SELECT path, branch, held_at FROM folders WHERE task_id = ${task.taskId}`
+      const { path, branch } = (yield* folder)[0] ?? assert.fail('no worktree')
+      const step = git(path, 'rev-parse', 'HEAD')
+      writeFileSync(join(path, 'slider.txt'), 'Slider\n')
+      git(path, 'add', '-A')
+      git(path, 'commit', '-q', '-m', 'Slider')
+      yield* sessions.send({
+        envelope: yield* Runtime.envelope('thread.send', { threadId: task.threadId }),
+        threadId: task.threadId,
+        body: 'Log each retry too. [lead:hang]',
+      })
+      const running = Effect.map(sessions.running(task.threadId), (one) => Option.exists(one, (its) => its.turnRunning))
+      yield* until(running, (is) => is)
+      const again = Effect.gen(function* () {
+        yield* runs.answerStuck({
+          envelope: yield* Runtime.envelope('attention.answer_stuck', {}),
+          attentionId: call.id,
+          answer: { kind: 'retry', agentId: 'codex' },
+        })
+      })
+      assert.deepInclude(yield* Effect.flip(again), { _tag: 'ToolRefused' })
+      assert.lengthOf(github.changes, 0)
+
+      yield* sessions.interrupt(task.threadId)
+      yield* leadRests(task.threadId)
+      yield* again
+      assert.lengthOf(github.changes, 1)
+      assert.strictEqual(git(bare, 'rev-parse', branch), git(path, 'rev-parse', 'HEAD~1'))
+      assert.strictEqual(git(bare, 'log', '-1', '--format=%s', branch), git(path, 'log', '-1', '--format=%s', step))
+      const [now] = yield* folder
+      assert.isNotNull(now?.heldAt)
+      assert.deepStrictEqual(yield* runsOf(task.taskId), [{ state: 'succeeded' }])
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
+  it.live('whose end stopped before it could publish sends what its step was to when tried again, and holds what came since', () => {
+    const { working, bare, github } = onGitHub()
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`CREATE TRIGGER no_publish BEFORE INSERT ON node_attempts
+        WHEN (SELECT node_key FROM nodes WHERE id = NEW.node_id) = 'publish' BEGIN SELECT RAISE(ABORT, 'refused'); END`
+      const task = yield* publishing(working)
+      const call = yield* stuckCall(task.taskId)
+      yield* sql`DROP TRIGGER no_publish`
+      yield* leadRests(task.threadId)
+      const [folder] = yield* sql<{ path: string; branch: string }>`SELECT path, branch FROM folders WHERE task_id = ${task.taskId}`
+      const { path, branch } = folder ?? assert.fail('no worktree')
+      const step = git(path, 'log', '-1', '--format=%s')
+      writeFileSync(join(path, 'slider.txt'), 'Slider\n')
+      git(path, 'add', '-A')
+      git(path, 'commit', '-q', '-m', 'Slider')
+      yield* (yield* Runs).answerStuck({
+        envelope: yield* Runtime.envelope('attention.answer_stuck', {}),
+        attentionId: call.id,
+        answer: { kind: 'retry', agentId: 'codex' },
+      })
+      assert.lengthOf(github.changes, 1)
+      assert.strictEqual(git(bare, 'log', '-1', '--format=%s', branch), step)
+      assert.lengthOf(yield* sql`SELECT id FROM folders WHERE task_id = ${task.taskId} AND held_at IS NOT NULL`, 1)
+      assert.deepStrictEqual(yield* runsOf(task.taskId), [{ state: 'succeeded' }])
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
+  it.live('tried again once its lead wrote the branch again, sends it as it is now', () => {
+    const { working, bare, github } = onGitHub()
+    github.failNext('openChange', 'rejected', undefined, 422)
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const task = yield* publishing(working)
+      const call = yield* stuckCall(task.taskId)
+      const [folder] = yield* sql<{ path: string; branch: string }>`SELECT path, branch FROM folders WHERE task_id = ${task.taskId}`
+      const { path, branch } = folder ?? assert.fail('no worktree')
+      // Its first push reached the host before the opening failed: there, the branch goes, as the person who mended it would have it.
+      git(bare, 'branch', '-D', branch)
+      git(path, 'commit', '-q', '--amend', '-m', 'Retry, said better')
+      yield* leadRests(task.threadId)
+      yield* (yield* Runs).answerStuck({
+        envelope: yield* Runtime.envelope('attention.answer_stuck', {}),
+        attentionId: call.id,
+        answer: { kind: 'retry', agentId: 'codex' },
+      })
+      assert.strictEqual(git(bare, 'log', '-1', '--format=%s', branch), 'Retry, said better')
+      assert.deepStrictEqual(yield* sql`SELECT id FROM folders WHERE task_id = ${task.taskId} AND held_at IS NOT NULL`, [])
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
+  it.live('sends nothing in the middle of a rebase, whose head has only some of its commits', () => {
+    const { working, bare, github } = onGitHub()
+    github.failNext('openChange', 'rejected', undefined, 422)
+    return Effect.gen(function* () {
+      const runs = yield* Runs
+      const sql = yield* SqlClient.SqlClient
+      const task = yield* publishing(working)
+      yield* stuckCall(task.taskId)
+      yield* (yield* Tasks).stop({ envelope: yield* Runtime.envelope('task.stop', {}), taskId: task.taskId })
+      const [folder] = yield* sql<{ path: string; branch: string }>`SELECT path, branch FROM folders WHERE task_id = ${task.taskId}`
+      const { path, branch } = folder ?? assert.fail('no worktree')
+      const pushed = git(bare, 'rev-parse', branch)
+      for (const line of ['Slider', 'Slider, warmer']) {
+        writeFileSync(join(path, 'slider.txt'), `${line}\n`)
+        git(path, 'add', '-A')
+        git(path, 'commit', '-q', '-m', line)
+      }
+      // Stopped after the first of the two, everything committed.
+      assert.throws(() => git(path, 'rebase', '-q', '--force-rebase', '--exec', 'false', 'HEAD~2'))
+      assert.strictEqual(git(path, 'status', '--porcelain'), '')
+      const refused = yield* Effect.flip(runs.publish(task.taskId, 'person'))
+      assert.deepInclude(refused, { _tag: 'NoChangeToOpen', why: 'working' })
+      assert.strictEqual(git(bare, 'rev-parse', branch), pushed)
+      assert.lengthOf(github.changes, 0)
+      git(path, 'rebase', '--abort')
+      yield* runs.publish(task.taskId, 'person')
+      assert.strictEqual(git(bare, 'log', '-2', '--format=%s', branch), 'Slider, warmer\nSlider')
+      assert.lengthOf(github.changes, 1)
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 

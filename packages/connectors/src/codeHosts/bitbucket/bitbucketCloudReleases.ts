@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 
 import { Effect, Schema } from 'effect'
 
-import type { ConnectorFailed } from '../../http/errors'
+import { type ConnectorFailed, onceDone } from '../../http/errors'
 import type { Http } from '../../http/http'
 import type { Repository } from '../../model/model'
 import { type Gate, type HostReleases, noFiles, onlyOnTheHost, type Release, type ReleaseUpload, type Run, tagTaken } from '../releases'
@@ -215,7 +215,7 @@ export const makeBitbucketCloudReleases = (input: {
             `multipart/form-data; boundary=${boundary}`,
           )
         }
-        const after = yield* release(repository, name)
+        const after = yield* onceDone(release(repository, name))
         return after ?? { id: name, tag: name, name: null, state: 'tagged', url: `${repository.webUrl}/downloads/`, files: [] }
       }),
     runs: (repository, ref) =>

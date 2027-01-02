@@ -347,7 +347,9 @@ export function ProjectTabs({
                 >
                   {/* The dot after its name says what waits; the mark says only that work runs. */}
                   <ProjectMark seed={tab.seed} ink={tab.ink} size={15} running={tab.running} className={s.mark} />
-                  <span className={s.name}>{tab.name}</span>
+                  <span dir="auto" className={s.name}>
+                    {tab.name}
+                  </span>
                   {tab.running && <VisuallyHidden>{t.after(t.running)}</VisuallyHidden>}
                   <Yours n={tab.yours} text={t} />
                 </button>
@@ -362,7 +364,9 @@ export function ProjectTabs({
               <li key={page.id} className={cx(s.tab, s.project, page.current && s.current)}>
                 <button type="button" className={s.select} aria-current={page.current ? 'page' : undefined} onClick={page.onSelect}>
                   <Icon name="globe" size={15} className={s.logo} />
-                  <span className={s.name}>{page.title}</span>
+                  <span dir="auto" className={s.name}>
+                    {page.title}
+                  </span>
                 </button>
                 <IconButton icon="close" label={t.close(page.title)} size="small" className={s.close} onClick={page.onClose} />
               </li>

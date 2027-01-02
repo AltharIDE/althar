@@ -17,10 +17,10 @@ import { type ActorId, Ids, type IssueDraftState, newId, type ProjectId } from '
 import type { Ledger } from '@althar/persistence-sqlite'
 import { Clock, Context, Effect, Layer, Schema } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
-import { SqlClient } from 'effect/sql'
+import { SqlClient, type SqlError } from 'effect/sql'
 
 import { Connections } from '../connections/connections'
-import { envelope } from '../store/records/envelope'
+import { FollowUps } from '../store/records/followUps'
 import { DraftChanged, NotFound } from '../kit/errors/errors'
 import { Instance } from '../store/instance/instance'
 import { linesOf } from '../store/threads/issueChangeWords'
@@ -28,9 +28,12 @@ import { IssuePacing, makeIssuePace } from '../connections/issues/pace'
 import { anything, readFields, type Wanted } from '../connections/issues/fields'
 import { projectRepository } from '../connections/issues/issues'
 import { projectTracker } from '../connections/issues/projectTracker'
+import { forHost } from '../connections/codeHosts/credit'
+import { Agents } from '../store/instance/config'
 import { newIssueDraft, moveIssueDraftFrom } from '../store/records/issueDraftStates'
 import { change, fact, timestamp } from '../store/records/records'
-import { Sessions } from '../sessions/sessions'
+import { type Said, typedNow, typedParts } from '../store/records/typedWords'
+import { oweLead, owing } from '../workflow/tasks/draftsTold'
 import { addItem, updateItem } from '../store/threads/threads'
 import { ToolRefused } from '../kit/errors/toolErrors'
 
@@ -296,7 +299,14 @@ const trackerNamed = (candidate: Candidate, typed: string) =>
   (candidate.workspace !== null && (same(candidate.workspace.key, typed) || same(candidate.workspace.name, typed))) ||
   hostOf(typed) === candidate.host
 
-type Store = SqlClient.SqlClient | Instance | Ledger | SecureRandom.SecureRandom | Connections | Sessions
+type Store = SqlClient.SqlClient | Instance | Ledger | SecureRandom.SecureRandom | Connections | FollowUps
+
+/** An issue its tracker has taken: as it stands there, what was left off, and its words as they went out. */
+interface Filed {
+  readonly issue: Issue
+  readonly leftOff: ReadonlyArray<string>
+  readonly went: { readonly title: string; readonly body: string }
+}
 
 export class IssueDrafts extends Context.Service<
   IssueDrafts,
@@ -347,13 +357,14 @@ export class IssueDrafts extends Context.Service<
     discard(draftId: string, actorId: ActorId): Effect.Effect<void, unknown>
   }
 >()('@althar/runtime/IssueDrafts') {
-  static readonly layer: Layer.Layer<IssueDrafts, never, Store> = Layer.effect(
+  static readonly layer: Layer.Layer<IssueDrafts, never, Agents | Store> = Layer.effect(
     IssueDrafts,
     Effect.gen(function* () {
       const context = yield* Effect.context<Store>()
       const instance = yield* Instance
+      const agentNames = (yield* Agents).list.map((entry) => entry.definition.name)
       const connections = yield* Connections
-      const sessions = yield* Sessions
+      const followUps = yield* FollowUps
       // One filing at a time on a tracker's account, as long as Althar runs.
       const pace = makeIssuePace(yield* IssuePacing)
       const provide = <A, E>(effect: Effect.Effect<A, E, Store>) => Effect.provideContext(effect, context)
@@ -392,41 +403,48 @@ export class IssueDrafts extends Context.Service<
         set: (row: Row, at: string) => Readonly<Record<string, unknown>> & { readonly state?: IssueDraftState },
         type: string | ((row: Row) => string),
         actorId: ActorId,
-        payload?: (row: Row) => unknown,
+        payload?: (row: Row, was: Row) => Said,
+        told?: (row: Row) => Effect.Effect<string | undefined, SqlError.SqlError, SqlClient.SqlClient>,
       ) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
-          return yield* sql.withTransaction(
-            Effect.gen(function* () {
-              const row = yield* load(draftId)
-              if (!when(row)) return { changed: false as const, row }
-              const at = yield* timestamp
-              const { state, ...rest } = set(row, at)
-              const named = typeof type === 'string' ? type : type(row)
-              const revision =
-                state === undefined
-                  ? yield* change('issue_drafts', draftId, { ...rest, updatedAt: at })
-                  : yield* moveIssueDraftFrom(draftId, {
-                      from: row.state,
-                      to: state,
-                      set: { ...rest, updatedAt: at },
-                      by: `IssueDrafts.${named}`,
-                    })
-              if (revision === undefined) return { changed: false as const, row }
-              const after = yield* load(draftId)
-              yield* fact({
-                projectId: row.projectId,
-                aggregateType: 'issue_draft',
-                aggregateId: draftId,
-                revision,
-                type: named,
-                ...(payload === undefined ? {} : { payload: payload(after) }),
-                actorId,
-              })
-              yield* showCard(draftId)
-              return { changed: true as const, row: after }
-            }),
+          const { made, owed } = yield* owing(followUps, (owes) =>
+            sql.withTransaction(
+              Effect.gen(function* () {
+                const row = yield* load(draftId)
+                if (!when(row)) return { changed: false as const, row }
+                const at = yield* timestamp
+                const { state, ...rest } = set(row, at)
+                const named = typeof type === 'string' ? type : type(row)
+                const revision =
+                  state === undefined
+                    ? yield* change('issue_drafts', draftId, { ...rest, updatedAt: at })
+                    : yield* moveIssueDraftFrom(draftId, {
+                        from: row.state,
+                        to: state,
+                        set: { ...rest, updatedAt: at },
+                        by: `IssueDrafts.${named}`,
+                      })
+                if (revision === undefined) return { changed: false as const, row }
+                const after = yield* load(draftId)
+                const said = payload?.(after, row)
+                yield* fact({
+                  projectId: row.projectId,
+                  aggregateType: 'issue_draft',
+                  aggregateId: draftId,
+                  revision,
+                  type: named,
+                  ...(payload === undefined ? {} : { payload: Effect.isEffect(said) ? yield* said : said }),
+                  actorId,
+                })
+                yield* showCard(draftId)
+                const words = told === undefined ? undefined : yield* told(after)
+                if (words !== undefined) owes(yield* oweLead(followUps, after, 'issueDraft', words))
+                return { changed: true as const, row: after }
+              }),
+            ),
           )
+          return { ...made, owed }
         })
 
       /** Where the project's issues already come from: the newest issue a task came from, or a draft filed, by connection and container. */
@@ -770,7 +788,14 @@ export class IssueDrafts extends Context.Service<
               }),
               'issue_draft.changed',
               actorId,
-              (row) => ({ title: row.title }),
+              (row, was) =>
+                Effect.map(typedParts('issue_draft', draftId), (typed) => ({
+                  title: row.title,
+                  ...typedNow(typed, [
+                    ['title', was.title, row.title],
+                    ['body', was.body, row.body],
+                  ]),
+                })),
             )
             if (!result.changed) return yield* closed(result.row)
           }),
@@ -831,42 +856,23 @@ export class IssueDrafts extends Context.Service<
       }
 
       /**
-       * Tells a task's lead what the person decided about a draft of its,
-       * quietly: in its thread, as input Althar writes. Nothing for the
-       * coordinator's drafts, which it hears as news, nor for a task that is
-       * over. A lead that isn't running is told all the same: the input waits
-       * in its queue and it reads it when it is resumed.
-       */
-      const tellLead = (row: Row, words: string) =>
-        Effect.gen(function* () {
-          const sql = yield* SqlClient.SqlClient
-          const [thread] = yield* sql<{ id: string }>`
-            SELECT t.id FROM threads t JOIN tasks k ON k.id = t.task_id
-            WHERE t.id = ${row.threadId} AND t.kind = 'task' AND k.state = 'open'`
-          if (thread === undefined) return
-          yield* sessions.send({
-            envelope: yield* envelope('thread.send', { threadId: thread.id, issueDraft: row.id }, undefined, instance.systemId),
-            threadId: thread.id,
-            body: words,
-            quiet: true,
-          })
-        }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not tell a lead what became of its issue draft', cause)))
-
-      /**
        * Files a draft on its tracker: with what `create` takes as it files,
        * then the rest set by `update` right after, as a Jira status by its
        * workflow. Once the tracker has taken it, it is filed: what it then
        * left off, a field it refused or a label it hasn't, is said, never a
-       * reason to file it again.
+       * reason to file it again. Its words are cleaned here, as they go out,
+       * but for those the person typed themselves.
        */
       const fileOn = (tracker: Tracker, row: Row) =>
         Effect.gen(function* () {
           const fields = JSON.parse(row.fields) as IssueChange
           const { onCreate, after } = splitForCreate(tracker.capabilities, fields)
           const labels = Schema.decodeUnknownSync(Labels)(row.labels)
+          const typed = yield* typedParts('issue_draft', row.id)
+          const cleaned = (part: string, words: string) => (typed.has(part) ? words : forHost(words, agentNames))
+          const went = { title: cleaned('title', row.title), body: cleaned('body', row.body) }
           const filed = yield* tracker.create(row.container, {
-            title: row.title,
-            body: row.body,
+            ...went,
             labels,
             ...(row.priority === null ? {} : { priority: row.priority }),
             ...(anything(onCreate) ? { fields: onCreate } : {}),
@@ -890,7 +896,7 @@ export class IssueDrafts extends Context.Service<
               : []),
           ]
           if (set?._tag === 'Failure') yield* Effect.logWarning('A filed issue’s other fields could not be set', set.failure)
-          return { issue: now, leftOff }
+          return { issue: now, leftOff, went }
         })
 
       /**
@@ -913,9 +919,7 @@ export class IssueDrafts extends Context.Service<
        */
       const settle = (
         draftId: string,
-        made:
-          | { readonly _tag: 'Success'; readonly success: { readonly issue: Issue; readonly leftOff: ReadonlyArray<string> } }
-          | { readonly _tag: 'Failure'; readonly failure: unknown },
+        made: { readonly _tag: 'Success'; readonly success: Filed } | { readonly _tag: 'Failure'; readonly failure: unknown },
         actorId: ActorId,
       ) =>
         Effect.gen(function* () {
@@ -928,6 +932,8 @@ export class IssueDrafts extends Context.Service<
               made._tag === 'Success'
                 ? {
                     state: 'filed',
+                    // Its card, and what its drafter hears, say what is on the tracker.
+                    ...made.success.went,
                     issueRef: made.success.issue.ref,
                     issueKey: made.success.issue.key,
                     issueUrl: made.success.issue.url,
@@ -943,6 +949,14 @@ export class IssueDrafts extends Context.Service<
             (row) => (made._tag === 'Success' ? 'issue_draft.filed' : unsure(row) ? 'issue_draft.uncertain' : 'issue_draft.failed'),
             actorId,
             (row) => (row.state === 'filed' ? { key: row.issueKey, url: row.issueUrl } : { error: row.error }),
+            // Filed at once by its lead, it heard so from its tool already; filed by the person, it hears it here.
+            (row) => {
+              if (row.state !== 'filed' || (row.direct === 1 && actorId !== instance.personId)) return Effect.succeed(undefined)
+              const leftOff = Schema.decodeUnknownSync(Labels)(row.leftOff)
+              return Effect.succeed(
+                `The person filed your issue “${row.title}” on ${row.trackerName}, in ${row.containerName}, as ${row.issueKey ?? ''}: ${row.issueUrl ?? ''}. Refer to it by that key and link.${leftOff.length === 0 ? '' : ` ${leftOff.join(' ')}`}`,
+              )
+            },
           )
         })
 
@@ -965,7 +979,6 @@ export class IssueDrafts extends Context.Service<
                   ? yield* new DraftChanged({ draftId, what: 'issue' })
                   : yield* closed(marked.row)
             const row = marked.row
-            const tracker = row.trackerName
             const filing = connections.adapters(row.connectionId).pipe(
               Effect.flatMap((adapters) => {
                 const made = adapters.tracker
@@ -974,35 +987,32 @@ export class IssueDrafts extends Context.Service<
                   : // Wanting its sign-in again, the tracker isn't asked: it would refuse.
                     adapters.info.state !== 'ready'
                     ? Effect.fail(new ConnectorFailed({ product: row.product, reason: 'unauthorized', message: '' }))
-                    : pace.run<{ readonly issue: Issue; readonly leftOff: ReadonlyArray<string> }, unknown, Store>(
-                        accountOf(row, adapters.info),
-                        {
-                          // The tracker said to wait: its card says until when.
-                          waiting: (until) =>
-                            Effect.asVoid(
-                              transition(
-                                draftId,
-                                (now) => now.state === 'waiting' || now.state === 'filing',
-                                () => ({ state: 'waiting', waitingUntil: new Date(until).toISOString() }),
-                                'issue_draft.waiting',
-                                actorId,
-                                (now) => ({ until: now.waitingUntil }),
-                              ),
-                            ),
-                          // Discarded while it waited, it stops here, and the tracker is never asked.
-                          start: Effect.map(
+                    : pace.run<Filed, unknown, Store>(accountOf(row, adapters.info), {
+                        // The tracker said to wait: its card says until when.
+                        waiting: (until) =>
+                          Effect.asVoid(
                             transition(
                               draftId,
-                              (now) => now.state === 'waiting',
-                              () => ({ state: 'filing', waitingUntil: null }),
-                              'issue_draft.filing',
+                              (now) => now.state === 'waiting' || now.state === 'filing',
+                              () => ({ state: 'waiting', waitingUntil: new Date(until).toISOString() }),
+                              'issue_draft.waiting',
                               actorId,
+                              (now) => ({ until: now.waitingUntil }),
                             ),
-                            (result) => result.changed,
                           ),
-                          attempt: fileOn(made, row),
-                        },
-                      )
+                        // Discarded while it waited, it stops here, and the tracker is never asked.
+                        start: Effect.map(
+                          transition(
+                            draftId,
+                            (now) => now.state === 'waiting',
+                            () => ({ state: 'filing', waitingUntil: null }),
+                            'issue_draft.filing',
+                            actorId,
+                          ),
+                          (result) => result.changed,
+                        ),
+                        attempt: fileOn(made, row),
+                      })
               }),
             )
             // Stopped while it waits or files, it is settled as it stands: never sent, or perhaps filed.
@@ -1024,14 +1034,7 @@ export class IssueDrafts extends Context.Service<
               actorId,
             )
             if (made._tag === 'Failure') yield* Effect.logWarning('An issue draft could not be filed', made.failure)
-            // Filed at once by its lead, it heard so from its tool already; filed by the person, it hears it here.
-            if (ended.changed && ended.row.state === 'filed' && (ended.row.direct === 0 || actorId === instance.personId)) {
-              const leftOff = Schema.decodeUnknownSync(Labels)(ended.row.leftOff)
-              yield* tellLead(
-                ended.row,
-                `The person filed your issue “${ended.row.title}” on ${tracker}, in ${ended.row.containerName}, as ${ended.row.issueKey ?? ''}: ${ended.row.issueUrl ?? ''}. Refer to it by that key and link.${leftOff.length === 0 ? '' : ` ${leftOff.join(' ')}`}`,
-              )
-            }
+            if (ended.owed !== undefined) yield* followUps.release(ended.owed)
             return cardOf(ended.row)
           }),
         )
@@ -1039,25 +1042,27 @@ export class IssueDrafts extends Context.Service<
       const discard: IssueDrafts['Service']['discard'] = (draftId, actorId) =>
         provide(
           Effect.gen(function* () {
-            const sql = yield* SqlClient.SqlClient
             const result = yield* transition(
               draftId,
               discardable,
               (_, at) => ({ state: 'discarded', error: null, waitingUntil: null, decidedAt: at }),
               'issue_draft.discarded',
               actorId,
+              undefined,
+              (row) =>
+                Effect.gen(function* () {
+                  const sql = yield* SqlClient.SqlClient
+                  // A filing that ended unsure may have reached the tracker, even if a later try failed plainly: discarding closes only
+                  // the draft here, and the lead isn't told the issue doesn't exist.
+                  const [unsure] = yield* sql<{ id: string }>`
+                    SELECT id FROM record_events WHERE aggregate_type = 'issue_draft' AND aggregate_id = ${row.id} AND type = 'issue_draft.uncertain' LIMIT 1`
+                  return unsure === undefined
+                    ? `The person discarded your issue “${row.title}”: nothing was filed, so don't refer to it.`
+                    : `The person discarded your issue “${row.title}” in Althar, but an attempt to file it ended unsure, so it may be on ${row.trackerName}, in ${row.containerName}, all the same. Don't say it doesn't exist, and look for it with find_issues before you draft it again.`
+                }),
             )
             if (!result.changed) return yield* closed(result.row)
-            // A filing that ended unsure may have reached the tracker, even if a later try failed plainly: discarding closes only the
-            // draft here, and the lead isn't told the issue doesn't exist.
-            const [unsure] = yield* sql<{ id: string }>`
-              SELECT id FROM record_events WHERE aggregate_type = 'issue_draft' AND aggregate_id = ${result.row.id} AND type = 'issue_draft.uncertain' LIMIT 1`
-            yield* tellLead(
-              result.row,
-              unsure === undefined
-                ? `The person discarded your issue “${result.row.title}”: nothing was filed, so don't refer to it.`
-                : `The person discarded your issue “${result.row.title}” in Althar, but an attempt to file it ended unsure, so it may be on ${result.row.trackerName}, in ${result.row.containerName}, all the same. Don't say it doesn't exist, and look for it with find_issues before you draft it again.`,
-            )
+            if (result.owed !== undefined) yield* followUps.release(result.owed)
           }),
         )
 
@@ -1086,6 +1091,9 @@ export class IssueDrafts extends Context.Service<
               draft.state === 'filing' ? 'issue_draft.uncertain' : 'issue_draft.failed',
               instance.systemId,
               (row) => ({ error: row.error }),
+            ).pipe(
+              // One that can't be is left, and keeps none of the others back.
+              Effect.catchCause((cause) => Effect.logWarning('Could not settle an issue draft left being filed', cause)),
             )
         }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not settle the issue drafts left being filed', cause))),
       )
