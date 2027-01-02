@@ -30,6 +30,9 @@ describe.skipIf(process.platform !== 'linux')('a workspace’s updates, in eithe
         args.map((arg) => arg.replace(on.root, '<root>').replace(`feed-${which}`, 'feed').replace(on.service, 'althar-host')),
         await on.run(first, args),
       ])
+      // Its answer comes before the updater looks for another release, says what it found and is over. A service started before it
+      // is leaves a release got ready for its next start.
+      if (args.includes('--wait')) await (SYSTEMD ? settled() : on.over('update-worker'))
     }
     // Systemd has the updater look again by itself, as its timer is turned on and after each request, which the stand-in leaves
     // out. What it found is read once it rests: nothing of it runs, and nothing starts it again for a second.
@@ -108,9 +111,6 @@ describe.skipIf(process.platform !== 'linux')('a workspace’s updates, in eithe
     await ask('configure-updates', ...managed, ...on.at, ...on.named, '--automatic-updates', '--json')
     sums.push(publish(name, other, 5))
     await ask('update', ...managed, '--wait', '--json')
-    // The updater has the installation until it ends, a moment after it says it is done; a service started in that moment leaves
-    // the release for its next start.
-    await (SYSTEMD ? settled() : on.over('update-worker'))
     for (const verb of ['stop', 'start']) on.systemctl(verb, `${on.service}.service`)
     await serving()
     await status()
