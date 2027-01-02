@@ -5,12 +5,12 @@ Subject: [PATCH] gpui: a part drawn alone that asks for a frame has what it is
  in drawn too
 
 ---
- gpui/src/kept.rs   | 153 ++++++++++++++++++++++++++++++++++++++++++---
+ gpui/src/kept.rs   | 155 ++++++++++++++++++++++++++++++++++++++++++---
  gpui/src/window.rs |  24 ++++++-
- 2 files changed, 167 insertions(+), 10 deletions(-)
+ 2 files changed, 168 insertions(+), 11 deletions(-)
 
 diff --git a/gpui/src/kept.rs b/gpui/src/kept.rs
-index 1d2b77b..6e97cb8 100644
+index 1d2b77b..944a04d 100644
 --- a/gpui/src/kept.rs
 +++ b/gpui/src/kept.rs
 @@ -323,6 +323,16 @@ pub(crate) struct Facts {
@@ -99,6 +99,15 @@ index 1d2b77b..6e97cb8 100644
              let inside = &mut around.last.borrow_mut().inside;
              if !inside.iter().any(|part| Rc::ptr_eq(part, facts)) {
                  inside.push(facts.clone());
+@@ -3490,7 +3527,7 @@ pub(crate) struct Phases(Option<([Instant; 4], usize, (usize, usize))>);
+ 
+ impl Phases {
+     /// Whether they are asked for.
+-    fn said() -> bool {
++    pub(crate) fn said() -> bool {
+         static SAID: OnceLock<bool> = OnceLock::new();
+         *SAID.get_or_init(|| {
+             std::env::var("GPUI_MEASUREMENTS").is_ok_and(|said| said == "1" || said == "true")
 @@ -3836,8 +3873,15 @@ impl Window {
      /// same. None where nothing is stale, or what differs moves by the clock: it isn't in two whole frames in turn either.
      pub fn stale_in_frame(&mut self, cx: &mut App) -> Option<String> {

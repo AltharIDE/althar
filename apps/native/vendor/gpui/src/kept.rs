@@ -3527,7 +3527,7 @@ pub(crate) struct Phases(Option<([Instant; 4], usize, (usize, usize))>);
 
 impl Phases {
     /// Whether they are asked for.
-    fn said() -> bool {
+    pub(crate) fn said() -> bool {
         static SAID: OnceLock<bool> = OnceLock::new();
         *SAID.get_or_init(|| {
             std::env::var("GPUI_MEASUREMENTS").is_ok_and(|said| said == "1" || said == "true")
