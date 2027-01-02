@@ -796,6 +796,33 @@ fn changed_throughout_it_says_what_each_was_its_limits_out_from_the_start() {
     assert!(!shows("45 minutes", cx));
 }
 
+/// What it was called breaks in the line of its name, as the words of a sentence do, and not as a block under it.
+#[test]
+fn a_long_old_name_goes_on_from_the_name_and_breaks_as_it_does() {
+    let mut app = app();
+    let cx = open(&mut app, |_, _| {
+        let data = AutomationCardProps {
+            name: "Nightly upgrades".into(),
+            name_was: Some("dependencies, every one of them, ".repeat(5).into()),
+            prompt: "Bump every dependency.".into(),
+            stage: AutomationStage::Changed,
+            ..Default::default()
+        };
+        AutomationCard::new("card", data, |_, _, _| div().into_any_element()).into_any_element()
+    });
+    let lines = cx.update(|window, _| althar_kit::observe::painted_text(window));
+    assert!(
+        (lines.iter()).any(|line| line
+            .text
+            .starts_with("Nightly upgrades dependencies, every one")),
+        "{:?}",
+        lines
+            .iter()
+            .map(|line| line.text.clone())
+            .collect::<Vec<_>>()
+    );
+}
+
 /// Edited and not done, it is there again as the card is: scrolled far from, the card isn't drawn.
 #[test]
 fn a_prompt_half_edited_is_there_again_as_the_card_is_drawn_again() {

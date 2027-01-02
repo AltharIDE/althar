@@ -1817,8 +1817,10 @@ impl Core {
                 }
                 let measured = self.walk(reached.0, stop, reached.1);
                 reached = (stop, measured);
-                // Chromium counts a cloned span's left edge here and not its right, which may hang past the line.
-                let over = measured.1 > room;
+                // Chromium counts a cloned span's left edge here and not its right, which may hang past the line. Where
+                // a letter stands far into a long word is a sum of as many floats as it has before it, a thousandth of
+                // a pixel out.
+                let over = measured.1 > room + px(1. / 512.);
                 if over && found.is_some() {
                     return self.ending(before, found, room);
                 }

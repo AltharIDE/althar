@@ -1798,6 +1798,8 @@ pub struct Window {
     /// How far what is scaled or moved is drawn from there, its corner on a whole pixel
     /// ([`Self::with_paint_corner`]); none in what isn't transformed, or is zoomed.
     paint_shift: Option<Point<Pixels>>,
+    /// The corner what is scaled is put on whole pixels from, in place of the window's ([`Self::with_paint_from`]).
+    pub(crate) paint_from: Option<Point<Pixels>>,
     /// Whether what is painted is put by it where nothing scales it, too ([`Self::with_paint_on_pixel`]).
     paint_on_pixel: bool,
     /// How the glyphs and SVGs painted now are rotated ([`Self::with_paint_rotation`]).
@@ -3445,6 +3447,7 @@ impl Window {
             paint_scale: PaintScale::default(),
             carried: None,
             paint_shift: None,
+            paint_from: None,
             paint_on_pixel: false,
             sprite_rotation: TransformationMatrix::unit(),
             reported_first_baseline: None,
@@ -6850,6 +6853,45 @@ impl Window {
         })
     }
 
+    /// Puts what `f` paints on whole pixels from `corner`, the top left of a box within what is scaled, wherever that is: as
+    /// Chromium draws what a `transform` moves and scales, whose boxes are put on pixels before either. So they stand to one
+    /// another, and to their words, as they did when it is moved. Where nothing is scaled, nothing changes. Said as
+    /// what it holds is prepainted as well as painted, for a part drawn there by itself to go by it.
+    pub fn with_paint_from<R>(
+        &mut self,
+        corner: Point<Pixels>,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let previous = self.paint_from.replace(corner);
+        let result = f(self);
+        self.paint_from = previous;
+        result
+    }
+
+    /// How what is painted now is moved to be put on whole pixels, and back from there.
+    pub(crate) fn snapped_by(&self) -> Point<Pixels> {
+        match self.paint_from {
+            Some(from) if !self.paint_scale.is_identity() && !self.paint_scale.zoomed => {
+                Point::default() - from
+            }
+            _ => self.painted_shift(),
+        }
+    }
+
+    /// The shift what is scaled is drawn from, and whether it is where nothing scales it, for a part painted by itself.
+    pub(crate) fn paint_shifts(&self) -> (Option<Point<Pixels>>, bool) {
+        (self.paint_shift, self.paint_on_pixel)
+    }
+
+    pub(crate) fn set_paint_shifts(
+        &mut self,
+        shifts: (Option<Point<Pixels>>, bool),
+    ) -> (Option<Point<Pixels>>, bool) {
+        let before = self.paint_shifts();
+        (self.paint_shift, self.paint_on_pixel) = shifts;
+        before
+    }
+
     /// Draws what `f` paints as under CSS's `zoom`, which lays its boxes out at the size they are drawn: none is put
     /// on a whole pixel before it is scaled, whatever is transformed round it, and each is where it is drawn, its
     /// borders whole too, but in what a transform draws.
@@ -7109,9 +7151,10 @@ impl Window {
             if self.paint_scale.zoomed {
                 return self.snap_bounds(self.paint_scale.map_bounds(bounds));
             }
-            let Some(shift) = self.paint_shift else {
+            if self.paint_shift.is_none() && self.paint_from.is_none() {
                 return (self.paint_scale.map_bounds(bounds)).scale(self.scale_factor());
-            };
+            }
+            let shift = self.snapped_by();
             let shifted = Bounds::new(bounds.origin + shift, bounds.size);
             let snapped = self.snap_bounds(shifted).map(|length| px(length.0 * whole));
             let snapped = Bounds::new(snapped.origin - shift, snapped.size);
@@ -16242,6 +16285,40 @@ mod tests {
         cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
             .unwrap();
         assert!(ran.get());
+    }
+
+    /// A box in something scaled that is put on pixels from a corner of its own is drawn as it is there, wherever that is.
+    #[gpui::test]
+    fn test_a_box_is_put_on_pixels_from_the_corner_it_is_said_to_be(cx: &mut TestAppContext) {
+        let window = cx.add_window(|_, _| {
+            PaintTestView(Rc::new(|window| {
+                let whole = 1. / window.scale_factor();
+                let drawn = |window: &mut Window, from: Point<Pixels>, within: f32| {
+                    let at = from + point(px(within), px(0.));
+                    let bounds = Bounds::new(at, size(px(40.), px(40.)));
+                    window.with_paint_scale(0.5, Point::default(), |window| {
+                        window.with_paint_from(from, |window| window.drawn_bounds(bounds))
+                    })
+                };
+                for by in [0., 0.2, 0.45, 0.5, 0.7].map(|by| by * whole) {
+                    let from = point(px(8. + by), px(6. + by));
+                    let corner = from.map(|at| ScaledPixels(at.0 * 0.5 / whole));
+                    let bounds = drawn(window, from, 0.);
+                    for (at, is) in [
+                        (bounds.origin.x, corner.x),
+                        (bounds.origin.y, corner.y),
+                        (bounds.size.width, ScaledPixels(20. / whole)),
+                    ] {
+                        assert!((at.0 - is.0).abs() < 0.001, "{at:?} is {is:?}");
+                    }
+                    // Between pixels there, it is put on the nearest one.
+                    let bounds = drawn(window, from, 0.3 * whole);
+                    assert!((bounds.origin.x.0 - corner.x.0).abs() < 0.001);
+                }
+            }))
+        });
+        cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
     }
 
     /// A box with a `transform: scale()` is put on the whole pixel nearest its corner, snapped there, and scaled from

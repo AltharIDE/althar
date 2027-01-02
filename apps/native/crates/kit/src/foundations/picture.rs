@@ -740,10 +740,9 @@ impl Picture {
     }
 
     /// Draws it under a scale, over the whole pixels it touches and in them where the scale puts it, to an eighth of one.
-    /// Whether it did: not where nothing is scaled, nor for a canvas's, which is stretched, nor for a large one near its
-    /// own size, as what pops open passes through, where one drawing stretched does.
+    /// Whether it did: not where nothing is scaled, nor for a canvas's, which is stretched, nor while a scale near its own
+    /// size goes through it, as what pops open has it, where one drawing stretched does.
     fn scaled(&self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> bool {
-        const LARGE: f32 = 256. * 256.;
         let scaled = window.paint_scale();
         if scaled.is_identity() || self.pixels.is_some() {
             return false;
@@ -755,7 +754,7 @@ impl Picture {
         let near = (0.9..=1.1).contains(&scaled.scale);
         // One that a scale goes through, as a dialog that opens has it, is stretched: drawn at each, a few cost the frame.
         // Where the scale is as it was, it stays, and it is drawn there.
-        if near && ((right - left) * (bottom - top) > LARGE || Self::passes(bounds, window, cx)) {
+        if near && Self::passes(bounds, window, cx) {
             return false;
         }
         if right <= left || bottom <= top {

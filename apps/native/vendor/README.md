@@ -1156,6 +1156,12 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 268. **What travelled is drawn where it is a few parts at a time** (`gpui`). Once what scrolled rests, each part put where it wasn't drawn is drawn
     there: all of them in one frame, which was long, and held up what moved by then. Two are in each frame now, and all of them at once
     still before anything but the wheel is heard.
+269. **Boxes can be put on pixels from a corner of their own** (`gpui`, `Window::with_paint_from`). A box's edges are rounded to
+   the window's pixels, wherever its words stand. What is drawn larger or smaller and moved, as the cards of a graph, had its
+   boxes rounded apart from its words, half a pixel either way and another way from one place to the next, and a card drawn alone
+   another way again than with the rest. Chromium draws such a thing on a layer of its own and rounds on that. What is said to be
+   painted from a corner has its boxes, and its lines' tops, rounded from there; a part kept in it remembers the corner it was
+   drawn from, and is drawn alone from the same.
 
 ### What the patches don't do yet
 

@@ -134,8 +134,11 @@ impl Render for StoryView {
         self.drawing.pseudo.held.set(held);
         FORCES.set(!held && !self.drawing.pseudo.rules.is_empty());
         if held && !self.drawing.pseudo.rules.is_empty() {
+            // All of the next, parts kept from the last one too: a row of a list drawn only as it changes isn't told that
+            // it is forced, as it is of a real pointer.
+            window.on_next_frame(|window, _| window.refresh());
             window.request_animation_frame();
-            HELD_ASKS.set(1);
+            HELD_ASKS.set(2);
         }
         let padding = match self.layout {
             Layout::Padded | Layout::Centered => px(PADDING),

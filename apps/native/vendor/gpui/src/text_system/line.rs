@@ -649,7 +649,7 @@ fn paint_line(
         // baseline a whole number of pixels below that, from the ascent and descent of the font
         // at the size the device draws it; its decorations sit the same way on every line.
         let scale_factor = window.scale_factor();
-        let shift = window.painted_shift().y;
+        let shift = window.snapped_by().y;
         let drawn_top =
             |top: Pixels| px(snap_to_pixel((top + shift).0 * scale_factor) / scale_factor) - shift;
         let baseline_offset = point(

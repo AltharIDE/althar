@@ -2,9 +2,6 @@
 //! panel: the task folders, the profile and the logs, each with its path under its name and, at its end, its share of
 //! the whole once every size is in, and its size. What a place can do shows over its end on hover or focus: copy its
 //! path, and open it in the system's file manager. The place that can be freed leads, with the way to free it in sight.
-//!
-//! Stood in for: the refused path's field is an editable `Field` (the kit's has no read-only), focused as it appears
-//! but not selected.
 
 use std::{cell::Cell, rc::Rc};
 
@@ -412,5 +409,46 @@ fn figure(figure: &StorageFigure, id: &ElementId) -> El {
                 false => figure.text(said),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! What `Storage.stories.tsx` plays that the gallery's plays don't read.
+
+    use super::*;
+    use crate::harness::*;
+
+    /// `CopyRefused`.
+    #[test]
+    fn a_path_the_clipboard_refused_is_chosen_whole_to_copy_by_hand() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let place = serde_json::json!({
+                "id": "profile",
+                "title": "Profile",
+                "path": "/home/me/.local/share/althar",
+                "figure": { "state": "measuring" },
+            });
+            let places = vec![serde_json::from_value::<StoragePlaceRow>(place).unwrap()];
+            Storage::new("storage", places)
+                .copy(|_, _| Err(()))
+                .into_any_element()
+        });
+        // From the keys: the button the last Tab comes to before Show is the one that copies.
+        for _ in 0..6 {
+            keys("tab", cx);
+            keys("enter", cx);
+            if named(cx, Role::TextInput, "Path, Profile").is_some() {
+                break;
+            }
+        }
+        for _ in 0..4 {
+            frame(cx);
+        }
+        assert!(named(cx, Role::TextInput, "Path, Profile").is_some());
+        cx.simulate_keystrokes("secondary-c");
+        let copied = cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+        assert_eq!(copied.as_deref(), Some("/home/me/.local/share/althar"));
     }
 }
