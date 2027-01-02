@@ -1181,6 +1181,13 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     by nodes that say nothing, as those of rows drawn past what shows; and named, for one thing missing, what stood in its place in
     the list. It pairs each thing with the same one of the other frame, and compares what is over what.
 
+275. **A part drawn alone that asks for a frame has what it is in drawn too** (`gpui`). `refresh` asked for as a part is drawn has that
+    part and all it is in drawn anew in the next frame. Of one drawn alone, in parts kept around it, only the part itself was
+    known: what it had told them as it was drawn, as a step's card that has the focus moves its graph, stayed as it was until
+    something else drew them. And `refresh_before_shown` had the whole window drawn again for it. Each part knows what it was last
+    drawn in, and just those are. Nor is a scaled box painted that has no colour, which was there in one frame and not in
+    another. In the specs' build, a frame drawn again in its place says so beside the frame's phases, and who asked.
+
 ### What the patches don't do yet
 
 - **DirectWrite varies a font on `wght` alone**: patch 27 draws the weight asked for; a font's other axes (`opsz`,

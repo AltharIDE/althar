@@ -64,8 +64,9 @@ const LEAD_AFTER_YOU: f32 = 6.;
 /// How many blocks each way of the view's top are looked at for having changed: more than show and [`OVERSCAN`] holds.
 const NEAR: usize = 40;
 /// How many of them are measured again in a frame where they say what they said, and only what is around them moved; and how long
-/// after the thread last scrolled, once nothing moves.
-const AROUND: usize = 1;
+/// after the thread last scrolled, once nothing moves. Few enough that a press in the midst of it waits for none it would notice,
+/// and enough that the scrollbar is right as the thread comes to rest.
+const AROUND: usize = 8;
 const RESTS: Duration = Duration::from_millis(300);
 /// Threads whose heights are kept, at most.
 const MEMORIES: usize = 40;
@@ -2126,9 +2127,9 @@ mod tests {
             let drawn = made(&column, 1, cx);
             assert!(drawn <= still + 1, "{drawn} made, and {still} at rest");
         }
-        // Left alone, each is once: those within reach of the view, and no more then.
-        let (drawn, still) = (made(&column, 240, cx), made(&column, 1, cx));
-        assert!(drawn > 240 * still + 5, "{drawn}, {still} each at rest");
+        // Left alone, each is once, in less than a second: those within reach of the view, and no more then.
+        let (drawn, still) = (made(&column, 48, cx), made(&column, 1, cx));
+        assert!(drawn > 48 * still + 5, "{drawn}, {still} each at rest");
         assert_eq!(made(&column, 60, cx), 60 * still);
     }
 

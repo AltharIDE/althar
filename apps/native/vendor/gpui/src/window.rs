@@ -5635,6 +5635,13 @@ impl Window {
                 return drawn;
             }
             drawn.clear(cx);
+            #[cfg(any(test, feature = "test-support"))]
+            if crate::kept::Phases::said() {
+                let asked = self.keeping.asked_anew.iter().map(|at| at.to_string());
+                let asked = asked.collect::<Vec<_>>().join(", ");
+                let of = if unsound { "whole" } else { "in part" };
+                eprintln!("a frame drawn again in its place, {of}, asked at [{asked}]");
+            }
             if unsound {
                 self.refresh_whole();
             }
@@ -8068,7 +8075,7 @@ impl Window {
         if self.paint_scale.is_identity()
             || !between
             || quad.border_widths != Edges::default()
-            || quad.background.as_solid().is_none()
+            || (quad.background.as_solid()).is_none_or(|colour| colour.is_transparent())
             || self.next_frame.scene.moves_or_turns()
         {
             return None;
@@ -16207,6 +16214,21 @@ mod tests {
                         });
                     });
                 }
+            }
+        });
+    }
+
+    /// Scaled to edges between pixels or not, a box that has no colour is nowhere in the frame.
+    #[gpui::test]
+    fn a_box_scaled_that_has_no_colour_is_not_painted(cx: &mut TestAppContext) {
+        test_paint_at_scales(cx, |window| {
+            let bounds = Bounds::new(point(px(30.), px(40.)), size(px(6.), px(6.)));
+            for (opacity, painted) in [(0., false), (0.5, true)] {
+                let count = window.next_frame.scene.len();
+                window.with_paint_scale(1.77, bounds.center(), |window| {
+                    window.paint_quad(crate::fill(bounds, crate::red().opacity(opacity)));
+                });
+                assert_eq!(window.next_frame.scene.len() > count, painted);
             }
         });
     }

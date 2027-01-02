@@ -1,0 +1,274 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Bal=C3=A1zs?= <balazs@otakomaiya.com>
+Date: Sat, 2 Jan 2027 08:41:47 +0000
+Subject: [PATCH] gpui: a part drawn alone that asks for a frame has what it is
+ in drawn too
+
+---
+ gpui/src/kept.rs   | 155 ++++++++++++++++++++++++++++++++++++++++++---
+ gpui/src/window.rs |  24 ++++++-
+ 2 files changed, 168 insertions(+), 11 deletions(-)
+
+diff --git a/gpui/src/kept.rs b/gpui/src/kept.rs
+index 1d2b77b..944a04d 100644
+--- a/gpui/src/kept.rs
++++ b/gpui/src/kept.rs
+@@ -323,6 +323,16 @@ pub(crate) struct Facts {
+     /// What of a box that scrolls it is, where it is no part anyone asked for.
+     of_a_box: RefCell<Option<OfABox>>,
+     last: RefCell<Last>,
++    /// What it was last drawn in: none where that wasn't known.
++    drawn_in: RefCell<Option<DrawnIn>>,
++}
++
++/// What a part is in.
++enum DrawnIn {
++    /// Another, which is drawn anew with it where it asks for that.
++    Part(Weak<Facts>),
++    /// The window, which draws what is in none in every frame.
++    Window,
+ }
+ 
+ /// What a part was built of, held from frame to frame while it is sized: each of them lays it out otherwise, and has it
+@@ -899,6 +909,7 @@ impl Facts {
+             built: RefCell::default(),
+             of_a_box: RefCell::default(),
+             last: RefCell::default(),
++            drawn_in: RefCell::default(),
+         })
+     }
+ 
+@@ -1300,18 +1311,38 @@ impl Window {
+         result.expect("what is around a part draws it")
+     }
+ 
+-    /// The part being drawn and all those it is in; none where what is being drawn is in none, or in one drawn with nothing
+-    /// around it, whose own aren't known here.
++    /// The part being drawn and all those it is in, those not drawn now with it too; none where what is being drawn is in
++    /// none, or one of them isn't known.
+     pub(crate) fn parts_open(&self) -> Option<Vec<EntityId>> {
+-        let open = self.keeping.open.borrow();
+-        (!self.keeping.cut && !open.is_empty()).then(|| open.iter().map(|part| part.view).collect())
++        let (parts, all) = self.parts_around();
++        (all && !parts.is_empty()).then_some(parts)
+     }
+ 
+-    /// As [`Self::parts_open`], but for one drawn with nothing around it, those known here: enough for the next frame, which
+-    /// finds one notified from those around it.
++    /// As [`Self::parts_open`], but those known where not all are: enough for the next frame, which finds one notified from
++    /// those around it.
+     pub(crate) fn parts_known(&self) -> Option<Vec<EntityId>> {
++        let (parts, _) = self.parts_around();
++        (!parts.is_empty()).then_some(parts)
++    }
++
++    /// The parts open, then those the outermost of them is in, where it is drawn with nothing around it; and whether these are
++    /// all there are.
++    fn parts_around(&self) -> (Vec<EntityId>, bool) {
+         let open = self.keeping.open.borrow();
+-        (!open.is_empty()).then(|| open.iter().map(|part| part.view).collect())
++        let mut parts: Vec<_> = open.iter().map(|part| part.view).collect();
++        if !self.keeping.cut {
++            return (parts, true);
++        }
++        let mut outermost = open.first().cloned();
++        while let Some(part) = outermost {
++            outermost = match &*part.drawn_in.borrow() {
++                Some(DrawnIn::Part(around)) => around.upgrade(),
++                Some(DrawnIn::Window) => return (parts, true),
++                None => None,
++            };
++            parts.extend(outermost.as_ref().map(|part| part.view));
++        }
++        (parts, false)
+     }
+ 
+     /// The part being drawn, for what it puts over the window, which reads for it.
+@@ -1339,7 +1370,13 @@ impl Window {
+ 
+     /// Has the part `facts` known to the one it is in.
+     fn enter_part(&mut self, facts: &Rc<Facts>) {
+-        if let Some(around) = self.keeping.open.get_mut().last() {
++        let cut = self.keeping.cut;
++        let around = self.keeping.open.get_mut().last();
++        *facts.drawn_in.borrow_mut() = match around {
++            Some(around) => Some(DrawnIn::Part(Rc::downgrade(around))),
++            None => (!cut).then_some(DrawnIn::Window),
++        };
++        if let Some(around) = around {
+             let inside = &mut around.last.borrow_mut().inside;
+             if !inside.iter().any(|part| Rc::ptr_eq(part, facts)) {
+                 inside.push(facts.clone());
+@@ -3490,7 +3527,7 @@ pub(crate) struct Phases(Option<([Instant; 4], usize, (usize, usize))>);
+ 
+ impl Phases {
+     /// Whether they are asked for.
+-    fn said() -> bool {
++    pub(crate) fn said() -> bool {
+         static SAID: OnceLock<bool> = OnceLock::new();
+         *SAID.get_or_init(|| {
+             std::env::var("GPUI_MEASUREMENTS").is_ok_and(|said| said == "1" || said == "true")
+@@ -3836,8 +3873,15 @@ impl Window {
+     /// same. None where nothing is stale, or what differs moves by the clock: it isn't in two whole frames in turn either.
+     pub fn stale_in_frame(&mut self, cx: &mut App) -> Option<String> {
+         self.draw(cx).clear(cx);
++        // What a part learned as it was drawn, as that it has the focus now, is shown by the frame it asked for then.
++        for _ in 0..4 {
++            if !self.invalidator.is_dirty() {
++                break;
++            }
++            self.draw(cx).clear(cx);
++        }
+         // Something in it moves: the next frame, asked for already, has it where it goes.
+-        let moves = !self.next_frame_callbacks.borrow().is_empty();
++        let moves = self.invalidator.is_dirty() || !self.next_frame_callbacks.borrow().is_empty();
+         let kept = self.seen();
+         self.refresh_whole();
+         self.draw(cx).clear(cx);
+@@ -4930,6 +4974,97 @@ mod tests {
+         assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
+     }
+ 
++    /// A part told as it is drawn, as a card that it has the focus, moves what it is in by the frame it asks for: what was
++    /// drawn before that is late, not stale.
++    #[gpui::test]
++    fn what_a_part_asks_for_as_it_is_drawn_is_drawn_before_it_is_looked_at(
++        cx: &mut TestAppContext,
++    ) {
++        struct Canvas(Entity<usize>, Rc<Cell<usize>>);
++        impl Render for Canvas {
++            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++                let (told, at) = (self.0.clone(), self.1.clone());
++                kept("canvas", (), move |_, _| {
++                    let (told, moves) = (told.clone(), at.clone());
++                    let card = kept("card", (), move |window, cx: &mut App| {
++                        let to = *told.read(cx);
++                        if moves.replace(to) != to {
++                            window.refresh();
++                        }
++                        div().size(px(5.))
++                    });
++                    let left = px(at.get() as f32);
++                    div()
++                        .child(div().ml(left).size(px(10.)).bg(rgb(0xff0000)))
++                        .child(card)
++                })
++            }
++        }
++        let told = cx.new(|_| 0);
++        let (_, cx) = cx.add_window_view(|_, _| Canvas(told.clone(), Rc::default()));
++        cx.run_until_parked();
++        for to in [20, 40] {
++            let stale = cx.update(|window, cx| {
++                // Not by `notify`, for which a test draws a frame of its own.
++                told.update(cx, |told, _| *told = to);
++                window.invalidator.dirty_view(told.entity_id());
++                window.invalidator.set_dirty(true);
++                window.stale_in_frame(cx)
++            });
++            assert_eq!(stale, None);
++        }
++    }
++
++    /// Asked before the frame is shown, by a part drawn with nothing around it, what it is in is drawn again, and nothing else.
++    #[gpui::test]
++    fn what_a_part_drawn_alone_asks_for_is_drawn_again_with_what_it_is_in_alone(
++        cx: &mut TestAppContext,
++    ) {
++        struct Canvas(
++            Entity<usize>,
++            Rc<Cell<usize>>,
++            Rc<RefCell<Vec<&'static str>>>,
++        );
++        impl Render for Canvas {
++            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++                let (told, at, drawn) = (self.0.clone(), self.1.clone(), self.2.clone());
++                let beside = drawn.clone();
++                let canvas = kept("canvas", (), move |_, _| {
++                    drawn.borrow_mut().push("canvas");
++                    let (told, moves, drawn) = (told.clone(), at.clone(), drawn.clone());
++                    let card = kept("card", (), move |window, cx: &mut App| {
++                        drawn.borrow_mut().push("card");
++                        let to = *told.read(cx);
++                        if moves.replace(to) != to {
++                            window.refresh_before_shown();
++                        }
++                        div().size(px(5.))
++                    });
++                    let left = px(at.get() as f32);
++                    div()
++                        .child(div().ml(left).size(px(10.)).bg(rgb(0xff0000)))
++                        .child(card)
++                });
++                let beside = kept("beside", (), move |_, _| {
++                    beside.borrow_mut().push("beside");
++                    div().size(px(5.))
++                });
++                div().child(canvas).child(beside)
++            }
++        }
++        let (told, drawn) = (cx.new(|_| 0), Rc::new(RefCell::new(Vec::new())));
++        let (_, cx) = cx.add_window_view(|_, _| Canvas(told.clone(), Rc::default(), drawn.clone()));
++        cx.run_until_parked();
++        cx.update(|window, cx| window.draw(cx).clear(cx));
++        drawn.borrow_mut().clear();
++        told.update(cx, |told, cx| {
++            *told = 20;
++            cx.notify();
++        });
++        assert_eq!(*drawn.borrow(), ["card", "canvas", "card"]);
++        assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
++    }
++
+     /// Two frames are the same where each thing is and is over what it was over, whatever its number in the order; what one
+     /// lacks is named itself, and not what stands in its place in the list.
+     #[test]
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index 9403acf..dfcbc42 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -5635,6 +5635,13 @@ impl Window {
+                 return drawn;
+             }
+             drawn.clear(cx);
++            #[cfg(any(test, feature = "test-support"))]
++            if crate::kept::Phases::said() {
++                let asked = self.keeping.asked_anew.iter().map(|at| at.to_string());
++                let asked = asked.collect::<Vec<_>>().join(", ");
++                let of = if unsound { "whole" } else { "in part" };
++                eprintln!("a frame drawn again in its place, {of}, asked at [{asked}]");
++            }
+             if unsound {
+                 self.refresh_whole();
+             }
+@@ -8068,7 +8075,7 @@ impl Window {
+         if self.paint_scale.is_identity()
+             || !between
+             || quad.border_widths != Edges::default()
+-            || quad.background.as_solid().is_none()
++            || (quad.background.as_solid()).is_none_or(|colour| colour.is_transparent())
+             || self.next_frame.scene.moves_or_turns()
+         {
+             return None;
+@@ -16211,6 +16218,21 @@ mod tests {
+         });
+     }
+ 
++    /// Scaled to edges between pixels or not, a box that has no colour is nowhere in the frame.
++    #[gpui::test]
++    fn a_box_scaled_that_has_no_colour_is_not_painted(cx: &mut TestAppContext) {
++        test_paint_at_scales(cx, |window| {
++            let bounds = Bounds::new(point(px(30.), px(40.)), size(px(6.), px(6.)));
++            for (opacity, painted) in [(0., false), (0.5, true)] {
++                let count = window.next_frame.scene.len();
++                window.with_paint_scale(1.77, bounds.center(), |window| {
++                    window.paint_quad(crate::fill(bounds, crate::red().opacity(opacity)));
++                });
++                assert_eq!(window.next_frame.scene.len() > count, painted);
++            }
++        });
++    }
++
+     /// Where Chromium's `ToPixelSnappedRect` puts a span from `origin`, `length` long, in
+     /// device pixels: each edge rounded, a half up, and a pixel kept by more than 4/64 of one.
+     fn chromium_snapped_span(origin: f32, length: f32) -> (f32, f32) {
