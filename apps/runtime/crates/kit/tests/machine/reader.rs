@@ -227,3 +227,21 @@ fn reads_this_computer_as_it_is() {
     );
     assert_eq!(pressure.contention.is_some(), cfg!(unix));
 }
+
+/// One that has exited runs no more, in the moment it is reaped too.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn what_exited_is_never_said_to_run_again_as_it_is_reaped() {
+    for _ in 0..300 {
+        let mut child = Command::new("true").spawn().expect("a child started");
+        let pid = child.id();
+        while runs(pid) {
+            std::thread::yield_now();
+        }
+        let reaping = std::thread::spawn(move || child.wait());
+        while !reaping.is_finished() {
+            assert!(!runs(pid), "{pid} ran again");
+        }
+        reaping.join().unwrap().unwrap();
+    }
+}

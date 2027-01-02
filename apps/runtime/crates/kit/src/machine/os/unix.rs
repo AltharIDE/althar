@@ -169,10 +169,9 @@ pub(crate) fn process_alive(pid: u32) -> bool {
         return false;
     };
     // SAFETY: signal 0 checks only that the process exists and may be signalled; nothing is sent.
-    if unsafe { libc::kill(process, 0) } != 0 {
-        return false;
-    }
-    zombies::runs(pid).unwrap_or(true)
+    let is_found = || unsafe { libc::kill(process, 0) } == 0;
+    // Where nothing could be read of it, it may have been reaped since it was found: it is looked for again.
+    is_found() && zombies::runs(pid).unwrap_or_else(is_found)
 }
 
 /// Whether process `pid` is of the group and the session these pids lead, or led.
