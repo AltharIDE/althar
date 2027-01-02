@@ -429,18 +429,27 @@ impl Selection {
 
     /// Builds the document out of the runs; `selected` says what of a run's words, by their range, is selected.
     fn build(&self, root: &mut Vec<Said>, selected: &mut Chosen<'_>) {
-        // `apart` for the outermost: rows copied from the last frame stand in that frame's document and those drawn
-        // again in this one's, so one between two others keeps its place between them.
+        // One is found again past those after it, as a box in a line is, its words set after the line's, and past none of
+        // another drawing: rows copied from the last frame stand in that frame's document and those drawn again in this one's,
+        // wherever the two part from each other, so one between two others keeps its place between them. Of the outermost,
+        // each a drawing of its own, none is.
         fn inside<'a>(
             within: &'a mut Vec<Said>,
             standing: &Standing,
             apart: bool,
         ) -> &'a mut Vec<Said> {
-            let same = |said: &Said| matches!(said, Said::Element { standing: own, .. } if own.key == standing.key);
-            let found = match apart {
-                true => (within.last()).is_some_and(same).then(|| within.len() - 1),
-                false => within.iter().rposition(same),
-            };
+            let mut found = None;
+            for (at, said) in within.iter().enumerate().rev() {
+                let Said::Element { standing: own, .. } = said else {
+                    continue;
+                };
+                if own.key == standing.key {
+                    found = Some(at);
+                }
+                if found.is_some() || apart || own.key.0 != standing.key.0 {
+                    break;
+                }
+            }
             let at = found.unwrap_or_else(|| {
                 within.push(Said::Element {
                     standing: standing.clone(),

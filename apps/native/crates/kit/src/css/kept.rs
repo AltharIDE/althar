@@ -738,7 +738,9 @@ mod tests {
                 });
                 El::new().element(row)
             });
-            let page = El::new().id("page").style("width", "300px").children(rows);
+            let page = El::new().id("page").style("width", "300px");
+            // In a box of the page's own, which those drawn again are in another of than those copied.
+            let page = page.child(El::new().id("rows").children(rows));
             selection::selectable(&self.selection, page)
         }
     }
@@ -806,6 +808,61 @@ mod tests {
         draw(cx);
         assert_eq!(text(cx), "deux");
         nothing_is_stale(cx);
+    }
+
+    /// The rows in a window that isn't drawn again with them, as a conversation is: what holds them all is the same from one frame
+    /// to the next, and what holds each is another.
+    struct InAWindow(Entity<Rows>);
+
+    impl Render for InAWindow {
+        fn render(&mut self, _: &mut Window, _: &mut Context<InAWindow>) -> impl IntoElement {
+            let rows = self.0.clone();
+            div().child(kept("screen", (), move |_, _| {
+                El::new().id("screen").element(rows.clone().kept())
+            }))
+        }
+    }
+
+    #[test]
+    fn words_selected_keep_their_order_as_some_of_them_are_drawn_again_in_a_window_that_isnt() {
+        let mut app = app();
+        let selection = app.new(|_| Selection::new());
+        let selected = selection.clone();
+        let (view, cx) = app.add_window_view(|_, cx| {
+            InAWindow(cx.new(|cx| Rows {
+                selection: selected,
+                said: ["one", "two", "three"],
+                word: cx.new(|_| ""),
+                drawn: Rc::default(),
+            }))
+        });
+        let rows = view.read_with(cx, |view, _| view.0.clone());
+        draw(cx);
+        let text = |cx: &mut VisualTestContext| selection.read_with(cx, |it, _| it.text());
+        cx.simulate_mouse_down(point(px(1.), px(10.)), MouseButton::Left, Modifiers::none());
+        draw(cx);
+        cx.simulate_mouse_move(
+            point(px(290.), px(50.)),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        draw(cx);
+        assert_eq!(text(cx), "one\ntwo\nthree");
+        nothing_is_stale(cx);
+        for (at, said, all) in [
+            // One between two that are copied, and then one before.
+            (1, "deux", "one\ndeux\nthree"),
+            (0, "un", "un\ndeux\nthree"),
+            (1, "two", "un\ntwo\nthree"),
+        ] {
+            rows.update(cx, |rows, cx| {
+                rows.said[at] = said;
+                cx.notify();
+            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            assert_eq!(text(cx), all);
+            nothing_is_stale(cx);
+        }
     }
 
     /// Paragraphs each a part, in words selected as one: the first press on them selects them though both were copied as what
