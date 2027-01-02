@@ -15,6 +15,7 @@ mod refs;
 mod repositories;
 mod said;
 mod same_content;
+mod side_by_side;
 mod ssh_hosts;
 mod stands_on;
 mod submodules;

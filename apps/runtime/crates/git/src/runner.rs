@@ -128,7 +128,18 @@ impl Outcome {
     }
 }
 
+/// How often git is asked again where it met a worktree being made, and how long after.
+const AGAIN: usize = 10;
+const BEING_MADE: Duration = Duration::from_millis(20);
+
+/// Whether git ended as it read the record of a worktree another git had begun and not written: `fatal: failed to read
+/// .git/worktrees/one/commondir: Success`.
+fn is_being_made(stderr: &str) -> bool {
+    stderr.contains("failed to read ") && stderr.contains("/commondir: ")
+}
+
 /// One run of git: what it is given, and how what it says is kept.
+#[derive(Clone)]
 pub(crate) struct Run {
     pub(crate) args: Vec<OsString>,
     /// Over Althar's own environment.
@@ -144,6 +155,16 @@ pub(crate) struct Run {
 }
 
 impl Run {
+    /// It again, after git ended with the new branch it was to have made and no worktree on it: the branch is taken as it
+    /// is (`-B`). One that stood before is refused the first time, in other words.
+    fn with_its_branch_made(&self) -> Self {
+        let mut again = self.clone();
+        for arg in again.args.iter_mut().filter(|arg| *arg == "-b") {
+            *arg = "-B".into();
+        }
+        again
+    }
+
     pub(crate) fn new<S: AsRef<OsStr>>(args: impl IntoIterator<Item = S>) -> Self {
         Self {
             args: args
@@ -384,16 +405,33 @@ impl Git {
         // When it began is read aside: it says nothing of git's answer, and a card standing on that answer is kept as
         // before.
         let since = self.noting.time_aside();
-        match self.run_once(cwd, &run).await {
+        match self.run_past_one_being_made(cwd, &run).await {
             Err(failed) if link_broke(&failed.stderr) => {
                 if self.shared.menders.mend(cwd, since).await {
-                    self.run_once(cwd, &run).await
+                    self.run_past_one_being_made(cwd, &run).await
                 } else {
                     Err(failed)
                 }
             }
             answered => answered,
         }
+    }
+
+    /// Runs git, and its `worktree` again where it met the record of another worktree that a git beside it was still
+    /// writing, as where several tasks are made at once: git ends there, before it has made a worktree of its own.
+    async fn run_past_one_being_made(&self, cwd: &Path, run: &Run) -> Result<String, GitFailed> {
+        let mut answered = self.run_once(cwd, run).await;
+        let mut again = None;
+        for _ in 0..AGAIN {
+            match &answered {
+                Err(failed) if run.name() == "worktree" && is_being_made(&failed.stderr) => {}
+                _ => break,
+            }
+            self.shared.clock.sleep(BEING_MADE).await;
+            let run = again.get_or_insert_with(|| run.with_its_branch_made());
+            answered = self.run_once(cwd, run).await;
+        }
+        answered
     }
 
     async fn run_once(&self, cwd: &Path, run: &Run) -> Result<String, GitFailed> {
