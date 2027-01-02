@@ -43,6 +43,9 @@ pub struct Node {
     pub inline: Vec<(SharedString, SharedString)>,
     /// Whether the entrances of it and of what is under it end as they come in ([`super::El::settled`]).
     pub settled: bool,
+    /// Whether what is drawn in it is told nothing of the states of what it stands in, nor of what is beside that
+    /// ([`super::El::element_quiet`]).
+    pub quiet: bool,
     /// Whether it holds text of its own, for `:empty`.
     pub has_text: bool,
     /// Its size, where it is a container whose size is known (`container-type`), and its `container-name`: the size as it is
@@ -115,6 +118,11 @@ pub struct Worn {
 impl Node {
     /// Hashes what it is to a selector: to one after it, with what a component drew in its place.
     fn seen(&self, drawn: bool, hasher: &mut impl Hasher) {
+        self.seen_by(drawn, self.states, hasher);
+    }
+
+    /// The same, in `states`.
+    fn seen_by(&self, drawn: bool, states: States, hasher: &mut impl Hasher) {
         self.tag.hash(hasher);
         for class in self.classes.iter().filter(|one| !self.aside.contains(one)) {
             class.hash(hasher);
@@ -130,13 +138,7 @@ impl Node {
         if drawn {
             self.worn.get().hash(hasher);
         }
-        (
-            self.states,
-            self.settled,
-            self.has_text,
-            self.container_block,
-        )
-            .hash(hasher);
+        (states, self.settled, self.has_text, self.container_block).hash(hasher);
         if let Some((name, size)) = &self.container {
             name.hash(hasher);
             super::resolve::as_container(&self.classes, size.get(), hasher);
@@ -398,7 +400,13 @@ impl Tree {
             format!("{:?} {:?}", parent.colour, parent.radius).hash(hasher);
             (parent.vars.hash(), parent.items).hash(hasher);
         }
+        let mut quiet = false;
         for at in std::iter::successors(Some(node), |at| self.node(*at).parent) {
+            if quiet {
+                self.node(at).seen_by(false, States::default(), hasher);
+                continue;
+            }
+            quiet = self.node(at).quiet;
             self.node(at).seen(false, hasher);
             let beside = |way: fn(&Node) -> Option<u32>, drawn, most, hasher: &mut dyn Hasher| {
                 let mut count = 0u32;
@@ -559,6 +567,37 @@ mod tests {
             let rule = &include_str!("compiled.txt")[at..][..20];
             assert!(rule.starts_with(":nth-last-child(2)"), "{rule}");
         }
+    }
+
+    /// The words of a message are the same whether the pointer is over their turn or not, and whatever comes after what they are in;
+    /// and others where that wears another class, as one opened does, or beside one that isn't quiet.
+    #[test]
+    fn what_is_quiet_stands_as_it_did_whatever_is_pointed_at_around_it() {
+        let stood = |quiet: bool, hovered: bool, after: bool, open: &'static str| {
+            let mut tree = Tree::default();
+            let mut turn = Node::new("article");
+            turn.states = States(u16::from(hovered));
+            let turn = tree.add(None, turn);
+            let mut work = Node::new("div");
+            work.attrs.push(("data-state".into(), open.into()));
+            let work = tree.add(Some(turn), work);
+            if after {
+                tree.add(Some(turn), Node::new("p"));
+            }
+            let mut words = Node::new("");
+            words.quiet = quiet;
+            let words = tree.add(Some(work), words);
+            let mut hasher = DefaultHasher::new();
+            tree.stands(words, &mut hasher);
+            hasher.finish()
+        };
+        let still = stood(true, false, false, "open");
+        assert_eq!(still, stood(true, true, false, "open"));
+        assert_eq!(still, stood(true, false, true, "open"));
+        assert_ne!(still, stood(true, false, false, "closed"));
+        let heard = stood(false, false, false, "open");
+        assert_ne!(heard, stood(false, true, false, "open"));
+        assert_ne!(heard, stood(false, false, true, "open"));
     }
 
     /// A list that goes on from another is numbered from where it says it starts, as a markdown list from `3.` is.

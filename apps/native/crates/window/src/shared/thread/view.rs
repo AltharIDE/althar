@@ -17,7 +17,7 @@ use althar_contract::{
     NoticeItemContentOffer, NoticeItemContentSeverity, OutputText, Product, QuestionItemContent,
     QuestionItemContentState, SessionSummary, TablePage, TaskCard, ToolCallItemContentWeb,
 };
-use althar_kit::css::{El, Module, el};
+use althar_kit::css::{self, El, Module, el};
 use althar_kit::dom::Rhythm;
 use althar_kit::foundations::{
     AllowedBy as KitAllowedBy, HalftoneMark, HalftoneMarkProps, IconName,
@@ -39,7 +39,7 @@ use althar_kit_thread::gallery::{Gallery, GalleryProps, GalleryShot};
 use althar_kit_thread::mcp_act::McpAct;
 use althar_kit_thread::merge_line::{MergeLine, MergeLineProps, MergeLineRow};
 use althar_kit_thread::note_details::NoteDetails;
-use althar_kit_thread::part::{Held, Landing, lazy};
+use althar_kit_thread::part::{Held, Landing, has_opened, lazy};
 use althar_kit_thread::permission::{Allowed, AllowedItem, AllowedProps};
 use althar_kit_thread::plan::{Plan, PlanStep};
 use althar_kit_thread::question::{
@@ -399,6 +399,18 @@ pub fn earlier_turns(
     }
 }
 
+/// What an agent said, a part of its own: as its newest words come in dim and brighten they are drawn again, and nothing else of
+/// the turn they end, which may be hours long.
+pub(crate) fn said_words(id: &str, text: String, live: bool) -> Held {
+    let (id, text) = (id.to_owned(), SharedString::from(text));
+    let (kept_as, key) = (id_of("words", &id), (text.clone(), live));
+    let words = css::kept(kept_as, key, move |_, _| {
+        let said = Markdown::new(id_of("said", &id), text.clone()).streaming(live);
+        Provide::new(Rc::new(SaidIn(id.clone())), said)
+    });
+    Held::Words(words.travels(true).into_any_element())
+}
+
 /// An id of a part of the thread's.
 pub fn id_of(kind: &str, id: &str) -> SharedString {
     SharedString::from(format!("{kind}:{id}"))
@@ -707,9 +719,7 @@ impl Draws {
     }
 
     pub fn markdown(&self, message: &MessagePart) -> Held {
-        let said =
-            Markdown::new(id_of("said", &message.id), message.text.clone()).streaming(message.live);
-        Held::any(Provide::new(Rc::new(SaidIn(message.id.clone())), said))
+        said_words(&message.id, message.text.clone(), message.live)
     }
 
     /// A failed turn: the problem, its way out beside it, and the agent's words under it where they say more. The ways
@@ -1326,7 +1336,8 @@ impl Draws {
         self.opens(FileArtifact::new(id, props), file)
     }
 
-    /// Its work's header: how long it worked, what it said on the way, what it does now, and what it opens to.
+    /// Its work's header: how long it worked, what it said on the way, what it does now, and whether it opens and to what, which
+    /// needn't be made before it has been ([`has_opened`]).
     #[allow(clippy::too_many_arguments)]
     pub fn worked_for(
         self: &Rc<Self>,
@@ -1336,16 +1347,17 @@ impl Draws {
         live: bool,
         on_the_way: Vec<(String, String)>,
         doing: Option<&super::parts::Doing>,
-        trail: Vec<Held>,
+        (opens, trail): (bool, Vec<Held>),
         window: &mut Window,
         cx: &mut App,
     ) -> Held {
         let mut worked = WorkedFor::new(id_of("worked", id), took.to_owned())
             .live(live)
-            .said(
-                on_the_way
-                    .into_iter()
-                    .map(|(id, text)| Held::any(Markdown::new(id_of("way", &id), text))),
+            .on_the_way(
+                (on_the_way.into_iter())
+                    .map(|(id, text)| (id.into(), text.into()))
+                    .collect(),
+                |id, text| Markdown::new(id_of("way", id), text.clone()).into_any_element(),
             );
         if let Some(spent) = spent {
             worked = worked.spent(spent_words(spent).into_iter().map(Into::into).collect());
@@ -1359,6 +1371,7 @@ impl Draws {
                 doing.text.clone(),
             ))]);
         }
+        worked = worked.opens(opens);
         if !trail.is_empty() {
             worked = worked.held(trail);
         }
@@ -1398,11 +1411,16 @@ impl Draws {
             } else {
                 Vec::new()
             };
-            let trail = block
-                .work
-                .iter()
-                .flat_map(|part| self.part(part, window, cx))
-                .collect();
+            let mut steps = (block.work.iter()).map(|part| self.part(part, window, cx));
+            let opens = steps.any(|step| !step.is_empty());
+            drop(steps);
+            let worked = id_of("worked", &block.id);
+            let trail = match *has_opened(&worked.into(), window, cx).read(cx) {
+                true => (block.work.iter())
+                    .flat_map(|part| self.part(part, window, cx))
+                    .collect(),
+                false => Vec::new(),
+            };
             let time = block.spent.clone().map(|spent| Spent {
                 total: spent.work,
                 place: 0.0,
@@ -1419,7 +1437,7 @@ impl Draws {
                 working,
                 on_the_way,
                 block.doing.as_ref(),
-                trail,
+                (opens, trail),
                 window,
                 cx,
             );
@@ -1685,7 +1703,7 @@ impl Draws {
                 .element(Markdown::new(id_of("summary", id), text.clone())),
             LineMore::Setting { change } => match cards_view::setting(id, change, &self.cards) {
                 Held::El(drawn) => drawn,
-                Held::Any(drawn) => El::new().element(drawn),
+                Held::Any(drawn) | Held::Words(drawn) => El::new().element(drawn),
             },
             LineMore::Said {
                 text,

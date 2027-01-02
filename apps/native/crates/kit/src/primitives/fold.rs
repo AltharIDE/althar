@@ -229,6 +229,8 @@ fn fold(
     bleed: bool,
     eases: bool,
     children: Vec<AnyElement>,
+    // Made only while any of it shows.
+    shows: Option<Make>,
     style: StyleRefinement,
     window: &mut Window,
     cx: &mut App,
@@ -255,6 +257,10 @@ fn fold(
     // Folded away: laid out but not drawn, so what it holds keeps its state and its width, as the web keeps it
     // mounted, and is out of the tab order and the accessibility tree, as the web's inert content is.
     let gone = !open && openness <= 0.;
+    let mut children = children;
+    if !gone && let Some(make) = shows {
+        children.push(make(window, cx));
+    }
     let mut inner = el(&STYLES, if bleed { "inner bleed" } else { "inner" })
         .on(div().id("inner"))
         // Shut, it is `visibility: hidden`, which GPUI draws as nothing at all: here what it holds isn't drawn
@@ -402,12 +408,15 @@ impl RenderOnce for Fold {
             self.bleed,
             false,
             self.children,
+            None,
             self.style,
             window,
             cx,
         )
     }
 }
+
+type Make = Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>;
 
 /// What shows while `open`, opening and folding away as a fold does, with no trigger of its own. The web keeps what it
 /// last showed as it folds; here the consumer goes on drawing it until it has folded away.
@@ -416,6 +425,7 @@ pub struct Unfold {
     id: ElementId,
     open: bool,
     children: Vec<AnyElement>,
+    made: Option<Make>,
     style: StyleRefinement,
 }
 
@@ -425,8 +435,19 @@ impl Unfold {
             id: id.into(),
             open,
             children: Vec::new(),
+            made: None,
             style: StyleRefinement::default(),
         }
+    }
+
+    /// Holds what `make` makes, after any child given, and only while any of it shows: folded away, it isn't made, and what it
+    /// kept goes. For what is much, and nobody's to come back to.
+    pub fn made(
+        mut self,
+        make: impl FnOnce(&mut Window, &mut App) -> AnyElement + 'static,
+    ) -> Unfold {
+        self.made = Some(Box::new(make));
+        self
     }
 }
 
@@ -451,6 +472,7 @@ impl RenderOnce for Unfold {
             false,
             true,
             self.children,
+            self.made,
             self.style,
             window,
             cx,

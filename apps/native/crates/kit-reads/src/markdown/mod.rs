@@ -36,6 +36,7 @@ use draw::LinkHost;
 pub use draw::{blocks_of, code_names_in, safe_href, words_of};
 use fresh::Freshness;
 use lexed::Lexed;
+pub use long::column;
 use long::{Long, Longs, Part, is_long};
 
 use althar_kit::{

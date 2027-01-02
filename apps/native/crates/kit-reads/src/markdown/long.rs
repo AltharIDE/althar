@@ -14,8 +14,9 @@ use std::{
 
 use althar_kit::css::El;
 use gpui_kit::{
-    AnyElement, Bounds, Div, ElementId, IntoElement as _, ParentElement as _, Pixels, ScrollHandle,
-    Stateful, StatefulInteractiveElement as _, Styled as _, canvas,
+    AnyElement, App, Bounds, Div, ElementId, InteractiveElement as _, IntoElement as _,
+    ParentElement as _, Pixels, ScrollHandle, Stateful, StatefulInteractiveElement as _,
+    Styled as _, Window, canvas, div,
 };
 
 /// How many blocks a text has before it is laid out in part: one still being written, which is laid out again for each
@@ -147,6 +148,55 @@ impl Longs {
     }
 }
 
+/// How many of a column's are all drawn, before only those about what shows are.
+const COLUMN: usize = 20;
+
+/// A column of `count`, a gap of its own style's between them, each as tall as it is: `el`, a box with no scroll of its own,
+/// holding those about what shows of it, and the room of the rest, as a long text's blocks are. One that grows at its end, as
+/// what an agent says on the way while it works, then costs what shows of it, however long it has worked. All are drawn where
+/// the window is read whole, or what is selected in it copied. `guess` says how tall one not drawn yet may be; `draw` makes
+/// one, a kept part that no selector sees beside the others, as which are beside it changes with what shows.
+pub fn column(
+    id: ElementId,
+    el: El,
+    count: usize,
+    guess: impl Fn(usize) -> f32,
+    draw: impl Fn(usize) -> AnyElement,
+    window: &mut Window,
+    cx: &mut App,
+) -> El {
+    let long = window.use_keyed_state(id.clone(), cx, |_, _| {
+        Rc::new(RefCell::new(Long::default()))
+    });
+    let long = long.read(cx).clone();
+    let host = div().id(id);
+    #[cfg(test)]
+    let whole = WHOLE.get();
+    #[cfg(not(test))]
+    let whole = false;
+    let whole = whole || window.is_read_whole() || althar_kit::text::selection::copying_all(cx);
+    if whole || count <= COLUMN {
+        return (0..count)
+            .fold(el, |el, at| el.element_quiet(draw(at), true))
+            .on(host);
+    }
+    let (parts, unmeasured) = long.borrow_mut().parts(count, guess);
+    if unmeasured {
+        window.request_animation_frame();
+    }
+    let mut el = el;
+    for part in parts {
+        el = match part {
+            Part::Block(at) => el.element_quiet(draw(at), true),
+            // The column's own gap is before it too.
+            Part::Held { height, .. } => el.child(room(0., height)),
+        };
+    }
+    let handle = long.borrow().handle.clone();
+    el.on(host.track_scroll(&handle))
+        .finish(move |host| watched(host, long))
+}
+
 /// The margin of a list's first item, which moves all it is the first of down.
 pub const ITEM_MARGIN: f32 = 3.;
 
@@ -164,10 +214,14 @@ pub fn watched(host: Stateful<Div>, long: Rc<RefCell<Long>>) -> AnyElement {
         .child(
             canvas(
                 move |bounds, window, _| {
-                    let view = window.content_mask().bounds;
+                    // What shows of it, and how far past that it is drawn, to go along as it is scrolled.
+                    let (view, drawn) = (window.shown_mask().bounds, window.content_mask().bounds);
                     let from = |edge: Pixels| f32::from(edge - bounds.top());
                     let (top, bottom) = (from(view.top()), from(view.bottom()));
-                    if long.borrow_mut().saw(top, bottom) {
+                    let past = (view.top() - drawn.top()).max(drawn.bottom() - view.bottom());
+                    let mut long = long.borrow_mut();
+                    long.past = f32::from(past).clamp(0., PAST);
+                    if long.saw(top, bottom) {
                         window.request_animation_frame();
                     }
                 },
@@ -181,6 +235,8 @@ pub fn watched(host: Stateful<Div>, long: Rc<RefCell<Long>>) -> AnyElement {
         .into_any_element()
 }
 
+/// How far past what shows of it a part is drawn to go along as it scrolls, at most ([`gpui_kit::Kept::travels`]).
+const PAST: f32 = 600.;
 /// How many blocks not measured yet are drawn in a frame beside those that show.
 const MEASURED: usize = 16;
 /// How many are drawn at either end before what shows of the text is known.
@@ -216,6 +272,8 @@ pub struct Long {
     drawn: Vec<Part>,
     /// What shows of it, from its top, in the last frame.
     pub shows: Option<(f32, f32)>,
+    /// How far past that it was drawn.
+    past: f32,
     /// What showed when what it draws was chosen.
     chosen: Option<(f32, f32)>,
 }
@@ -241,7 +299,7 @@ impl Long {
                 }
             }
             Some((top, bottom)) => {
-                let reach = bottom - top;
+                let reach = self.reach(top, bottom);
                 let mut at = 0.;
                 for (room, wanted) in self.rooms.iter().zip(&mut wanted) {
                     let start = at + room.gap;
@@ -315,11 +373,17 @@ impl Long {
         }
     }
 
+    /// How far past what shows its blocks are laid out: as much again either way, and, drawn past that itself, twice as far, as it
+    /// says where it is only once it was scrolled past what was drawn.
+    fn reach(&self, top: f32, bottom: f32) -> f32 {
+        (bottom - top).max(self.past * 2.)
+    }
+
     /// Hears what shows of the text, once a frame is laid out: whether another is to be drawn for it, as it was
     /// scrolled further than what was laid out reaches.
     pub fn saw(&mut self, top: f32, bottom: f32) -> bool {
         self.shows = Some((top, bottom));
-        let reach = (bottom - top).max(1.);
+        let reach = self.reach(top, bottom).max(1.);
         self.chosen.is_none_or(|(was, to)| {
             (was - top).abs() > reach / 2. || (to - bottom).abs() > reach / 2.
         })

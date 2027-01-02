@@ -13,7 +13,7 @@ use althar_kit::{
     },
 };
 use gpui_kit::{
-    AnyElement, App, ElementId, IntoElement, ParentElement as _, SharedString, Window, div,
+    AnyElement, App, ElementId, Entity, IntoElement, ParentElement as _, SharedString, Window, div,
 };
 
 /// A part made as an element of the kit's CSS, its root the element selectors read.
@@ -35,6 +35,8 @@ impl IntoEl for El {
 pub enum Held {
     El(El),
     Any(AnyElement),
+    /// A message's words, a part of their own ([`El::element_quiet`]).
+    Words(AnyElement),
 }
 
 impl Held {
@@ -52,6 +54,7 @@ impl Held {
         match self {
             Held::El(part) => el.child(part),
             Held::Any(element) => el.element(element),
+            Held::Words(element) => el.element_quiet(element, false),
         }
     }
 }
@@ -112,7 +115,9 @@ fn risen(held: Held, rise: Transform) -> Held {
     match held {
         held if rise.is_none() => held,
         Held::El(part) => Held::El(rising(part, rise)),
-        Held::Any(element) => Held::Any(moved(div().child(element), rise).into_any_element()),
+        Held::Any(element) | Held::Words(element) => {
+            Held::Any(moved(div().child(element), rise).into_any_element())
+        }
     }
 }
 
@@ -125,6 +130,13 @@ pub(crate) fn rising(part: El, rise: Transform) -> El {
             .style("opacity", rise.opacity.to_string())
             .style("translate", format!("0 {}px", rise.dy)),
     }
+}
+
+/// Whether the work named `id` ([`crate::WorkedFor`], [`crate::WorkLine`]) has been opened since it came on the page: until then
+/// none of its steps is there, as its fold makes none of them, so what draws it needn't make them either. An agent's two
+/// hours hold hundreds, and their turn is drawn again for each.
+pub fn has_opened(id: &ElementId, window: &mut Window, cx: &mut App) -> Entity<bool> {
+    window.use_keyed_state((id.clone(), "has-opened"), cx, |_, _| false)
 }
 
 /// An element made when it is laid out, in its place in the tree, rather than when what holds it is made: so a part

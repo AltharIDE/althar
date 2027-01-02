@@ -9,7 +9,7 @@
 
 use std::rc::Rc;
 
-use crate::part::{Held, IntoEl, holding, lazy};
+use crate::part::{Held, IntoEl, has_opened, holding, lazy};
 use althar_kit::{
     aria::{Aria, AriaExt as _},
     css::{El, Module, el},
@@ -88,6 +88,14 @@ impl WorkLine {
     /// Every step of the work, in order, shown when opened. Without them, the line doesn't open.
     pub fn held(mut self, held: impl IntoIterator<Item = Held>) -> WorkLine {
         self.children.get_or_insert_default().extend(held);
+        self
+    }
+
+    /// It opens, if `opens`, to steps that [`has_opened`] said needn't be made yet.
+    pub fn opens(mut self, opens: bool) -> WorkLine {
+        if opens {
+            self.children.get_or_insert_default();
+        }
         self
     }
 
@@ -205,6 +213,7 @@ impl IntoEl for WorkLine {
         let row_id: ElementId = (id.clone(), "row").into();
         let body = holding(el(&STYLES, "body"), children);
         let (controlled, on) = (self.open, self.on_open_change);
+        let yet = has_opened(&id, window, cx);
         work.element(DisclosureTrigger::new(OpenWith(Box::new(move |opening| {
             (
                 lazy(move |window, cx| {
@@ -239,6 +248,7 @@ impl IntoEl for WorkLine {
                     if controlled.is_none() {
                         kept.update(cx, |kept, _| *kept = next);
                     }
+                    yet.update(cx, |yet, _| *yet |= next);
                     if let Some(on) = &on {
                         on(next, window, cx);
                     }

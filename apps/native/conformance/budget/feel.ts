@@ -758,6 +758,7 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
     }
     await hand.within(3000)
     await all('calm')
+    const began = Date.now()
     for (const title of [other, unopened[0] ?? other, long]) {
       await open({ thread: thread(title) })
       await rest()
@@ -787,6 +788,14 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
     await hand.go(`#/projects/${project}?room=board`)
     await rest()
     await scrolls('at work, a terminal up: the board', width * 0.15, height * 0.35)
+    // And once the answer has come in for five minutes: what it costs to move is no more for its length.
+    await open({ thread: thread(long) })
+    await act('key control+grave')
+    while (Date.now() - began < 300_000) await act('wait 2000')
+    await rest()
+    await shot('busy-five-minutes')
+    await scrolls('at work, five minutes in: back through the thread', width / 2, height / 2, -1)
+    await moves('at work, five minutes in: the finder', 400, ['key ctrl+k', 'key Escape'])
     await hand.within(15_000)
   }
 

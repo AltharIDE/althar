@@ -147,7 +147,7 @@ impl IntoEl for SystemLine {
         for held in children {
             fold = fold.child(match held {
                 Held::El(part) => part.into_any_element(),
-                Held::Any(element) => element,
+                Held::Any(element) | Held::Words(element) => element,
             });
         }
         el(&STYLES, "line")
