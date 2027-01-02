@@ -190,7 +190,7 @@ fn lines_at(stale: &str, window: &mut Window, cx: &mut App) -> Vec<Result<String
 #[cfg(feature = "test-hooks")]
 fn is_a_time(line: &str) -> bool {
     static TIME: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"^(\D* )?(just now|\d+[smhd]( \d+s)?)( ago)?$").expect("a pattern")
+        regex::Regex::new(r"^(\D* )?(just now|\d+:\d\d|\d+[smhd]( \d+s)?)( ago)?$").expect("a pattern")
     });
     TIME.is_match(line)
 }
@@ -292,6 +292,7 @@ mod tests {
             "1m ago",
             "just now",
             "Starts in 20s",
+            "4:59",
         ] {
             assert!(is_a_time(time), "{time}");
         }

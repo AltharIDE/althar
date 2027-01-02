@@ -324,24 +324,31 @@ impl DispatchTree {
         }
     }
 
-    /// Each node: what it is in, and what it says.
+    /// Each node that says something to a key or a focus: which of those it is in, and what it says. One that says nothing, as
+    /// of what a list draws past what shows of it, is none to either.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn said(&self) -> Vec<String> {
-        (self.nodes.iter())
-            .map(|node| {
-                let heard = (
-                    node.key_listeners.len(),
-                    node.action_listeners.len(),
-                    node.modifiers_changed_listeners.len(),
-                );
-                format!(
-                    "in {:?}, {:?}, focus {:?}, hears {heard:?}",
-                    node.parent.map(|parent| parent.0),
-                    node.context,
-                    node.focus_id
-                )
-            })
-            .collect()
+        let mut said: Vec<String> = Vec::new();
+        // By each node, the last of those at or above it that says something: what it is in comes before it.
+        let mut nearest: Vec<Option<usize>> = Vec::new();
+        for node in &self.nodes {
+            let within = node.parent.and_then(|parent| nearest[parent.0]);
+            let heard = (
+                node.key_listeners.len(),
+                node.action_listeners.len(),
+                node.modifiers_changed_listeners.len(),
+            );
+            if node.context.is_none() && node.focus_id.is_none() && heard == (0, 0, 0) {
+                nearest.push(within);
+                continue;
+            }
+            nearest.push(Some(said.len()));
+            said.push(format!(
+                "in {within:?}, {:?}, focus {:?}, hears {heard:?}",
+                node.context, node.focus_id
+            ));
+        }
+        said
     }
 
     pub fn truncate(&mut self, index: usize) {
@@ -992,6 +999,32 @@ mod tests {
         cx.simulate_modifiers_change(crate::Modifiers::control());
         cx.simulate_keystrokes("ctrl-b");
         cx.simulate_modifiers_change(crate::Modifiers::default());
+    }
+
+    /// What is said of it is what a key can come to: a node that says nothing is none, and what is in one is in what that is in.
+    #[test]
+    fn nodes_that_say_nothing_are_not_said() {
+        let said = |rows: usize| {
+            let mut tree = test_dispatch_tree(Vec::new());
+            tree.push_node();
+            tree.set_key_context(KeyContext::parse("page").unwrap());
+            for _ in 0..rows {
+                tree.push_node();
+                tree.push_node();
+                tree.pop_node();
+                tree.pop_node();
+            }
+            tree.push_node();
+            tree.push_node();
+            tree.set_key_context(KeyContext::parse("field").unwrap());
+            tree.pop_node();
+            tree.pop_node();
+            tree.pop_node();
+            tree.said()
+        };
+        assert_eq!(said(0), said(7));
+        assert_eq!(said(0).len(), 2);
+        assert!(said(0)[1].starts_with("in Some(0), "), "{:?}", said(0));
     }
 
     #[test]

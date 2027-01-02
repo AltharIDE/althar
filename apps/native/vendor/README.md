@@ -1176,6 +1176,11 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     drawn up to five times before it is shown. Where the fifth still asks, every frame of the window costs five: who asked is
     written to its errors, once each, and the specs' driver fails the spec by it.
 
+274. **What is compared of two frames is what shows and what a key can come to** (`gpui`, tests alone). `stale_in_frame` took two things
+    that looked the same for different where their numbers in the order weren't, which only what overlaps is told by; told the tree keys go by
+    by nodes that say nothing, as those of rows drawn past what shows; and named, for one thing missing, what stood in its place in
+    the list. It pairs each thing with the same one of the other frame, and compares what is over what.
+
 ### What the patches don't do yet
 
 - **DirectWrite varies a font on `wght` alone**: patch 27 draws the weight asked for; a font's other axes (`opsz`,
