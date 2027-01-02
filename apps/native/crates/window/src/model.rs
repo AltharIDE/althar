@@ -155,6 +155,8 @@ pub struct Scope {
     changed: Rc<dyn Fn()>,
     /// Whether what changes on it concerns its own view alone ([`Scope::apart`]).
     apart: bool,
+    /// Whether what its models read does ([`Scope::reads_alone`]).
+    alone: bool,
     /// How what streams on a thread is told, where its view hears it apart ([`Scope::streaming_to`]).
     streamed: Option<Rc<dyn Fn()>>,
     /// Asked as it changes, whether what it tells is held back.
@@ -169,6 +171,7 @@ impl Scope {
             runtime,
             changed: Rc::new(changed),
             apart: false,
+            alone: false,
             streamed: None,
             holds: None,
         }
@@ -189,6 +192,16 @@ impl Scope {
     pub fn apart(self) -> Scope {
         Scope {
             apart: true,
+            ..self
+        }
+    }
+
+    /// The same, for a view that alone draws what the models on it read of the workspace: as a read of theirs lands
+    /// ([`Scope::landed`]) no other view is drawn again. What is pressed is told to all still. A view that shows one of them
+    /// too has to be told by this one.
+    pub fn reads_alone(self) -> Scope {
+        Scope {
+            alone: true,
             ..self
         }
     }
@@ -236,6 +249,16 @@ impl Scope {
     /// How its view is told, for what outlives it to tell it while it is there: what several screens share.
     pub fn hearing(&self) -> Weak<dyn Fn()> {
         Rc::downgrade(&self.changed)
+    }
+
+    /// Tells the view that what a model on it reads of the workspace came, or is another: no press, so it may be told a turn later,
+    /// and to it alone where no other draws it.
+    #[cfg_attr(any(test, feature = "test-hooks"), track_caller)]
+    pub fn landed(&self) {
+        match self.alone {
+            true => self.clone().apart().changed(),
+            false => self.changed(),
+        }
     }
 
     /// Tells the view a model on it changed.
@@ -495,5 +518,20 @@ mod tests {
         drop(task);
         runtime.adjust(1_000);
         assert_eq!(*state.get(), 3, "stopped with its task");
+    }
+
+    /// A view that alone draws what its models read is told as it lands, and nothing else in the window is drawn again for it; a
+    /// press is told to all.
+    #[test]
+    fn what_lands_is_told_to_the_view_that_alone_draws_it() {
+        let (scope, told) = Scope::counted(TestRuntime::new().runtime());
+        let was = moved();
+        scope.landed();
+        assert_eq!((told.get(), moved()), (1, was + 1), "others may draw it");
+        let alone = scope.clone().reads_alone();
+        alone.landed();
+        assert_eq!((told.get(), moved()), (2, was + 1));
+        alone.changed();
+        assert_eq!((told.get(), moved()), (3, was + 2));
     }
 }

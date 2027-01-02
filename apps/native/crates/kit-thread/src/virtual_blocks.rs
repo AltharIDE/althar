@@ -24,7 +24,7 @@ use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, VecDeque},
     rc::Rc,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use althar_kit::{
@@ -43,7 +43,7 @@ use althar_kit::{
 };
 use althar_kit_reads::shell::NameAt;
 use gpui_kit::{
-    AnyElement, App, AvailableSpace, Bounds, Edges, Element, ElementId, FollowMode, Global,
+    AnyElement, App, AvailableSpace, Bounds, Edges, Element, ElementId, Entity, FollowMode, Global,
     GlobalElementId, InspectorElementId, InteractiveElement as _, IntoElement, LayoutId,
     ListAlignment, ListOffset, ListState, ParentElement as _, Pixels, Position, RenderOnce, Role,
     ScrollbarGutter, SharedString, StatefulInteractiveElement as _, Style, Styled as _, Window,
@@ -63,8 +63,10 @@ const LEAD: f32 = 30.;
 const LEAD_AFTER_YOU: f32 = 6.;
 /// How many blocks each way of the view's top are looked at for having changed: more than show and [`OVERSCAN`] holds.
 const NEAR: usize = 40;
-/// How many of them are measured again in a frame where they say what they said, and only what is around them moved.
-const AROUND: usize = 2;
+/// How many of them are measured again in a frame where they say what they said, and only what is around them moved; and how long
+/// after the thread last scrolled, once nothing moves.
+const AROUND: usize = 1;
+const RESTS: Duration = Duration::from_millis(300);
 /// Threads whose heights are kept, at most.
 const MEMORIES: usize = 40;
 
@@ -244,7 +246,9 @@ impl Blocks {
     /// Has the blocks beyond the view that aren't drawn from what they were measured from measured again, those alone: the
     /// list takes the height of what it doesn't show as it was, so a card that came to say more out of sight left the
     /// scrollbar as if it said less. The web's `ResizeObserver` hears of it.
-    fn measure_changed(&self, of: impl Fn(usize) -> Of) {
+    ///
+    /// `looks` at most at so many of those around which alone something moved, and says whether there are more.
+    fn measure_changed(&self, of: impl Fn(usize) -> Of, looks: usize) -> bool {
         let (list, count) = (&self.0.list, self.len());
         let top = match list.is_following_tail() {
             true => count,
@@ -269,11 +273,14 @@ impl Blocks {
                 (None, _) => {}
             }
         }
-        // Any model moves what is around every block, and hardly ever how tall one is: laid out all at once, dozens far out
-        // of sight held the frame up, and stayed in memory with it. Those next to the view first.
+        // Any model moves what is around every block, twenty times a second while agents work, and hardly ever how tall one is:
+        // laid out as it did, those out of sight held every such frame up, and stayed in memory with it. Those next to the view
+        // first, and none while anything moves ([`Looks`]).
         around.sort_by_key(|at| at.abs_diff(top));
-        changed.extend(around.into_iter().take(AROUND));
+        let more = around.len() > looks;
+        changed.extend(around.into_iter().take(looks));
         list.measure_again(changed);
+        more
     }
 
     /// Hears that the thread is drawn, on screen since `opened`: what came to it before then, or in its first moments, is
@@ -833,6 +840,34 @@ impl Element for Whole {
     }
 }
 
+/// Which of the blocks out of sight are looked at again, for being as tall as they were: a few once nothing moves, and then a few more.
+#[derive(Default)]
+struct Looks {
+    /// How many may be in the next frame.
+    due: usize,
+    /// More wait for nothing to move.
+    waits: bool,
+    /// Where the thread was, and when it last was elsewhere.
+    top: (usize, Pixels),
+    scrolled: Option<Instant>,
+}
+
+/// Has `looks` drawn by once nothing moves, and the thread hasn't scrolled for a moment.
+fn look_again(looks: Entity<Looks>, window: &mut Window, cx: &mut App) {
+    window.once_still(cx, move |window, cx| {
+        let now = motion::now(cx);
+        let scrolls =
+            (looks.read(cx).scrolled).is_some_and(|at| now.saturating_duration_since(at) < RESTS);
+        if scrolls {
+            return look_again(looks, window, cx);
+        }
+        looks.update(cx, |looks, cx| {
+            (looks.due, looks.waits) = (AROUND, false);
+            cx.notify();
+        });
+    });
+}
+
 /// Far over the window, where nothing drawn is seen or pressed.
 const AWAY: Pixels = px(-1_000_000.);
 
@@ -853,7 +888,20 @@ impl RenderOnce for VirtualBlocks {
             let set = set.clone();
             Rc::new(move |at| (from(at), set(at), wide))
         };
-        self.blocks.measure_changed(&*of);
+        let looks = window.use_keyed_state(("thread-looks", thread), cx, |_, _| Looks::default());
+        let due = looks.update(cx, |looks, cx| {
+            let top = self.blocks.0.list.logical_scroll_top();
+            if std::mem::replace(&mut looks.top, (top.item_ix, top.offset_in_item))
+                != (top.item_ix, top.offset_in_item)
+            {
+                looks.scrolled = Some(motion::now(cx));
+            }
+            std::mem::take(&mut looks.due)
+        });
+        if self.blocks.measure_changed(&*of, due) && !looks.read(cx).waits {
+            looks.update(cx, |looks, _| looks.waits = true);
+            look_again(looks, window, cx);
+        }
         let make: RenderAt = Rc::new(move |at, window, cx| {
             let set = set(at);
             let held = arrivals::within(Some(opened), || render(at, window, cx));
@@ -2042,6 +2090,45 @@ mod tests {
         column.grow("b2", 184.);
         frame(cx);
         assert_eq!(most(&column), 2284.);
+    }
+
+    /// While agents work, what is around every block moves all the time: none out of sight is laid out for it as the thread is
+    /// scrolled, and all are once it rests, a few at a time.
+    #[test]
+    fn what_is_out_of_sight_is_looked_at_again_only_once_nothing_moves() {
+        let mut app = app();
+        let column = Column::new(0, 30);
+        column.around.set(Some(0));
+        let cx = column.show(&mut app);
+        for by in [-100., 100.] {
+            for _ in 0..30 {
+                column.thread.scroll_by(by);
+                frame(cx);
+            }
+        }
+        column.thread.scroll_by(-900.);
+        frame(cx);
+        let made = |column: &Column, frames: usize, cx: &mut gpui_kit::VisualTestContext| {
+            column.made.set(0);
+            for _ in 0..frames {
+                cx.executor().advance_clock(Duration::from_millis(16));
+                cx.run_until_parked();
+                frame(cx);
+            }
+            column.made.get()
+        };
+        made(&column, 240, cx);
+        let still = made(&column, 1, cx);
+        for at in 1..60 {
+            column.around.set(Some(at));
+            column.thread.scroll_by(if at % 20 < 10 { -4. } else { 4. });
+            let drawn = made(&column, 1, cx);
+            assert!(drawn <= still + 1, "{drawn} made, and {still} at rest");
+        }
+        // Left alone, each is once: those within reach of the view, and no more then.
+        let (drawn, still) = (made(&column, 240, cx), made(&column, 1, cx));
+        assert!(drawn > 240 * still + 5, "{drawn}, {still} each at rest");
+        assert_eq!(made(&column, 60, cx), 60 * still);
     }
 
     /// A thread opens at its bottom, past where its first block is laid out: the scrollbar knows it all the same.

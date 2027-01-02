@@ -155,7 +155,7 @@ impl Running {
             repositories: workspace.reads().watch(
                 &keys::repositories(project_id),
                 true,
-                move || told.changed(),
+                move || told.landed(),
             ),
             toward: WorkToward::new(workspace.clone(), scope, project_id),
             picked: State::new(picked, scope),

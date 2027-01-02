@@ -71,12 +71,11 @@ use crate::features::task::changes::ran_last;
 use crate::features::task::composer_view::{AsideParts, RUNS, merging_back, merging_pills};
 use crate::features::task::screen::TaskScreen;
 use crate::features::team::ChangesTeam;
-use crate::model::moved;
 use crate::navigation::{At, Place, place::ProjectSearch};
 use crate::shared::cards::run_of::RanAt;
 use crate::shared::cards::run_of::{RunOpen, fix_of, printed_by};
 use crate::shared::code::open_in::EditorKept;
-use crate::shared::code::view::{CodeBeside, Steps, editors_elsewhere};
+use crate::shared::code::view::{CodeBeside, CodeSaid, Steps, editors_elsewhere};
 use crate::shared::composer::attachments::{Receiver, takes_images};
 use crate::shared::composer::chips_view::{Reopens, comment_chips};
 use crate::shared::composer::comments::CommentOn;
@@ -202,7 +201,7 @@ pub struct TalkScreen {
     /// The canvas shown there, by its id, where it is one.
     canvas: Option<String>,
     /// What the conversation's parts are given, while nothing it is made of moves.
-    shell: KeptShell<(u64, String, Option<String>, Links)>,
+    shell: KeptShell<(CodeSaid, String, Option<String>, Links)>,
     /// What is open beside it, and how wide, over the board where that shows.
     benches: Benches,
     board_place: OverBoard,
@@ -1624,7 +1623,7 @@ impl Render for TalkScreen {
             }),
         });
         let of = (
-            moved(),
+            self.opened.code().said(),
             self.model.thread_id().to_owned(),
             self.canvas.clone(),
             links(Some(&self.project_id), cx),

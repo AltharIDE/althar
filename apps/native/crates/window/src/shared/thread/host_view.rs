@@ -46,8 +46,11 @@ type EditorOf = Box<dyn Fn(&str) -> Option<OpenIt>>;
 /// What a thread's screen gives the parts in it, kept for as long as nothing it is made of moved: a row is taken from the
 /// last frame while it is given the same (`althar_kit::css::kept`), and what is made anew is another.
 ///
-/// `K` is what it is made of: how often any model said it changed ([`crate::model::moved`]: what is open beside the thread,
-/// and the editors there are), and what else its screen puts in it.
+/// `K` is what it is made of: what of its code they are drawn by ([`CodeSaid`]: what is open beside the thread, the names found
+/// and the editor there is), and what else its screen puts in it. Never how often anything changed: each message of a thread
+/// is given it, and would be drawn again for all that an agent does.
+///
+/// [`CodeSaid`]: crate::shared::code::view::CodeSaid
 pub struct KeptShell<K>(Option<(K, Rc<ThreadShell>)>);
 
 impl<K> Default for KeptShell<K> {
@@ -441,7 +444,7 @@ impl ThreadHost {
             Some(task) if (at.changed.as_ref()).is_none_or(|(path, _)| *path != file.path) => {
                 let told = self.0.scope.clone();
                 let read = change_read(&task, &file.path, version);
-                let watch = reads.watch(&read, true, move || told.changed());
+                let watch = reads.watch(&read, true, move || told.landed());
                 at.changed = Some((file.path.clone(), watch));
             }
             Some(_) => {}

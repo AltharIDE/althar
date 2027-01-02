@@ -168,7 +168,7 @@ impl Picks {
         }
         let told = || {
             let told = self.scope.borrow().clone();
-            move || told.changed()
+            move || told.landed()
         };
         let commands = match (asks, thread_id, agent_id) {
             (true, Some(thread), Some(agent)) => Some(self.workspace.reads().watch(

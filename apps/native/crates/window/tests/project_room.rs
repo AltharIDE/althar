@@ -17,6 +17,7 @@ use althar_store::screens::Thread;
 use althar_store::sync::GATHER;
 use althar_store::testing::ChangeOptions;
 use althar_store::wire::{CollectionKey, KeptObject};
+use althar_window::data::boards::Stood;
 use althar_window::data::boards::board_snapshot_of;
 use althar_window::features::project::model::ProjectModel;
 use althar_window::features::project::plan_card::{PlanNow, Plans};
@@ -728,4 +729,35 @@ fn what_failed_in_the_conversation_is_said_over_its_composer_alone() {
     for room in [Room::Both, Room::Board, Room::Talk, Room::Settings] {
         assert_eq!(model.said_over(room), None);
     }
+}
+
+/// A screen that shows a card or two of a board is drawn again as one of those is another, and not as another task's agent works;
+/// where it read all of the board, for any.
+#[test]
+fn what_a_screen_read_of_the_board_is_what_it_hears_of() {
+    let view = view();
+    let other = (view.opened.fake).add_task(&view.project, "Round it", none());
+    view.opened.fake.deliver();
+    idle(&view.opened);
+    let stood = Stood::new(view.opened.workspace.clone());
+    let renames = |task: &str, title: &str| {
+        view.opened.fake.rename(task, title, none());
+        view.opened.fake.deliver();
+        idle(&view.opened);
+    };
+    let title = || stood.task(&view.task).map(|task| task.title);
+    assert!(!stood.moved(), "it read nothing");
+    assert_eq!(title().as_deref(), Some("Add a retry"));
+    assert!(!stood.moved());
+    renames(&other, "Round refunds");
+    assert!(!stood.moved(), "another task's");
+    renames(&view.task, "Retry twice");
+    assert!(stood.moved());
+    assert!(!stood.moved(), "said once");
+    assert_eq!(title().as_deref(), Some("Retry twice"));
+    // One it asked for that isn't there yet, until it is.
+    assert!(stood.task("none").is_none() && !stood.moved());
+    assert!(stood.board(&view.project).is_some());
+    renames(&other, "Round refunds to the cent");
+    assert!(stood.moved());
 }

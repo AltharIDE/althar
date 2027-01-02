@@ -290,7 +290,7 @@ impl<S: Head> Conversation<S> {
         let told = scope.clone();
         let head = workspace
             .reads()
-            .watch(&of.head, shown, move || told.changed());
+            .watch(&of.head, shown, move || told.landed());
         let conversation = Conversation {
             inner: Rc::new(Inner {
                 workspace,
@@ -431,7 +431,7 @@ impl<S: Head> Conversation<S> {
                 drop(showing);
                 inner.awaited.stands();
                 if waited {
-                    scope.changed();
+                    scope.landed();
                 }
             }
         }

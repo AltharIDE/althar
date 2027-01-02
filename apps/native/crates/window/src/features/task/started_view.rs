@@ -13,7 +13,6 @@ use gpui_kit::{App, IntoElement, ParentElement, Styled, Window, div};
 use jiff::Timestamp;
 
 use super::model::TaskModel;
-use crate::data::boards::board_read;
 use crate::features::board::started::{Stands, StartedTone, stands_of, started_text};
 use crate::shared::tasks::TaskStatus;
 use crate::shared::thread::kit;
@@ -38,13 +37,7 @@ fn kit_tone(tone: &StartedTone) -> KitTone {
 
 /// The project's board as the window has read it, for what shows the tasks a lead started: none until it is read.
 pub fn board_of(model: &TaskModel, project_id: &str) -> Option<Rc<BoardSnapshot>> {
-    let synced = model.workspace().synced();
-    let board = synced
-        .store()
-        .screens()
-        .board(project_id)
-        .read(&synced.snapshot());
-    board_read(&board)
+    model.stood().board(project_id)
 }
 
 /// Whether a task the lead started counts down to starting on its own: its chip needs the clock to tick.

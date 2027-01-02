@@ -140,7 +140,7 @@ impl EditorList {
             .can_call(<calls::PlaceInTask as althar_contract::Call>::RULES.tag);
         let read = editors_read(workspace.id == HERE, can_place, host);
         let told = scope.clone();
-        let watch = workspace.reads().watch(&read, true, move || told.changed());
+        let watch = workspace.reads().watch(&read, true, move || told.landed());
         EditorList {
             workspace,
             read,

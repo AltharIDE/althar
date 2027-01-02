@@ -5,11 +5,12 @@
 
 use std::{
     cell::RefCell,
+    collections::BTreeMap,
     rc::Rc,
     sync::{Arc, Weak},
 };
 
-use althar_client::Failed;
+use althar_client::{Failed, Workspace};
 use althar_contract::{
     ApiError, BoardCall, BoardSnapshot, BoardTask, CheckoutWait, ErrorCode, ErrorCodeNotFound,
     ErrorCodeNotFoundWhat, HeardBoardCall, HomeCall, HomeTask, Queued,
@@ -346,4 +347,80 @@ pub fn home_board_of(home: &HomeScreen) -> Option<(Vec<HomeWork>, Vec<HomeAsked>
             .then_with(|| a.call.id.cmp(&b.call.id))
     });
     Some((tasks, calls))
+}
+
+/// What a screen that isn't a board shows of one: the cards it asked for and, where it asked for all of it, the board, each as it
+/// was last read. It is drawn again as one of those is another, and not for every card an agent elsewhere moves: what it reads
+/// is what it hears of.
+pub struct Stood {
+    workspace: Rc<Workspace>,
+    cards: RefCell<BTreeMap<String, Option<Shown>>>,
+    boards: RefCell<BTreeMap<String, Arc<Board>>>,
+}
+
+impl Stood {
+    pub fn new(workspace: Rc<Workspace>) -> Stood {
+        Stood {
+            workspace,
+            cards: RefCell::default(),
+            boards: RefCell::default(),
+        }
+    }
+
+    /// A task as its project's board has it, where the store holds that.
+    pub fn task(&self, task_id: &str) -> Option<BoardTask> {
+        let card = self.card(task_id);
+        let task = card.as_ref().and_then(task_of);
+        self.cards.borrow_mut().insert(task_id.to_owned(), card);
+        task
+    }
+
+    /// A project's board as the window has read it: none until it is.
+    pub fn board(&self, project_id: &str) -> Option<Rc<BoardSnapshot>> {
+        let board = self.whole(project_id);
+        let read = board_read(&board);
+        self.boards
+            .borrow_mut()
+            .insert(project_id.to_owned(), board);
+        read
+    }
+
+    /// Whether any of it is another than it was read, which it is read as from here on.
+    pub fn moved(&self) -> bool {
+        let mut moved = false;
+        for (id, was) in &mut *self.cards.borrow_mut() {
+            let now = self.card(id);
+            let same = match (&*was, &now) {
+                (Some(was), Some(now)) => Arc::ptr_eq(was, now),
+                (was, now) => was.is_none() && now.is_none(),
+            };
+            moved |= !same;
+            *was = now;
+        }
+        for (id, was) in &mut *self.boards.borrow_mut() {
+            let now = self.whole(id);
+            moved |= !Arc::ptr_eq(was, &now);
+            *was = now;
+        }
+        moved
+    }
+
+    fn card(&self, task_id: &str) -> Option<Shown> {
+        let synced = self.workspace.synced();
+        let cards = synced
+            .store()
+            .screens()
+            .cards_by_id(&[task_id.to_owned()])
+            .read(&synced.snapshot());
+        cards.first()?.clone()
+    }
+
+    fn whole(&self, project_id: &str) -> Arc<Board> {
+        let synced = self.workspace.synced();
+        synced
+            .store()
+            .screens()
+            .board(project_id)
+            .read(&synced.snapshot())
+    }
 }

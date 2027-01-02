@@ -121,7 +121,7 @@ impl RunsModel {
         let told = scope.clone();
         let read = keys::coordinator(project_id);
         RunsModel {
-            coordinator: Rc::new(workspace.reads().watch(&read, true, move || told.changed())),
+            coordinator: Rc::new(workspace.reads().watch(&read, true, move || told.landed())),
             gone: Rc::new(GoneAtOnce::new()),
             inner: State::new(Inner::default(), scope),
             puts: Rc::default(),

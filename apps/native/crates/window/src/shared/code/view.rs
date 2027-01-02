@@ -138,6 +138,8 @@ type Found = (Rc<HashMap<String, CodeFound>>, Rc<FoundNames>);
 struct Asked {
     watch: FoundWatch,
     given: Option<Found>,
+    /// What was found as its texts were last told so ([`CodeBeside::said`]).
+    told: Option<Rc<HashMap<String, CodeFound>>>,
 }
 
 /// The panel's keys: M goes through a markdown file's ways, as a page, with what the task changed marked, and as its source,
@@ -258,6 +260,8 @@ struct Beside {
     /// The name stepped to, while the thread brings it into view.
     sought: RefCell<Option<(Named, WhereNamed)>>,
     steps: RefCell<Option<Steps>>,
+    /// How often some names were found, or others for them, since.
+    finds: Cell<u64>,
     /// The name pointed at, as its peek reads it.
     peeked: RefCell<Option<(SharedString, Rc<CodePanel>)>>,
     task_id: RefCell<Option<String>>,
@@ -266,6 +270,15 @@ struct Beside {
     /// again as a file opens and closes, and not as it is read.
     read_on: Scope,
     read: Entity<Streams>,
+}
+
+/// What a thread's parts are drawn by of its code ([`CodeBeside::said`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct CodeSaid {
+    finds: u64,
+    opened: Option<SharedString>,
+    editor: Option<String>,
+    sought: Option<(String, String, usize)>,
 }
 
 /// A thread's code: what its names name, and the file open beside it.
@@ -303,6 +316,7 @@ impl CodeBeside {
             from: RefCell::default(),
             sought: RefCell::default(),
             steps: RefCell::default(),
+            finds: Cell::default(),
             peeked: RefCell::default(),
             task_id: RefCell::default(),
             scope: scope.clone(),
@@ -404,7 +418,15 @@ impl CodeBeside {
         if !asked.contains_key(&key) {
             let all: Vec<String> = names.iter().map(ToString::to_string).collect();
             let watch = self.0.host.use_found(key.said_in.as_deref(), &all);
-            asked.insert(key.clone(), Asked { watch, given: None });
+            let told = watch.data();
+            asked.insert(
+                key.clone(),
+                Asked {
+                    watch,
+                    given: None,
+                    told,
+                },
+            );
             if asked.len() > KEPT {
                 asked.shift_remove_index(0);
             }
@@ -439,6 +461,42 @@ impl CodeBeside {
         .into_any_element()
     }
 
+    /// What of the thread's code its parts are drawn by: that is given them anew as it is another ([`CodeBeside::shell`]), and not
+    /// for all that the thread is told of. What it opens and does it reads as it is pressed.
+    pub fn said(&self) -> CodeSaid {
+        for one in self.0.asked.borrow_mut().values_mut() {
+            let now = one.watch.data();
+            let same = match (&one.told, &now) {
+                (Some(was), Some(now)) => Rc::ptr_eq(was, now),
+                (was, now) => was.is_none() && now.is_none(),
+            };
+            if !same {
+                one.told = now;
+                self.0.finds.set(self.0.finds.get() + 1);
+            }
+        }
+        let sought = self.0.sought.borrow();
+        CodeSaid {
+            finds: self.0.finds.get(),
+            opened: self.opened_key(),
+            editor: self.0.host.editors().list().main().map(|main| main.id),
+            sought: (sought.as_ref()).map(|(named, at)| {
+                (
+                    named.said_in.clone(),
+                    named.key.clone(),
+                    at.as_ptr() as usize,
+                )
+            }),
+        }
+    }
+
+    /// The reference open beside the thread, by its key.
+    fn opened_key(&self) -> Option<SharedString> {
+        (self.0.open.borrow().as_ref())
+            .and_then(|panel| as_kit::<kit::FoundCode>(panel.found()))
+            .map(|found| kit::code_key(&found))
+    }
+
     /// What the thread's parts are given of its code.
     pub fn shell(&self) -> ThreadShell {
         ThreadShell {
@@ -457,13 +515,7 @@ impl CodeBeside {
             self.clone(),
             self.clone(),
         );
-        let opened = self
-            .0
-            .open
-            .borrow()
-            .as_ref()
-            .and_then(|panel| as_kit::<kit::FoundCode>(panel.found()))
-            .map(|found| kit::code_key(&found));
+        let opened = self.opened_key();
         let main = self.0.host.editors().list().main();
         CodeShell {
             found: Rc::new(move |names, _, _| finds.found(names)),

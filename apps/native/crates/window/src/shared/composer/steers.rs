@@ -14,7 +14,7 @@ impl Steers {
     pub fn new(workspace: &Workspace, scope: &Scope) -> Steers {
         let told = scope.clone();
         let reads = workspace.reads();
-        Steers(reads.watch(&keys::settings(), false, move || told.changed()))
+        Steers(reads.watch(&keys::settings(), false, move || told.landed()))
     }
 
     /// Its conversation shows, or no longer does.

@@ -127,7 +127,7 @@ impl Awaited {
     pub(super) fn stands(&self) {
         self.inner.due.set(true);
         if self.inner.kept_back.take() {
-            self.inner.scope.changed();
+            self.inner.scope.landed();
         }
     }
 

@@ -3,6 +3,7 @@
 
 #![cfg(feature = "views")]
 
+mod code_fixtures;
 mod support;
 
 use std::cell::Cell;
@@ -19,11 +20,13 @@ use althar_window::features::project::room::ProjectRoom;
 use althar_window::features::project::talk_view::{Said, TalkScreen};
 use althar_window::navigation::place::ProjectSearch;
 use althar_window::navigation::{At, Place};
+use althar_window::shared::code::view::CodeBeside;
 use althar_window::shared::conversation::{Conversation, ConversationOf};
 use althar_window::state::Saved;
 use althar_window::views::live::Live;
 use althar_window::views::window::{Screen, WindowView};
 use althar_window::views::{Goes, host, preferences};
+use code_fixtures::{Choice, retry, task_place};
 use gpui_kit::{AppContext as _, TestAppContext};
 use serde_json::json;
 use support::opened;
@@ -167,4 +170,43 @@ fn the_way_back_from_a_task_is_to_the_automation_left_open(cx: &mut TestAppConte
         _ => panic!("no task"),
     });
     assert_eq!(back, on("new"));
+}
+
+/// Each message of a thread is given what its names are found to be, and is drawn again as that is another: as some are found, or
+/// one opens beside the thread, and not for the rest the thread is told of.
+#[gpui_kit::test]
+fn a_thread_s_messages_are_told_as_what_they_name_is_found(cx: &mut TestAppContext) {
+    cx.update(althar_kit::init);
+    let opened = opened();
+    opened.calls.answer("FindCode", |payload| {
+        let asked = payload["messages"].as_array().map_or(0, Vec::len);
+        let messages = vec![json!({ "found": [retry()] }); asked];
+        Ok(json!({ "place": task_place(), "messages": messages }))
+    });
+    opened.calls.answer("ListEditors", |_| Ok(json!([])));
+    let cx = cx.add_empty_window();
+    let code = cx.update(|_, cx| {
+        let (workspace, choice) = (opened.workspace.clone(), Rc::new(Choice::default()));
+        CodeBeside::new(workspace, None, "th1", choice, &opened.scope, cx)
+    });
+    let finds = |names: &[&'static str], cx: &mut gpui_kit::VisualTestContext| {
+        let names: Vec<_> = names.iter().map(|name| (*name).into()).collect();
+        let shell = code.shell().code.expect("its code");
+        cx.update(|window, cx| (shell.found)(&names, window, cx))
+            .is_some()
+    };
+    assert!(!finds(&["src/retry.ts:2"], cx), "it is looked for");
+    opened.runtime.run();
+    let looked = code.said();
+    assert_eq!(code.said(), looked, "nothing since");
+    assert!(finds(&["src/retry.ts:2"], cx), "found");
+    assert_eq!(code.said(), looked, "and given");
+    // Another message's, looked for and then found.
+    assert!(!finds(&["src/retry.ts:2", "other.ts"], cx));
+    assert_eq!(code.said(), looked);
+    opened.runtime.run();
+    let found = code.said();
+    assert_ne!(found, looked);
+    opened.scope.changed();
+    assert_eq!(code.said(), found);
 }
