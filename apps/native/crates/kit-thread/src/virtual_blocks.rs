@@ -861,10 +861,10 @@ fn look_again(looks: Entity<Looks>, window: &mut Window, cx: &mut App) {
         if scrolls {
             return look_again(looks, window, cx);
         }
-        looks.update(cx, |looks, cx| {
-            (looks.due, looks.waits) = (AROUND, false);
-            cx.notify();
-        });
+        // Its view hears nothing of it: one whose rows are drawn from how often it was told that anything changed would
+        // have them all looked at again for this, and for ever.
+        looks.update(cx, |looks, _| (looks.due, looks.waits) = (AROUND, false));
+        window.refresh();
     });
 }
 
@@ -972,8 +972,8 @@ mod tests {
         text::Selection,
     };
     use gpui_kit::{
-        App, AppContext as _, Bounds, InteractiveElement as _, IntoElement as _, ListOffset,
-        Modifiers, MouseButton, ParentElement as _, Role, SharedString,
+        AnyElement, App, AppContext as _, Bounds, Context, InteractiveElement as _, IntoElement,
+        ListOffset, Modifiers, MouseButton, ParentElement as _, Render, Role, SharedString,
         StatefulInteractiveElement as _, Styled as _, Window, div, point, px, size,
     };
 
@@ -1975,32 +1975,33 @@ mod tests {
             app: &'a mut gpui_kit::TestAppContext,
         ) -> &'a mut gpui_kit::VisualTestContext {
             let column = self.clone();
-            open(app, move |_, _| {
-                let (list, tall) = (column.list.clone(), column.list.clone());
-                let every = column.every.get();
-                let (around, made) = (column.around.get(), column.made.clone());
-                let blocks = VirtualBlocks::new(&column.thread, move |at, _, _| {
-                    made.set(made.get() + 1);
-                    vec![Held::any(div().w_full().h(px(list.borrow()[at].1)))]
-                })
-                .drawn_from(move |at| {
-                    let tall = tall.borrow()[at].1;
-                    let of = match around {
-                        Some(around) => DrawnOf::around(Within { tall, around }),
-                        None => DrawnOf::new(tall),
-                    };
-                    Some(if every == Some(at) {
-                        of.every_frame()
-                    } else {
-                        of
-                    })
-                });
-                div()
-                    .w(px(600.))
-                    .h(px(800.))
-                    .child(blocks)
-                    .into_any_element()
+            open(app, move |_, _| column.draw(column.around.get()))
+        }
+
+        fn draw(&self, around: Option<u32>) -> AnyElement {
+            let (list, tall) = (self.list.clone(), self.list.clone());
+            let (every, made) = (self.every.get(), self.made.clone());
+            let blocks = VirtualBlocks::new(&self.thread, move |at, _, _| {
+                made.set(made.get() + 1);
+                vec![Held::any(div().w_full().h(px(list.borrow()[at].1)))]
             })
+            .drawn_from(move |at| {
+                let tall = tall.borrow()[at].1;
+                let of = match around {
+                    Some(around) => DrawnOf::around(Within { tall, around }),
+                    None => DrawnOf::new(tall),
+                };
+                Some(if every == Some(at) {
+                    of.every_frame()
+                } else {
+                    of
+                })
+            });
+            div()
+                .w(px(600.))
+                .h(px(800.))
+                .child(blocks)
+                .into_any_element()
         }
 
         /// Where a block is, from the view's top.
@@ -2129,6 +2130,55 @@ mod tests {
         let (drawn, still) = (made(&column, 240, cx), made(&column, 1, cx));
         assert!(drawn > 240 * still + 5, "{drawn}, {still} each at rest");
         assert_eq!(made(&column, 60, cx), 60 * still);
+    }
+
+    /// A thread's screen, whose rows are drawn from how often it was told that anything changed, as a conversation's are.
+    struct Told {
+        column: Column,
+        told: u32,
+    }
+
+    impl Render for Told {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Told>) -> impl IntoElement {
+            self.column.draw(Some(self.told))
+        }
+    }
+
+    #[test]
+    fn looking_again_out_of_sight_tells_the_screen_nothing_and_comes_to_an_end() {
+        let mut app = app();
+        let column = Column::new(0, 30);
+        let screen = app.new(|cx| {
+            cx.observe_self(|this: &mut Told, _| this.told += 1)
+                .detach();
+            Told {
+                column: column.clone(),
+                told: 0,
+            }
+        });
+        let shown = screen.clone();
+        let cx = open(&mut app, move |_, _| {
+            div().child(shown.clone()).into_any_element()
+        });
+        for by in [-100., 100.] {
+            for _ in 0..30 {
+                column.thread.scroll_by(by);
+                frame(cx);
+            }
+        }
+        screen.update(cx, |_, cx| cx.notify());
+        let made = |frames: usize, cx: &mut gpui_kit::VisualTestContext| {
+            column.made.set(0);
+            for _ in 0..frames {
+                after(Duration::from_millis(16), cx);
+            }
+            column.made.get()
+        };
+        let looked = made(300, cx);
+        let (told, still) = (screen.read_with(cx, |this, _| this.told), made(1, cx));
+        assert!(looked > 300 * still, "{looked}, {still} each at rest");
+        assert_eq!(made(60, cx), 60 * still);
+        assert_eq!(screen.read_with(cx, |this, _| this.told), told);
     }
 
     /// A thread opens at its bottom, past where its first block is laid out: the scrollbar knows it all the same.
