@@ -601,14 +601,15 @@ export const Collapsed: Story = { args: { defaultFolds: { collapsed: [BoardLane.
 export const Collapsing: Story = {
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
-    await userEvent.click(c.getByRole('button', { name: 'Collapse Settled' }))
-    const rail = c.getByRole('button', { name: `Expand Settled, ${SETTLED.length}` })
+    // Running stays open in a window narrow enough that the board collapses Settled by itself.
+    await userEvent.click(c.getByRole('button', { name: 'Collapse Running' }))
+    const rail = c.getByRole('button', { name: `Expand Running, ${RUNNING.length}` })
     await expect(rail).toHaveFocus()
     await expect(rail).toHaveAttribute('aria-expanded', 'false')
-    await expect(c.queryByText(SETTLED[0]!.title)).not.toBeInTheDocument()
+    await expect(c.queryByText(RUNNING[0]!.title)).not.toBeInTheDocument()
     await userEvent.keyboard('{Enter}')
-    await expect(c.getByRole('button', { name: 'Collapse Settled' })).toHaveFocus()
-    await expect(c.getByText(SETTLED[0]!.title)).toBeInTheDocument()
+    await expect(c.getByRole('button', { name: 'Collapse Running' })).toHaveFocus()
+    await expect(c.getByText(RUNNING[0]!.title)).toBeInTheDocument()
   },
 }
 

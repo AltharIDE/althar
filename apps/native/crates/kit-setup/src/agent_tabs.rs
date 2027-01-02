@@ -400,7 +400,9 @@ impl RenderOnce for AgentTabPanel {
                 .into_iter()
                 .fold(panel, |panel, child| panel.element(child)),
             Some(aside) => panel.child(
+                // Kept by its own name, as the line over it comes and goes: its models fade as they are turned off.
                 el(&STYLES, "body")
+                    .id((id.clone(), "body"))
                     .child(
                         self.children
                             .into_iter()

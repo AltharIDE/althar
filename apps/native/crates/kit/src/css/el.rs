@@ -4298,7 +4298,9 @@ impl Build {
                 .animations
                 .as_deref()
                 .unwrap_or_default()
-                .is_empty();
+                .is_empty()
+            // And what another rule of its would ease: it is the same element while that rule isn't its own.
+            || !css.extra.awaited.is_empty();
         let moved = !observed && (moves || look.drawn_apart());
         let element = match (moved, part_name(&self.tree, part.node)) {
             // Moved by its component, whose name for it holds.

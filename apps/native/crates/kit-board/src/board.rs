@@ -332,11 +332,13 @@ impl RenderOnce for Board {
                 None => was,
             };
             let since = now(cx);
-            if !reduced_motion(cx) {
+            // Back where they stand before they had gone anywhere, they go nowhere, as a browser starts no such transition.
+            let goes = from != to;
+            if goes && !reduced_motion(cx) {
                 undisturbed(since, COLUMNS.duration);
             }
             kept.update(cx, |kept, _| {
-                kept.ease = Some(ColumnsEase { from, since });
+                kept.ease = goes.then_some(ColumnsEase { from, since });
             });
         }
         kept.update(cx, |kept, _| kept.rails = Some(rails.clone()));
@@ -644,6 +646,8 @@ impl RenderOnce for BoardColumn {
         let folds = focus_handle(&(id.clone(), "fold").into(), window, cx);
         let within = focus_handle(&(id.clone(), "within").into(), window, cx);
         let was = window.use_keyed_state((id.clone(), "rail"), cx, move |_, _| rail);
+        // The chevron that takes the rail's place is there from nothing, and fades in with the focus it is given.
+        let opens = *was.read(cx) && !rail;
         if *was.read(cx) != rail {
             was.update(cx, |was, _| *was = rail);
             if within.contains_focused(window, cx) {
@@ -852,6 +856,9 @@ impl RenderOnce for BoardColumn {
             head = head.element(menu);
         }
         if folding.is_some() {
+            if opens {
+                window.request_animation_frame();
+            }
             let label = match held {
                 true => text.stays.to_owned(),
                 false => text.collapse(&name),
@@ -863,6 +870,7 @@ impl RenderOnce for BoardColumn {
                         button
                             .class(&BOARD, "collapse")
                             .attr("data-fold", "collapse")
+                            .when(opens, |button| button.style("opacity", "0"))
                     })
                     .size(IconButtonSize::Small)
                     .tooltip(Some(Placement::Below))
