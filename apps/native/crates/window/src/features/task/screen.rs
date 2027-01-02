@@ -30,7 +30,7 @@ use althar_kit_reads::shell::{ThreadShell, ThreadShellProvider};
 use althar_kit_thread::thread::ThreadMeasure;
 use althar_kit_thread::thread_skeleton::ThreadSkeleton;
 use althar_kit_thread::virtual_blocks::{Blocks, SaysItself};
-use althar_store::screens::{Board, Thread};
+use althar_store::screens::Thread;
 use althar_store::wire::CollectionKey;
 use althar_words::words;
 use futures_lite::future::BoxedLocal;
@@ -79,7 +79,7 @@ use crate::shared::cards::put_on_host::PutOnHost;
 use crate::shared::cards::run_of::RunOpen;
 use crate::shared::code::open_in::{EditorChoice, EditorKept, Editors, WorkspaceEditors};
 use crate::shared::code::picture_view::pictures;
-use crate::shared::code::view::{CodeBeside, editors_elsewhere, steps};
+use crate::shared::code::view::{CodeBeside, CodeSaid, editors_elsewhere, steps};
 use crate::shared::composer::comments::CommentOn;
 use crate::shared::composer::drafts::draft_key;
 use crate::shared::conversation::Conversation;
@@ -204,8 +204,8 @@ pub struct TaskScreen {
     thread: Option<Arc<Thread>>,
     task: Option<String>,
     project: Option<String>,
-    /// Its project's board, as it was last drawn with.
-    board: Option<Arc<Board>>,
+    /// Whether it was drawn by its project's board since it came to show.
+    by_board: bool,
     /// A task its lead started counts down to starting.
     counting: bool,
     /// Of how many it was found.
@@ -297,7 +297,7 @@ pub struct TaskScreen {
     /// The canvas shown there, by its id, where it is one.
     canvas: Option<String>,
     /// What its thread's parts are given, while nothing it is made of moves.
-    shell: KeptShell<(u64, String, Option<String>, Links)>,
+    shell: KeptShell<(CodeSaid, String, Option<String>, Links)>,
     /// Its use of this computer, where the window has one.
     pub(super) computer: Option<ComputerHere>,
     focus: FocusHandle,
@@ -355,6 +355,8 @@ impl TaskScreen {
     ) -> TaskScreen {
         let workspace = live.read(cx).workspace().clone();
         let (scope, telling) = scope(&workspace, cx);
+        // It alone draws what its models read, and its composer, which it tells.
+        let scope = scope.reads_alone();
         let (scope, streams) = Streams::of(scope, cx);
         let parts = PartReads::new(workspace.clone(), &scope);
         let choice: Rc<dyn EditorChoice> =
@@ -372,11 +374,11 @@ impl TaskScreen {
         let told = scope.clone();
         let app_settings = workspace
             .reads()
-            .watch(&keys::settings(), true, move || told.changed());
+            .watch(&keys::settings(), true, move || told.landed());
         let told = scope.clone();
         let projects = workspace
             .reads()
-            .watch(&keys::projects(), true, move || told.changed());
+            .watch(&keys::projects(), true, move || told.landed());
         let own_scope = scope.clone();
         let benches = Benches::new(&saved, &scope);
         let (clock, ticking) = clocked(&scope, cx, |this: &mut TaskScreen| this.ticked = true);
@@ -498,13 +500,13 @@ impl TaskScreen {
             let told = own_scope.clone();
             workspace
                 .reads()
-                .watch(&keys::connections(), false, move || told.changed())
+                .watch(&keys::connections(), false, move || told.landed())
         };
         let browser = ModelsBrowser::new(&workspace, &saved, &own_scope);
         let team_models = TeamModels::new(&workspace, &saved, &own_scope);
         let wanted = {
             let told = own_scope.clone();
-            on_wanted(move || told.changed())
+            on_wanted(move || told.landed())
         };
         let draft_versions = DraftVersions::new(
             workspace.clone(),
@@ -529,7 +531,7 @@ impl TaskScreen {
             thread: None,
             task: None,
             project: None,
-            board: None,
+            by_board: false,
             counting: false,
             counted: 0,
             shown: false,
@@ -630,7 +632,7 @@ impl TaskScreen {
     pub fn set_shown(&mut self, shown: bool, cx: &mut Context<TaskScreen>) {
         if shown && !self.shown {
             self.arrivals.restart();
-            self.board = None;
+            self.by_board = false;
         }
         self.shown = shown;
         self.model.set_shown(shown);
@@ -820,32 +822,16 @@ impl TaskScreen {
         cx.notify();
     }
 
-    /// The project's board moved: what stands on it here (its team, the tasks and artifacts its lead started) is drawn again.
+    /// What it shows of the project's board moved (its own card, its team, the tasks and artifacts its lead started): it is drawn
+    /// again. It hears of what it read of it, so what an agent does in another task draws nothing here.
     fn board_moved(&mut self, cx: &mut Context<TaskScreen>) {
-        if self.shown && self.sees_board() {
+        if self.shown && (self.model.stood().moved() | self.parts.board_moved()) {
             if let Some(head) = self.model.head() {
                 self.count(&head);
             }
             // `heard` moves as this is told, so its rounds are made again.
             cx.notify();
         }
-    }
-
-    /// Takes its project's board as it stands now: whether that is another than it was drawn by.
-    fn sees_board(&mut self) -> bool {
-        let Some(project) = self.project.as_ref() else {
-            return false;
-        };
-        let workspace = self.model.workspace().clone();
-        let synced = workspace.synced();
-        let board = synced
-            .store()
-            .screens()
-            .board(project)
-            .read(&synced.snapshot());
-        let same = (self.board.as_ref()).is_some_and(|was| Arc::ptr_eq(was, &board));
-        self.board = Some(board);
-        !same
     }
 
     /// Finds whether a task its lead started counts down, by the board as it stands. Again as `head` names another: the board
@@ -1395,7 +1381,7 @@ impl Render for TaskScreen {
             self.hold();
         }
         // The board it is first drawn by as it shows: only one that moves after that draws it again.
-        if self.shown && self.board.is_none() && self.sees_board() {
+        if self.shown && !std::mem::replace(&mut self.by_board, self.shown) {
             self.count(&head);
         }
         self.open(&head);

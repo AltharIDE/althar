@@ -46,7 +46,7 @@ impl FilePicture {
     ) -> FilePicture {
         let read = image_read(thread_id, path);
         let told = scope.clone();
-        let watch = workspace.reads().watch(&read, true, move || told.changed());
+        let watch = workspace.reads().watch(&read, true, move || told.landed());
         // A document opened again shows its pictures as they are now, as it shows its text.
         workspace
             .reads()

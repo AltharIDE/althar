@@ -389,7 +389,7 @@ impl CodeHost {
         self.workspace.reads().watch(
             &self.asks.found_read(&self.thread_id, item_id, names),
             true,
-            move || told.changed(),
+            move || told.landed(),
         )
     }
 
@@ -398,7 +398,7 @@ impl CodeHost {
         let told = self.scope.clone();
         self.workspace
             .reads()
-            .watch(&place_read(&self.thread_id), true, move || told.changed())
+            .watch(&place_read(&self.thread_id), true, move || told.landed())
     }
 
     /// What a name that wasn't a chip names, as one of several of a name or one of nearly a missing one's: found, to be
@@ -507,7 +507,7 @@ impl CodePanel {
         let told = scope.clone();
         let place = workspace
             .reads()
-            .watch(&place_read(thread_id), true, move || told.changed());
+            .watch(&place_read(thread_id), true, move || told.landed());
         let panel = CodePanel {
             editors: CodeEditors::new(workspace.clone(), host, choice, thread_id, scope),
             own_app: OwnApp::new(workspace.clone(), Some(thread_id), away, scope).map(Rc::new),
@@ -574,7 +574,7 @@ impl CodePanel {
                 text.key = wanted.as_ref().map(|read| read.key.clone());
                 // The panel reads the file again as it opens: it shows the file as it is now.
                 text.watch = wanted.as_ref().map(|read| {
-                    let watch = reads.watch(read, true, move || told.changed());
+                    let watch = reads.watch(read, true, move || told.landed());
                     reads.invalidate(
                         &read.key,
                         althar_client::reads::Again::Shown,
@@ -597,7 +597,7 @@ impl CodePanel {
             let told = self.scope.clone();
             change.key = wanted.as_ref().map(|read| read.key.clone());
             change.watch = wanted.as_ref().map(|read| {
-                let watch = reads.watch(read, true, move || told.changed());
+                let watch = reads.watch(read, true, move || told.landed());
                 reads.invalidate(
                     &read.key,
                     althar_client::reads::Again::Shown,

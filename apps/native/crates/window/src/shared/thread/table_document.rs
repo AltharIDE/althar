@@ -127,7 +127,7 @@ impl TableDocument {
         let told = self.scope.clone();
         self.workspace
             .reads()
-            .watch(read, true, move || told.changed())
+            .watch(read, true, move || told.landed())
     }
 
     fn page(&self, version: &str, after: Option<TablePlace>) -> Watch<TablePage> {

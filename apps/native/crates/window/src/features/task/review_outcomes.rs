@@ -114,7 +114,7 @@ impl ReviewOutcomes {
             let watch = self
                 .workspace
                 .reads()
-                .watch(&read, true, move || told.changed());
+                .watch(&read, true, move || told.landed());
             let one = One {
                 moved: moved.to_owned(),
                 watch,

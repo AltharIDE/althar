@@ -112,7 +112,7 @@ impl HelperWork {
         )
         .stale_after(Some(0));
         let (reads, told) = (self.workspace.reads().clone(), self.scope.clone());
-        let watch = reads.watch(&read, true, move || told.changed());
+        let watch = reads.watch(&read, true, move || told.landed());
         let (sleeper, key) = (self.scope.clone(), read.key.clone());
         let poll = self.scope.spawn(async move {
             loop {

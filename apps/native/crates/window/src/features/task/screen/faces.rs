@@ -38,7 +38,6 @@ use crate::features::task::outputs::has_outputs;
 use crate::features::task::outputs_view::{PutOn, Shown, outputs};
 use crate::features::task::rounds_view::{Reviewing, reviewing_line};
 use crate::features::task::standing::{Face, took_of};
-use crate::model::moved;
 use crate::navigation::Place;
 use crate::shared::cards::put_on_host::{HostConnection, PutOnHost, host_choices, thing_on};
 use crate::shared::code::view::Steps;
@@ -265,7 +264,7 @@ impl TaskScreen {
             None => self.canvas.clone(),
         };
         let of = (
-            moved(),
+            self.opened.code().said(),
             self.model.thread_id().to_owned(),
             canvas.clone().map(|canvas| canvas.to_string()),
             links(Some(&head.task.id), cx),

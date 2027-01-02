@@ -32,7 +32,7 @@ impl ProjectWorkers {
             watch: workspace
                 .reads()
                 .watch(&keys::project_workers(project_id), false, move || {
-                    told.changed()
+                    told.landed()
                 }),
             workspace,
             project_id: project_id.to_owned(),

@@ -77,7 +77,7 @@ use super::parts::{MessagePart, NoticePart, Part, SetupStanding, ToolPart, setup
 use super::pasted::{Pasted, key_of, pasted_in, product_of};
 use super::rows::Times;
 use super::turn_time::{Spent, duration, line_of, spent_words};
-use crate::data::boards::task_of;
+use crate::data::boards::Stood;
 use crate::model::Scope;
 use crate::shared::calls::answered_elsewhere;
 use crate::shared::calls::rule_words_of;
@@ -213,6 +213,7 @@ pub struct PartReads(Rc<Reading>);
 
 struct Reading {
     workspace: Rc<Workspace>,
+    stood: Stood,
     scope: Scope,
     outputs: std::cell::RefCell<IndexMap<String, Rc<Watch<OutputText>>>>,
     documents: std::cell::RefCell<IndexMap<String, Rc<Watch<DocumentText>>>>,
@@ -230,6 +231,7 @@ const PARTS_READ: usize = 60;
 impl PartReads {
     pub fn new(workspace: Rc<Workspace>, scope: &Scope) -> PartReads {
         PartReads(Rc::new(Reading {
+            stood: Stood::new(workspace.clone()),
             workspace,
             scope: scope.clone(),
             outputs: Default::default(),
@@ -251,7 +253,7 @@ impl PartReads {
         }
         let scope = self.0.scope.clone();
         let watch = Rc::new(self.0.workspace.reads().watch(&read(), true, move || {
-            scope.changed();
+            scope.landed();
         }));
         let mut held = held.borrow_mut();
         if held.len() >= PARTS_READ {
@@ -276,13 +278,12 @@ impl PartReads {
 
     /// A task as its project's board has it, where the store holds that.
     pub(super) fn on_board(&self, task_id: &str) -> Option<BoardTask> {
-        let synced = self.0.workspace.synced();
-        let cards = synced
-            .store()
-            .screens()
-            .cards_by_id(&[task_id.to_owned()])
-            .read(&synced.snapshot());
-        cards.first()?.as_ref().and_then(task_of)
+        self.0.stood.task(task_id)
+    }
+
+    /// Whether a card it read is another now ([`Stood::moved`]).
+    pub fn board_moved(&self) -> bool {
+        self.0.stood.moved()
     }
 
     pub(super) fn document(

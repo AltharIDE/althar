@@ -33,7 +33,7 @@ use super::issues::waiting_issues;
 use super::outputs::{Outputs, to_ship};
 use super::small_change::SmallChanges;
 use super::turn_undo::TurnUndo;
-use crate::data::boards::task_of;
+use crate::data::boards::Stood;
 use crate::data::models::{Models, Watching};
 use crate::features::team::ChangeTeam;
 use crate::model::{Scope, State};
@@ -145,6 +145,7 @@ impl GitSaid {
 /// A task's view model.
 pub struct TaskModel {
     workspace: Rc<Workspace>,
+    stood: Stood,
     thread_id: String,
     scope: Scope,
     conversation: Conversation<ThreadSnapshot>,
@@ -231,7 +232,7 @@ impl TaskModel {
         );
         let told = |scope: &Scope| {
             let scope = scope.clone();
-            move || scope.changed()
+            move || scope.landed()
         };
         let status = workspace.reads().watch(&keys::status(), false, told(scope));
         let models = Models::of(&workspace);
@@ -270,6 +271,7 @@ impl TaskModel {
             ready: Cell::new(false),
             refreshed: Cell::new(false),
             thread_id: thread_id.to_owned(),
+            stood: Stood::new(workspace.clone()),
             workspace,
             scope: scope.clone(),
         }
@@ -287,7 +289,7 @@ impl TaskModel {
         }
         *self.watching.borrow_mut() = shown.then(|| {
             let scope = self.scope.clone();
-            self.models.watch(move || scope.changed())
+            self.models.watch(move || scope.landed())
         });
         if !shown {
             self.seen.set(false);
@@ -450,13 +452,12 @@ impl TaskModel {
 
     /// The task as its project's board has it, where the store holds that.
     pub fn on_board(&self, task_id: &str) -> Option<BoardTask> {
-        let synced = self.workspace.synced();
-        let cards = synced
-            .store()
-            .screens()
-            .cards_by_id(&[task_id.to_owned()])
-            .read(&synced.snapshot());
-        cards.first()?.as_ref().and_then(task_of)
+        self.stood.task(task_id)
+    }
+
+    /// What it read of its project's board.
+    pub fn stood(&self) -> &Stood {
+        &self.stood
     }
 
     /// Its project's workers, read while it shows.

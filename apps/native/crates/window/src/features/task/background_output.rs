@@ -47,7 +47,7 @@ impl BackgroundOutput {
         .stale_after(Some(0));
         let reads = workspace.reads().clone();
         let told = scope.clone();
-        let watch = reads.watch(&read, true, move || told.changed());
+        let watch = reads.watch(&read, true, move || told.landed());
         let (sleeper, key) = (scope.clone(), read.key.clone());
         let poll = scope.spawn(async move {
             loop {
