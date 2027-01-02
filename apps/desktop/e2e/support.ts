@@ -425,17 +425,22 @@ export const shownWindows = (electronApp: ElectronApplication) =>
 export const windowIdOf = async (electronApp: ElectronApplication, page: Page) =>
   (await electronApp.browserWindow(page)).evaluate((one) => one.id)
 
-/** Sizes Althar's window, and waits until its page is laid out at the new width. */
+/**
+ * Sizes Althar's window, and waits until its page is laid out as large. How large that is is read again each time: a display
+ * with less room for it cuts the window a moment after it was sized.
+ */
 export const sizeWindow = async (electronApp: ElectronApplication, page: Page, width: number, height: number) => {
   const made = await electronApp.browserWindow(page)
-  const inner = await made.evaluate(
-    (one, [wide, high]) => {
-      one.setSize(wide, high)
-      return one.getContentSize()
-    },
-    [width, height] as const,
-  )
-  await page.waitForFunction(([wide, high]) => window.innerWidth === wide && window.innerHeight === high, inner)
+  await made.evaluate((one, [wide, high]) => one.setSize(wide, high), [width, height] as const)
+  await expect
+    .poll(
+      async () => {
+        const [wide, high] = await made.evaluate((one) => one.getContentSize())
+        return page.evaluate(([wide, high]) => window.innerWidth === wide && window.innerHeight === high, [wide, high] as const)
+      },
+      { timeout: budget.large, intervals: [16, 50, 100, 250] },
+    )
+    .toBe(true)
 }
 
 /**
