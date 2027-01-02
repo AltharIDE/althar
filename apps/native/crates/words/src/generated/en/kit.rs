@@ -5573,7 +5573,7 @@ pub(crate) mod composer {
     }) }, context: {  Arc::new(move |n: f64| -> String {
         (if n >= 1000.0 { format!("{}M", crate::formats::EN_GB.number(n / 1000.0)) } else { format!("{}k", crate::formats::EN_GB.number(n)) })
     }) }, no_context: String::from("—"), empty: {  Arc::new(move |q: &str| -> String {
-        format!("No model matches “{}”.", q)
+        (if q == "" { String::from("No models yet. Add an agent in Settings.") } else { format!("No model matches “{}”.", q) })
     }) }, keys: ModelBrowserTextKeys { escape: String::from("esc"), up: String::from("↑"), down: String::from("↓"), enter: String::from("↵"), pin: pin_chord.to_string(), }, r#move: String::from("move"), choose: String::from("use"), pin_verb: String::from("pin"), foot: String::from("Pinned models show in every picker"), retry: String::from("Try again"), })
     }
 

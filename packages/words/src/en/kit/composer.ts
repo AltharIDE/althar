@@ -403,7 +403,7 @@ const modelBrowser = (pinChord: string): ModelBrowserText => ({
   blockTitle: (blocked) => (blocked ? 'Use again' : 'Don’t use'),
   context: thousands,
   noContext: '—',
-  empty: (q) => `No model matches “${q}”.`,
+  empty: (q) => (q === '' ? 'No models yet. Add an agent in Settings.' : `No model matches “${q}”.`),
   keys: { escape: 'esc', up: '↑', down: '↓', enter: '↵', pin: pinChord },
   move: 'move',
   choose: 'use',

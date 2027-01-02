@@ -71,21 +71,23 @@ The owner found it choppy on a Mac, and that was real. What was mended, as measu
 
 - **Gone too:** the automations page redrawing 60 times a second with nothing moving, and the window standing still for up to a second after a scroll.
 - **Electron still shows more frames** while the window is sized over a very full board.
-- **Less smooth than Electron on a Mac**, the owner found on 30 December, in scrolling and in what moves. Being mended on `claude/native-p3-smooth`, which has a
-  measure of how evenly things move, at 60 Hz and on a runner's virtual display of 120:
-  - Mended there: what moves was drawn for when its frame was begun rather than when it is seen, a trackpad's steps were added as they came, two in one frame and none in the next, and a
-    display of 120 Hz was never asked for all of its frames. A flick's uneven steps on a Mac at 60 Hz went from 14.9 to 4.7 px in a long thread and from 11.2 to 1.7 px on a full board; at
-    120 Hz from 14.3 to 10.3 and from 8.7 to 2.1.
-  - Still to mend: a menu, dialog or the finder draws the page around it again for each frame it opens in, 29 to 38 ms where 120 Hz leaves 8; and some 7% of a long thread's frames end late.
-  - Measured on 2 January in CI, both apps on one Mac at 120 Hz while agents work (run 53282862750): fewer late frames than Electron in
-    every scroll, the finder and a card's flight; more in the changes as they open (72% against 34%), and in sizing over a diff (a frame
-    every 26.9 ms against 16.4, run 53282860523). What is left of the two:
-    - **The changes as they open.** Every file's row is drawn anew twice though it looks the same: as the entrance ends, for what carried it
-      (`Place::carried`), and as the list starts to draw past what shows of it (`cut`, `content_mask`), which `Window::travel_to` refuses a part
-      drawn with no cut. `Scene::replay_moved` moves only what was kept as `Cut`. The second and third frames build the bar, the header and the
-      screen again for what the first read and then changed.
-    - **Sizing over a diff.** No row is drawn for nothing any more (patch 276); what is left is building, layout and text, spread thin.
-      The screens built for speed rather than size draw 7% faster, for some 13 MB: not taken.
+- **Less smooth than Electron on a Mac**, the owner found on 30 December, in scrolling and in what moves. Mended since: what moves was drawn for when its
+  frame was begun rather than when it is seen; a trackpad's steps were added as they came, two in one frame and none in the next; a display of 120 Hz was
+  never asked for all of its frames; and the page was drawn again around a menu, a dialog or the finder in each frame it opened in. Measured on 2 January,
+  both apps on one CI Mac with a virtual display of 120 Hz (run 53308052948). Late is a frame missed; the second figure is late by more than one frame:
+
+  | While agents work | Electron | Native |
+  | --- | --- | --- |
+  | Scrolling a thread | 33% (2.9%) | 16% (1.1%) |
+  | Scrolling a board | 23% (2.3%) | 10% (0.1%) |
+  | Scrolling a diff | 32% (1.8%) | 13% (0.6%) |
+  | The finder opening | 32% (0%) | 17% (2.5%) |
+  | A card's flight | 24% (4.5%) | 10% (4.8%) |
+  | The changes opening | 33% (0.6%) | 44% (3.8%) |
+
+  - **The changes as they open** are what is left: 72% of their frames were late that morning. With no agent at work it is 14% against Electron's 31%.
+  - **Sizing over a diff** is slower still: a frame every 32 ms against 16 (run 53299911680; 27 that morning, so the runner's noise is as large as what was
+    gained). What is left is building, layout and text, spread thin. The screens built for speed rather than size draw 7% faster, for some 13 MB: not taken.
 - **Not known:** how it feels on a real Mac at 120 Hz, under a real trackpad.
 - **On Linux with no graphics card,** two presses were slower than Electron's when last timed, on 25 December: a change of text size (152 ms to
   102) and starting a chat (115 to 49).
