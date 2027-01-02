@@ -5,15 +5,15 @@ Subject: [PATCH] What is compared of two frames is what shows and what a key
  can come to
 
 ---
- gpui/src/kept.rs         | 329 +++++++++++++++++++++++++++++----------
+ gpui/src/kept.rs         | 344 +++++++++++++++++++++++++++++----------
  gpui/src/key_dispatch.rs |  65 ++++++--
- 2 files changed, 297 insertions(+), 97 deletions(-)
+ 2 files changed, 311 insertions(+), 98 deletions(-)
 
 diff --git a/gpui/src/kept.rs b/gpui/src/kept.rs
-index e1cdd9f..88765c3 100644
+index e1cdd9f..1d2b77b 100644
 --- a/gpui/src/kept.rs
 +++ b/gpui/src/kept.rs
-@@ -3559,7 +3559,141 @@ impl Steps {
+@@ -3559,7 +3559,144 @@ impl Steps {
  
  /// What a frame shows and hears, as far as a test can compare it with another's.
  #[cfg(any(test, feature = "test-support"))]
@@ -47,10 +47,15 @@ index e1cdd9f..88765c3 100644
 +                kept.0, kept.1, whole.0, whole.1
 +            )
 +        };
-+        let mut pairs: Vec<(usize, &Shown, &Shown)> = Vec::new();
++        // Each by its place in the order, by its kind at one place in it, and of one kind by when it was painted.
++        type Place = (u32, usize, usize);
++        let mut pairs: Vec<(&Shown, Place, Place)> = Vec::new();
 +        for (kind, ((what, kept), (_, drawn))) in self.drawn.iter().zip(&whole.drawn).enumerate() {
 +            match paired(kept, drawn) {
-+                Ok(all) => pairs.extend(all.into_iter().map(|(one, other)| (kind, one, other))),
++                Ok(all) => pairs.extend(all.into_iter().map(|(one, other)| {
++                    let place = |all: &[Shown], at: usize| (all[at].order, kind, at);
++                    (&kept[one], place(kept, one), place(drawn, other))
++                })),
 +                Err((one, other)) => {
 +                    let (one, other) = (
 +                        one.map(|at| (at, &kept[at].said)),
@@ -75,12 +80,10 @@ index e1cdd9f..88765c3 100644
 +                }
 +            }
 +        }
-+        for (at, (kind, one, other)) in pairs.iter().enumerate() {
-+            for (under, below, beneath) in &pairs[..at] {
-+                let over = |one: (u32, &usize), other: (u32, &usize)| one.cmp(&other);
++        for (at, (one, kept, drawn)) in pairs.iter().enumerate() {
++            for (below, kept_below, drawn_below) in &pairs[..at] {
 +                if !one.at.intersect(&below.at).is_empty()
-+                    && over((one.order, kind), (below.order, under))
-+                        != over((other.order, kind), (beneath.order, under))
++                    && (kept > kept_below) != (drawn > drawn_below)
 +                {
 +                    let said = [&one.said, &below.said].map(Some);
 +                    return Some(says(
@@ -116,10 +119,10 @@ index e1cdd9f..88765c3 100644
 +/// Each of `kept` with the one of `whole` that is the same, or the first of either that has none.
 +#[cfg(any(test, feature = "test-support"))]
 +#[allow(clippy::type_complexity)]
-+fn paired<'a>(
-+    kept: &'a [Shown],
-+    whole: &'a [Shown],
-+) -> Result<Vec<(&'a Shown, &'a Shown)>, (Option<usize>, Option<usize>)> {
++fn paired(
++    kept: &[Shown],
++    whole: &[Shown],
++) -> Result<Vec<(usize, usize)>, (Option<usize>, Option<usize>)> {
 +    let near = |one: &Shown, other: &Shown| {
 +        let edge = |one: ScaledPixels, other: ScaledPixels| (one.0 - other.0).abs() < 0.1;
 +        (edge(one.at.origin.x, other.at.origin.x) && edge(one.at.origin.y, other.at.origin.y))
@@ -142,7 +145,7 @@ index e1cdd9f..88765c3 100644
 +        match found {
 +            Some(other) => {
 +                left[other] = None;
-+                pairs.push((one, &whole[other]));
++                pairs.push((at, other));
 +            }
 +            None => none = none.or(Some(at)),
 +        }
@@ -156,7 +159,7 @@ index e1cdd9f..88765c3 100644
  
  /// Whether two frames say the same of a thing, but for the last bits of where it is: what was put where it comes to be is a
  /// sum of floats away from what was drawn there, by less than a hundredth of a pixel.
-@@ -3604,17 +3738,22 @@ impl Window {
+@@ -3604,17 +3741,24 @@ impl Window {
          // shows the same.
          fn cut<T: Clone + std::fmt::Debug + Into<crate::Primitive>>(
              all: &[T],
@@ -170,8 +173,11 @@ index e1cdd9f..88765c3 100644
 -                let (mask, rounding) = cuts(&mut one);
 +                let (mask, rounding, order) = parts(&mut one);
                  mask.bounds = shown;
-                 let corners = mem::take(rounding).corners_in(shown);
+-                let corners = mem::take(rounding).corners_in(shown);
 -                (one, corners)
++                // Round corners that come near it and cut nothing of it are none to it.
++                let rounding = mem::take(rounding);
++                let corners = (rounding.cuts(shown)).then(|| rounding.corners_in(shown));
 +                let order = mem::take(order);
 +                Shown {
 +                    said: format!("{:?}", (one, corners)),
@@ -184,7 +190,7 @@ index e1cdd9f..88765c3 100644
          }
          let frame = &self.rendered_frame;
          let scene = &frame.scene;
-@@ -3639,48 +3778,53 @@ impl Window {
+@@ -3639,48 +3783,53 @@ impl Window {
              frame.tab_stops.tab_stop_count(),
              frame.focus,
          ));
@@ -280,7 +286,7 @@ index e1cdd9f..88765c3 100644
      }
  
      /// Draws the frame twice: from the last one where it can be, and then whole, and says the first thing that isn't the
-@@ -3693,29 +3837,12 @@ impl Window {
+@@ -3693,29 +3842,12 @@ impl Window {
          self.refresh_whole();
          self.draw(cx).clear(cx);
          let whole = self.seen();
@@ -316,7 +322,7 @@ index e1cdd9f..88765c3 100644
      }
  }
  
-@@ -4798,6 +4925,54 @@ mod tests {
+@@ -4798,6 +4930,62 @@ mod tests {
          assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
      }
  
@@ -352,6 +358,14 @@ index e1cdd9f..88765c3 100644
 +        );
 +        let said = differs(over(), |shown| vec![shown("b", 10., 1), shown("a", 0., 2)]);
 +        assert!(said.is_some_and(|said| said.starts_with("stacking ")));
++        // At one place in the order, as in a layer, the one painted later is over the other.
++        let layer = || vec![shown("a", 0., 1), shown("b", 10., 1)];
++        assert_eq!(
++            differs(layer(), |shown| vec![shown("a", 0., 1), shown("b", 10., 2)]),
++            None
++        );
++        let said = differs(layer(), |shown| vec![shown("b", 10., 1), shown("a", 0., 1)]);
++        assert!(said.is_some_and(|said| said.starts_with("stacking ")));
 +        // The one that isn't there is the one said.
 +        let said = differs(vec![shown("b", 50., 1)], |shown| {
 +            vec![shown("a", 0., 1), shown("b", 50., 1)]
@@ -371,7 +385,7 @@ index e1cdd9f..88765c3 100644
      #[test]
      fn two_frames_are_alike_but_for_the_last_bits_of_a_place() {
          let said = |said: &str| Some(said.to_owned());
-@@ -5562,16 +5737,8 @@ mod tests {
+@@ -5562,16 +5750,8 @@ mod tests {
                      window.draw(cx).clear(cx);
                      window.seen()
                  });

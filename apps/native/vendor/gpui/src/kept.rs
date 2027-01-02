@@ -3588,10 +3588,15 @@ impl Seen {
                 kept.0, kept.1, whole.0, whole.1
             )
         };
-        let mut pairs: Vec<(usize, &Shown, &Shown)> = Vec::new();
+        // Each by its place in the order, by its kind at one place in it, and of one kind by when it was painted.
+        type Place = (u32, usize, usize);
+        let mut pairs: Vec<(&Shown, Place, Place)> = Vec::new();
         for (kind, ((what, kept), (_, drawn))) in self.drawn.iter().zip(&whole.drawn).enumerate() {
             match paired(kept, drawn) {
-                Ok(all) => pairs.extend(all.into_iter().map(|(one, other)| (kind, one, other))),
+                Ok(all) => pairs.extend(all.into_iter().map(|(one, other)| {
+                    let place = |all: &[Shown], at: usize| (all[at].order, kind, at);
+                    (&kept[one], place(kept, one), place(drawn, other))
+                })),
                 Err((one, other)) => {
                     let (one, other) = (
                         one.map(|at| (at, &kept[at].said)),
@@ -3616,12 +3621,10 @@ impl Seen {
                 }
             }
         }
-        for (at, (kind, one, other)) in pairs.iter().enumerate() {
-            for (under, below, beneath) in &pairs[..at] {
-                let over = |one: (u32, &usize), other: (u32, &usize)| one.cmp(&other);
+        for (at, (one, kept, drawn)) in pairs.iter().enumerate() {
+            for (below, kept_below, drawn_below) in &pairs[..at] {
                 if !one.at.intersect(&below.at).is_empty()
-                    && over((one.order, kind), (below.order, under))
-                        != over((other.order, kind), (beneath.order, under))
+                    && (kept > kept_below) != (drawn > drawn_below)
                 {
                     let said = [&one.said, &below.said].map(Some);
                     return Some(says(
@@ -3657,10 +3660,10 @@ impl Seen {
 /// Each of `kept` with the one of `whole` that is the same, or the first of either that has none.
 #[cfg(any(test, feature = "test-support"))]
 #[allow(clippy::type_complexity)]
-fn paired<'a>(
-    kept: &'a [Shown],
-    whole: &'a [Shown],
-) -> Result<Vec<(&'a Shown, &'a Shown)>, (Option<usize>, Option<usize>)> {
+fn paired(
+    kept: &[Shown],
+    whole: &[Shown],
+) -> Result<Vec<(usize, usize)>, (Option<usize>, Option<usize>)> {
     let near = |one: &Shown, other: &Shown| {
         let edge = |one: ScaledPixels, other: ScaledPixels| (one.0 - other.0).abs() < 0.1;
         (edge(one.at.origin.x, other.at.origin.x) && edge(one.at.origin.y, other.at.origin.y))
@@ -3683,7 +3686,7 @@ fn paired<'a>(
         match found {
             Some(other) => {
                 left[other] = None;
-                pairs.push((one, &whole[other]));
+                pairs.push((at, other));
             }
             None => none = none.or(Some(at)),
         }
@@ -3745,7 +3748,9 @@ impl Window {
                 let shown = one.clone().into().clipped_bounds();
                 let (mask, rounding, order) = parts(&mut one);
                 mask.bounds = shown;
-                let corners = mem::take(rounding).corners_in(shown);
+                // Round corners that come near it and cut nothing of it are none to it.
+                let rounding = mem::take(rounding);
+                let corners = (rounding.cuts(shown)).then(|| rounding.corners_in(shown));
                 let order = mem::take(order);
                 Shown {
                     said: format!("{:?}", (one, corners)),
@@ -4956,6 +4961,14 @@ mod tests {
             None
         );
         let said = differs(over(), |shown| vec![shown("b", 10., 1), shown("a", 0., 2)]);
+        assert!(said.is_some_and(|said| said.starts_with("stacking ")));
+        // At one place in the order, as in a layer, the one painted later is over the other.
+        let layer = || vec![shown("a", 0., 1), shown("b", 10., 1)];
+        assert_eq!(
+            differs(layer(), |shown| vec![shown("a", 0., 1), shown("b", 10., 2)]),
+            None
+        );
+        let said = differs(layer(), |shown| vec![shown("b", 10., 1), shown("a", 0., 1)]);
         assert!(said.is_some_and(|said| said.starts_with("stacking ")));
         // The one that isn't there is the one said.
         let said = differs(vec![shown("b", 50., 1)], |shown| {
