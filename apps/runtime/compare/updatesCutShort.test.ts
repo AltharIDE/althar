@@ -331,7 +331,7 @@ describe.skipIf(process.platform !== 'linux')('an update cut short or damaged, i
       ['', 'releases', 'records', 'snapshots', 'receipts', 'requests'].map((folder) =>
         // By name, as these are the same in both, but for a request's own.
         readdirSync(join(on.app, folder))
-          .filter((name) => !/^[0-9a-f]{32}\.json$/.test(name) || name.startsWith('0'))
+          .filter((name) => !/^[0-9a-f]{32}\.json$/.test(name) || name.startsWith('0'.repeat(16)))
           .map((name) => on.sums.reduce((text, sum, place) => text.replace(sum, `<release ${place}>`), name))
           .toSorted(),
       )
