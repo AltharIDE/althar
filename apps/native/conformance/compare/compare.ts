@@ -355,9 +355,30 @@ const sameCut = (one: string, two: string) => {
   return long.startsWith(short) && graphemes(long.slice(short.length).trim()) <= 1
 }
 
+/**
+ * A line native paints in pieces, as it does where each word fades in by itself and is a box of its own: those of `pieces`
+ * that stand side by side in the line's box, no further apart than a space, in one colour, and say its words in order.
+ */
+const inPieces = (line: CaseText, pieces: readonly (readonly [number, CaseText])[]): { at: number[]; text: CaseText } | null => {
+  const right = (box: Box) => box.x + box.width
+  const within = ({ box }: CaseText) =>
+    Math.abs(box.y - line.box.y) <= textSlack && box.x >= line.box.x - textSlack && right(box) <= right(line.box) + textSlack
+  const found = pieces.filter(([, piece]) => within(piece)).toSorted(([, one], [, two]) => one.box.x - two.box.x)
+  if (found.length < 2 || found.map(([, piece]) => piece.text).join(' ') !== line.text) return null
+  const texts = found.map(([, piece]) => piece)
+  const [first] = texts
+  const together = texts.every((piece, at) => {
+    const before = texts[at - 1]
+    return piece.color === first!.color && (before === undefined || piece.box.x - right(before.box) <= line.box.height / 2)
+  })
+  if (!together) return null
+  const box = { ...first!.box, width: right(texts.at(-1)!.box) - first!.box.x }
+  return { at: found.map(([at]) => at), text: { ...first!, text: line.text, box } }
+}
+
 /*
  * Lines matched by their text, each to the other side's nearest line with the same words, and then a line cut with
- * "…" to one cut a grapheme apart: the texts rule is about what's painted, and two lines a pixel apart in height can
+ * "…" to one cut a grapheme apart, and one native paints in pieces to all of them: the texts rule is about what's painted, and two lines a pixel apart in height can
  * fall either way in reading order.
  */
 const matchTexts = (web: readonly CaseText[], native: readonly CaseText[]) => {
@@ -391,6 +412,16 @@ const matchTexts = (web: readonly CaseText[], native: readonly CaseText[]) => {
     if (best < 0) return true
     free.delete(best)
     pairs.push({ web: line, native: native[best]!, cut: true })
+    return false
+  })
+  missing = missing.filter((line) => {
+    const pieces = inPieces(
+      line,
+      [...free].map((at) => [at, native[at]!] as const),
+    )
+    if (!pieces) return true
+    for (const at of pieces.at) free.delete(at)
+    pairs.push({ web: line, native: pieces.text, cut: false })
     return false
   })
   return { pairs, missing, extra: [...free].map((at) => native[at]!) }

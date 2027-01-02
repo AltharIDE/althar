@@ -770,7 +770,10 @@ fn folder_list(
                 let task = one.id.clone();
                 let ask = {
                     let (asking, task) = (asking.clone(), task.clone());
-                    move |on: bool, cx: &mut App| {
+                    move |on: bool, window: &mut Window, cx: &mut App| {
+                        // What is pressed goes with the press, and the focus with it: the row, drawn as if it still
+                        // had it, would show its Remove for a frame and fade it.
+                        window.blur(cx);
                         asking.update(cx, |asking, cx| {
                             *asking = on.then(|| task.clone());
                             cx.notify();
@@ -806,7 +809,7 @@ fn folder_list(
                                 Button::new(sub(format!("remove-{}", one.id)), t.remove)
                                     .size(ButtonSize::Small)
                                     .variant(ButtonVariant::Quiet)
-                                    .on_click(move |_, _, cx| ask(true, cx)),
+                                    .on_click(move |_, window, cx| ask(true, window, cx)),
                             ),
                         )
                     })
@@ -830,7 +833,7 @@ fn folder_list(
                                 )))
                                 .element(
                                     LinkButton::new(sub(format!("cancel-{}", one.id)), t.cancel)
-                                        .on_click(move |_, _, cx| cancel(false, cx)),
+                                        .on_click(move |_, window, cx| cancel(false, window, cx)),
                                 )
                                 .element(
                                     Button::new(
@@ -986,5 +989,8 @@ mod tests {
         let said = painted(cx);
         assert!(said.contains("Its 2 commits stay on runner-1."), "{said}");
         assert!(!said.contains("this computer"), "{said}");
+        // Cancel goes as it is pressed, and the focus with it: the row isn't drawn as having it.
+        press("Cancel", cx);
+        assert!(cx.update(|window, cx| window.focused(cx)).is_none());
     }
 }

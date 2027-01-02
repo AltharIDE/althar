@@ -1527,8 +1527,9 @@ impl RenderOnce for MenuSegments {
                 (false, true) => (colour(theme.pressed_paper), theme.t_1),
                 (false, false) => (gpui_kit::transparent_black(), theme.t_3),
             };
-            let ground = eased((id.clone(), "ground"), ground, window, cx);
-            let ink = eased((id.clone(), "ink"), colour(ink), window, cx);
+            let to = (ground, colour(ink));
+            let ground = eased((id.clone(), "ground"), to.0, window, cx);
+            let ink = eased((id.clone(), "ink"), to.1, window, cx);
             let mut segment = div()
                 .id(id.clone())
                 .role(Role::MenuItemRadio)
@@ -1608,7 +1609,9 @@ impl RenderOnce for MenuSegments {
             let segment = segment.observe();
             // Going, it is no node any longer: the web's motion capture follows its element, by its class.
             match menu.closing {
-                true => segment.sized_part("option").into_any_element(),
+                true => segment
+                    .played_part("option", (ground, ink) != to)
+                    .into_any_element(),
                 false => segment.into_any_element(),
             }
         });

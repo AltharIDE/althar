@@ -181,8 +181,13 @@ impl RenderOnce for WhatItMade {
                     if let (Some(width), Some(height)) = (shot.image.width, shot.image.height) {
                         frame = frame.style("aspect-ratio", format!("{width} / {height}"));
                     }
-                    let frame = frame.child(ImageView::new(shot.image.clone()).thumb(true).el());
                     let key: ElementId = (id.clone(), shot.id.clone()).into();
+                    let frame = frame.child(
+                        ImageView::new(shot.image.clone())
+                            .of(key.clone())
+                            .thumb(true)
+                            .el(),
+                    );
                     // One that wasn't kept says why where it would be, and opens to nothing.
                     let picture = match &open_image {
                         Some(open) if shot.image.status != Some(ImageStatus::Failed) => {

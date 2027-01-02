@@ -595,5 +595,45 @@
     "saying": ["tree \"Folders in kiln\" *: states none → busy"],
     "reason": "Both say aria-busy while the folders are read; Chromium's own account of the page gives it for what is live alone",
     "by": "native-p3-hunt-screens"
+  },
+  {
+    "case": "browser-pagepanel--in-a-tab/*@1",
+    "component": "PagePanel",
+    "rules": ["pixels"],
+    "saying": ["a spot at 40, 145*", "a spot at 120, 150*"],
+    "reason": "The heading of the page's picture, an SVG standing in for a web page: each engine smooths the letters of a stretched picture its own way, and native's stand under half a pixel higher. The app draws the page itself, on Chromium's engine",
+    "by": "native-p3-kit"
+  },
+  {
+    "case": "primitives-switch--turning/*@1",
+    "component": "Switch",
+    "rules": ["pixels"],
+    "saying": ["0.70% of the pixels judged differ (4 of 570*"],
+    "reason": "Four pixels of the switch's round ends, in a story of 30 by 18: Chromium draws a small round corner lighter than a circle covers it (a third of one pixel where an eighth is bare), on every switch alike; native's are as much as the circle covers. In a larger story they are too few to count",
+    "by": "native-p3-kit"
+  },
+  {
+    "case": "screens-newproject--all-states/*@1",
+    "component": "NewProject",
+    "rules": ["boxes"],
+    "saying": ["region \"*", "heading \"*", "list*", "button \"*"],
+    "reason": "The story's cells are drawn at `zoom: 0.62`, where Chromium rounds each border and each font's height to whole pixels at the smaller size: 1 to 2.5 px by the foot of a screen. Nothing of the app is drawn at a zoom of its own, and the same screens at their own size agree",
+    "by": "native-p3-kit"
+  },
+  {
+    "case": "screens-whatsnew--narrow/*@*",
+    "component": "YourWorkers",
+    "rules": ["motion"],
+    "saying": ["at * ms, part \"log\": width *", "at * ms, part \"log#3\": width *"],
+    "reason": "Chromium boxes a picture's words wider than the letters in them (92.18 for 92.02 of the picture's own units), and sets these 0.15% wider: half a pixel over 165. Where they are and how they come and go is the web's",
+    "by": "native-p3-kit"
+  },
+  {
+    "case": "setup-plansandreviews--changed/*@*",
+    "component": "PlansAndReviews",
+    "rules": ["motion"],
+    "saying": ["at 16 ms, part \"content\": dy 1 → 0*"],
+    "reason": "The choice made moves its field up a pixel as its list goes: the web's list hears of it from a script a frame later, and stands a pixel low for that frame; native's goes with its field",
+    "by": "native-p3-kit"
   }
 ]

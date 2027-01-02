@@ -1,0 +1,30 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Bal=C3=A1zs?= <balazs@otakomaiya.com>
+Date: Sat, 2 Jan 2027 01:20:37 +0000
+Subject: [PATCH] A transition kept by its owner can be stood by
+
+---
+ gpui-base/src/motion.rs | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/gpui-base/src/motion.rs b/gpui-base/src/motion.rs
+index 37ff5b2..e8e5637 100644
+--- a/gpui-base/src/motion.rs
++++ b/gpui-base/src/motion.rs
+@@ -321,6 +321,16 @@ impl<T> Default for TransitionState<T> {
+     }
+ }
+ 
++impl<T: Clone> TransitionState<T> {
++    /// A handle of its own that stands where this one does, where a clone shares its clock: to go back to, where a
++    /// target sampled toward turns out to be another.
++    pub fn fork(&self) -> Self {
++        Self {
++            state: Rc::new(RefCell::new(self.state.borrow().clone())),
++        }
++    }
++}
++
+ impl<T: Interpolate + PartialEq + 'static> TransitionState<T> {
+     /// Returns the current value toward `target`, as [`transition_with_status`]
+     /// does, and requests the next animation frame while the status is

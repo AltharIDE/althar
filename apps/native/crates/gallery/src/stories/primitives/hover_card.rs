@@ -1,7 +1,10 @@
 //! `primitives/HoverCard`: `<HoverCard card placement? align? width? defaultOpen?>{trigger}</HoverCard>`.
 
-use althar_kit::primitives::{HoverCard, HoverCardProps};
-use gpui_kit::{AnyElement, App, IntoElement, ParentElement, Styled, Window, div, px};
+use althar_kit::primitives::{HoverCard, HoverCardProps, OpenWith};
+use gpui_kit::{
+    AnyElement, App, IntoElement, ParentElement, Styled, UnderlineStyle, Window, div, px,
+    transparent_black,
+};
 
 use super::popover::opener;
 use crate::{
@@ -18,6 +21,11 @@ pub fn register(registry: &mut Registry) {
 }
 
 fn hover_card(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
+    opened_by(props, opener(props, "children")).into_any_element()
+}
+
+/// The card of these props, round what `opener` draws.
+pub(crate) fn opened_by(props: &Props, opener: OpenWith) -> HoverCard {
     // The card's words, as the trigger is described by them while it shows: each of its parts', a space between.
     let card = props.nodes("card");
     let words: Vec<String> = card
@@ -30,13 +38,19 @@ fn hover_card(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
         })
         .filter(|words| !words.trim().is_empty())
         .collect();
-    let card = div().flex().flex_col().gap(px(6.)).children(card);
-    let mut hover = HoverCard::new(props.id(), opener(props, "children"), card, words.join(" "))
+    // It is the page's: a link's own line under its words isn't the card's.
+    let mut card = div().flex().flex_col().gap(px(6.)).children(card);
+    card.text_style().underline = Some(UnderlineStyle {
+        thickness: px(0.),
+        color: Some(transparent_black()),
+        ..UnderlineStyle::default()
+    });
+    let mut hover = HoverCard::new(props.id(), opener, card, words.join(" "))
         .props(props.de::<HoverCardProps>());
     if let Some(on) = props.handler("onOpenChange") {
         hover = hover.on_open_change(move |open, _, _| on.call([open]));
     }
-    hover.into_any_element()
+    hover
 }
 
 /// A node's words, its strings and numbers in order.

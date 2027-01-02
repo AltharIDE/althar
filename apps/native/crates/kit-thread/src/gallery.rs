@@ -207,7 +207,7 @@ impl IntoEl for Gallery {
                 for (at, caption) in group.shots {
                     let shot = &shots[at];
                     let mut figure = el(&STYLES, "shot").tag("figure");
-                    let picture = picture(&shot.image);
+                    let picture = picture(child(format!("view-{}", shot.id)), &shot.image);
                     let failed = shot.image.status == Some(ImageStatus::Failed);
                     figure = match (&shell.open_image, failed) {
                         (Some(open), false) => {
@@ -283,7 +283,7 @@ impl IntoEl for Gallery {
 }
 
 /// A picture in its frame: its shape before it loads, or a page's top.
-fn picture(image: &ImageRef) -> El {
+fn picture(id: ElementId, image: &ImageRef) -> El {
     let whole = tall(image);
     let mut frame = el(&STYLES, "frame").tag("span");
     if whole {
@@ -293,6 +293,7 @@ fn picture(image: &ImageRef) -> El {
     }
     frame.child(
         ImageView::new(image.clone())
+            .of(id)
             .thumb(true)
             .fit(if whole { Fit::Cover } else { Fit::Contain })
             .el(),

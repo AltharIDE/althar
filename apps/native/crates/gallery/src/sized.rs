@@ -3,7 +3,7 @@
 
 use std::{rc::Rc, sync::Arc};
 
-use althar_kit::{ActiveTheme as _, Appearance, clock, css, text::Typed as _, theme::Theme};
+use althar_kit::{ActiveTheme as _, Appearance, css, text::Typed as _, theme::Theme};
 use gpui_kit::{
     Context, IntoElement, ParentElement as _, Pixels, PlatformTextSystem, Render, Styled as _,
     TestAppContext, TestDispatcher, VisualTestContext, Window, div, px, size,
@@ -67,7 +67,7 @@ fn sizes(
         cx.set_reduce_motion(true);
         Theme::set(Appearance::Light, cx);
     });
-    clock::restart();
+    crate::capture::new_page();
     let viewport = size(px(900.), px(900.));
     let width = frame_width(story.layout, viewport.width);
     let frame = Frame { width, viewport };
@@ -180,7 +180,7 @@ fn drawn_at_rest(
         cx.set_reduce_motion(true);
         Theme::set(Appearance::Light, cx);
     });
-    clock::restart();
+    crate::capture::new_page();
     let viewport = size(px(900.), px(900.));
     let width = frame_width(story.layout, viewport.width);
     let frame = Frame { width, viewport };

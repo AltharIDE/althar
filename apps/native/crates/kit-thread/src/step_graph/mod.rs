@@ -368,6 +368,7 @@ impl IntoEl for StepGraph {
             true => (at * scale).round() / scale,
             false => at,
         };
+        let fitted = view;
         let view = view.map(|view| View {
             x: whole(view.x),
             y: whole(view.y),
@@ -417,15 +418,20 @@ impl IntoEl for StepGraph {
         if let Some(view) = view {
             // The lanes run the canvas's width, and the lines between rounds its height, whatever is in view.
             let mut under = el(&STYLES, "under").attr("aria-hidden", "true");
-            for lane in &layout.lanes {
+            for (at, lane) in layout.lanes.iter().enumerate() {
                 under = under.child(
                     el(&STYLES, "lane")
+                        .scripted("lane", at as u64)
                         .style("top", px_of(top(lane.y)))
                         .style("height", px_of(LANE * view.k)),
                 );
             }
-            for round in layout.rounds.iter().skip(1) {
-                under = under.child(el(&STYLES, "line").style("left", px_of(at(round.x))));
+            for (nth, round) in layout.rounds.iter().enumerate().skip(1) {
+                under = under.child(
+                    el(&STYLES, "line")
+                        .scripted("line", nth as u64)
+                        .style("left", px_of(at(round.x))),
+                );
             }
             section = section.child(under);
 
@@ -512,6 +518,12 @@ impl IntoEl for StepGraph {
                 );
                 cards = cards.child(item);
             }
+            let short = fitted.map_or_else(Default::default, |fitted| {
+                gpui_kit::point(
+                    px((fitted.x - view.x) as f32),
+                    px((fitted.y - view.y) as f32),
+                )
+            });
             section = section.child(
                 // The web's `translate(x, y) scale(k)`, the way in the scale rather than before it: so what it scales
                 // about stays where it is as the canvas is moved, and what travels in it is drawn as it was. Its boxes stand
@@ -520,6 +532,8 @@ impl IntoEl for StepGraph {
                     .style("transform", format!("scale({})", view.k))
                     .child(
                         El::new()
+                            .scripted("world", 0)
+                            .around(move |world| althar_kit::observe::from_whole(short, world))
                             .style("position", "absolute")
                             .style("left", px_of(view.x / view.k))
                             .style("top", px_of(view.y / view.k))
@@ -610,6 +624,7 @@ impl IntoEl for StepGraph {
                         },
                     )
                     .tag("li")
+                    .scripted("markerAt", index as u64)
                     .on(div()
                         .id((
                             id.clone(),
@@ -669,11 +684,12 @@ impl IntoEl for StepGraph {
                 .style("width", px_of(GUTTER))
                 .attr("aria-hidden", "true")
                 .child(el(&STYLES, "corner").style("height", px_of(STRIP)));
-            for placed in &layout.lanes {
+            for (at, placed) in layout.lanes.iter().enumerate() {
                 let Some(lane) = lane_of(&placed.id) else {
                     continue;
                 };
                 let mut name = el(&STYLES, "name")
+                    .scripted("name", at as u64)
                     .style("top", px_of(top(placed.y)))
                     .style("height", px_of(LANE * view.k))
                     .child(who(
