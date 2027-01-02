@@ -442,6 +442,8 @@ pub struct Diff {
     scroller: Option<ScrollHandle>,
     /// Whether what it is in scrolls it sideways, not itself.
     cut: bool,
+    /// Whether its lines come a few at a time as it opens.
+    comes: bool,
 }
 
 impl Diff {
@@ -466,6 +468,7 @@ impl Diff {
             focus_back: None,
             scroller: None,
             cut: false,
+            comes: false,
         }
     }
 
@@ -477,6 +480,13 @@ impl Diff {
     /// What scrolls it down the page: a line the arrows go to is brought into view in it.
     pub fn scroller(mut self, scroller: ScrollHandle) -> Diff {
         self.scroller = Some(scroller);
+        self
+    }
+
+    /// Its lines come from the top in as many frames as they take, for one that fills what opens with it: no frame of how that
+    /// comes in is held up by all of them. Once there, a scroll draws all it brings at once.
+    pub fn comes(mut self) -> Diff {
+        self.comes = true;
         self
     }
 
@@ -539,6 +549,10 @@ impl Styled for Diff {
 
 /// Lines to a strip.
 const STRIP: usize = 8;
+
+/// How many strips are drawn in a frame where more wait: as a diff that [`comes`](Diff::comes) opens, and as colours come to
+/// lines already drawn.
+const AT_ONCE: usize = 2;
 
 /// How high a line is: 1.75em of 11.5 px; a fold is a line and its padding.
 const LINE: f32 = 11.5 * 1.75;
@@ -662,6 +676,39 @@ struct Strips {
     since: RefCell<HashMap<usize, Instant>>,
     /// How the scene does that, for each that is on its way.
     inking: RefCell<HashMap<usize, Inking>>,
+    /// Whether all that show have been drawn, of a diff that [`comes`](Diff::comes).
+    came: Cell<bool>,
+    /// What each was last drawn from.
+    said: RefCell<HashMap<usize, Rc<StripSays>>>,
+}
+
+impl Strips {
+    /// What the strip `k` is drawn from, `says` by now: as it was last where only its inks are others and no more strips are to
+    /// be drawn in this frame for that, which `left` counts down.
+    fn says(&self, k: usize, says: StripSays, left: &mut usize) -> (Rc<StripSays>, bool) {
+        let mut said = self.said.borrow_mut();
+        if let Some(was) = said.get(&k) {
+            if **was == says {
+                return (was.clone(), false);
+            }
+            if was.inks != says.inks && was.same_but_the_inks(&says) {
+                if *left == 0 {
+                    return (was.clone(), true);
+                }
+                *left -= 1;
+            }
+        }
+        let says = Rc::new(says);
+        said.insert(k, says.clone());
+        (says, false)
+    }
+
+    /// Of those `near`, the ones that are drawn, and so many more.
+    fn with_more(&self, near: &BTreeSet<usize>) -> BTreeSet<usize> {
+        let drawn = self.drawn.borrow();
+        let more = near.difference(&drawn).take(AT_ONCE);
+        near.intersection(&drawn).chain(more).copied().collect()
+    }
 }
 
 /// All that a strip's rows are drawn from.
@@ -675,6 +722,17 @@ struct StripSays {
     picked: Vec<bool>,
     /// The line in it whose number is in the tab order, and whether a key just went there.
     tab_at: Option<(usize, bool)>,
+}
+
+impl StripSays {
+    fn same_but_the_inks(&self, other: &StripSays) -> bool {
+        self.rows == other.rows
+            && self.lines == other.lines
+            && self.old_numbers == other.old_numbers
+            && self.picks == other.picks
+            && self.picked == other.picked
+            && self.tab_at == other.tab_at
+    }
 }
 
 impl Drawing {
@@ -1111,6 +1169,7 @@ impl RenderOnce for Diff {
             focus_back,
             scroller,
             cut,
+            comes,
         } = self;
         let lines = &props.lines;
         let opened = window.use_keyed_state(
@@ -1294,6 +1353,9 @@ impl RenderOnce for Diff {
         let mut places = Vec::new();
         let mut stay = BTreeSet::new();
         let first_drawn = strips.drawn.borrow().is_empty();
+        let at_once = window.is_read_whole() || selection::copying_all(cx);
+        let comes = comes && !at_once;
+        let (mut inked_yet, mut more_inks) = (if at_once { usize::MAX } else { AT_ONCE }, false);
         for StripRows {
             k, rows, height, ..
         } in &read.strips
@@ -1330,7 +1392,13 @@ impl RenderOnce for Diff {
             _ => None,
         };
         if let Some(shows) = shows {
-            *strips.drawn.borrow_mut() = near(&places, shows, stretch(count, window));
+            let near_it = near(&places, shows, stretch(count, window));
+            if !comes || strips.came.get() {
+                *strips.drawn.borrow_mut() = near_it;
+            } else if first_drawn {
+                let first = strips.with_more(&near_it);
+                *strips.drawn.borrow_mut() = first;
+            }
         }
         strips.drawn.borrow_mut().extend(&stay);
         // The room of the strips away from the screen, those beside each other as one: how high, and how many characters wide.
@@ -1367,7 +1435,9 @@ impl RenderOnce for Diff {
                 continue;
             }
             root = root.children(room(&mut away, window));
-            let says = (drawing.says(rows), corners);
+            let (says, waits) = strips.says(k, drawing.says(rows), &mut inked_yet);
+            more_inks |= waits;
+            let says = (says, corners);
             let (drawing, rows) = (drawing.clone(), rows.clone());
             root = root.element_apart(
                 css::kept(("strip", k), says, move |window, cx| {
@@ -1378,6 +1448,12 @@ impl RenderOnce for Diff {
             );
         }
         root = root.children(room(&mut away, window));
+        if more_inks {
+            window.request_animation_frame();
+        }
+        let drawn = strips.drawn.borrow();
+        strips.said.borrow_mut().retain(|k, _| drawn.contains(k));
+        drop(drawn);
         let scroller = drawing.scroller.clone();
         root = root.element(
             canvas_again(
@@ -1395,7 +1471,13 @@ impl RenderOnce for Diff {
                     // What shows and wasn't drawn is drawn before this frame is; what is only near, in the next.
                     let near_it = near(&places, shows, stretch(count, window));
                     if near_it.is_subset(&drawn) {
+                        strips.came.set(true);
                         return;
+                    }
+                    if comes && !strips.came.get() {
+                        let more = strips.with_more(&near_it);
+                        *strips.drawn.borrow_mut() = more;
+                        return window.request_animation_frame();
                     }
                     *strips.drawn.borrow_mut() = near_it;
                     match near(&places, shows, None).is_subset(&drawn) {
@@ -1502,6 +1584,67 @@ mod tests {
         // The colours themselves come in that time, once for each strip.
         let anew = drawn(cx) - before;
         assert!(anew <= 6, "{anew} parts drawn anew");
+    }
+
+    /// One that fills what opens with it comes from its top, and its colours with it: no frame draws more than a few strips, and
+    /// all that show are there within a few.
+    #[test]
+    fn one_that_comes_draws_a_few_of_its_strips_in_a_frame() {
+        use crate::harness::app;
+        use gpui_kit::{AppContext as _, ParentElement as _};
+        type Counts = Rc<RefCell<Vec<usize>>>;
+        struct Page(Vec<DiffLine>, ScrollHandle, Counts);
+        impl gpui_kit::Render for Page {
+            fn render(
+                &mut self,
+                window: &mut Window,
+                _: &mut gpui_kit::Context<Page>,
+            ) -> impl IntoElement {
+                self.2.borrow_mut().push(window.kept_counts().0);
+                let diff = Diff::new("diff", self.0.clone())
+                    .path("limits.ts")
+                    .scroller(self.1.clone())
+                    .comes();
+                let page = gpui_kit::div().id("page").size_full();
+                page.overflow_y_scroll().track_scroll(&self.1).child(diff)
+            }
+        }
+        let mut app = app();
+        let lines: Vec<DiffLine> = (1..400)
+            .map(|new| DiffLine::Added {
+                new,
+                text: format!("export const limit{new} = 20"),
+                changed: Vec::new(),
+            })
+            .collect();
+        // How many strips were drawn by the time the page was each time it was.
+        let counts = Counts::default();
+        let drawn = counts.clone();
+        let (_, cx) = app.add_window_view(|_, _| Page(lines, ScrollHandle::new(), drawn));
+        let shown = cx.update(|window, _| f32::from(window.viewport_size().height));
+        let shown = (shown / (STRIP as f32 * LINE)).ceil() as usize;
+        for _ in 0..40 {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(16));
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.simulate_next_frame(cx);
+                window.draw(cx).clear(cx);
+            });
+        }
+        let counts = counts.borrow();
+        let each: Vec<usize> = counts.windows(2).map(|two| two[1] - two[0]).collect();
+        let most = each.iter().max().copied().unwrap_or_default();
+        assert!((1..=2 * AT_ONCE).contains(&most), "{each:?} of {shown}");
+        // Each as it comes, in its colours, and once those are in.
+        assert!(
+            each.iter().sum::<usize>() >= 2 * shown,
+            "{each:?} of {shown}"
+        );
+        assert!(
+            each.iter().rev().take(4).all(|drawn| *drawn == 0),
+            "{each:?}"
+        );
     }
 
     /// A line's words are drawn apart while their ink comes in, and as the line's once it has: they are the same to what is selected
