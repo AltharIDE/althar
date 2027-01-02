@@ -1591,7 +1591,7 @@ mod tests {
     #[test]
     fn one_that_comes_draws_a_few_of_its_strips_in_a_frame() {
         use crate::harness::app;
-        use gpui_kit::{AppContext as _, ParentElement as _};
+        use gpui_kit::ParentElement as _;
         type Counts = Rc<RefCell<Vec<usize>>>;
         struct Page(Vec<DiffLine>, ScrollHandle, Counts);
         impl gpui_kit::Render for Page {
